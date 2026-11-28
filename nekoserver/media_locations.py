@@ -28,6 +28,7 @@ import json
 import os
 import re
 import stat
+import shutil
 import subprocess
 import sys
 import time
@@ -198,6 +199,14 @@ def checked_make(raw, asked):
         raise Refusal('Should the music backup copy it too? Reload the page and try again.')
     if 'backup' in raw and asked['kind'] == 'music':
         asked['backup'] = raw['backup']
+    # "Add as extra room" (1.1.0): the folder takes new downloads once the place they go
+    # to now is full, not before.
+    if 'when_full' in raw and type(raw['when_full']) is not bool:
+        raise Refusal('How should the drive be used? Reload the page and try again.')
+    if raw.get('when_full'):
+        if asked['downloads']:
+            raise Refusal('Choose one: new downloads go there now, or once the drive they go to is full.')
+        asked['when_full'] = True
     return asked
 
 
@@ -213,6 +222,8 @@ def checked_slot_change(raw, asked):
         if wanted != LIBRARY and not existing_media.is_slot(asked['kind'], wanted):
             raise Refusal('Where should new downloads go? Reload the page and try again.')
         asked['target'] = wanted
+        if raw.get('full') is True:
+            asked['full'] = True  # the job's own switch, when the place they went to is full (overflow)
     # The folder the page showed under that slot (a slot is given again to a folder added
     # after one was taken away): checked against the settings by shown_there.
     if 'path' in raw:
@@ -307,6 +318,8 @@ def kind_state(config, kind, rows):
                 'backup': backup.get(row['slot']),
                 'backup_said': existing_page.BACKED_UP.get(backup.get(row['slot'])),
                 'made': (saved.get(row['slot']) or {}).get('made'),
+                # Extra room: it takes new downloads once the place they go to now is full.
+                'when_full': (saved.get(row['slot']) or {}).get(WHEN_FULL) is True,
             }
             for row in mine
         ],
@@ -376,6 +389,12 @@ def answered(config, kind):
     done, _ = existing_page.answered_kinds(config)
     done.add(kind)
     config[existing_page.ANSWERED] = [name for name, _, _ in existing_page.KINDS if name in done]
+
+
+WHEN_FULL = 'when_full'
+FULL_BELOW = int(FACTS.get('full_below_gb', 10)) * 1024**3
+EXTRA_ROOM = ' It takes new {words} by itself once the drive they are saved on now is full; until then they go on being saved in {now}.'
+NOW_FULL = 'The drive your new {words} were saved on is full (less than {gb} GB free), so they go to the next one. '
 
 
 def kept_flags(entry, old):
@@ -614,7 +633,10 @@ def target(config, asked, out):
         out['notes'].append(found['new_files']['note'])
         entry = kept_flags(existing_media.entry_for(kind, found, new_files=True), old)
         config['placement'] = existing_media.with_choice(config, entry)['placement']
+        mark(config, kind, entry['path'], False)  # it has the new downloads now: no longer waiting for them
         out['message'] = f'New {words} {are(kind)} saved in {entry["path"]} now.'
+        if asked.get('full'):
+            out['message'] = NOW_FULL.format(words=words, gb=FULL_BELOW // 1024**3) + out['message']
     if staying:
         out['notes'].append(existing_media.stays_words(staying))
     kept_by_the_app(config, kind, before, out)
@@ -662,7 +684,77 @@ def make(config, asked, out):
     out['message'] = MADE.format(words=words, drive=drive, path=path)
     if any(e['new_files'] and e['path'] == str(path) for e in saved.values()):
         out['message'] += f' New {words} {are(kind)} saved there from now on.'
+    elif asked.get('when_full'):
+        mark(config, kind, str(path), True)
+        out['message'] += EXTRA_ROOM.format(words=words, now=new_files_place(config, kind))
     return kinds
+
+
+def mark(config, kind, path, waiting):
+    """A connected folder marked as extra room (it takes new downloads once the place they
+    go to is full), or the mark taken off. Nothing else of its entry changes."""
+    table = config.get('placement') if isinstance(config.get('placement'), dict) else {}
+    for row in table.values():
+        for entry in row.get('extra', []) if isinstance(row, dict) else []:
+            if isinstance(entry, dict) and entry.get('holds') == kind and entry.get('path') == path:
+                if waiting:
+                    entry[WHEN_FULL] = True
+                else:
+                    entry.pop(WHEN_FULL, None)
+
+
+def new_files_place(config, kind):
+    """The folder on this PC new downloads of a kind are saved in now: one of the person's
+    folders, or NekoServer's library."""
+    now = next((e for e in entries_of(config, kind).values() if e['new_files']), None)
+    return now['path'] if now else str(library_folder(config, kind))
+
+
+def free_bytes(path):
+    """The room left on the drive a folder is on; None when it can not be read (away)."""
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def overflow_due(config, free=free_bytes):
+    """[(kind, slot)]: for each kind, the extra-room folder that takes over now, because
+    the drive new downloads go to has less than FULL_BELOW free. The first one, in the
+    order they were connected, whose own drive is there and has that much room: a full or
+    absent one is passed over (and nothing changes when none has room)."""
+    due = []
+    for kind, _ in existing_page.kinds(config):
+        if not existing_page.downloads(config, kind):
+            continue
+        left = free(new_files_place(config, kind))
+        if left is None or left >= FULL_BELOW:
+            continue
+        for slot, entry in entries_of(config, kind).items():
+            room = free(entry['path']) if entry.get(WHEN_FULL) and not entry['new_files'] else None
+            if room is not None and room >= FULL_BELOW:
+                due.append((kind, slot))
+                break
+    return due
+
+
+def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_change=None):
+    """The timer's run: each kind whose drive is full is switched to its extra room, as
+    "Send new downloads here" on the page does it (the same change, told to the apps the
+    same way, its end shown on the page). Nothing is done, and nothing written, while no
+    drive is full. Returns the exit code."""
+    try:
+        waiting = due(read_settings(settings_path))
+    except (RuntimeError, OSError, ValueError, KeyError) as exc:
+        print(f'Media folders: extra room not looked at ({exc})')
+        return 0
+    for kind, slot in waiting:
+        request = Path(folder) / FACTS.get('overflow_request', 'overflow-request.json')
+        asked = {'change': 'target', 'id': os.urandom(8).hex(), 'kind': kind, 'target': slot, 'full': True}
+        Path(folder).mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_json(request, asked)
+        (run_change or run)(settings_path, str(request), also)
+    return 0
 
 
 DO = {'add': add, 'remove': remove, 'target': target, 'make': make}
@@ -1145,7 +1237,7 @@ def look(settings_path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('action', choices=('run', 'look'))
+    parser.add_argument('action', choices=('run', 'look', 'overflow'))
     parser.add_argument(
         '--config',
         type=lambda v: Path(checked_settings(v)),
@@ -1163,6 +1255,8 @@ def main(argv=None):
         except RuntimeError as exc:
             print(f'Media folders: {exc}', file=sys.stderr)
             return 1
+    if args.action == 'overflow':
+        return overflow(args.config, args.also)
     return run(args.config, args.request, args.also)
 
 

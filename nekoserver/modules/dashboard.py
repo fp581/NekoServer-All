@@ -320,6 +320,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         found.update(lighting_units(proxyd or socket_proxyd() or PROXYD_PLACES[0]))
     if data:
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
+        found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
 
@@ -356,6 +357,28 @@ def media_folders_unit(data, settings=None):
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/media_locations.py run --config {bundle}/config.json '
         + f'--request {request}{also}\n'
     )
+
+
+MEDIA_OVERFLOW = SHARED['media_folders']['overflow_unit']
+MEDIA_OVERFLOW_TIMER = SHARED['media_folders']['overflow_timer']
+
+
+def media_overflow_units(data, settings=None):
+    """Extra room (1.1.0): every ten minutes, a kind whose drive for new downloads is full
+    is switched to the folder made as its extra room on another drive
+    (media_locations.overflow; nothing is done while no drive is full)."""
+    run = media_folders_unit(data, settings).split('ExecStart=', 1)[1].split(' run ', 1)
+    command = run[0] + ' overflow ' + run[1].split(' --request ', 1)[0]
+    also = (' --also ' + run[1].split(' --also ', 1)[1].strip()) if ' --also ' in run[1] else ''
+    return {
+        MEDIA_OVERFLOW: '[Unit]\nDescription=NekoServer send new downloads to the extra room when a drive is full\n'
+        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + f'ExecStart={command}{also}\n',
+        MEDIA_OVERFLOW_TIMER: '[Unit]\nDescription=NekoServer send new downloads to the extra room when a drive is full\n'
+        + f'[Timer]\nOnBootSec=5min\nOnUnitInactiveSec=10min\nUnit={MEDIA_OVERFLOW}\n'
+        + '[Install]\nWantedBy=timers.target\n',
+    }
 
 
 # The dashboard's Drives page (1.0.1, storage_jobs.py): its jobs run as root in this
@@ -971,6 +994,8 @@ def start_services(definitions, code, control, log, fans=True):
     systemctl('restart', SOCKET)
     for unit in ('nekoserver-dashboard-collect.timer', SERVICE):
         systemctl('enable', '--now', unit)
+    if MEDIA_OVERFLOW_TIMER in definitions:
+        systemctl('enable', '--now', MEDIA_OVERFLOW_TIMER)
     if started:
         start_control(started, log)
     resume = SHARED.get('storage_jobs', {}).get('resume')

@@ -376,6 +376,7 @@ class MediaFoldersTests(unittest.TestCase):
                     'backup': None,
                     'backup_said': None,
                     'made': None,
+                    'when_full': False,
                 }
             ],
         )
@@ -1038,6 +1039,63 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(again['state'], 'refused')
         self.assertIn('already', again['message'])
         self.assertEqual(self.pc.settings(), before)
+
+    def test_extra_room_takes_new_films_only_once_their_drive_is_full(self):
+        """1.1.0, "Add as extra room": the drive new films go to is filled first, then they
+        go to the folder on the Extra drive, by themselves."""
+        answer = self.make(downloads=False, when_full=True)
+        self.assertEqual(answer['state'], 'done', answer)
+        made = self.d4 / 'media' / 'movies'
+        self.assertIn('It takes new films by itself once the drive they are saved on now is full', answer['message'])
+        self.assertIn(str(self.pc.media / 'library' / 'movies'), answer['message'])
+        films = self.kind(answer)
+        self.assertEqual((films['target'], films['folders'][0]['when_full']), ('library', True))
+        self.assertTrue(self.pc.settings()['placement']['movies']['extra'][0]['when_full'])
+        config = self.pc.settings()
+        gb = 1024**3
+        room = {str(made): 500 * gb}
+        free = lambda path: room.get(path, 200 * gb)
+        # With room on the drive they go to, nothing is due, and the timer's run does nothing.
+        self.assertEqual(media_locations.overflow_due(config, free), [])
+        ran = []
+        media_locations.overflow(self.pc.kept, due=lambda config: [], run_change=lambda *a: ran.append(a))
+        self.assertEqual(ran, [])
+        # Less than 10 GB left there: the extra room is due, for films only.
+        room[str(self.pc.media / 'library' / 'movies')] = 9 * gb
+        self.assertEqual(media_locations.overflow_due(config, free), [('movies', 'movies')])
+        # An extra room that is full itself, or away, is passed over.
+        for left in (5 * gb, None):
+            room[str(made)] = left
+            self.assertEqual(media_locations.overflow_due(config, free), [])
+        # The switch is the page's own "Send new downloads here", said as what it is.
+        switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
+        self.assertEqual(switched['state'], 'done', switched)
+        self.assertIn('The drive your new films were saved on is full (less than 10 GB free)', switched['message'])
+        self.assertIn(f'New films are saved in {made} now', switched['message'])
+        entry = self.pc.settings()['placement']['movies']['extra'][0]
+        self.assertEqual((entry['new_files'], 'when_full' in entry), (True, False))
+        self.assertEqual(self.kind(switched)['target'], 'movies')
+        self.assertEqual(media_locations.overflow_due(self.pc.settings(), free), [])  # done once
+
+    def test_extra_room_and_new_downloads_now_are_one_choice_not_both(self):
+        both = self.make(downloads=True, when_full=True)
+        self.assertEqual(both['state'], 'refused')
+        self.assertIn('Choose one', both['message'])
+        self.assertFalse((self.d4 / 'media').exists())
+        self.assertEqual(self.make(downloads=False, when_full='yes')['state'], 'refused')
+
+    def test_the_timers_run_sends_the_pages_own_change(self):
+        sent = []
+        with tempfile.TemporaryDirectory() as folder:
+            media_locations.overflow(
+                self.pc.kept, 'also.json', folder, due=lambda config: [('tv', 'tv')],
+                run_change=lambda *a: sent.append((a, json.loads(Path(a[1]).read_text()))),
+            )  # fmt: skip
+        ((args, request),) = sent
+        self.assertEqual((args[0], Path(args[1]).name, args[2]), (self.pc.kept, 'overflow-request.json', 'also.json'))
+        self.assertEqual({k: v for k, v in request.items() if k != 'id'},
+                         {'change': 'target', 'kind': 'tv', 'target': 'tv', 'full': True})  # fmt: skip
+        self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
 
     def test_a_folder_taken_away_and_made_again_is_used_as_it_is(self):
         self.make(downloads=False)

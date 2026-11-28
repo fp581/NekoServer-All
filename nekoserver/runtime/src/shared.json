@@ -154,6 +154,11 @@
     "slot_suffix": "(-new|-[1-9][0-9]?)?",
     "browse_roots": ["/mnt", "/media", "/run/media", "/srv"],
     "browse_limit": 200,
+    "_when_full": "A folder made on an Extra drive as extra room (1.1.0): new downloads stay where they go now until that drive has less than `full_below_gb` GB free, then they go to the folder (media_locations.overflow, run every few minutes by `overflow_timer`). The page's three ways to use a drive: `ways`.",
+    "full_below_gb": 10,
+    "overflow_unit": "nekoserver-media-overflow.service",
+    "overflow_timer": "nekoserver-media-overflow.timer",
+    "overflow_request": "overflow-request.json",
     "busy": "Already working on a change to your media folders. Wait until it has finished (this page shows it), then try again.",
     "away": "That drive or share does not answer now. Check that it is switched on and connected, then try again. Nothing was changed."
   },

@@ -340,7 +340,9 @@ const STORAGE_FIELDS: [&str; 11] = [
 // "slot" (the folder a remove names) and "backup" (the music backup's answer) were not
 // passed on before 1.0.1: "Take away" was refused with "Which folder?" and every answer
 // was taken as yes. "drive": the Extra drive a folder is made on (part C).
-const MEDIA_FIELDS: [&str; 10] = [
+// "when_full": a folder made as extra room (1.1.0), which takes new downloads once the
+// drive they go to is full. Never "full": that is the server's own switch, not the page's.
+const MEDIA_FIELDS: [&str; 11] = [
     "change",
     "kind",
     "path",
@@ -351,6 +353,7 @@ const MEDIA_FIELDS: [&str; 10] = [
     "slot",
     "backup",
     "drive",
+    "when_full",
 ];
 /// The request the control service gets: only the fields it knows, plus who is asking.
 /// `local` is decided here, never taken from the page.
@@ -1352,6 +1355,18 @@ mod tests {
                 json!({"change": "make", "kind": "movies", "drive": "d4", "downloads": true}),
                 "drive",
                 json!("d4"),
+            ),
+            (
+                json!({"change": "make", "kind": "movies", "drive": "d4", "downloads": false,
+                "when_full": true}),
+                "when_full",
+                json!(true),
+            ),
+            // The server's own mark of a switch made because a drive is full is never the page's.
+            (
+                json!({"change": "target", "kind": "movies", "target": "movies", "full": true}),
+                "full",
+                Value::Null,
             ),
         ] {
             let request = control_request("app_media_change", &body, &Who::default(), None);

@@ -1,0 +1,9 @@
+[Unit]
+Description=NekoServer send new downloads to the extra room when a drive is full
+RequiresMountsFor=/srv/nekoserver
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=30min
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.1.0/media_locations.py overflow --config /srv/nekoserver/installer/releases/v1.1.0/config.json --also "/home/amy/NekoServer All/nekoserver/my-config.json"

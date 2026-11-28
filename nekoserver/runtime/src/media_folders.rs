@@ -309,6 +309,18 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             if backup.is_boolean() && kind == "music" {
                 asked["backup"] = backup.clone();
             }
+            // "Add as extra room" (1.1.0): the folder takes new downloads once the place
+            // they go to now is full, not before; never both that and "from now on".
+            let when_full = &request["when_full"];
+            if !when_full.is_null() && !when_full.is_boolean() {
+                return Err("How should the drive be used?");
+            }
+            if when_full == &json!(true) {
+                if downloads {
+                    return Err("Choose one: new downloads go there now, or once the drive they go to is full.");
+                }
+                asked["when_full"] = json!(true);
+            }
         }
         _ => {
             let target = request["target"]
@@ -708,6 +720,22 @@ mod tests {
         let mut films = make.clone();
         films["kind"] = json!("movies");
         assert!(checked(&films).unwrap().get("backup").is_none());
+        // 1.1.0, "Add as extra room": it takes new downloads once their drive is full, so
+        // never together with "new downloads go there" now.
+        films["when_full"] = json!(true);
+        assert_eq!(checked(&films).unwrap()["when_full"], true);
+        films["downloads"] = json!(true);
+        assert!(checked(&films).unwrap_err().starts_with("Choose one"));
+        films["when_full"] = json!("yes");
+        assert_eq!(
+            checked(&films).unwrap_err(),
+            "How should the drive be used?"
+        );
+        films["when_full"] = json!(false);
+        assert!(checked(&films).unwrap().get("when_full").is_none());
+        // The switch the server makes itself when a drive is full is not one the page asks for.
+        let full = json!({"change": "target", "kind": "movies", "target": "movies", "full": true});
+        assert!(checked(&full).unwrap().get("full").is_none());
         for (key, bad) in [
             ("drive", json!("../d4")),
             ("drive", json!("D4")),

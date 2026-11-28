@@ -1,0 +1,8 @@
+[Unit]
+Description=NekoServer send new downloads to the extra room when a drive is full
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+Unit=nekoserver-media-overflow.service
+[Install]
+WantedBy=timers.target
