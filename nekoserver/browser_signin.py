@@ -51,10 +51,9 @@ SIGNED_IN = {
         return fetch('/api/song?_start=0&_end=1', {headers: {'X-ND-Authorization': 'Bearer ' + token}})
             .then(r => r.ok, () => false);
     """,
-    'sonarr': fetch_ok('/api/v3/system/status'),
-    'radarr': fetch_ok('/api/v3/system/status'),
-    'lidarr': fetch_ok('/api/v1/system/status'),
-    'prowlarr': fetch_ok('/api/v1/system/status'),
+    # The media managers' API wants its key even with the sign-in cookie; the page the
+    # web app loads first answers a signed-in browser only (and sends others to sign in).
+    **{app: fetch_ok('/initialize.json') for app in ('sonarr', 'radarr', 'lidarr', 'prowlarr')},
     'qbittorrent': fetch_ok('/api/v2/app/preferences'),
     'seerr': fetch_ok('/api/v1/auth/me'),
     'immich': fetch_ok('/api/users/me'),
@@ -91,7 +90,8 @@ SEERR = """
 
 # qBittorrent's sign-in cookie lasts until the browser closes. Kept for a year instead
 # (the app still ends a session nobody used for as long as its own setting says).
-KEEP_COOKIE = {'qbittorrent': 'SID'}
+# (qBittorrent 4 calls it SID, qBittorrent 5 QBT_SID_<port>.)
+KEEP_COOKIE = {'qbittorrent': ('SID', 'QBT_SID')}
 YEAR = 365 * 24 * 3600
 
 
@@ -195,11 +195,11 @@ def type_login(browser, username, password):
 
 
 def keep_cookie(browser, app, now=time.time):
-    name = KEEP_COOKIE.get(app)
-    if not name:
+    names = KEEP_COOKIE.get(app)
+    if not names:
         return
     for cookie in browser.send('WebDriver:GetCookies') or []:
-        if cookie.get('name') == name and not cookie.get('expiry'):
+        if str(cookie.get('name', '')).startswith(names) and not cookie.get('expiry'):
             browser.send('WebDriver:AddCookie', cookie={**cookie, 'expiry': int(now()) + YEAR})
 
 

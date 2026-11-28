@@ -108,7 +108,7 @@ class SignInTests(unittest.TestCase):
             self.sign_in(Page(), app='seerr', password='wrong')
 
     def test_qbittorrents_cookie_is_kept_after_the_browser_closes(self):
-        page = Page(cookies=[{'name': 'SID', 'value': 'x', 'path': '/', 'domain': '127.0.0.1'}])
+        page = Page(cookies=[{'name': 'QBT_SID_8080', 'value': 'x', 'path': '/', 'domain': '127.0.0.1'}])
         self.sign_in(page, app='qbittorrent')
         self.assertGreater(page.cookies[0]['expiry'], 1_700_000_000)
         # An app whose cookie the app itself keeps is not touched.
