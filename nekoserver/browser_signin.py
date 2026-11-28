@@ -12,6 +12,12 @@ Firefox is driven over Marionette, its own remote-control connection (what Selen
 uses), on this computer only and only while this step runs. Nothing is installed for it.
 A password is sent to the app's page and nowhere else: never to a command line, a file or
 the log.
+
+Firefox's settings folder can be used by one Firefox at a time, so nothing is done while
+the person has Firefox open (as during setup: the setup window is in it). A job then
+finishes it (modules/desktop.py, finish_later), with this file as its command:
+
+    sudo python3 browser_signin.py run --config <settings>
 """
 
 import json
@@ -335,3 +341,40 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
             except subprocess.TimeoutExpired:
                 process.kill()
     return results
+
+
+def main(argv=None):
+    """The job: sign in what is still to sign in, once Firefox is closed; take the job
+    away when every app is signed in."""
+    import argparse
+    import sys
+    from types import SimpleNamespace
+
+    from modules import desktop, tv
+    from neko_common import read_settings
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('action', choices=('run',))
+    parser.add_argument('--config', required=True)
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0:
+        print('Run it with sudo: the saved logins are the administrator\'s alone.')
+        return 2
+    config = read_settings(args.config)
+    ctx = SimpleNamespace(config=config, log=print)
+    try:
+        user, home = tv.desktop_user(config)
+    except (KeyError, RuntimeError) as exc:
+        print(f'Browser sign-in: no desktop user on this server ({exc})')
+        desktop.finish_later(config, None, print)
+        return 0
+    if in_use(user):
+        print('Browser sign-in: Firefox is open; waiting for it to be closed')
+        return 0
+    report = desktop.sign_browser_in(ctx, user, home, from_setup=False)
+    desktop.finish_later(config, report, print)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

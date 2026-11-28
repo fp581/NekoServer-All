@@ -254,7 +254,72 @@ class DesktopStepTests(unittest.TestCase):
 
         report = self.step(sign_in_all)
         self.assertEqual(set(report['apps'].values()), {'not_signed_in'})
-        self.assertIn('Close Firefox and run  sudo bash install.sh  again', self.log[0])
+        # 1.0.1: during setup Firefox is open (the setup window is in it); a job finishes it.
+        self.assertIn('It is done by itself within a few minutes of Firefox being closed', self.log[0])
+        self.assertEqual(report['tries'], 0)  # nothing was tried
+
+    def units(self):
+        folder = self.data / 'units'
+        folder.mkdir(parents=True, exist_ok=True)
+        ran = []
+        patches = (
+            mock.patch.object(desktop, 'SYSTEMD_UNITS', folder),
+            mock.patch('neko_common.SYSTEMD_UNITS', folder),
+            mock.patch('modules._schedules.SYSTEMD_UNITS', folder),
+            mock.patch('neko_common.TIMER_STAMPS', self.data / 'stamps'),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return folder, ran, lambda argv, **more: ran.append(argv) or mock.Mock(returncode=0, stdout='', stderr='')
+
+    def test_a_job_finishes_it_once_firefox_is_closed_and_takes_itself_away(self):
+        folder, ran, run = self.units()
+        waiting = {'apps': {'jellyfin': 'not_signed_in'}, 'tries': 0}
+        self.assertTrue(desktop.finish_later(self.config, waiting, self.log.append, run))
+        service = (folder / desktop.SIGNIN_SERVICE).read_text()
+        release = f'{self.data}/installer/releases/v{desktop.VERSION}'
+        self.assertIn(
+            f'ExecStart=/usr/bin/python3 -Es {release}/browser_signin.py run --config {release}/config.json', service
+        )
+        self.assertIn('OnBootSec=3min', (folder / desktop.SIGNIN_TIMER).read_text())
+        self.assertEqual(ran[-1], ['systemctl', 'enable', '--now', 'nekoserver-browser-signin.timer'])
+        # Every app signed in: the job is taken away.
+        done = {'apps': {'jellyfin': 'signed_in'}, 'tries': 1}
+        self.assertFalse(desktop.finish_later(self.config, done, self.log.append, run))
+        self.assertEqual(list(folder.iterdir()), [])
+        # An app that stays refused: the job stops after its tries, and says where the reason is.
+        desktop.finish_later(self.config, waiting, self.log.append, run)
+        stuck = {'apps': {'jellyfin': 'not_signed_in'}, 'tries': desktop.SIGNIN_TRIES}
+        self.assertFalse(desktop.finish_later(self.config, stuck, self.log.append, run))
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertIn('still not signed in to every app after several tries', self.log[-1])
+
+    def test_the_jobs_tries_are_counted_and_setup_starts_the_count_again(self):
+        refused = lambda logins, user, home, output: {'jellyfin': 'the app showed no sign-in page in time'}
+        first = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=refused, from_setup=False)
+        second = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=refused, from_setup=False)
+        self.assertEqual((first['tries'], second['tries']), (1, 2))
+        again = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=refused)
+        self.assertEqual(again['tries'], 1)
+
+    def test_the_job_waits_while_firefox_is_open_and_signs_in_once_it_is_closed(self):
+        with (
+            mock.patch('os.geteuid', return_value=0),
+            mock.patch('neko_common.read_settings', return_value=self.config),
+            mock.patch.object(desktop.tv, 'desktop_user', return_value=(USER, Path(USER.pw_dir))),
+            mock.patch.object(desktop, 'sign_browser_in', return_value={'apps': {}}) as signed,
+            mock.patch.object(desktop, 'finish_later') as later,
+            mock.patch('builtins.print'),
+        ):
+            with mock.patch.object(browser_signin, 'in_use', return_value=True):
+                self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
+            signed.assert_not_called()
+            later.assert_not_called()  # the job stays for the next look
+            with mock.patch.object(browser_signin, 'in_use', return_value=False):
+                self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
+            self.assertFalse(signed.call_args.kwargs['from_setup'])
+            later.assert_called_once()
 
     def test_nothing_is_done_with_saved_logins_switched_off(self):
         self.config['accounts'] = {'enabled': False}

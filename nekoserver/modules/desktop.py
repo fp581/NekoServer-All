@@ -5,6 +5,7 @@ Nothing starts by itself when you log in. A shortcut NekoServer made earlier is 
 up to date; one you made or changed yourself is left alone.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -17,6 +18,8 @@ from modules.dashboard import LAUNCHER
 from neko_common import (
     APPS,
     MEDIA_APPS,
+    SYSTEMD_UNITS,
+    VERSION,
     atomic_json,
     atomic_write,
     dashboard_port,
@@ -26,6 +29,8 @@ from neko_common import (
     navidrome_login,
     nextcloud_enabled,
     safe_path,
+    check_units,
+    write_units,
 )
 
 DEPENDENCIES = ['dashboard']
@@ -114,7 +119,67 @@ def shortcuts(config, which=find_program, launcher=LAUNCHER):
 # What the browser sign-in found, per app: kept apart from the account step's "verified"
 # (the login works) because a working login says nothing about this PC's browser.
 SIGNIN_REPORT = 'reports/browser-signin.json'
-SIGN_IN_AGAIN = 'sudo bash install.sh'
+# Firefox's settings folder can be used by one Firefox at a time, and during setup
+# Firefox is open (the setup window is in it). What could not be done then is done by
+# this job: a few minutes after the PC starts, and every few minutes after, it signs in
+# as soon as Firefox is closed, and takes itself away once every app is signed in.
+SIGNIN = 'nekoserver-browser-signin'
+SIGNIN_TIMER = SIGNIN + '.timer'
+SIGNIN_SERVICE = SIGNIN + '.service'
+# How often the job may start Firefox and still find an app not signed in (an app that
+# is down, a login changed in the app) before it stops trying; setup's next run starts it again.
+SIGNIN_TRIES = 12
+LATER = (
+    'It is done by itself within a few minutes of Firefox being closed, and when this PC next starts; '
+    'until then an app asks for its login once.'
+)
+
+
+def signin_units(data, release):
+    """{name: text} of the job's service and timer."""
+    return {
+        SIGNIN_SERVICE: '[Unit]\nDescription=NekoServer signs this PC\'s browser in to the apps\n'
+        f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
+        f'ExecStart=/usr/bin/python3 -Es {release}/browser_signin.py run --config {release}/config.json\n',
+        SIGNIN_TIMER: '[Unit]\nDescription=NekoServer signs this PC\'s browser in to the apps\n'
+        f'[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=5min\nUnit={SIGNIN_SERVICE}\n'
+        '[Install]\nWantedBy=timers.target\n',
+    }
+
+
+def finish_later(config, report, log, run=subprocess.run):
+    """The job switched on while an app is still not signed in, and taken away once all
+    are (or nothing is to sign in). Returns whether it is on."""
+    units = [SYSTEMD_UNITS / name for name in (SIGNIN_TIMER, SIGNIN_SERVICE)]
+    pending = bool(report) and 'not_signed_in' in report.get('apps', {}).values()
+    if pending and report.get('tries', 0) >= SIGNIN_TRIES:
+        log(
+            'Browser sign-in: still not signed in to every app after several tries (the report says why: '
+            f'{SIGNIN_REPORT} on the app SSD); setup tries again when it next runs'
+        )
+        pending = False
+    if not pending:
+        from modules._schedules import remove
+
+        remove(units, run, lambda line: None)
+        return False
+    data = safe_path(config['data_mount'])
+    definitions = signin_units(data, data / 'installer' / 'releases' / ('v' + VERSION))
+    check_units(definitions, 'browser sign-in')
+    write_units(definitions)
+    for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', SIGNIN_TIMER]):
+        run(command, check=True, capture_output=True, text=True, timeout=60)
+    return True
+
+
+def tries_before(config):
+    try:
+        earlier = json.loads(safe_path(Path(config['data_mount']) / SIGNIN_REPORT).read_text())
+    except (OSError, ValueError):
+        return 0
+    tries = earlier.get('tries') if isinstance(earlier, dict) else 0
+    return tries if type(tries) is int and tries >= 0 else 0
 
 
 def browser_logins(config):
@@ -129,10 +194,11 @@ def browser_logins(config):
     return logins
 
 
-def sign_browser_in(ctx, user, home, sign_in_all=None):
+def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     """Sign the desktop's own browser in to every app, so its shortcut opens the app
     signed in. Never fails setup: what could not be done is said, and tried again by the
-    next run."""
+    job (finish_later). `from_setup`: setup itself is asking (a new count of tries), not
+    the job."""
     sign_in_all = sign_in_all or browser_signin.sign_in_all
     if not account_store.enabled(ctx.config):
         return None
@@ -149,8 +215,8 @@ def sign_browser_in(ctx, user, home, sign_in_all=None):
     except browser_signin.Refused as exc:
         if str(exc) == 'Firefox is open':
             ctx.log(
-                'Browser sign-in: Firefox is open on this PC, so the apps could not be signed in to in it. '
-                f'Close Firefox and run  {SIGN_IN_AGAIN}  again; until then an app asks for its login once.'
+                'Browser sign-in: Firefox is open on this PC (the setup window is in it), so the apps could '
+                'not be signed in to in it yet. ' + LATER
             )
         else:
             ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
@@ -159,11 +225,13 @@ def sign_browser_in(ctx, user, home, sign_in_all=None):
         ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
         results = {app: 'the browser could not be started' for app, *_ in logins}
     done = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
+    waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
     report = {
         'user': user.pw_name,
         'browser': 'firefox',
         'apps': {app: ('signed_in' if app in done else 'not_signed_in') for app in results},
         'reasons': {app: result for app, result in results.items() if app not in done},
+        'tries': (0 if from_setup else tries_before(ctx.config)) + (0 if waited else 1),
     }
     atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
     if done:
@@ -254,7 +322,11 @@ def run(ctx):
     # Said once per app, though its shortcut is in the menu and on the Desktop (sweep J05).
     for app in taken:
         ctx.log(f'Desktop: took away the {APPS[app][0]} shortcut (it is switched off in setup)')
-    sign_browser_in(ctx, user, home)
+    report = sign_browser_in(ctx, user, home)
+    try:
+        finish_later(ctx.config, report, ctx.log)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        ctx.log(f'Browser sign-in: the job that finishes it later could not be set up ({type(exc).__name__})')
     ctx.log(
         'Desktop shortcuts: ' + ', '.join(sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values()))
     )
