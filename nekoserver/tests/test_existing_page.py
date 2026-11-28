@@ -658,8 +658,10 @@ class SetupTests(unittest.TestCase):
                 ('jellyfin',),
                 factory=lambda app: client,
                 more=lambda jf: ['MORE'],
+                streamyfin=False,  # its plugin's row is its own test's (test_streamyfin_plugin.py)
             )
-        self.assertEqual(rows, [{'check': 'jellyfin', 'status': 'pass'}, 'MORE'])
+        self.assertEqual(rows[:2], [{'check': 'jellyfin', 'status': 'pass'}, 'MORE'])
+        self.assertEqual([row['check'] for row in rows[2:]], ['jellyfin:streamyfin'])
 
 
 if __name__ == '__main__':

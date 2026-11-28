@@ -114,7 +114,9 @@ class PartTests(unittest.TestCase):
             self.assertEqual(person.part(), {'one', 'three'})
         self.assertEqual(person.asked, ['Show a login now? Type its number (Enter alone: go on): '])
         [page] = person.pages
-        self.assertEqual((page['form'], page['asking'], sorted(page['fields'])), ('part', 'show', ['answer', 'done', 'show']))
+        self.assertEqual(
+            (page['form'], page['asking'], sorted(page['fields'])), ('part', 'show', ['answer', 'done', 'show'])
+        )
         # Every switch on yes: the part is confirmed from the same one press.
         Window.prompt = lambda self, question: setup_progress._page['answers'].update(answer='yes', done='') or ''
         with mock.patch.object(guided_setup, 'saved_logins', return_value=login):

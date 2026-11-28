@@ -304,7 +304,9 @@ const smallPrint = (elements.extras?.children ?? [])
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
     card.children[0].textContent,
-    card.children.filter(child => (child.className ?? '').split(' ').includes('card-small') && !child.hidden).map(child => child.textContent)
+    card.children
+      .filter(child => (child.className ?? '').split(' ').includes('card-small') && !child.hidden)
+      .map(child => child.textContent)
   ]);
 const parts = (elements.extras?.children ?? [])
   .filter(card => card.className === 'part-title')

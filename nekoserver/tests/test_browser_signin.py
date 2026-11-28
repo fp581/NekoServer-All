@@ -216,9 +216,7 @@ class DesktopStepTests(unittest.TestCase):
             account_store,
             'get',
             lambda config, app, verified=False: (
-                self.logins.get(app)
-                if not verified or self.logins.get(app, {}).get('state') == 'verified'
-                else None
+                self.logins.get(app) if not verified or self.logins.get(app, {}).get('state') == 'verified' else None
             ),
         )
         patch.start()

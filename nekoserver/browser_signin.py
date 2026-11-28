@@ -16,6 +16,7 @@ the log.
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -30,7 +31,9 @@ ENTER = ''
 # Asked of the app's own page: does the app answer this browser as signed in? Each is the
 # body of a function that returns a promise of true or false. An app that keeps its
 # sign-in in the page (Jellyfin, Navidrome) is asked with what the page kept.
-FETCH_OK = "return fetch(%s, {credentials: 'same-origin', redirect: 'manual', headers: %s}).then(r => r.ok, () => false);"
+FETCH_OK = (
+    "return fetch(%s, {credentials: 'same-origin', redirect: 'manual', headers: %s}).then(r => r.ok, () => false);"
+)
 
 
 def fetch_ok(path, headers=None):
@@ -113,12 +116,13 @@ class Marionette:
     def read(self):
         while b':' not in self.buffer:
             self.more()
-        size, self.buffer = self.buffer.split(b':', 1)
-        if not size.isdigit() or int(size) > 50_000_000:
+        length, self.buffer = self.buffer.split(b':', 1)
+        if not re.fullmatch(rb'[0-9]{1,8}', length):  # at most 100 MB less one
             raise Refused('the browser sent an answer that cannot be read')
-        while len(self.buffer) < int(size):
+        size = int(length)
+        while len(self.buffer) < size:
             self.more()
-        body, self.buffer = self.buffer[: int(size)], self.buffer[int(size) :]
+        body, self.buffer = self.buffer[:size], self.buffer[size:]
         return json.loads(body)
 
     def more(self):
@@ -306,7 +310,11 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
         for app, title, app_port, username, password in logins:
             try:
                 results[app] = sign_in(browser, app, app_port, username, password)
-                output(f'{title}: ' + ('already signed in' if results[app] == 'already' else 'signed in') + ' in the browser')
+                output(
+                    f'{title}: '
+                    + ('already signed in' if results[app] == 'already' else 'signed in')
+                    + ' in the browser'
+                )
             except Refused as exc:
                 results[app] = str(exc)
                 output(f'{title}: not signed in in the browser ({exc})')

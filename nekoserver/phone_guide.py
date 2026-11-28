@@ -257,7 +257,9 @@ def stores_shown(stores):
     """[{'phone', 'app', 'url'}] of an app's pages in the phone stores, iPhone first; none
     for an app that needs no phone app (Seerr, the dashboard: the phone's browser)."""
     return [
-        {'phone': title, 'app': stores[phone][0], 'url': stores[phone][1]} for phone, title in PHONES if stores and phone in stores
+        {'phone': title, 'app': stores[phone][0], 'url': stores[phone][1]}
+        for phone, title in PHONES
+        if stores and phone in stores
     ]
 
 
@@ -296,9 +298,13 @@ def store_codes(stores, qr):
     for store in stores_shown(stores):
         code = qr(store['url'])
         tiles += (
-            '<a class="store" href="' + html.escape(store['url']) + '">'
+            '<a class="store" href="'
+            + html.escape(store['url'])
+            + '">'
             + ('<span class="qr">' + code + '</span>' if code else '')
-            + '<span>' + html.escape(store['phone'] + ': ' + store['app']) + '</span></a>'
+            + '<span>'
+            + html.escape(store['phone'] + ': ' + store['app'])
+            + '</span></a>'
         )
     return ('<div class="stores">' + tiles + '</div>') if tiles else ''
 

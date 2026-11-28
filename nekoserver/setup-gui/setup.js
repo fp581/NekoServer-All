@@ -768,7 +768,12 @@
               height: '120'
             });
             code.src = store.qr;
-            return el('figure', { class: 'step-store' }, code, el('figcaption', { text: store.phone + ': ' + store.app }));
+            return el(
+              'figure',
+              { class: 'step-store' },
+              code,
+              el('figcaption', { text: store.phone + ': ' + store.app })
+            );
           })
         )
       );

@@ -118,7 +118,9 @@ class StreamyfinTests(unittest.TestCase):
 
     def test_no_build_for_this_jellyfin_and_a_plugin_not_active_wait(self):
         with mock.patch.object(streamyfin_plugin, 'time'):
-            [row] = media_libraries.streamyfin_rows(Jellyfin(installed=False, builds=False), self.root, True, True, True)
+            [row] = media_libraries.streamyfin_rows(
+                Jellyfin(installed=False, builds=False), self.root, True, True, True
+            )
         self.assertEqual(row['status'], 'needs_setup')
         self.assertIn('found no Streamyfin for this Jellyfin version', row['reason'])
         [row] = media_libraries.streamyfin_rows(Jellyfin(status='NotSupported'), self.root, True, True, True)
