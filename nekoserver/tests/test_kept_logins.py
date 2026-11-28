@@ -170,7 +170,7 @@ class KeptSettingsTests(unittest.TestCase):
             self.assertIn('it stopped answering part-way through', lines[0])
             self.assertIn('setup then tries its saved login again', lines[0])
             self.assertNotIn('an account of its own', lines[0])
-            self.assertNotIn('HTTP', lines[0])
+            self.assertEqual('HTTP' in lines[0], bool(code))  # the answer's number, when there was an answer
         # A login the app refused is still said as before.
         lines = []
         with mock.patch.object(account_setup.store, 'update'):

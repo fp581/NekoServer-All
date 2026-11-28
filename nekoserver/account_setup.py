@@ -814,7 +814,8 @@ def not_verified(config, app, entry, exc, output, pending):
     # app's step timed out and each was told to re-type a login that was right).
     silent = isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
     if silent:
-        reason = STOPPED_ANSWERING
+        # (The answer's number stays in the line, for whoever reads the log.)
+        reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
     advice = what_to_do(config, app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST

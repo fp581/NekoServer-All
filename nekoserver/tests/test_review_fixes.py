@@ -912,7 +912,9 @@ class AccountSetupReasonTests(unittest.TestCase):
                 {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
             )
         self.assertEqual(pending, ['jellyfin'])
-        self.assertIn('Jellyfin administrator: not verified (Local account API request failed (HTTP 503)', logged[-1])
+        # 1.1.0: said as what it is (the app is not ready), with the answer's number kept.
+        self.assertIn('Jellyfin administrator: not verified (it stopped answering part-way through', logged[-1])
+        self.assertIn('(HTTP 503)', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
     def test_a_reply_of_another_shape_is_not_verified_and_said_in_words(self):
