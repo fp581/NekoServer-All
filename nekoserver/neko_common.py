@@ -1293,12 +1293,31 @@ KIND_NAMES = {
 }
 
 
+def folders_of(config):
+    """The person's own folders of films, shows and music the settings connect ({row of the
+    placement table: its folders}): the ones setup asked about, and the ones the Media
+    folders page connected or made on an Extra drive."""
+    table = config.get('placement')
+    if not isinstance(table, dict):
+        return {}
+    return {
+        row: json.loads(json.dumps(entry['extra']))
+        for row, entry in sorted(table.items())
+        if isinstance(entry, dict) and isinstance(entry.get('extra'), list) and entry['extra']
+    }
+
+
 def places_of(config):
-    """The part of the settings the record holds."""
+    """The part of the settings the record holds. The folders too since 1.1.0: a folder
+    connected or made on the dashboard's Media folders page was in the settings files
+    alone, so setup run from a settings file without it (an older copy, or one a job
+    could not write) disconnected it without a word (seen on a real server: a folder
+    made on an Extra drive for new films was gone after setup ran again)."""
     locations = config.get('locations')
     return {
         'storage': json.loads(json.dumps(extra_drives(config))),
         'locations': json.loads(json.dumps(locations)) if isinstance(locations, dict) else {},
+        'folders': folders_of(config),
     }
 
 
@@ -1331,14 +1350,46 @@ def read_places(record=None):
     return value
 
 
+def with_folders(config, folders):
+    """`config` (changed in place) with exactly these folders in its placement table. The
+    rest of the table follows the settings and is worked out again by setup
+    (existing_page.keep_table), which carries the folders over."""
+    table = config.get('placement') if isinstance(config.get('placement'), dict) else {}
+    for row, entry in table.items():
+        if isinstance(entry, dict) and row not in folders:
+            entry.pop('extra', None)
+    for row, kept in folders.items():
+        entry = table.get(row) if isinstance(table.get(row), dict) else {}
+        table[row] = {**entry, 'extra': json.loads(json.dumps(kept))}
+    if table:
+        config['placement'] = table
+
+
 def current_places(config, record=None):
-    """(settings, line): the settings with the record's Extra drives and places when they
-    differ from these, and the line that says so; (the same settings, None) otherwise."""
+    """(settings, line): the settings with the record's Extra drives, places and folders
+    when they differ from these, and the line that says so; (the same settings, None)
+    otherwise. A record from before 1.1.0 names no folders: the settings' own are kept."""
     record = Path(record or PLACES_RECORD)
     saved = read_places(record)
-    if saved is None or places_of(config) == {'storage': saved['storage'], 'locations': saved['locations']}:
+    if saved is None:
+        return config, None
+    now = places_of(config)
+    folders = saved.get('folders') if isinstance(saved.get('folders'), dict) else None
+    same_places = (now['storage'], now['locations']) == (saved['storage'], saved['locations'])
+    same_folders = folders is None or now['folders'] == folders
+    if same_places and same_folders:
         return config, None
     new = json.loads(json.dumps(config))
+    if not same_folders:
+        with_folders(new, folders)
+    if same_places:
+        # Only the folders differ: said as that, the places left as they are.
+        count = sum(len(kept) for kept in folders.values())
+        line = (
+            "This server's folders of films, shows and music were changed on the dashboard; using them as they "
+            f'are there: {count} of yours connected' + f' (from {record}).'
+        )
+        return new, line
     storage = new['storage'] if isinstance(new.get('storage'), dict) else {}
     for name in extra_drives(new):
         del storage[name]
