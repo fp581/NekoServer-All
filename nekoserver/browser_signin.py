@@ -1,0 +1,329 @@
+"""Signs the server's own web browser in to each app, with the saved logins.
+
+The account step proves a login from Python and throws its session away: the browser on
+the server's desktop never saw it, so every app asked for its password the first time it
+was opened there. This step opens the desktop user's own Firefox without a window, goes
+to each app at the address its shortcut and the dashboard open (http://127.0.0.1:<port>/),
+types the saved login into the app's own sign-in page and checks, from that page, that the
+app now answers as signed in. The browser keeps what the app gave it (its "remember me"
+cookie, or its saved sign-in), so the shortcut opens the app signed in.
+
+Firefox is driven over Marionette, its own remote-control connection (what Selenium
+uses), on this computer only and only while this step runs. Nothing is installed for it.
+A password is sent to the app's page and nowhere else: never to a command line, a file or
+the log.
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+# Firefox's Marionette port (its own default; it is not open outside this step).
+PORT = 2828
+FIREFOXES = ('firefox', 'firefox-esr')
+ENTER = ''
+
+# Asked of the app's own page: does the app answer this browser as signed in? Each is the
+# body of a function that returns a promise of true or false. An app that keeps its
+# sign-in in the page (Jellyfin, Navidrome) is asked with what the page kept.
+FETCH_OK = "return fetch(%s, {credentials: 'same-origin', redirect: 'manual', headers: %s}).then(r => r.ok, () => false);"
+
+
+def fetch_ok(path, headers=None):
+    return FETCH_OK % (json.dumps(path), json.dumps(headers or {}))
+
+
+SIGNED_IN = {
+    'jellyfin': """
+        let saved; try { saved = JSON.parse(localStorage.getItem('jellyfin_credentials') || '{}'); } catch (e) { return false; }
+        const server = (saved.Servers || []).find(s => s.AccessToken && s.UserId);
+        if (!server) return false;
+        return fetch('/Users/Me', {headers: {Authorization: 'MediaBrowser Token="' + server.AccessToken + '"'}})
+            .then(r => r.ok, () => false);
+    """,
+    'navidrome': """
+        const token = localStorage.getItem('token');
+        if (!token) return false;
+        return fetch('/api/song?_start=0&_end=1', {headers: {'X-ND-Authorization': 'Bearer ' + token}})
+            .then(r => r.ok, () => false);
+    """,
+    'sonarr': fetch_ok('/api/v3/system/status'),
+    'radarr': fetch_ok('/api/v3/system/status'),
+    'lidarr': fetch_ok('/api/v1/system/status'),
+    'prowlarr': fetch_ok('/api/v1/system/status'),
+    'qbittorrent': fetch_ok('/api/v2/app/preferences'),
+    'seerr': fetch_ok('/api/v1/auth/me'),
+    'immich': fetch_ok('/api/users/me'),
+    'nextcloud': fetch_ok('/ocs/v2.php/cloud/user?format=json', {'OCS-APIRequest': 'true'}),
+}
+
+# The sign-in fields on the page now: the password box that can be seen, and the box for
+# the name just before it. Jellyfin shows pictures of its users first, with the boxes
+# behind "Manual Login": that button is pressed when it is there.
+FIELDS = """
+    const seen = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)
+        && getComputedStyle(e).visibility !== 'hidden' && !e.disabled;
+    const boxes = [...document.querySelectorAll('input')].filter(seen);
+    const password = boxes.find(e => e.type === 'password');
+    if (!password) {
+        const manual = document.querySelector('.btnManual');
+        if (manual && seen(manual)) manual.click();
+        return null;
+    }
+    const before = boxes.slice(0, boxes.indexOf(password))
+        .filter(e => ['text', 'email', ''].includes(e.type));
+    return before.length ? [before[before.length - 1], password] : null;
+"""
+
+# Seerr's sign-in page offers Jellyfin first and its own login behind a button whose words
+# change between versions; its sign-in is one request, sent from its page.
+SEERR = """
+    const [email, password] = arguments;
+    return fetch('/api/v1/auth/local', {
+        method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email, password}),
+    }).then(r => r.ok, () => false);
+"""
+
+# qBittorrent's sign-in cookie lasts until the browser closes. Kept for a year instead
+# (the app still ends a session nobody used for as long as its own setting says).
+KEEP_COOKIE = {'qbittorrent': 'SID'}
+YEAR = 365 * 24 * 3600
+
+
+class Refused(RuntimeError):
+    """The browser, or the app's page, did not do what was asked. Never holds a password."""
+
+
+class Marionette:
+    """Firefox's remote-control connection: each message is its length, a colon, and JSON."""
+
+    def __init__(self, port=PORT, seconds=60):
+        self.socket = socket.create_connection(('127.0.0.1', port), timeout=seconds)
+        self.number = 0
+        self.buffer = b''
+        hello = self.read()
+        if not isinstance(hello, dict) or hello.get('marionetteProtocol') != 3:
+            raise Refused('the browser did not answer as Firefox does')
+
+    def read(self):
+        while b':' not in self.buffer:
+            self.more()
+        size, self.buffer = self.buffer.split(b':', 1)
+        if not size.isdigit() or int(size) > 50_000_000:
+            raise Refused('the browser sent an answer that cannot be read')
+        while len(self.buffer) < int(size):
+            self.more()
+        body, self.buffer = self.buffer[: int(size)], self.buffer[int(size) :]
+        return json.loads(body)
+
+    def more(self):
+        data = self.socket.recv(65536)
+        if not data:
+            raise Refused('the browser closed')
+        self.buffer += data
+
+    def send(self, command, **parameters):
+        self.number += 1
+        body = json.dumps([0, self.number, command, parameters]).encode()
+        self.socket.sendall(str(len(body)).encode() + b':' + body)
+        while True:
+            answer = self.read()
+            if isinstance(answer, list) and len(answer) == 4 and answer[1] == self.number:
+                break
+        if answer[2]:
+            # Firefox's own word for what went wrong ("no such element"); its message may
+            # quote the script, which holds no password (they are passed as arguments).
+            raise Refused('the browser refused a step: ' + str(answer[2].get('error', 'unknown')))
+        result = answer[3]
+        return result.get('value') if isinstance(result, dict) and set(result) == {'value'} else result
+
+    def script(self, body, *arguments):
+        """Run in the page; a promise is waited for."""
+        return self.send('WebDriver:ExecuteScript', script=body, args=list(arguments))
+
+    def close(self):
+        try:
+            self.socket.close()
+        except OSError:
+            pass
+
+
+def element(reference):
+    """The id of an element a script returned."""
+    if not isinstance(reference, dict) or len(reference) != 1:
+        raise Refused('the page gave no sign-in box')
+    return next(iter(reference.values()))
+
+
+def is_signed_in(browser, app):
+    try:
+        return browser.script(SIGNED_IN[app]) is True
+    except Refused:
+        # The page was moving on to another (a sign-in just accepted): asked again.
+        return False
+
+
+def wait_signed_in(browser, app, seconds, clock=time.monotonic, sleep=time.sleep):
+    end = clock() + seconds
+    while True:
+        if is_signed_in(browser, app):
+            return True
+        if clock() >= end:
+            return False
+        sleep(0.5)
+
+
+def type_login(browser, username, password):
+    """Type the login into the sign-in boxes on the page now. False: no boxes (yet)."""
+    try:
+        found = browser.script(FIELDS)
+    except Refused:
+        return False
+    if not found:
+        return False
+    name, secret = element(found[0]), element(found[1])
+    for box, text in ((name, username), (secret, password)):
+        browser.send('WebDriver:ElementClear', id=box)
+        browser.send('WebDriver:ElementSendKeys', id=box, text=text)
+    browser.send('WebDriver:ElementSendKeys', id=secret, text=ENTER)
+    return True
+
+
+def keep_cookie(browser, app, now=time.time):
+    name = KEEP_COOKIE.get(app)
+    if not name:
+        return
+    for cookie in browser.send('WebDriver:GetCookies') or []:
+        if cookie.get('name') == name and not cookie.get('expiry'):
+            browser.send('WebDriver:AddCookie', cookie={**cookie, 'expiry': int(now()) + YEAR})
+
+
+def sign_in(browser, app, port, username, password, seconds=45, clock=time.monotonic, sleep=time.sleep):
+    """Sign this browser in to `app` at its local address. Returns 'already' (it was signed
+    in), 'signed_in', or raises Refused with what stopped it."""
+    browser.send('WebDriver:Navigate', url=f'http://127.0.0.1:{port}/')
+    end = clock() + seconds
+    typed = False
+    while True:
+        if is_signed_in(browser, app):
+            keep_cookie(browser, app)
+            return 'signed_in' if typed else 'already'
+        if clock() >= end:
+            break
+        if not typed:
+            if app == 'seerr':
+                if browser.script(SEERR, username, password) is not True:
+                    raise Refused('the app did not take the saved login from the browser')
+                typed = True
+            else:
+                typed = type_login(browser, username, password)
+                if typed:
+                    # A refused login leaves the page where it is: given time, then over.
+                    end = min(end, clock() + 25)
+        sleep(0.5)
+    if typed:
+        raise Refused('the app did not sign the browser in with the saved login')
+    raise Refused('the app showed no sign-in page in time')
+
+
+def find_firefox(which=shutil.which):
+    return next((found for found in (which(name) for name in FIREFOXES) if found), None)
+
+
+def in_use(user, run=subprocess.run):
+    """Whether this person has Firefox open: its settings folder can be used by one
+    Firefox at a time, so the sign-in waits for it to be closed."""
+    for name in (*FIREFOXES, 'firefox-bin'):
+        found = run(['pgrep', '-u', str(user.pw_uid), '-x', name], capture_output=True, check=False)
+        if found.returncode == 0:
+            return True
+    return False
+
+
+def port_free(port=PORT):
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(('127.0.0.1', port))
+        except OSError:
+            return False
+    return True
+
+
+def command(firefox, user, home, profile=None):
+    """Firefox without a window, as the desktop's person, with remote control on."""
+    argv = [firefox, '--headless', '--marionette', '--no-remote']
+    if profile:
+        argv += ['--profile', str(profile)]
+    env = ['HOME=' + str(home), 'MOZ_HEADLESS=1']
+    runtime = Path('/run/user') / str(user.pw_uid)
+    if runtime.is_dir():
+        env.append('XDG_RUNTIME_DIR=' + str(runtime))
+    if os.geteuid() == user.pw_uid:
+        return ['env', *env, *argv]
+    return ['runuser', '-u', user.pw_name, '--', 'env', *env, *argv]
+
+
+def connect(port=PORT, seconds=60, clock=time.monotonic, sleep=time.sleep):
+    end = clock() + seconds
+    while True:
+        try:
+            return Marionette(port)
+        except (OSError, Refused):
+            if clock() >= end:
+                raise Refused('the browser did not start in time') from None
+            sleep(0.5)
+
+
+def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, port=PORT):
+    """Sign the person's Firefox in to every app of `logins`: [(app, title, port, username,
+    password)]. Returns {app: 'signed_in' | 'already' | the reason it was not}. Raises
+    Refused when the browser itself could not be used (none here, open now)."""
+    firefox = firefox or find_firefox()
+    if not firefox:
+        raise Refused('no Firefox on this PC')
+    if in_use(user):
+        raise Refused('Firefox is open')
+    if not port_free(port):
+        raise Refused('another program is using the port Firefox is driven through')
+    process = subprocess.Popen(
+        command(firefox, user, home, profile),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    browser = None
+    results = {}
+    try:
+        browser = connect(port)
+        browser.send('WebDriver:NewSession', capabilities={'alwaysMatch': {'pageLoadStrategy': 'eager'}})
+        browser.send('WebDriver:SetTimeouts', script=20000, pageLoad=30000)
+        for app, title, app_port, username, password in logins:
+            try:
+                results[app] = sign_in(browser, app, app_port, username, password)
+                output(f'{title}: ' + ('already signed in' if results[app] == 'already' else 'signed in') + ' in the browser')
+            except Refused as exc:
+                results[app] = str(exc)
+                output(f'{title}: not signed in in the browser ({exc})')
+        try:
+            # Firefox's own way out: it writes what it keeps (cookies, saved sign-ins) first.
+            browser.send('Marionette:Quit', flags=['eAttemptQuit'])
+        except (Refused, OSError):
+            pass
+    finally:
+        if browser:
+            browser.close()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+    return results

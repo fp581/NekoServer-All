@@ -10,16 +10,20 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import account_store
+import browser_signin
 from modules import tv
 from modules.dashboard import LAUNCHER
 from neko_common import (
     APPS,
     MEDIA_APPS,
+    atomic_json,
     atomic_write,
     dashboard_port,
     find_program,
     immich_wanted,
     media_services,
+    navidrome_login,
     nextcloud_enabled,
     safe_path,
 )
@@ -96,12 +100,75 @@ def shortcuts(config, which=find_program, launcher=LAUNCHER):
     steam = which('steam')
     if steam:
         files['nekoserver-steam-desktop.desktop'] = entry('Steam', steam, 'steam', 'Your games')
+    # The apps open in Firefox when it is here: it is the browser setup signs in to them
+    # (browser_signin), which may not be the one this desktop opens links with.
+    opener = next((which(b) for b in browser_signin.FIREFOXES if which(b)), None) or 'xdg-open'
     for app in installed_apps(config):
         name, purpose, app_port = APPS[app]
         files[f'nekoserver-{app}.desktop'] = entry(
-            name, f'xdg-open http://127.0.0.1:{app_port}/', 'applications-multimedia', purpose
+            name, f'{opener} http://127.0.0.1:{app_port}/', 'applications-multimedia', purpose
         )
     return files
+
+
+# What the browser sign-in found, per app: kept apart from the account step's "verified"
+# (the login works) because a working login says nothing about this PC's browser.
+SIGNIN_REPORT = 'reports/browser-signin.json'
+SIGN_IN_AGAIN = 'sudo bash install.sh'
+
+
+def browser_logins(config):
+    """[(app, its name, its port, username, password)] of every installed app whose saved
+    login the account step has verified. Navidrome: the login that is the person's own."""
+    logins = []
+    for app in installed_apps(config):
+        account = navidrome_login(config) if app == 'navidrome' else app
+        saved = account_store.get(config, account, verified=True)
+        if saved:
+            logins.append((app, APPS[app][0], APPS[app][2], saved['username'], saved['password']))
+    return logins
+
+
+def sign_browser_in(ctx, user, home, sign_in_all=None):
+    """Sign the desktop's own browser in to every app, so its shortcut opens the app
+    signed in. Never fails setup: what could not be done is said, and tried again by the
+    next run."""
+    sign_in_all = sign_in_all or browser_signin.sign_in_all
+    if not account_store.enabled(ctx.config):
+        return None
+    try:
+        logins = browser_logins(ctx.config)
+    except (RuntimeError, OSError, ValueError, KeyError) as exc:
+        ctx.log(f'Browser sign-in skipped: the saved logins could not be read ({exc})')
+        return None
+    if not logins:
+        ctx.log('Browser sign-in: no app has a verified saved login yet; it is done by the run that verifies them')
+        return None
+    try:
+        results = sign_in_all(logins, user, home, output=ctx.log)
+    except browser_signin.Refused as exc:
+        if str(exc) == 'Firefox is open':
+            ctx.log(
+                'Browser sign-in: Firefox is open on this PC, so the apps could not be signed in to in it. '
+                f'Close Firefox and run  {SIGN_IN_AGAIN}  again; until then an app asks for its login once.'
+            )
+        else:
+            ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
+        results = {app: str(exc) for app, *_ in logins}
+    except (OSError, ValueError) as exc:
+        ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
+        results = {app: 'the browser could not be started' for app, *_ in logins}
+    done = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
+    report = {
+        'user': user.pw_name,
+        'browser': 'firefox',
+        'apps': {app: ('signed_in' if app in done else 'not_signed_in') for app in results},
+        'reasons': {app: result for app, result in results.items() if app not in done},
+    }
+    atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
+    if done:
+        ctx.log('Browser sign-in: signed in on this PC to ' + ', '.join(APPS[app][0] for app in done))
+    return report
 
 
 def ours(path):
@@ -187,6 +254,7 @@ def run(ctx):
     # Said once per app, though its shortcut is in the menu and on the Desktop (sweep J05).
     for app in taken:
         ctx.log(f'Desktop: took away the {APPS[app][0]} shortcut (it is switched off in setup)')
+    sign_browser_in(ctx, user, home)
     ctx.log(
         'Desktop shortcuts: ' + ', '.join(sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values()))
     )

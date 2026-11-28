@@ -165,7 +165,10 @@ class DesktopShortcutTests(unittest.TestCase):
         (home / 'Desktop/nekoserver-sonarr.desktop').write_text('[Desktop Entry]\nName=My Sonarr\n')
         self.run_step(home)
         self.assertFalse(autostart.exists())
-        self.assertIn('xdg-open', (home / 'Desktop/nekoserver-jellyfin.desktop').read_text())
+        # Opened by Firefox when this PC has it, else by the desktop's own opener.
+        updated = (home / 'Desktop/nekoserver-jellyfin.desktop').read_text()
+        self.assertIn(' http://127.0.0.1:8096/\n', updated)
+        self.assertNotIn('--new-window', updated)
         self.assertEqual((home / 'Desktop/nekoserver-sonarr.desktop').read_text(), '[Desktop Entry]\nName=My Sonarr\n')
         self.assertTrue((home / '.local/share/applications/nekoserver-navidrome.desktop').is_file())
         self.assertTrue(os.access(home / 'Desktop/nekoserver-dashboard.desktop', os.X_OK))
