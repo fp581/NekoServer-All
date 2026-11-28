@@ -71,6 +71,19 @@ class LookTests(unittest.TestCase):
         efi = disk(children=[part('sdc1', fstype='vfat', size=512 * 2**20), part('sdc2', fstype='btrfs', size=TB4)])
         self.assertEqual(self.look(efi)['disks'][0]['offer'], 'take_over')
 
+    def test_memory_used_as_swap_is_no_row_of_the_look(self):
+        """1.1.0, seen on a real server: zram0 was a row, refused as "cannot tell this disk
+        apart" (and the page's own list showed it as a "System drive")."""
+        swaps = [
+            {**disk(), 'name': name, 'kname': name, 'serial': '', 'fstype': 'swap'} for name in ('zram0', 'zram10')
+        ]
+        shown = self.look(disk(), *swaps)['disks']
+        self.assertEqual(len(shown), len(self.look(disk())['disks']))
+        for name in ('zram0', 'zram10', 'ram3', 'sr0', 'nbd1', 'loop7'):
+            self.assertTrue(storage_jobs.not_a_drive(name), name)
+        for name in ('sda', 'nvme0n1', 'vdb', 'mmcblk0'):
+            self.assertFalse(storage_jobs.not_a_drive(name), name)
+
     def test_a_blank_disk(self):
         self.assertEqual(self.look(disk())['disks'][0]['on_it'], 'Nothing: the disk is blank.')
 

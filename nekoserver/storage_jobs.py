@@ -173,6 +173,14 @@ def world_now(config):
     }
 
 
+def not_a_drive(name):
+    """A block device lsblk calls a disk that is none: memory used as swap, a CD drive
+    (setup's own list leaves the same names out: drive_table.NOT_A_DRIVE)."""
+    import drive_table
+
+    return bool(drive_table.NOT_A_DRIVE.match(name))
+
+
 def describe(world):
     """One row per disk: what `refusal` needs to know of it, and what the page shows."""
     disk_type = 'loop' if testing() else 'disk'
@@ -183,6 +191,10 @@ def describe(world):
     rows = []
     for disk in world['lsblk']:
         if disk.get('type') != disk_type:
+            continue
+        if not testing() and not_a_drive(str(disk.get('name', ''))):
+            # Memory used as swap (zram0) is a "disk" to lsblk: no drive, and no row of the
+            # look (it was one, refused as "cannot tell this disk apart", 1.1.0).
             continue
         rows.append(disk_row(disk, world, counts))
     return rows
