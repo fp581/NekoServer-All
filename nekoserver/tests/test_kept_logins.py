@@ -155,6 +155,30 @@ class KeptSettingsTests(unittest.TestCase):
             self.assertIn(f"'{folder}'", source)
         self.assertIn("SEALED = 'secrets.tar.cms'", source)
 
+    def test_an_app_that_stopped_answering_is_never_told_to_retype_its_login(self):
+        """1.1.0, seen with the apps on a slow hard disk: each account step timed out
+        part-way (HTTP 0), and every app was said to have "an account of its own"."""
+        self.keep('navidrome')  # even where a kept login would be the usual advice
+        entry = {'username': 'neko-admin', 'allow_create': True}
+        for code in (0, 502, 503):
+            lines, pending = [], []
+            with mock.patch.object(account_setup.store, 'update'):
+                account_setup.not_verified(
+                    self.config, 'navidrome', entry, account_setup.HTTPFailure(code), lines.append, pending
+                )
+            self.assertEqual(pending, ['navidrome'])
+            self.assertIn('it stopped answering part-way through', lines[0])
+            self.assertIn('setup then tries its saved login again', lines[0])
+            self.assertNotIn('an account of its own', lines[0])
+            self.assertNotIn('HTTP', lines[0])
+        # A login the app refused is still said as before.
+        lines = []
+        with mock.patch.object(account_setup.store, 'update'):
+            account_setup.not_verified(
+                self.config, 'navidrome', entry, account_setup.HTTPFailure(401), lines.append, []
+            )
+        self.assertIn('has an account of its own', lines[0])
+
     def test_not_verified_says_what_to_do(self):
         self.keep('navidrome')
         made = {'username': 'neko-admin', 'allow_create': True}
