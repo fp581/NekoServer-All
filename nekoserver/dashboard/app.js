@@ -6405,7 +6405,9 @@ function mediaForm(kinds) {
     const copying = f.how === 'copy';
     // Setup's "Back this up too?": music used where it is (the server asks it only of a
     // NAS's, and of a folder it makes on an Extra drive).
-    backup.hidden = !(kind.backup_question && !copying);
+    // Not asked for "Replace the old drive": that is a move, and the backups go on as they are.
+    backup.hidden = !(kind.backup_question && !copying && !replacing);
+    backup.said?.(made);
     downloadsBox.disabled = copying || !kind.downloads;
     if (downloadsBox.disabled) {
       downloadsBox.checked = f.downloads = false;
@@ -6514,7 +6516,13 @@ function mediaBackupField(asked) {
     box.hidden = true;
     return box;
   }
-  box.append(el('legend', '', text(asked.title)), el('p', 'hint', text(asked.hint)));
+  // The question's words name a network share (setup asks it of a NAS only); for a folder
+  // made on an Extra drive the form says that folder instead (box.said).
+  const said = el('p', 'hint', text(asked.hint));
+  box.said = made => {
+    said.textContent = made ? text(asked.hint).replace('on the network share', 'in the new folder') : text(asked.hint);
+  };
+  box.append(el('legend', '', text(asked.title)), said);
   for (const choice of list(asked.choices)) {
     box.append(
       mediaRadio('media-backup', String(choice.backup), text(choice.label), MEDIA.form.backup === choice.backup, () => {
@@ -6619,6 +6627,7 @@ const DRIVES = {
   looking: 0, // when a look was asked for (ms), 0: none at work
   lookedBefore: null, // look.json's time before that look
   lookTried: false, // the first look was asked for since the page was opened
+  lookedFor: '', // the reason the page last asked for a look by itself (drivesLookStale)
   refused: null, // the server's refusal of the last look, or null
   timer: 0
 };
@@ -6701,6 +6710,11 @@ async function drivesState() {
     if (answer.looked_at === null && !DRIVES.looking && !DRIVES.lookTried && !working) {
       void drivesLookNow(); // never looked at: the page asks for the first look itself
     }
+    const stale = working || DRIVES.looking ? '' : drivesLookStale(answer);
+    if (stale && stale !== DRIVES.lookedFor) {
+      DRIVES.lookedFor = stale; // once for each reason, so a look that changes nothing is not asked for again
+      void drivesLookNow();
+    }
   } else if (answer.error === 'E43') {
     DRIVES.answer = null;
   } else if (!DRIVES.answer) {
@@ -6713,6 +6727,29 @@ async function drivesState() {
     withFocus(renderDrives);
   }
   return answer;
+}
+/* Why the last look can no longer be trusted, or '' (1.1.0). Seen on a real server: a
+ * drive plugged in while the server was off was offered as the look of hours before had
+ * found it ("Use this drive", nothing erased) though it was blank by then, and the server
+ * refused the press. The page asks for a look itself when the disks it shows are not the
+ * ones looked at (one plugged in, taken out, or of another size), and when the look was
+ * made before the server last started. The words are the reason, asked for once each. */
+function drivesLookStale(answer) {
+  if (typeof answer.looked_at !== 'number') {
+    return '';
+  }
+  const sign = rows =>
+    list(rows)
+      .map(d => [text(d.by_id), text(d.serial), Number(d.size_bytes) || 0].join('|'))
+      .sort()
+      .join(',');
+  const now = list(state.status?.disks);
+  const shown = sign(now);
+  if (now.length && shown !== sign(object(answer.look).disks)) {
+    return 'disks:' + shown;
+  }
+  const started = Number(state.status?.generated_at) - Number(object(state.status?.metrics).uptime_seconds);
+  return answer.looked_at < started ? 'start:' + answer.looked_at : '';
 }
 async function drivesLookNow() {
   DRIVES.lookTried = true;
@@ -6919,7 +6956,14 @@ function diskActions(d, row, busy) {
     go.disabled = busy;
     actions.append(go);
     if (row.offer === 'erase') {
-      nodes.push(hint('NekoServer cannot use it as it is (' + text(row.on_it, 'nothing readable on it') + ').'));
+      // A blank disk read "NekoServer cannot use it as it is (Nothing: the disk is blank.)."
+      nodes.push(
+        hint(
+          text(row.on_it).startsWith('Nothing')
+            ? 'This disk is blank. NekoServer prepares it before it is used.'
+            : 'NekoServer cannot use it as it is (' + text(row.on_it, 'nothing readable on it') + ').'
+        )
+      );
     }
   } else if (row.refused && d.role === 'none') {
     nodes.push(hint(text(object(row.refused).words, 'It cannot be used now.')));
@@ -7466,9 +7510,16 @@ function route() {
     return;
   }
   const errors = hash === 'help-errors';
+  const before = state.route;
   state.route = errors ? 'help' : hash;
   if (!Object.hasOwn(ROUTES, state.route)) {
     state.route = 'home';
+  }
+  if (state.route === 'media' && before !== 'media') {
+    // Looked at again each time the page is come to (1.1.0, a real server: films and shows
+    // moved to another drive on the Drives page were still shown in their old place here,
+    // until the page was loaded again).
+    MEDIA.asked = false;
   }
   state.routed = true; // the other pages are hidden from here on: only this page's cats load
   $('page-title').textContent = ROUTES[state.route];

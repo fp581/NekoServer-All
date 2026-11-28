@@ -359,8 +359,25 @@ class DriveTests(Jobs):
             mock.patch.object(storage_jobs, 'run', mock.Mock()),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 0)
-        self.assertEqual(fstab.read_text(), 'UUID=x / ext4 defaults 0 1\n')
-        self.assertNotIn('d3', self.saved()['storage'])
+            self.assertEqual(fstab.read_text(), 'UUID=x / ext4 defaults 0 1\n')
+            self.assertNotIn('d3', self.saved()['storage'])
+            # 1.1.0: setup runs again, without the drive, so the dashboard, the backups and
+            # the checks forget it too (each keeps its own copy of the drives).
+            self.assertEqual(['d3' in setup['storage'] for setup in self.setups], [False])
+            self.assertEqual(last_result(self.root)['message'], 'Extra drive d3 is no longer used. You can unplug it.')
+            # Setup's trouble is said; the drive is given up all the same.
+            self.config['storage']['d3'] = {'uuid': 'd3-uuid', 'fstype': 'ext4', 'added': True}
+            fstab.write_text('UUID=x / ext4 defaults 0 1\n' + line)
+
+            def no_setup(job):
+                raise RuntimeError('setup did not finish')
+
+            with mock.patch.object(storage_jobs, 'setup_again', no_setup):
+                self.assertEqual(self.run_job('release', drive='d3'), 0)
+            said = last_result(self.root)['message']
+            self.assertIn('is no longer used. You can unplug it. Setup could not be run again', said)
+            self.assertIn('sudo bash install.sh', said)
+            self.assertNotIn('d3', self.saved()['storage'])
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'

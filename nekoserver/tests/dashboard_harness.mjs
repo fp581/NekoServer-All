@@ -61,6 +61,7 @@ const CALLS = new Set([
   'diskLine',
   'confirmMatches',
   'mediaAskedDrive',
+  'drivesLookStale',
   'mediaWays',
   'moveWords',
   'kindPlace',
@@ -213,6 +214,11 @@ const SPECIAL = {
     return [said, form];
   },
   moveWords: ([words, result]) => app.moveWords(words, result),
+  // Why the Drives page takes a look by itself: the status it shows, and storage-state's answer.
+  drivesLookStale: ([status, answer]) => {
+    app.state.status = status;
+    return app.drivesLookStale(answer);
+  },
   drivesReach: ([signed, controlError, working]) => app.drivesReach(signed, controlError, working),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),

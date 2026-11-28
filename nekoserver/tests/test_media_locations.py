@@ -609,12 +609,14 @@ class MediaFoldersTests(unittest.TestCase):
             mock.patch.object(server_os, 'HDD_GUARD', hdd),
             mock.patch.object(app_backup, 'refresh') as apps,
             mock.patch.object(host_backup, 'refresh') as host,
+            mock.patch.object(media_locations, 'music_schedule') as music,
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(storage.read_text()), native_runtime.storage_config(config))
         self.assertFalse(drives.exists() or hdd.exists(), 'a job that is not installed gets no settings')
         apps.assert_called_once()
         host.assert_called_once()
+        music.assert_called_once()  # the nightly music copy follows the settings too
         self.assertIn('Backups: settings brought up to date', out['log'])
 
     def test_the_hourly_media_check_gets_the_new_folders_at_once(self):
@@ -636,10 +638,36 @@ class MediaFoldersTests(unittest.TestCase):
             mock.patch.object(server_os, 'HDD_GUARD', missing),
             mock.patch.object(app_backup, 'refresh'),
             mock.patch.object(host_backup, 'refresh'),
+            mock.patch.object(media_locations, 'music_schedule'),
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(monitor.read_text()), config)
         self.assertIn('Media monitor: settings brought up to date', out['log'])
+
+    def test_the_nightly_music_copy_is_switched_on_with_the_folders_answer(self):
+        """1.1.0, a real server with the music backup off: "Yes, back it up" for a music
+        folder made on an Extra drive, and the page said "copied each night" while nothing
+        was scheduled until setup ran again."""
+        config = json.loads(json.dumps(self.pc.config))
+        config.setdefault('music', {})['backup_enabled'] = False
+        asked = {**config, 'placement': {'music': {'extra': [{'backup': True}]}}}
+        ran, log = [], []
+        step = lambda ctx: ran.append((ctx.config is asked or ctx.config is config, ctx.apply))
+        # Wanted and not on: setup's own step runs, for real.
+        media_locations.music_schedule(asked, log.append, on=lambda unit: False, setup_step=step)
+        self.assertEqual((ran, log), ([(True, True)], ['Music backup: switched on, each night']))
+        # The answer taken back (the folder taken away): switched off again.
+        media_locations.music_schedule(config, log.append, on=lambda unit: True, setup_step=step)
+        self.assertEqual((len(ran), log[-1]), (2, 'Music backup: switched off'))
+        # As the settings say already: nothing is run.
+        media_locations.music_schedule(asked, log.append, on=lambda unit: True, setup_step=step)
+        media_locations.music_schedule(config, log.append, on=lambda unit: False, setup_step=step)
+        self.assertEqual(len(ran), 2)
+        # systemd's own word decides whether the timer is on.
+        said = lambda out, code: lambda *a, **k: mock.Mock(returncode=code, stdout=out)
+        self.assertTrue(media_locations.timer_on('x.timer', run=said('enabled\n', 0)))
+        for out, code in (('disabled\n', 1), ('static\n', 0), ('', 4)):
+            self.assertFalse(media_locations.timer_on('x.timer', run=said(out, code)))
 
     def test_a_change_that_half_fails_names_the_step_and_what_to_do(self):
         # The owner's decision 5 on PR 89: it said only "Run setup again" (in a note), and
@@ -1076,6 +1104,24 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual((entry['new_files'], 'when_full' in entry), (True, False))
         self.assertEqual(self.kind(switched)['target'], 'movies')
         self.assertEqual(media_locations.overflow_due(self.pc.settings(), free), [])  # done once
+
+    def test_a_folder_nekoserver_made_stays_open_to_the_apps_when_new_films_go_elsewhere(self):
+        """1.1.0, a real server: after "Continue on this drive" on a second Extra drive the
+        first one's folder was made read-only, so Sonarr could save no new episode of a
+        show it kept there. A folder of the person's own is read-only as before."""
+        self.assertEqual(self.make(downloads=True)['state'], 'done')
+        (line,) = existing_media.fstab_lines(self.pc.settings())
+        self.assertIn('bind,rw,nofail', line)
+        back = self.pc.ask(change='target', kind='movies', target='library')
+        self.assertEqual(back['state'], 'done', back)
+        config = self.pc.settings()
+        (entry,) = existing_media.extras(config)
+        self.assertEqual((entry['new_files'], entry['made']), (False, 'd4'))
+        (line,) = existing_media.fstab_lines(config)
+        self.assertIn('bind,rw,nofail', line)
+        self.assertNotIn('read-only', back['message'])
+        self.assertFalse(existing_media.open_to_the_apps({**entry, 'made': None}))
+        self.assertTrue(existing_media.open_to_the_apps({**entry, 'made': None, 'new_files': True}))
 
     def test_extra_room_and_new_downloads_now_are_one_choice_not_both(self):
         both = self.make(downloads=True, when_full=True)

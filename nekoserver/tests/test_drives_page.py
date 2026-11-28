@@ -64,6 +64,46 @@ class DrivesPageTests(unittest.TestCase):
         )
         self.assertEqual(said, [True, True, False, False, False, False, True])
 
+    def test_the_page_looks_again_by_itself_when_its_look_is_not_of_these_disks(self):
+        """1.1.0, a real server: a disk plugged in while the server was off was offered as
+        the look of hours before had found it ("Use this drive", nothing erased) though
+        it was blank by then; the server refused the press. The page asks for a look itself
+        when the disks shown are not the ones looked at, and when the look is from before
+        the server started; once for each reason."""
+        hdd = {'by_id': 'ata-HDD_1', 'serial': 'S1', 'size_bytes': 4000}
+        new = {'by_id': 'usb-NEW_2', 'serial': 'S2', 'size_bytes': 8000}
+        now = 1_800_000_000
+
+        def shown(disks, uptime=3600):
+            return {'generated_at': now, 'metrics': {'uptime_seconds': uptime}, 'disks': disks}
+
+        def look(disks, at=now - 60):
+            return {'ok': True, 'looked_at': at, 'look': {'disks': disks}}
+
+        said = page(
+            ('drivesLookStale', [shown([hdd]), look([dict(hdd, offer=None)])]),  # the same disks, a fresh look
+            ('drivesLookStale', [shown([hdd, new]), look([hdd])]),  # one plugged in since
+            ('drivesLookStale', [shown([hdd]), look([hdd, new])]),  # one taken out since
+            ('drivesLookStale', [shown([dict(hdd, size_bytes=9000)]), look([hdd])]),  # another disk in its place
+            ('drivesLookStale', [shown([hdd], uptime=30), look([hdd])]),  # looked at before this start
+            ('drivesLookStale', [shown([hdd]), {'ok': True, 'looked_at': None}]),  # never: the first look's own rule
+            ('drivesLookStale', [shown([]), look([hdd])]),  # no status yet says nothing about the disks
+            ('drivesLookStale', [{}, look([hdd])]),
+        )
+        self.assertEqual([bool(why) for why in said], [False, True, True, True, True, False, False, False])
+        self.assertTrue(said[1].startswith('disks:') and said[4].startswith('start:'))
+        self.assertNotEqual(said[1], said[2])  # each its own reason, so each is looked at once
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn('stale !== DRIVES.lookedFor', source)
+
+    def test_the_media_folders_are_looked_at_again_each_time_their_page_is_come_to(self):
+        """1.1.0, a real server: films and shows moved on the Drives page were shown in
+        their old place on Media folders until the page was loaded again."""
+        source = (ROOT / 'dashboard/app.js').read_text()
+        route = source[source.index('function route() {') :]
+        route = route[: route.index('\n}\n')]
+        self.assertRegex(route, r"state\.route === 'media' && before !== 'media'\) \{[^}]*MEDIA\.asked = false;")
+
     def test_a_drives_own_button_opens_the_form_for_that_drive(self):
         """1.1.0: "Use for films, shows or music" on a drive's card kept the form's kind, and
         when that kind had a folder on the drive already the form chose another drive

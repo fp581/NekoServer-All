@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import account_store
@@ -460,7 +461,11 @@ def kept_by_the_app(config, kind, old, out):
     if new == old or ARR[kind] not in media_services(config):
         return
     app, things, example = APP_KEEPS[kind]
-    closed = '' if old == existing_media.new_files_folder({}, kind) else CLOSED.format(app=app)
+    stays_open = old == existing_media.new_files_folder({}, kind) or any(
+        existing_media.open_to_the_apps(e) and existing_media.container_path(e['holds'], e['slot']) == old
+        for e in existing_media.extras(config)
+    )
+    closed = '' if stays_open else CLOSED.format(app=app)
     said = KEPT_BY_APP.format(app=app, things=things, old=old, example=example, closed=closed, new=new)
     out['notes'].append(said)
 
@@ -959,6 +964,36 @@ def jobs(config, out):
     # The hourly check of the apps compares their download folders with its own copy:
     # the old one reported a folder changed here as wrong until setup ran (review of 0.52).
     media_monitor.refresh(config, log)
+    music_schedule(config, log)
+
+
+MUSIC_TIMER = 'nekoserver-music-backup.timer'
+
+
+def timer_on(unit, run=subprocess.run):
+    """Whether systemd starts this timer (enabled), as it says itself."""
+    done = run(['systemctl', 'is-enabled', unit], capture_output=True, text=True, timeout=30, check=False)
+    return done.returncode == 0 and done.stdout.strip() == 'enabled'
+
+
+def music_schedule(config, log, on=timer_on, setup_step=None):
+    """The nightly music copy switched on, or off, when the settings say otherwise than
+    systemd has it: setup's own step for it (modules/music_backup.py), as a setup run
+    takes it. 1.1.0, seen on a real server whose music backup was off (its music is on
+    the backups' drive): a folder for music made on an Extra drive, "Yes, back it up"
+    answered, and the page said "copied each night with the music backup" while no copy
+    was scheduled until setup happened to run again. Nothing is done when it is as the
+    settings say already."""
+    from neko_common import music_backed_up
+
+    if music_backed_up(config) == on(MUSIC_TIMER):
+        return
+    if setup_step is None:
+        from modules import music_backup
+
+        setup_step = music_backup.run
+    setup_step(types.SimpleNamespace(config=config, apply=True, log=log))
+    log('Music backup: ' + ('switched on, each night' if music_backed_up(config) else 'switched off'))
 
 
 def tell_apps(ctx, kinds, settings, out, steps=None):

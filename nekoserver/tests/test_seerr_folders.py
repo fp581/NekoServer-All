@@ -175,6 +175,44 @@ class FolderTests(unittest.TestCase):
             provider(seerr, apply=False, verify_only=True)
 
 
+class SeerrAnswersFromBeforeTests(unittest.TestCase):
+    """Seerr answers a test from what the app told it earlier, once more, while it asks
+    the app again behind that answer (1.1.0, a real server: a folder just added to Sonarr
+    was "not seen" by Seerr, and requests stayed on a folder that had become read-only)."""
+
+    def stale_then_fresh(self, stale_answers):
+        ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
+        seerr = Seerr([ours], roots=('/data/movies',))
+        answer, asked = seerr.call, []
+
+        def call(endpoint, method='GET', payload=None):
+            if endpoint.endswith('/test'):
+                asked.append(endpoint)
+                if len(asked) > stale_answers:
+                    seerr.roots = (OWN, '/data/movies')
+            return answer(endpoint, method, payload)
+
+        seerr.call = call
+        return seerr, asked
+
+    def test_the_test_is_asked_again_until_seerr_has_the_new_folder(self):
+        seerr, asked = self.stale_then_fresh(stale_answers=1)
+        waited = []
+        with mock.patch.object(sp.time, 'sleep', waited.append), mock.patch.object(sp, 'app_key', return_value='key'):
+            row = sp.provider(seerr, radarr(), '/srv', 'radarr', True, False, OWN)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(seerr.saved[0]['activeDirectory'], OWN)
+        self.assertEqual((len(asked), waited), (2, [sp.SEERR_WAIT]))
+
+    def test_a_folder_seerr_never_sees_is_still_said_and_the_tries_end(self):
+        seerr, asked = self.stale_then_fresh(stale_answers=99)
+        with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):
+            with self.assertRaisesRegex(sp.SetupRequired, 'cannot see the expected Arr root folder'):
+                sp.provider(seerr, radarr(), '/srv', 'radarr', True, False, OWN)
+        self.assertEqual(len(asked), sp.SEERR_TRIES)
+        self.assertEqual(seerr.saved[0]['activeDirectory'], '/data/movies')
+
+
 class ChoiceTakenBackTests(unittest.TestCase):
     """Deep check 391: "save new ones here too" switched off again (or another folder
     chosen for new files) after Seerr's provider was made. The folder is read-only for the

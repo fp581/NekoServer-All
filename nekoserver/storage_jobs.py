@@ -1316,7 +1316,20 @@ def release(job):
     drop_fstab_line(extra_mount_root() / name)
     if os.path.ismount(extra_mount_root() / name):
         run(['umount', str(extra_mount_root() / name)])
-    return f'{place_words(name)} is no longer used. You can unplug it.'
+    done = f'{place_words(name)} is no longer used. You can unplug it.'
+    # The dashboard, the backups and the checks each keep their own copy of the drives, and
+    # setup writes them (as it does when a drive is added). Without it they kept the drive
+    # until setup next ran (1.1.0, seen on a real server: the Drives page went on showing
+    # "Extra drive d6, In use" with "Use for films, shows or music" for a drive given up).
+    # The drive is given up by now whatever setup says, so its trouble is said, not failed.
+    try:
+        setup_again(job)
+    except RuntimeError as problem:
+        return (
+            f'{done} Setup could not be run again to tell every service ({problem}); until it has, the Drives '
+            'page may still show the drive as in use. Run  sudo bash install.sh  on the server.'
+        )
+    return done
 
 
 def extra_mount_root():  # read when used: tests point it elsewhere

@@ -1,6 +1,7 @@
 """Create missing standard Seerr request providers, preserving existing choices."""
 
 import re
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from media_libraries import NOT_NEEDED, REQUEST_PROVIDERS, Client, SetupRequired, open_seerr, row
@@ -140,6 +141,30 @@ def tested_through_seerr(seerr, app, standard, connection, verify_only):
         tested = seerr.call(settings_of(app) + '/test', 'POST', connection)
     if not isinstance(tested, dict):
         raise RuntimeError('Unsupported connection test response')
+    return tested
+
+
+# Seerr keeps what Sonarr and Radarr told it (their root folders, for an hour) and answers
+# from that; an answer older than ten seconds is given once more while Seerr asks the app
+# again behind it. So the first test after a folder was added to the app does not have
+# it yet (seen on a real server, 1.1.0: "Continue on this drive" for shows on a second
+# Extra drive ended with "Seerr cannot see the expected Arr root folder/base URL", and
+# requests stayed on the folder that had just become read-only). The app itself has the
+# folder by then (checked before), so the test is asked again, a few seconds apart.
+SEERR_TRIES = 5
+SEERR_WAIT = 3
+
+
+def seen_through_seerr(seerr, app, standard, connection, verify_only, directory):
+    """tested_through_seerr, asked again while Seerr's answer is the one from before the
+    folder for requests was added to the app. The last answer, with or without it."""
+    for left in range(SEERR_TRIES - 1, -1, -1):
+        tested = tested_through_seerr(seerr, app, standard, connection, verify_only)
+        roots = tested.get('rootFolders')
+        listed = roots if isinstance(roots, list) else []
+        if not left or any(isinstance(x, dict) and same_folder(x.get('path', ''), directory) for x in listed):
+            return tested
+        time.sleep(SEERR_WAIT)
     return tested
 
 
@@ -295,7 +320,7 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     if len(expected) != 1 or expected[0].get('accessible') is not True:
         raise SetupRequired('Expected Arr root folder is missing or inaccessible; run --configure first')
     local_profiles = profiles(manager.call('/qualityprofile'))
-    tested = tested_through_seerr(seerr, app, standard, connection, verify_only)
+    tested = seen_through_seerr(seerr, app, standard, connection, verify_only, directory)
     available = agreed_profiles(local_profiles, tested, base, directory)
     languages = profiles(tested.get('languageProfiles')) if app == 'sonarr' and major == 3 else None
     if standard:
