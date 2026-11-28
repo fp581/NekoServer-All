@@ -161,10 +161,10 @@ Only if you switched on **A TV connected to this PC** on the first page: setup t
 
 **First, two switches in Tailscale** (once). Setup opens a Tailscale settings page in the browser and asks `Did you switch on both settings in Tailscale?`. On that page, switch on **MagicDNS** and **HTTPS Certificates** (the step says where each one is), then answer `yes`. They give each app a safe address of its own; nothing is opened to the internet.
 
-Then setup opens a **phone setup page** on the PC with a QR code for each app. Keep it open. For each app, the terminal tells you which phone app to install and what to type.
+In the setup window the phone is **one page**: a card for each app, with a QR code that opens the app in the App Store, one for Google Play, a QR code of the server's address, and **Show login**. Nothing else opens beside it. Without the setup window (a server with no desktop), setup makes a **phone setup page** on the PC with the same codes, and the terminal tells you which phone app to install and what to type.
 
 1. **Tailscale first.** Install **Tailscale** on the phone (or scan the first QR code), sign in with the **same account** as in step 4, allow the VPN (the phone asks whether Tailscale may set up a private connection; it must), and switch it on.
-2. **Then each app**, one at a time: Jellyfin (movies and shows), Seerr (requests), Immich (photos), Navidrome (music), Nextcloud (files) and the dashboard. Scan the app's QR code with the phone camera to open its address, or type the address shown.
+2. **Then each app**, one at a time: Jellyfin (movies and shows; its phone app is **Streamyfin**), Seerr (requests), Immich (photos), Navidrome (music), Nextcloud (files) and the dashboard. Scan the app's QR code with the phone camera to open its address, or type the address shown.
 3. **Signing in.** The terminal shows the app's username. To see its password, open a **second terminal** on the PC (Ctrl+Alt+T) and run the command the step shows, for example:
 
    ```bash
@@ -228,7 +228,7 @@ If something still needs you, the finishing screen says what. Fix it, then run `
 
 Your app passwords are saved on the server, and only the administrator can read them.
 
-**During setup** (since 0.50.0), every step that asks you to sign in to an app offers its login right there. In the setup window the step has a **Show login** button for each app: press it and the username, the password (with **Copy**) and a QR code of the password appear; **Hide** takes them away again. In the terminal the step asks `Show a login now? Type its number (Enter alone: go on):`; the login is put on the screen, and the screen is cleared when you press Enter. Right after setup makes a login it says so, with its username. A login shown this way is written to no log, no report and not to the dashboard, and the window fetches it from setup on this PC only when you press the button.
+**During setup** (since 0.50.0), every step that asks you to sign in to an app offers its login right there. In the setup window the step has a **Show login** button for each app: press it and the username and the password appear, each with **Copy**, in large letters and far apart, so a phone's camera pointed at one copies that one alone; **Hide** takes them away again. (The window shows no QR code of a password: its codes are for the phone's apps in the App Store and on Google Play, and for the server's address.) In the terminal the step asks `Show a login now? Type its number (Enter alone: go on):`; the login is put on the screen, and the screen is cleared when you press Enter. Right after setup makes a login it says so, with its username. A login shown this way is written to no log, no report and not to the dashboard, and the window fetches it from setup on this PC only when you press the button.
 
 **Any time later**, to see one app's login on the screen (with a QR code for your phone), run this in a terminal:
 

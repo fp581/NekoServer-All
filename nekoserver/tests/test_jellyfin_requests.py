@@ -80,6 +80,9 @@ class Jellyfin:
         raise AssertionError(f'Jellyfin was not expected to be asked {method} {endpoint}')
 
 
+REFRESH_PAGE = jellyfin_requests.refresh_page  # the real one (the tests below count calls of it)
+
+
 class Clock:
     def __init__(self):
         self.now = 0.0
@@ -97,12 +100,57 @@ class SearchAndRequestTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.said = []
+        # Jellyfin's page in its container (refresh_page): counted here, tried below.
+        self.refreshed = []
+        page = mock.patch.object(jellyfin_requests, 'refresh_page', lambda log=print: self.refreshed.append(1))
+        page.start()
+        self.addCleanup(page.stop)
 
     def connect(self, jellyfin, apply=True, wanted=True):
         clock = Clock()
         return jellyfin_requests.connect(
             jellyfin, '/mnt/ssd', apply, wanted, log=self.said.append, clock=clock, sleep=clock.sleep
         )
+
+    def test_every_run_that_changes_things_has_browsers_fetch_jellyfins_page_again(self):
+        """1.0.1: a browser that opened Jellyfin before the plugin kept the page without it
+        (Jellyfin answered "not changed"), so its search found nothing new."""
+        jellyfin = Jellyfin()
+        self.connect(jellyfin)
+        self.connect(jellyfin)  # already installed and connected: still done (a server from before 1.0.1)
+        self.assertEqual(len(self.refreshed), 2)
+        # A run that only checks, and one with it switched off, touch nothing.
+        self.connect(Jellyfin(), apply=False)
+        self.connect(Jellyfin(), wanted=False)
+        self.assertEqual(len(self.refreshed), 2)
+
+    def test_the_page_is_given_todays_date_in_jellyfins_own_container(self):
+        asked = []
+
+        def docker(args):
+            asked.append(args)
+            return 'abc123def456\n' if args[0] == 'ps' else ''
+
+        self.assertTrue(REFRESH_PAGE(self.said.append, docker))
+        self.assertEqual(asked[0][:2], ['ps', '-q'])
+        self.assertIn('label=com.docker.compose.project=neko-jellyfin', asked[0])
+        self.assertEqual(asked[1], ['exec', 'abc123def456', 'touch', '/usr/share/jellyfin/web/index.html'])
+        self.assertEqual(self.said, [])
+        # Every word of it is one setup's own docker command lets through.
+        import account_setup
+        import re
+
+        for argument in (*asked[0], *asked[1]):
+            self.assertTrue(re.fullmatch(account_setup.ARGUMENT, argument), argument)
+        # No container, or Docker refusing: said with what to do on the device, and setup goes on.
+        self.assertFalse(REFRESH_PAGE(self.said.append, lambda args: ''))
+
+        def refuses(args):
+            raise RuntimeError('Local account setup command failed; private output was suppressed')
+
+        self.assertFalse(REFRESH_PAGE(self.said.append, refuses))
+        self.assertEqual(self.said, [jellyfin_requests.OLD_PAGE] * 2)
+        self.assertIn('Ctrl+F5', self.said[0])
 
     def rows(self, jellyfin, apply=True, wanted=True):
         """As setup's library step reports it (media_libraries.search_and_request_rows)."""

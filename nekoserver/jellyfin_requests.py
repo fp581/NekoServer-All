@@ -110,6 +110,44 @@ def wanted_settings(root):
     }
 
 
+# Jellyfin's own page, in its container. The plugin adds its script to the page as it
+# is sent, but Jellyfin goes on naming the page by the file's date: a browser (or the
+# Jellyfin phone app) that opened Jellyfin before the plugin was there asks "changed
+# since?", is told no (HTTP 304), and keeps the page without the plugin for good, so
+# its search found nothing new (1.0.1, seen with the real apps; the plugin's own advice
+# is Ctrl+F5 on every device). Giving the file today's date makes every device fetch
+# the page once more, with the plugin in it.
+WEB_PAGE = '/usr/share/jellyfin/web/index.html'
+JELLYFIN_CONTAINER = (
+    'label=com.docker.compose.project=neko-jellyfin',
+    'label=com.docker.compose.service=jellyfin',
+)
+OLD_PAGE = (
+    'jellyfin: a browser or phone app that opened Jellyfin before today may still show its old page; if its '
+    'search finds nothing new, reload the page there (Ctrl+F5, or close the app and open it again)'
+)
+
+
+def refresh_page(log=print, docker=None):
+    """Every browser fetches Jellyfin's page again. True when done; a failure is said
+    (with what to do on the device instead) and never stops setup."""
+    import subprocess
+
+    if docker is None:
+        import account_setup
+
+        docker = account_setup.docker
+    try:
+        ids = docker(['ps', '-q', '--filter', JELLYFIN_CONTAINER[0], '--filter', JELLYFIN_CONTAINER[1]]).split()
+        if len(ids) != 1:
+            raise RuntimeError('Jellyfin\'s container was not found')
+        docker(['exec', ids[0], 'touch', WEB_PAGE])
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        log(OLD_PAGE)
+        return False
+    return True
+
+
 def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `clock`, `sleep`: time.monotonic and time.sleep unless a test gives its own."""
@@ -141,4 +179,8 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
         if not isinstance(kept, dict) or any(kept.get(k) != v for k, v in wanted_values.items()):
             raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
         log('jellyfin: search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)')
+    if apply:
+        # On every run, not only the one that installs it: a server set up before 1.0.1
+        # has the plugin already, and browsers that still hold the page from before it.
+        refresh_page(log)
     return [row(CHECK, 'pass')]
