@@ -168,7 +168,10 @@ The drive becomes an **Extra drive** and is connected at every start. **Stop usi
 
 **Giving your apps room on it.**
 
-- **Use for films, shows or music** on the Extra drive's card opens **Media folders** with *A new folder on an Extra drive* chosen: NekoServer makes a folder there for Jellyfin, Navidrome and the download apps, beside the library, and new downloads can go to it.
+- **Use for films, shows or music** on the Extra drive's card opens **Media folders** with *A new folder on an Extra drive* chosen for that drive, and asks **How should this drive be used?** (the small (i) after each choice says what it means: press it, or rest the pointer on it for three seconds):
+  - **Add as extra room**: new ones keep being saved where they are saved now. Once that drive is nearly full (less than 10 GB free), they are saved on the new drive, by themselves. Nothing is moved.
+  - **Continue on this drive**: new ones are saved on the new drive from now on. What you have stays on the old drive and keeps playing.
+  - **Replace the old drive**: everything of that kind is copied to the new drive and used there (films and shows go together). This is **Move to…**, below, started from here.
 - **Move to…** on a kind's card (photos, films and shows, music, Nextcloud files, backups) moves that kind whole. The files are copied while the apps keep running; for the last step every app pauses and starts again by itself (the page says how long it took last time). The old copy stays on the drive it came from until you press **Delete the old copy**; **Move back** uses it again. Photos and Nextcloud's files are always in one place: they are moved, not spread over two drives. The apps' own settings stay on the apps drive.
 
 **A mirror with a drive missing** shows **Add the replacement drive**, and the rebuild's progress.

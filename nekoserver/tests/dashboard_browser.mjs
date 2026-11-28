@@ -273,10 +273,30 @@ const CHECKS = {
       note: document.querySelector('.media-how .hint').textContent,
       button: document.querySelector('.media-form button[type=submit]').textContent
     }));
-    await page.check('#media-downloads');
+    // The three ways to use the drive (1.1.0), each with its (i): pressed, it says what the
+    // choice means and leaves the choice as it was.
+    const ways = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#media-ways .media-way')];
+      const tip = rows[0].querySelector('.info-tip');
+      tip.querySelector('button').click();
+      const open = !tip.querySelector('.info-pop').hidden;
+      const box = tip.querySelector('.info-pop').getBoundingClientRect();
+      const seen = {
+        labels: rows.map(r => r.querySelector('label').textContent),
+        chosen: rows.findIndex(r => r.querySelector('input').checked),
+        open,
+        means: tip.querySelector('.info-pop').textContent,
+        inside: box.left >= 0 && box.right <= document.documentElement.clientWidth + 1,
+        oldBox: document.getElementById('media-downloads').closest('label').hidden
+      };
+      document.body.click();
+      seen.closed = tip.querySelector('.info-pop').hidden;
+      return seen;
+    });
+    await page.check('#media-way-room');
     await page.click('.media-form button[type=submit]');
     await page.waitForTimeout(500);
-    return { shown, errors: page.errorsSeen };
+    return { shown, ways, errors: page.errorsSeen };
   },
   /* How wide the page is at `width`: [its scroll width, the window's, whether the page's
      title and the buttons beside it overlap]. */

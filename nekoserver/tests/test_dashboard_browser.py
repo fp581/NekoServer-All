@@ -416,13 +416,25 @@ class MediaFoldersInBrowserTests(unittest.TestCase):
             },
         )
         sent = [r for r in self.control.asked if r.get('op') == 'app_media_change' and r.get('change') == 'make']
+        # 1.1.0: the drive is used one of three ways, each with an (i) that says what it means.
+        ways = answer['ways']
+        self.assertEqual(ways['labels'], ['Add as extra room', 'Continue on this drive', 'Replace the old drive'])
+        self.assertEqual(ways['chosen'], 1)  # "Continue on this drive" until another is chosen
+        self.assertTrue(ways['open'] and ways['closed'] and ways['inside'], ways)
+        self.assertIn('until it is nearly full (less than 10 GB free)', ways['means'])
+        self.assertTrue(ways['oldBox'], 'the one tick it had is the three choices now')
+        # "Add as extra room" was chosen and sent: not "from now on", and marked as waiting.
         self.assertEqual(
-            {k: sent[-1].get(k) for k in ('change', 'kind', 'drive', 'downloads', 'path', 'how', 'backup')},
+            {
+                k: sent[-1].get(k)
+                for k in ('change', 'kind', 'drive', 'downloads', 'when_full', 'path', 'how', 'backup')
+            },
             {
                 'change': 'make',
                 'kind': 'movies',
                 'drive': 'd4',
-                'downloads': True,
+                'downloads': False,
+                'when_full': True,
                 'path': None,
                 'how': None,
                 'backup': None,

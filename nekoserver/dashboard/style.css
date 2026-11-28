@@ -1964,6 +1964,62 @@ body.tv {
   accent-color: var(--purple);
   flex-shrink: 0;
 }
+/* a choice with its (i): the choice, then a small button that opens what it means. The box
+   is placed under the whole row, never wider than it: beside the small (i) it ran out of
+   a phone's window on one side or the other. */
+.media-way {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.media-ways[hidden] {
+  display: none;
+}
+.info-tip {
+  display: inline-flex;
+  align-items: center;
+}
+.info-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  background: transparent;
+  color: var(--muted);
+  font:
+    italic 700 14px/1 Georgia,
+    'Times New Roman',
+    serif;
+  cursor: help;
+  padding: 0;
+  flex-shrink: 0;
+}
+.info-button:hover,
+.info-button:focus-visible,
+.info-button[aria-expanded='true'] {
+  border-color: var(--purple);
+  color: var(--purple);
+}
+.info-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% - 2px);
+  left: 0;
+  right: 0;
+  max-width: 360px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+}
+.info-pop[hidden] {
+  display: none;
+}
 .media-list {
   list-style: none;
   margin: 8px 0;

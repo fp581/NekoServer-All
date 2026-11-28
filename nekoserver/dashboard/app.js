@@ -5779,7 +5779,8 @@ const MEDIA = {
   // how: 'in_place', 'copy', or 'made' (a new folder on the Extra drive `drive`, part C).
   // asked: the Extra drive whose "Use for films, shows or music" was pressed on the Drives
   // page, until the form has been drawn for it.
-  form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '', asked: '' },
+  // way: how a new folder on an Extra drive is used ('room', 'continue', 'replace', 'own').
+  form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '', asked: '', way: '' },
   formKey: '',
   looks: 0, // how many looks have been sent and answered (a look asked for a drive just made)
   askedAt: 0 // `looks` when a drive's own button was pressed: the form waits for a look after it
@@ -5885,6 +5886,9 @@ function mediaFolderRow(kind, f) {
   }
   if (f.made) {
     info.append(el('p', '', 'Made by NekoServer on Extra drive ' + f.made));
+  }
+  if (f.when_full) {
+    info.append(el('p', 'media-target', 'Extra room: new downloads go here once the drive they go to now is full'));
   }
   if (f.backup_said) {
     info.append(el('p', '', 'Backup: ' + text(f.backup_said)));
@@ -6091,6 +6095,163 @@ function renderMedia() {
     withFocus(() => put('media-add', [mediaForm(kinds)]));
   }
 }
+/* A small (i) after a choice: what the choice means, in a box that floats beside it. It
+ * opens when the (i) is pressed (and stays until it is pressed again, Escape, or a press
+ * anywhere else), and by itself when the pointer has rested on the (i) for three seconds
+ * (and closes when it leaves). One box at a time. For the keyboard the (i) is a button,
+ * and the box is what it describes. */
+const INFO_HOVER = 3000;
+let infoOpen = null; // the box shown now: {close}
+function infoTip(label, words) {
+  const wrap = el('span', 'info-tip'),
+    press = el('button', 'info-button', 'i'),
+    box = el('span', 'info-pop', words);
+  let pinned = false,
+    timer = 0;
+  box.id = 'info-' + Math.random().toString(36).slice(2, 10);
+  box.setAttribute('role', 'tooltip');
+  box.hidden = true;
+  Object.assign(press, { type: 'button' });
+  press.setAttribute('aria-label', 'What “' + label + '” means');
+  press.setAttribute('aria-describedby', box.id);
+  press.setAttribute('aria-expanded', 'false');
+  const close = () => {
+    clearTimeout(timer);
+    pinned = false;
+    box.hidden = true;
+    press.setAttribute('aria-expanded', 'false');
+    if (infoOpen?.close === close) {
+      infoOpen = null;
+    }
+  };
+  const open = pin => {
+    if (infoOpen && infoOpen.close !== close) {
+      infoOpen.close();
+    }
+    pinned = pin;
+    box.hidden = false;
+    press.setAttribute('aria-expanded', 'true');
+    infoOpen = { close };
+  };
+  press.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation(); // a press on the (i) is not a press on the choice beside it
+    clearTimeout(timer);
+    if (box.hidden || !pinned) {
+      open(true);
+    } else {
+      close();
+    }
+  });
+  wrap.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    if (box.hidden) {
+      timer = setTimeout(() => open(false), INFO_HOVER);
+    }
+  });
+  wrap.addEventListener('mouseleave', () => {
+    clearTimeout(timer);
+    if (!pinned) {
+      close();
+    }
+  });
+  press.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !box.hidden) {
+      e.stopPropagation();
+      close();
+    }
+  });
+  wrap.append(press, box);
+  return wrap;
+}
+document.addEventListener('click', e => {
+  if (infoOpen && !e.target.closest?.('.info-tip')) {
+    infoOpen.close();
+  }
+});
+/* The three ways to use a new drive for a kind (1.1.0), and a fourth where this server
+ * downloads none of that kind. [value, the choice, what it means]. `all`: what is moved by
+ * "Replace the old drive" (films and shows are kept together, so both go). */
+function mediaWays(kind) {
+  const words = text(kind.words, 'files'),
+    all = kind.kind === 'music' ? 'music' : 'films and shows';
+  const replace = [
+    'replace',
+    'Replace the old drive',
+    'All your ' +
+      all +
+      (all === 'music' ? ' is' : ' are') +
+      ' copied to this drive, and the apps use ' +
+      (all === 'music' ? 'it' : 'them') +
+      ' there from then on. The apps pause for the last step and start again by themselves. The copy on the old drive stays until you delete it on the Drives page, so nothing is lost if you change your mind.'
+  ];
+  if (!kind.downloads) {
+    return [
+      [
+        'own',
+        'Keep your own ' + words + ' there',
+        'NekoServer makes a folder for your ' +
+          words +
+          ' on this drive, and the apps play what you put in it. This server does not download new ' +
+          words +
+          ', so nothing is saved there by itself.'
+      ],
+      replace
+    ];
+  }
+  return [
+    [
+      'room',
+      'Add as extra room',
+      'New ' +
+        words +
+        ' keep being saved on the drive they are saved on now until it is nearly full (less than 10 GB free). From then on they are saved on this drive, by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
+    ],
+    [
+      'continue',
+      'Continue on this drive',
+      'New ' +
+        words +
+        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing: nothing is copied or moved.'
+    ],
+    replace
+  ];
+}
+/* "Replace the old drive": the Drives page's own move of that kind onto the drive, asked
+ * for from here. A drive it cannot go to (no room, the backups beside it) is said in the
+ * server's words, as "Move to…" says it. */
+function mediaReplace(kind, drive) {
+  const moved = kind.kind === 'music' ? 'music' : 'movies';
+  const k = list(state.status?.data_kinds).find(x => x.kind === moved);
+  const t = list(k?.targets).find(x => x.to === drive);
+  if (!k || !t) {
+    toast('That drive cannot take them now. The Drives page says why, under Move to….');
+    location.hash = '#drives';
+    return;
+  }
+  if (!t.ok) {
+    toast(text(t.why_not, 'That drive cannot take them now.'));
+    return;
+  }
+  if (besideTick(t)) {
+    besideDialog(k, t);
+    return;
+  }
+  const words = text(k.words, 'files').toLowerCase();
+  confirmDialog(
+    'REPLACE THE OLD DRIVE',
+    'Move all your ' + words + ' to the ' + text(t.words, drive) + '?',
+    moveWords(words, storageJob().result) +
+      ' The copy on the ' +
+      text(k.place_words, 'old drive') +
+      ' stays there until you delete it.',
+    'Move everything',
+    () => {
+      void drivesChange('data-move', { kind: k.kind, to: t.to }, 'Moving your ' + words + '…');
+      location.hash = '#drives'; // where the move is followed
+    }
+  );
+}
 function mediaRadio(name, value, label, checked, onChange) {
   const wrap = el('label', 'media-choice'),
     input = el('input');
@@ -6178,6 +6339,28 @@ function mediaForm(kinds) {
   downloadsField.append(downloadsBox, el('span', '', 'New downloads go there'));
   const note = el('p', 'hint');
   const backup = mediaBackupField(kinds.find(k => k.backup_question)?.backup_question);
+  // How a new folder on an Extra drive is used (mediaWays): one of them, each with its (i).
+  const ways = el('fieldset', 'media-how media-ways');
+  ways.id = 'media-ways';
+  const drawWays = kind => {
+    const offered = mediaWays(kind);
+    if (!offered.some(w => w[0] === f.way)) {
+      f.way = offered[0][0] === 'own' ? 'own' : 'continue';
+    }
+    ways.replaceChildren(
+      el('legend', '', 'How should this drive be used?'),
+      ...offered.map(([value, label, means]) => {
+        const row = el('div', 'media-way');
+        const choice = mediaRadio('media-way', value, label, f.way === value, () => {
+          f.way = value;
+          fit();
+        });
+        choice.radio.id = 'media-way-' + value;
+        row.append(choice, infoTip(label, means));
+        return row;
+      })
+    );
+  };
   const fit = () => {
     const kind = kinds.find(k => k.kind === f.kind) || kinds[0];
     const drives = list(kind.drives);
@@ -6204,7 +6387,21 @@ function mediaForm(kinds) {
     for (const node of [pathField, pick, browse]) {
       node.hidden = made;
     }
-    go.textContent = made ? 'Make the folder' : 'Connect folder';
+    // A folder made on a drive is used one of three ways; a folder of the person's is
+    // asked the one question it always was.
+    ways.hidden = !made;
+    downloadsField.hidden = made;
+    if (made) {
+      drawWays(kind);
+    }
+    const replacing = made && f.way === 'replace';
+    go.textContent = firstOf(
+      [
+        [replacing, 'Move everything here'],
+        [made, 'Make the folder']
+      ],
+      'Connect folder'
+    );
     const copying = f.how === 'copy';
     // Setup's "Back this up too?": music used where it is (the server asks it only of a
     // NAS's, and of a folder it makes on an Extra drive).
@@ -6220,6 +6417,7 @@ function mediaForm(kinds) {
         [!kind.downloads && !made, 'This server does not download new ' + kind.words + '.'],
         // The server's words (shared.json media_folders.full), as setup says them.
         [!kind.room, text(kind.full)],
+        [replacing, 'Nothing is changed until you have seen what moves and pressed Move everything.'],
         [
           made,
           'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive is changed.'
@@ -6261,7 +6459,14 @@ function mediaForm(kinds) {
     if (f.how === 'made') {
       const kind = kinds.find(k => k.kind === f.kind) || kinds[0];
       const where = list(kind.drives).find(d => d.drive === f.drive);
-      const body = { change: 'make', kind: f.kind, drive: f.drive, downloads: !downloadsBox.disabled && f.downloads };
+      if (f.way === 'replace') {
+        mediaReplace(kind, f.drive);
+        return;
+      }
+      const body = { change: 'make', kind: f.kind, drive: f.drive, downloads: f.way === 'continue' };
+      if (f.way === 'room') {
+        body.when_full = true; // new downloads go there once the drive they go to now is full
+      }
       if (!backup.hidden) {
         body.backup = f.backup;
       }
@@ -6284,7 +6489,7 @@ function mediaForm(kinds) {
     }
     void mediaChange(body, 'Checking ' + body.path + ' as the apps would see it…');
   });
-  form.append(kindField, pathField, pick, browse, driveField, how, backup, go);
+  form.append(kindField, pathField, pick, browse, driveField, how, ways, backup, go);
   return form;
 }
 // The characters JavaScript's "." does not match: \n, \r, the line and the paragraph separator.

@@ -97,6 +97,48 @@ class DrivesPageTests(unittest.TestCase):
         app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
         self.assertIn('media.disabled = busy;', app)
 
+    def test_a_new_drive_is_used_one_of_three_ways_each_with_what_it_means(self):
+        """1.1.0: extra room (the old drive is filled first), continue on this drive (new ones
+        there from now on, the old ones stay), or replace the old drive (everything is
+        copied). Each choice has an (i) that says what it means."""
+        films, music, none = page(
+            ('mediaWays', [{'kind': 'movies', 'words': 'films', 'downloads': True}]),
+            ('mediaWays', [{'kind': 'music', 'words': 'music', 'downloads': True}]),
+            ('mediaWays', [{'kind': 'tv', 'words': 'shows', 'downloads': False}]),
+        )
+        self.assertEqual(
+            [(way, label) for way, label, _ in films],
+            [
+                ('room', 'Add as extra room'),
+                ('continue', 'Continue on this drive'),
+                ('replace', 'Replace the old drive'),
+            ],
+        )
+        room, on, replace = (means for _, _, means in films)
+        self.assertIn('until it is nearly full (less than 10 GB free)', room)
+        self.assertIn('Nothing is moved', room)
+        self.assertIn('saved on this drive from now on', on)
+        self.assertIn('stays on the old drive and keeps playing', on)
+        self.assertIn('All your films and shows are copied to this drive', replace)  # kept together
+        self.assertIn('stays until you delete it', replace)
+        self.assertIn('All your music is copied to this drive, and the apps use it there', music[2][2])
+        # A server that downloads none of that kind has no "new ones" to send anywhere.
+        self.assertEqual([way for way, _, _ in none], ['own', 'replace'])
+        self.assertIn('does not download new shows', none[0][2])
+        app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
+        # The (i): opened by a press, and by the pointer resting on it for three seconds.
+        self.assertIn('const INFO_HOVER = 3000;', app)
+        self.assertIn("press.setAttribute('aria-describedby', box.id);", app)
+        self.assertIn("box.setAttribute('role', 'tooltip');", app)
+        # Extra room is sent as its own choice, never together with "from now on".
+        self.assertIn("downloads: f.way === 'continue'", app)
+        self.assertIn('body.when_full = true;', app)
+        # The 10 GB the words name is the server's own number.
+        import json
+
+        shared = json.loads((ROOT / 'runtime/src/shared.json').read_text())
+        self.assertEqual(shared['media_folders']['full_below_gb'], 10)
+
     def test_a_disk_is_one_line_of_what_it_is(self):
         said = page(
             (
