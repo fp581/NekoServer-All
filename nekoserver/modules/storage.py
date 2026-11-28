@@ -1874,6 +1874,7 @@ def drives_ahead(draft, chosen, log):
                 finally:
                     drive_table.TAKEN_AHEAD.clear()
                 existing_page.ask(context, output=log)
+                setup_progress.page_looked_at_again()  # the window's button, pressed at a question of no field
             break
         except setup_progress.LookAgain:
             draft.clear()
@@ -2980,6 +2981,11 @@ def place_asked(context, offered, input_fn, key, taken=None):
         prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
         answer = drive_table.field(key or 'place', input_fn or input, prompt)
+        if answer.strip().lower() == drive_table.LOOK_AGAIN:
+            import setup_progress
+
+            if setup_progress.page_looks_again():
+                raise setup_progress.LookAgain  # r, as at a drive's number
         if not answer and before is not None:
             return before[1]
         if len(options) == 1 and answer.isdecimal() and int(answer) >= 2:

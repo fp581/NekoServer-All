@@ -247,6 +247,7 @@ const ROUTES = {
   media: 'Media folders',
   drives: 'Drives',
   cards: 'Backup cards',
+  themes: 'Themes',
   attention: 'Needs attention',
   help: 'Help'
 };
@@ -5544,16 +5545,59 @@ function systemTheme() {
  * one a browser starts with (1.1.0; index.html names it too, so the first paint is its
  * colours); the cat is a choice in Settings, kept by a browser that made it. */
 const LOOKS = {
-  professional: { name: 'Professional (quiet, no cat)', dark: 'Dark', light: 'Light' },
-  neko: { name: 'Moonlit Neko (with the cat)', dark: 'Neko night', light: 'Lamplight' }
+  professional: {
+    name: 'Professional (quiet, no cat)',
+    short: 'Professional',
+    base: 'professional',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'A calm panel where only the status has colour. The one a new browser starts with.'
+  },
+  neko: {
+    name: 'Moonlit Neko (with the cat)',
+    short: 'Moonlit Neko',
+    base: 'neko',
+    dark: 'Neko night',
+    light: 'Lamplight',
+    words: 'Purple and peach, the cat on every page, and friendly words.'
+  },
+  // More colours for the Professional layout (1.1.0, the Themes page; theme.css).
+  'high-contrast': {
+    name: 'High contrast',
+    short: 'High contrast',
+    base: 'professional',
+    colours: 'contrast',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'Black on white, or white on black, with strong lines: for eyes that want more contrast.'
+  },
+  ocean: {
+    name: 'Ocean',
+    short: 'Ocean',
+    base: 'professional',
+    colours: 'ocean',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'The same quiet panel in deep blue-greens.'
+  },
+  rose: {
+    name: 'Rose',
+    short: 'Rose',
+    base: 'professional',
+    colours: 'rose',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'The same quiet panel in warm greys, with a rose accent.'
+  }
 };
 const FIRST_LOOK = 'professional';
 function look() {
   const chosen = readStore('look', FIRST_LOOK);
   return Object.hasOwn(LOOKS, chosen) ? chosen : FIRST_LOOK;
 }
+/* The layout without the cat (Professional's own colours, or another set of them). */
 function professional() {
-  return look() === 'professional';
+  return LOOKS[look()].base === 'professional';
 }
 let themeChoice = null; // the switch's choice, for when this browser cannot store it
 function applyPreferences() {
@@ -5562,7 +5606,13 @@ function applyPreferences() {
     theme = 'dark';
   }
   const shown = theme === 'system' ? systemTheme() : theme;
-  document.documentElement.dataset.nekoLook = look();
+  const chosen = LOOKS[look()];
+  document.documentElement.dataset.nekoLook = chosen.base;
+  if (chosen.colours) {
+    document.documentElement.dataset.nekoColours = chosen.colours;
+  } else {
+    delete document.documentElement.dataset.nekoColours;
+  }
   document.documentElement.dataset.nekoTheme = shown;
   // On the root itself too: no stylesheet (of a page this one is shown in) outranks it.
   document.documentElement.style.colorScheme = shown;
@@ -5599,6 +5649,7 @@ function labelThemeToggle() {
 function toggleTheme() {
   themeChoice = shownTheme() === 'dark' ? 'light' : 'dark';
   saveStore('theme', themeChoice);
+  void keepPreferences();
   const root = document.documentElement;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     applyPreferences();
@@ -5611,6 +5662,179 @@ function toggleTheme() {
   root.classList.add('theme-easing');
   applyPreferences();
   setTimeout(() => root.classList.remove('theme-easing'), 500);
+}
+/* ---------- each person's theme, kept on the server (1.1.0, the Themes page) ----------
+ * The choices (theme, light or dark, text size, the cat's motion) were kept in each
+ * browser alone. The server now keeps them for the person Tailscale names, and for the
+ * server's own browser, so they follow that person to every device; someone on the home
+ * network has no name there, and their choice stays in their browser (the page says
+ * which). The browser's own copy is still what the page starts with, so nothing flashes. */
+const KEPT = ['look', 'theme', 'size', 'motion'];
+const KEPT_FIRST = { look: FIRST_LOOK, theme: 'dark', size: 'normal', motion: 'system' };
+// edits: how many times a choice was made here (an answer asked for before one is old).
+const PREFS = { who: null, kept: false, asked: false, asking: false, edits: 0 };
+function preferencesNow() {
+  const now = Object.fromEntries(KEPT.map(key => [key, text(readStore(key, KEPT_FIRST[key]), KEPT_FIRST[key])]));
+  return { ...now, look: look() }; // a theme this release has, whatever the browser kept
+}
+/* Whether this browser keeps anything (a private window may not). One that does not has
+ * only the choices it started with: they are never sent to the server over what the
+ * person chose elsewhere, and the server's are not taken (they could not be kept here). */
+function browserKeeps() {
+  return saveStore('keeps', true) && readStore('keeps', false) === true;
+}
+async function askPreferences(body) {
+  try {
+    const response = await fetch('/api/preferences', {
+      method: body ? 'POST' : 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return object(await response.json());
+  } catch {
+    return {};
+  }
+}
+/* What the server keeps for this person, taken over what this browser had (they chose
+ * it on another device since). A theme this release does not have is left alone. */
+function takePreferences(answer) {
+  PREFS.asked = true;
+  PREFS.who = typeof answer.who === 'string' ? answer.who : null;
+  PREFS.kept = answer.kept === true;
+  const theirs = object(answer.preferences);
+  let changed = false;
+  for (const key of KEPT) {
+    const value = theirs[key];
+    const known = typeof value === 'string' && (key !== 'look' || Object.hasOwn(LOOKS, value));
+    if (known && value !== readStore(key, KEPT_FIRST[key])) {
+      saveStore(key, value);
+      changed = true;
+    }
+  }
+  return changed;
+}
+async function loadPreferences() {
+  const edits = PREFS.edits;
+  const answer = await askPreferences(null);
+  if (answer.ok !== true) {
+    return;
+  }
+  const had = object(answer.preferences);
+  if (edits !== PREFS.edits || !browserKeeps()) {
+    // A choice made here while the server was being asked is the newer one (and is on its
+    // way there); a browser that keeps nothing shows who it is, and stays as it is.
+    takePreferences({ ...answer, preferences: null });
+  } else if (takePreferences(answer)) {
+    themeChoice = null;
+    applyPreferences();
+  } else if (PREFS.kept && !KEPT.some(key => typeof had[key] === 'string')) {
+    void keepPreferences(); // nothing kept for them yet: what this browser has is the start
+  }
+  if (state.route === 'themes') {
+    renderThemes();
+  }
+}
+async function keepPreferences() {
+  PREFS.edits += 1;
+  if (!browserKeeps()) {
+    return;
+  }
+  const answer = await askPreferences(preferencesNow());
+  if (answer.ok === true) {
+    PREFS.who = typeof answer.who === 'string' ? answer.who : null;
+    PREFS.kept = answer.kept === true;
+  }
+}
+/* Who the choice is remembered for, in a sentence. */
+function themesRemembered() {
+  if (!PREFS.asked) {
+    return 'Remembered in this browser.';
+  }
+  if (PREFS.kept && PREFS.who === 'this server') {
+    return 'Remembered for the browser on the server itself.';
+  }
+  if (PREFS.kept && PREFS.who) {
+    return 'Remembered for ' + PREFS.who + ', on every device you open the dashboard on through Tailscale.';
+  }
+  return 'Remembered in this browser only: on the home network the dashboard does not know who you are. Open it through Tailscale and your theme follows you to every device.';
+}
+function chooseTheme(key, scheme) {
+  saveStore('look', key);
+  if (scheme) {
+    themeChoice = scheme;
+    saveStore('theme', scheme);
+  }
+  const done = () => {
+    applyPreferences();
+    renderThemes();
+  };
+  if (typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.startViewTransition(done);
+  } else {
+    done();
+  }
+  void keepPreferences();
+}
+/* A small picture of a theme in one scheme: a strip of the side bar, a panel with a
+ * heading, a line of text, the three statuses and a button, all in the theme's own
+ * colours (theme.css gives them to [data-neko-preview]). Pressing it chooses that. */
+function themePicture(key, scheme, chosen) {
+  const l = LOOKS[key];
+  const picture = el('button', 'theme-picture' + (chosen ? ' chosen' : ''));
+  picture.type = 'button';
+  picture.dataset.nekoPreview = l.colours || l.base;
+  picture.style.colorScheme = scheme;
+  picture.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+  picture.setAttribute(
+    'aria-label',
+    l.short + ', ' + (scheme === 'dark' ? l.dark : l.light) + (chosen ? ' (chosen)' : '')
+  );
+  const side = el('span', 'theme-picture-side');
+  side.append(el('i'), el('i'), el('i'));
+  const panel = el('span', 'theme-picture-panel');
+  const statuses = el('span', 'theme-picture-statuses');
+  for (const status of ['pass', 'warning', 'fail']) {
+    statuses.append(el('i', status));
+  }
+  panel.append(el('b', '', 'Aa'), el('span', 'theme-picture-line'), statuses, el('span', 'theme-picture-button'));
+  picture.append(side, panel, el('span', 'theme-picture-name', scheme === 'dark' ? l.dark : l.light));
+  picture.addEventListener('click', () => chooseTheme(key, scheme));
+  return picture;
+}
+/* Settings' way to the page that shows every theme. */
+function themesLink() {
+  const link = el('a', 'text-link', 'See every theme →');
+  link.href = '#themes';
+  link.addEventListener('click', () => $('dialog').close?.());
+  return link;
+}
+function renderThemes() {
+  if (!PREFS.asked && !PREFS.asking) {
+    PREFS.asking = true;
+    void loadPreferences();
+  }
+  const now = look(),
+    setting = text(themeChoice ?? readStore('theme', 'dark'), 'dark'),
+    shown = shownTheme();
+  const cards = Object.entries(LOOKS).map(([key, l]) => {
+    const card = el('article', 'card theme-card' + (key === now ? ' chosen' : ''));
+    card.append(cardHeading(l.short, key === now ? badge('pass', 'Chosen') : el('span')), el('p', '', l.words));
+    const pictures = el('div', 'theme-pictures');
+    for (const scheme of ['dark', 'light']) {
+      pictures.append(themePicture(key, scheme, key === now && shown === scheme));
+    }
+    card.append(pictures);
+    return card;
+  });
+  const follow = el('label', 'media-choice'),
+    box = el('input');
+  Object.assign(box, { type: 'checkbox', id: 'themes-follow', checked: setting === 'system' });
+  box.addEventListener('change', () => chooseTheme(now, box.checked ? 'system' : shown));
+  follow.append(box, el('span', '', 'Light or dark as this device is set'));
+  put('themes-list', cards);
+  put('themes-more', [follow, hint(themesRemembered()), hint('Text size and the cat’s motion are in Settings (⚙).')]);
 }
 function choice(label, key, options, fallback) {
   const wrap = el('label', 'field', label),
@@ -5627,6 +5851,7 @@ function choice(label, key, options, fallback) {
     }
     saveStore(key, select.value);
     applyPreferences();
+    void keepPreferences();
     if (key === 'look') {
       preferences(); // again, so the light and dark choices carry the theme's own names
       $('dialog').querySelector('select')?.focus();
@@ -5660,7 +5885,8 @@ function alertsOn() {
 function preferences() {
   const names = LOOKS[look()];
   openDialog('SETTINGS', professional() ? 'Settings' : 'Make yourself at home', [
-    el('p', '', 'Saved in this browser only. Nothing on the server changes.'),
+    el('p', '', themesRemembered() + ' Nothing else on the server changes.'),
+    themesLink(),
     choice(
       'Theme',
       'look',
@@ -7552,6 +7778,7 @@ const PAGES = {
   media: renderMedia,
   drives: renderDrives,
   cards: renderCards,
+  themes: renderThemes,
   help: renderHelp
 };
 function render() {
@@ -7686,6 +7913,8 @@ setInterval(() => {
 }, 30000);
 
 applyPreferences();
+PREFS.asking = true;
+void loadPreferences(); // this person's own theme, when the server keeps one for them
 route();
 // Back online: the animations that could not be fetched are asked for again.
 window.addEventListener('online', () => {

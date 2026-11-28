@@ -293,6 +293,15 @@ class ProgressTests(unittest.TestCase):
             for field in ('data_ssd', 'photos'):
                 with self.assertRaises(setup_progress.LookAgain):
                     setup_progress.page_answer(field)
+        # Pressed while a question that is no field of the page waited: seen as the page ends.
+        with setup_progress.page('storage', {'data_ssd': ''}, again=True):
+            setup_progress.page_looked_at_again()  # not asked for: nothing
+            record = setup_progress.question('Is this the right NAS disk? [yes/no]: ')
+            setup_progress.answer_from_window(record['seq'], '', again=True)
+            setup_progress.answered()
+            with self.assertRaises(setup_progress.LookAgain):
+                setup_progress.page_looked_at_again()
+        setup_progress.page_looked_at_again()  # off a page: nothing
         # The page made again starts clean.
         with setup_progress.page('storage', {'data_ssd': ''}, again=True):
             self.assertIsNone(setup_progress.page_answer('data_ssd'))

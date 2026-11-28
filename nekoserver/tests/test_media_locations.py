@@ -11,6 +11,7 @@ what they were asked. No root, no real mounts, no Docker, no network."""
 import contextlib
 import fcntl
 import functools
+import io
 import json
 import os
 import stat
@@ -663,7 +664,7 @@ class MediaFoldersTests(unittest.TestCase):
             def open_(url, timeout=None):
                 asked.append(url)
                 if isinstance(answer, int) and answer >= 300:
-                    raise urllib.error.HTTPError(url, answer, 'x', {}, None)
+                    raise urllib.error.HTTPError(url, answer, 'x', {}, io.BytesIO(b''))
                 if answer is None:
                     raise OSError('refused')
                 reply = mock.MagicMock(status=answer)

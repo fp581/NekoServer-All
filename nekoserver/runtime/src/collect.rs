@@ -6821,7 +6821,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "ea32bcf98220a1a27eb5664294f84efe0802fc59313a8845cc9e0a6df174103c";
+    const PINNED_WORDS: &str = "8751bf60029f2975f0ddeaee0fc32869a7ca5e1c11d5fd82cf1cacfd2b2ab15f";
 }
 /// The short functions 0.52.2 split out of `applications` and `backups` (Sonar S3776).
 #[cfg(test)]

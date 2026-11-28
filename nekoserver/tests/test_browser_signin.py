@@ -370,6 +370,22 @@ class DesktopStepTests(unittest.TestCase):
         self.assertEqual(len(said), 1)
         self.assertIn('OnUnitInactiveSec=30s', desktop.signin_units(self.data, self.data)[desktop.SIGNIN_TIMER])
 
+    def test_tries_that_start_firefox_stay_five_minutes_apart(self):
+        """The job runs every half minute to notice Firefox being closed; an app that is
+        down for a while must not use up its twelve tries in ten minutes."""
+        report = self.data / desktop.SIGNIN_REPORT
+        self.assertFalse(browser_signin.tried_lately(report))  # never tried
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps({'apps': {'jellyfin': 'not_signed_in'}, 'tries': 2}))
+        at = report.stat().st_mtime
+        self.assertTrue(browser_signin.tried_lately(report, now=lambda: at + 60))
+        self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + browser_signin.TRY_EVERY))
+        # Waiting for Firefox to be closed is no try: the sign-in follows at once.
+        report.write_text(json.dumps({'apps': {'jellyfin': 'not_signed_in'}, 'tries': 0}))
+        self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + 1))
+        report.write_text('not json')
+        self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + 1))
+
     def test_a_message_goes_to_the_persons_own_desktop_or_nowhere(self):
         ran = []
 

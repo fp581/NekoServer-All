@@ -536,6 +536,8 @@ struct Server {
     /// The connection tables read to tell Tailscale from a local program (see
     /// forwarded_source).
     tables: Vec<PathBuf>,
+    /// Where each person's choice of theme is kept (preferences.rs); None: nowhere.
+    prefs: Option<PathBuf>,
 }
 
 impl Server {
@@ -815,6 +817,26 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             &who,
             token.as_deref(),
             length,
+        );
+        return answered(&mut stream, result, head);
+    }
+    if path == "/api/preferences" {
+        // Each person's theme (the Themes page), kept for who Tailscale says is asking, or
+        // for the server's own browser. Tailscale's word counts only from Tailscale itself:
+        // a program of another account on this computer that sends its header (the home
+        // gateway passing on what a device at home sent, say) names nobody.
+        let login = match values("tailscale-user-login").as_slice() {
+            [one] => printable(one),
+            _ => None,
+        }
+        .filter(|_| !matches!(connection_owner(server, &stream), Some(uid) if uid != 0));
+        let body = read_body(&mut stream, buf[body_start..].to_vec(), length, start);
+        let result = crate::preferences::answer(
+            server.prefs.as_deref(),
+            login,
+            local,
+            post,
+            &body[..body.len().min(length)],
         );
         return answered(&mut stream, result, head);
     }
@@ -1106,6 +1128,10 @@ pub fn run(a: &Args) -> Result<()> {
         public,
         live: Mutex::new(Live::default()),
         tables: CONNECTION_TABLES.iter().map(PathBuf::from).collect(),
+        prefs: match a.value("prefs", "").as_str() {
+            "" => None,
+            folder => Some(common::safe(Path::new(folder))?),
+        },
     });
     serve_on(listener, server)
 }
@@ -1490,6 +1516,7 @@ mod tests {
             public: public.map(str::to_string),
             live: Mutex::new(Live::default()),
             tables,
+            prefs: Some(root.join("prefs")),
         };
         thread::spawn(move || {
             for s in listener.incoming().flatten() {
@@ -1513,6 +1540,7 @@ mod tests {
             public: None,
             live: Mutex::new(Live::default()),
             tables: vec![],
+            prefs: None,
         };
         let started = Instant::now();
         handle(accepted, &server, Instant::now() - REQUEST_TIME, Vec::new());
@@ -1542,6 +1570,7 @@ mod tests {
             public: None,
             live: Mutex::new(Live::default()),
             tables: vec![],
+            prefs: None,
         });
         thread::spawn(move || serve_on(listener, server));
         let head =
@@ -1588,6 +1617,7 @@ mod tests {
             public: None,
             live: Mutex::new(Live::default()),
             tables: vec![],
+            prefs: None,
         });
         thread::spawn(move || serve_on(listener, server));
         let half = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-a: ");
@@ -1806,6 +1836,74 @@ mod tests {
             peer_uid(&[format!("{TABLE_HEAD}\n garbage\n")], client, server),
             None
         );
+    }
+    /// 1.1.0, the Themes page: a person's theme is kept for who Tailscale names, and for
+    /// the server's own browser; Tailscale's header from any other program names nobody.
+    #[test]
+    fn a_theme_is_kept_for_the_person_tailscale_names_and_for_the_server_itself() {
+        let root = std::env::temp_dir().join(format!("neko-prefs-http-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("prefs")).unwrap();
+        let table = root.join("tcp");
+        let port = test_server_with(
+            root.clone(),
+            &root,
+            root.join("control.sock"),
+            None,
+            vec![table.clone()],
+        );
+        let local = format!("127.0.0.1:{port}");
+        let ask = |uid: Option<u32>, extra: &str, body: Option<&str>| -> Value {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            if let Some(uid) = uid {
+                let line = table_line(s.local_addr().unwrap(), s.peer_addr().unwrap(), uid);
+                fs::write(&table, format!("{TABLE_HEAD}\n{line}\n")).unwrap();
+            }
+            let (method, sent) = match body {
+                Some(b) => ("POST", format!("Content-Length: {}\r\n\r\n{b}", b.len())),
+                None => ("GET", "\r\n".to_string()),
+            };
+            write!(s, "{method} /api/preferences HTTP/1.1\r\nHost: {local}\r\nOrigin: http://{local}\r\nSec-Fetch-Site: same-origin\r\n{extra}{sent}").unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            serde_json::from_str(out.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null)
+        };
+        // The server's own browser.
+        assert_eq!(ask(None, "", None)["who"], "this server");
+        let saved = ask(None, "", Some(r#"{"look":"neko","theme":"light"}"#));
+        assert_eq!(
+            saved["preferences"],
+            json!({"look": "neko", "theme": "light"})
+        );
+        // Amy, through Tailscale (root): her own, on every device.
+        let amy = "X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: amy@x\r\n";
+        assert_eq!(
+            ask(Some(0), amy, None),
+            json!({"ok": true, "who": "amy@x", "kept": true, "preferences": null})
+        );
+        ask(Some(0), amy, Some(r#"{"look":"professional"}"#));
+        assert_eq!(
+            ask(Some(0), amy, None)["preferences"],
+            json!({"look": "professional"})
+        );
+        assert_eq!(ask(None, "", None)["preferences"]["look"], "neko");
+        // The same header from another program (the home gateway passing on what a device
+        // at home sent): nobody, and nothing of Amy's is shown or changed.
+        let posed = ask(Some(968), amy, Some(r#"{"look":"neko"}"#));
+        assert_eq!(
+            posed,
+            json!({"ok": true, "who": null, "kept": false, "preferences": null})
+        );
+        assert_eq!(
+            ask(Some(0), amy, None)["preferences"],
+            json!({"look": "professional"})
+        );
+        // Not a choice: refused.
+        assert_eq!(
+            ask(Some(0), amy, Some(r#"{"look":"../x"}"#))["error"],
+            "E42"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
     /// A program on the server itself that sends Tailscale's headers is counted as
     /// itself, never as a device on the tailnet; Tailscale (root) is a device.
@@ -2104,6 +2202,7 @@ Sec-Fetch-Dest: document
             public: None,
             live: Mutex::new(Live::default()),
             tables: vec![],
+            prefs: None,
         };
         assert_eq!(server.snapshot().unwrap_err(), "E10", "no snapshot yet");
         for wrong in [

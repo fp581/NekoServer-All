@@ -463,6 +463,9 @@ def lighting_units(proxyd):
     }
 
 
+PREFS = 'nekoserver-dashboard-prefs'  # where the dashboard keeps each person's theme
+
+
 def units(data, code, config, port, interval, public=None, control=False):
     serve = str(code / "nekoserver-runtime") + " serve"
     collect = str(code / "nekoserver-runtime") + " collect"
@@ -494,8 +497,14 @@ def units(data, code, config, port, interval, public=None, control=False):
         + serve
         + ' --assets '
         + str(code / 'dashboard')
+        # Each person's theme (1.1.0, the Themes page; preferences.rs): the one folder this
+        # service may write in, systemd's own for it (under DynamicUser it is in
+        # /var/lib/private, and the name in /var/lib is a link to it). Before --port: the
+        # line ends with the port and the phone's address, which setup reads back.
+        + f' --prefs /var/lib/private/{PREFS}'
         + f' --status /run/nekoserver-dashboard/status.json --port {port}'
         + (' --public-host ' + public if public else '')
+        + f'\nStateDirectory={PREFS}\nStateDirectoryMode=0700'
         + '\nRestart=always\nRestartSec=3\n'
         + common
         + 'PrivateDevices=yes\nRestrictAddressFamilies=AF_INET AF_UNIX\nInaccessiblePaths=-/run/docker.sock -/var/run/docker.sock '

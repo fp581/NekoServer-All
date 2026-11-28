@@ -327,6 +327,22 @@ def closed_within(user, seconds, in_use=None, clock=time.monotonic, sleep=time.s
     return True
 
 
+TRY_EVERY = 300  # seconds between two tries that start Firefox
+
+
+def tried_lately(report, now=time.time):
+    """The job tried, and found an app not signed in, less than five minutes ago. It runs
+    every half minute to notice Firefox being closed; the tries that start Firefox stay
+    five minutes apart, so an app that is down for a while (a backup, an update) does not
+    use up the job's tries in ten minutes."""
+    try:
+        saved = json.loads(Path(report).read_text())
+        tried = isinstance(saved, dict) and saved.get('tries', 0) > 0
+        return bool(tried) and now() - Path(report).stat().st_mtime < TRY_EVERY
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def port_free(port=PORT):
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -450,6 +466,8 @@ def main(argv=None):
             print('Browser sign-in: Firefox is open; waiting for it to be closed')
             return 0
         time.sleep(CLOSING_SECONDS if WATCH_SECONDS else 0)
+    if tried_lately(Path(config['data_mount']) / desktop.SIGNIN_REPORT):
+        return 0
     report = desktop.sign_browser_in(ctx, user, home, from_setup=False)
     desktop.finish_later(config, report, print)  # says on the desktop when every app is signed in
     return 0

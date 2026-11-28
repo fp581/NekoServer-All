@@ -62,6 +62,8 @@ const CALLS = new Set([
   'confirmMatches',
   'mediaAskedDrive',
   'drivesLookStale',
+  'takePreferences',
+  'themesRemembered',
   'mediaWays',
   'moveWords',
   'kindPlace',
@@ -76,6 +78,7 @@ const CALLS = new Set([
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
 const DETAILED = new Set([
   'issueDetails',
+  'themesKept',
   'askFlow',
   'approveFlow',
   'bugBoxCopy',
@@ -214,6 +217,9 @@ const SPECIAL = {
     return [said, form];
   },
   moveWords: ([words, result]) => app.moveWords(words, result),
+  // The Themes page: what the server keeps for this person is taken, and who it is
+  // remembered for is said. [whether anything changed, the sentence].
+  themesKept: ([answer]) => [app.takePreferences(answer), app.themesRemembered()],
   // Why the Drives page takes a look by itself: the status it shows, and storage-state's answer.
   drivesLookStale: ([status, answer]) => {
     app.state.status = status;

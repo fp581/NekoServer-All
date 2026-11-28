@@ -16,8 +16,8 @@ MOVE_UNITS = (MOVE + '.service', MOVE + '.timer')
 
 
 def move_units(data, settings=None):
-    """{name: text} of the job and its timer. `settings`: the file setup was run from, which
-    setup run again by the job keeps up to date too (as a drive change from the dashboard)."""
+    """{name: text} of the job and its timer. `settings`: the file setup was run from, named as
+    the dashboard's jobs name it (the job itself runs setup from the settings kept with the release)."""
     from modules.dashboard import CONFIG_FLAG, unit_word
 
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)

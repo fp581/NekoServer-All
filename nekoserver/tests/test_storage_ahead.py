@@ -245,6 +245,14 @@ class AskedAheadTests(unittest.TestCase):
             self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'cloud'), 'media')
         with mock.patch.object(drive_table, 'field', return_value='1'):
             self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos'), 'media')
+        # r looks again at a place's question too, where the page offers it; elsewhere it is no number.
+        import setup_progress
+
+        with mock.patch.object(drive_table, 'field', return_value=' R '):
+            with setup_progress.page('storage', {'photos': ''}, again=True):
+                with self.assertRaises(setup_progress.LookAgain):
+                    storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos')
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], []), None, 'cloud'), 'media')
         # Setup starts or stops: forgotten. A page that chose nothing leaves nothing.
         storage.chosen_before(None)
         self.assertEqual(drive_table.BEFORE_BACK, {})

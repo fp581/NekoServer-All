@@ -147,7 +147,7 @@ class FirstLookTests(unittest.TestCase):
         self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
         # The browser's own bar and the installed app's splash are its dark background.
         dark = re.search(
-            r"data-neko-look='professional'\] \{[^}]*--bg: light-dark\(#[0-9a-f]{6}, (#[0-9a-f]{6})\)",
+            r"data-neko-look='professional'\][^{]*\{[^}]*--bg: light-dark\(#[0-9a-f]{6}, (#[0-9a-f]{6})\)",
             (ROOT / 'dashboard/theme.css').read_text(encoding='utf-8'),
         ).group(1)
         self.assertIn(f'<meta name="theme-color" content="{dark}" />', html)
@@ -156,8 +156,10 @@ class FirstLookTests(unittest.TestCase):
 
     def test_the_cat_is_still_a_choice_in_settings(self):
         app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
-        self.assertIn("neko: { name: 'Moonlit Neko (with the cat)'", app)
-        self.assertLess(app.index("professional: { name: 'Professional"), app.index("neko: { name: 'Moonlit Neko"))
+        self.assertIn("name: 'Moonlit Neko (with the cat)'", app)
+        self.assertLess(
+            app.index("name: 'Professional (quiet, no cat)'"), app.index("name: 'Moonlit Neko (with the cat)'")
+        )
 
 
 if __name__ == '__main__':

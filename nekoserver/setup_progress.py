@@ -308,6 +308,14 @@ def page_looks_again():
         return _page is not None and bool(_page['options'].get('again'))
 
 
+def page_looked_at_again():
+    """LookAgain when the window asked for it and no field of the page has been looked at
+    since (its button pressed while a question that is no field of the page waited)."""
+    with _lock:
+        if _page is not None and _page['looking_again']:
+            raise LookAgain
+
+
 def page_asks(key):
     """The field the next question stands for."""
     with _lock:

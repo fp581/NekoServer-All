@@ -41,6 +41,7 @@ Installing needs the secure Tailscale address (https) or the server's own addres
 | **Media folders** | Your films, shows and music: NekoServer's own library and the folders of yours connected to it, whether each is there now, and where new downloads go. Add a folder, take one away, or send new downloads elsewhere; see **Media folders** below. Needs the PIN on every device. |
 | **Drives** | Every disk in the server and what it is (Apps drive, Media and backups drive, Offline backup drive, Extra drive, mirror drive, system drive, not in use), and where your photos, films and shows, music, Nextcloud files and backups are kept, with their size. **Use this drive** or **Erase and prepare** for a disk not in use, **Stop using this drive** for an empty Extra drive, **Move to…** another drive, the old copy a move leaves (**Move back**, **Delete the old copy**), and **Add the replacement drive** for a mirror that lost one. Erasing a disk and deleting an old copy ask for words typed to confirm and the PIN again. Needs the PIN on every device. |
 | **Backup cards** | Only with backup cards switched on ([BACKUP-CARDS.md](BACKUP-CARDS.md)): the cards of the set (which one is in, which is full, how many files are on the cards and how many wait for one), **Look for cards** to list the SD cards and USB sticks plugged in, **Use this as card N of the set** for an empty one, and **Write to the card now**. Everything on it needs the PIN on every device, the server too. The Backups page shows the set too, with the same button. |
+| **Themes** | Every theme as a card with a small picture of it, dark and light; press one to use it. The choice is remembered for you on every device when you come through Tailscale, and for the server's own browser (see *Themes* below). |
 | **Needs attention** | Everything to look at, most urgent first, each with "What should I do?". |
 | **Help** | Step-by-step guides, the error codes below, installing it as an app, and a privacy-safe summary to share. |
 
@@ -48,12 +49,17 @@ On a phone the main pages are in the bar at the bottom; **More** opens the rest.
 
 ## Themes
 
-The dashboard starts in the **Professional** theme (since 1.1.0). Settings (⚙) → *Theme* changes it, in each browser on its own; a browser that chose the cat before keeps it.
+The dashboard starts in the **Professional** theme (since 1.1.0). The **Themes** page in the menu shows every theme as a card with a small picture of it, dark and light: press a picture to use it (Settings (⚙) → *Theme* has the same list). A browser that chose the cat before keeps it.
+
+**Your theme follows you.** The choice (theme, light or dark, text size, the cat's motion) is kept on the server for each person: for who Tailscale says you are, on every device you open the dashboard on through Tailscale, and for the browser on the server itself. On the home network the dashboard does not know who you are, so there the choice stays in that browser; the Themes page says which it is. The server keeps only these four choices, one small file for each person in the dashboard's own folder (`/var/lib/private/nekoserver-dashboard-prefs`), and takes the name only from Tailscale itself.
 
 | Theme | What it is |
 | --- | --- |
 | **Professional (quiet, no cat)** | The one a browser starts with. A calm panel where only the status has colour: grey-green neutrals, one blue for what you can press, one font made to be easy to read (Atkinson Hyperlegible Next), no cat, no taglines, and plain words ("Everything is running."). |
 | **Moonlit Neko (with the cat)** | The one it had from the start: purple and peach, the cat on every page, friendly words. Choose it in Settings. |
+| **High contrast** | Professional's layout in black on white, or white on black, with strong lines: most text is 12:1 or more. |
+| **Ocean** | Professional's layout in deep blue-greens. |
+| **Rose** | Professional's layout in warm greys with a rose accent. |
 
 The setup window has the same two looks: it starts in Professional too, and the ◐ button beside ☾ / ☀ changes to the cat's colours and back.
 
