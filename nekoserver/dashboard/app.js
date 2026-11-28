@@ -5538,16 +5538,19 @@ function diagnostics() {
 function systemTheme() {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
-/* The two themes (DASHBOARD.md, "Themes"), each light and dark: Moonlit Neko, with the cat,
- * and Professional, a calm panel where only the status has colour (professional.css). The
- * names its light and dark are given in the switch and in Settings. */
+/* The two themes (DASHBOARD.md, "Themes"), each light and dark: Professional, a calm panel
+ * where only the status has colour (professional.css), and Moonlit Neko, with the cat. The
+ * names its light and dark are given in the switch and in Settings. Professional is the
+ * one a browser starts with (1.1.0; index.html names it too, so the first paint is its
+ * colours); the cat is a choice in Settings, kept by a browser that made it. */
 const LOOKS = {
-  neko: { name: 'Moonlit Neko (with the cat)', dark: 'Neko night', light: 'Lamplight' },
-  professional: { name: 'Professional (quiet, no cat)', dark: 'Dark', light: 'Light' }
+  professional: { name: 'Professional (quiet, no cat)', dark: 'Dark', light: 'Light' },
+  neko: { name: 'Moonlit Neko (with the cat)', dark: 'Neko night', light: 'Lamplight' }
 };
+const FIRST_LOOK = 'professional';
 function look() {
-  const chosen = readStore('look', 'neko');
-  return Object.hasOwn(LOOKS, chosen) ? chosen : 'neko';
+  const chosen = readStore('look', FIRST_LOOK);
+  return Object.hasOwn(LOOKS, chosen) ? chosen : FIRST_LOOK;
 }
 function professional() {
   return look() === 'professional';
@@ -5662,7 +5665,7 @@ function preferences() {
       'Theme',
       'look',
       Object.entries(LOOKS).map(([key, l]) => [key, l.name]),
-      'neko'
+      FIRST_LOOK
     ),
     choice(
       'Appearance',

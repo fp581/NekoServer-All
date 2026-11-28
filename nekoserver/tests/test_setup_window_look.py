@@ -326,13 +326,13 @@ class NothingMovesTests(unittest.TestCase):
                 self.assertEqual(len({json.dumps(page) for page in boxes}), 1, states)
 
 
-def colours(theme):
-    """theme.css's colours in one theme: light-dark(Lamplight, night).
-
-    Only Moonlit Neko's: the setup window has no other look, so the dashboard's
-    Professional block below it in theme.css is left out."""
+def colours(theme, look='neko'):
+    """theme.css's colours in one theme of one look: light-dark(light, dark).
+    Moonlit Neko's are the first block, Professional's (the look the window starts
+    with since 1.1.0) the block named for it."""
     css = (ROOT / 'dashboard/theme.css').read_text(encoding='utf-8')
-    css = css.split(":root[data-neko-look='professional']")[0]
+    moonlit, professional = css.split(":root[data-neko-look='professional']")
+    css = professional if look == 'professional' else moonlit
     pairs = re.findall(r'--([a-z-]+): light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\)', css)
     return {name: lamplight if theme == 'light' else night for name, lamplight, night in pairs}
 
@@ -360,8 +360,11 @@ class ThemeTests(unittest.TestCase):
         html = (PAGE / 'index.html').read_text(encoding='utf-8')
         css = (PAGE / 'setup.css').read_text(encoding='utf-8')
         script = (PAGE / 'theme.js').read_text(encoding='utf-8')
-        self.assertIn('<html lang="en" data-neko-theme="dark">', html)
+        # Dark, in the Professional look (1.1.0), named on the page itself: the first paint is its colours.
+        self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
         self.assertIn('id="theme-toggle"', html)
+        self.assertIn('id="look-toggle"', html)  # the cat's colours are a press away
+        self.assertIn("return look === 'neko' ? 'neko' : 'professional';", script)  # anything else is Professional
         # Set before the page is drawn: not deferred, and before setup.js.
         self.assertIn('<script src="static/theme.js"></script>', html)
         self.assertLess(html.index('static/theme.js'), html.index('static/setup.js'))
@@ -370,10 +373,12 @@ class ThemeTests(unittest.TestCase):
 
     def test_the_choice_is_remembered_only_where_the_browser_allows(self):
         script = (PAGE / 'theme.js').read_text(encoding='utf-8')
-        for use in ('localStorage.getItem(KEY)', 'localStorage.setItem(KEY'):
+        for use in ('localStorage.getItem(key)', 'localStorage.setItem(key'):
+            self.assertEqual(script.count('localStorage.' + use.split('.')[1].split('(')[0]), 1)  # the one place
             before = script[: script.index(use)]
             self.assertGreater(before.rfind('try {'), before.rfind('}'), use + ' must be inside try')
-        self.assertIn("const KEY = 'neko-theme';", script)  # the dashboard's name and format
+        self.assertIn("const KEY = 'neko-theme';", script)  # the dashboard's names and format
+        self.assertIn("const LOOK_KEY = 'neko-look';", script)
 
     def test_the_window_serves_the_theme_script(self):
         import sys
@@ -384,6 +389,31 @@ class ThemeTests(unittest.TestCase):
         except ImportError:  # (pwd: not on Windows)
             self.skipTest('setup_gui needs a Linux system')
         self.assertEqual(setup_gui.STATIC['theme.js'], ('theme.js', 'text/javascript; charset=utf-8'))
+
+    def test_the_professional_look_reads_on_every_setup_surface_in_both_themes(self):
+        """1.1.0: the window starts in the Professional look. Its colours are the
+        dashboard's, promised at 4.5:1 there (theme.css); the window's own surfaces are
+        held to the same."""
+        for theme in ('light', 'dark'):
+            c = colours(theme, 'professional')
+            self.assertNotEqual(c, colours(theme))  # its own colours, not the cat's
+            surfaces = {
+                'page': rgb(c['bg']),
+                'header': rgb(c['side']),
+                'card': rgb(c['surface']),
+                'raised': rgb(c['raised']),
+                'card that is on': mix(c['purple-soft'], 45, c['surface']),
+                'running step': rgb(c['purple-soft']),
+                'question strip': mix(c['amber'], 16, c['surface']),
+            }
+            for surface_name, surface in surfaces.items():
+                for text_name in ('text', 'muted'):
+                    with self.subTest(theme=theme, text=text_name, surface=surface_name):
+                        self.assertGreaterEqual(contrast(rgb(c[text_name]), surface), 4.5)
+            with self.subTest(theme=theme, text='amber', surface='question strip'):
+                self.assertGreaterEqual(contrast(rgb(c['amber']), surfaces['question strip']), 4.5)
+            with self.subTest(theme=theme, text='purple', surface='running step'):
+                self.assertGreaterEqual(contrast(rgb(c['purple']), surfaces['running step']), 4.5)
 
     def test_text_reads_at_five_to_one_on_every_setup_surface_in_both_themes(self):
         # theme.css promises 5:1; the setup window adds surfaces of its own (a card that is

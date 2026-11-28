@@ -48,12 +48,14 @@ On a phone the main pages are in the bar at the bottom; **More** opens the rest.
 
 ## Themes
 
-Settings (⚙) → *Theme* picks one of two, in each browser on its own:
+The dashboard starts in the **Professional** theme (since 1.1.0). Settings (⚙) → *Theme* changes it, in each browser on its own; a browser that chose the cat before keeps it.
 
 | Theme | What it is |
 | --- | --- |
-| **Moonlit Neko (with the cat)** | The one it has always had: purple and peach, the cat on every page, friendly words. |
-| **Professional (quiet, no cat)** | A calm panel where only the status has colour: grey-green neutrals, one blue for what you can press, one font made to be easy to read (Atkinson Hyperlegible Next), no cat, no taglines, and plain words ("Everything is running."). |
+| **Professional (quiet, no cat)** | The one a browser starts with. A calm panel where only the status has colour: grey-green neutrals, one blue for what you can press, one font made to be easy to read (Atkinson Hyperlegible Next), no cat, no taglines, and plain words ("Everything is running."). |
+| **Moonlit Neko (with the cat)** | The one it had from the start: purple and peach, the cat on every page, friendly words. Choose it in Settings. |
+
+The setup window has the same two looks: it starts in Professional too, and the ◐ button beside ☾ / ☀ changes to the cat's colours and back.
 
 Each has a dark and a light mode. The ☾ / ☀ button at the top right switches between them (in Moonlit Neko they are Neko night and Lamplight), and Settings can also follow the device.
 

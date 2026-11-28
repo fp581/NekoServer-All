@@ -134,5 +134,31 @@ class ProfessionalLookTests(unittest.TestCase):
         self.assertNotIn('http', LOOK)
 
 
+class FirstLookTests(unittest.TestCase):
+    """1.1.0: Professional is the look a browser starts with; the cat is a choice."""
+
+    def test_a_browser_that_never_chose_gets_professional_from_the_first_paint(self):
+        app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
+        html = (ROOT / 'dashboard/index.html').read_text(encoding='utf-8')
+        self.assertIn("const FIRST_LOOK = 'professional';", app)
+        self.assertIn("readStore('look', FIRST_LOOK)", app)
+        self.assertNotIn("readStore('look', 'neko')", app)
+        # The page names it itself: its colours are drawn before app.js has run.
+        self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
+        # The browser's own bar and the installed app's splash are its dark background.
+        dark = re.search(
+            r"data-neko-look='professional'\] \{[^}]*--bg: light-dark\(#[0-9a-f]{6}, (#[0-9a-f]{6})\)",
+            (ROOT / 'dashboard/theme.css').read_text(encoding='utf-8'),
+        ).group(1)
+        self.assertIn(f'<meta name="theme-color" content="{dark}" />', html)
+        manifest = (ROOT / 'dashboard/manifest.webmanifest').read_text(encoding='utf-8')
+        self.assertEqual(manifest.count(f'"{dark}"'), 2)
+
+    def test_the_cat_is_still_a_choice_in_settings(self):
+        app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
+        self.assertIn("neko: { name: 'Moonlit Neko (with the cat)'", app)
+        self.assertLess(app.index("professional: { name: 'Professional"), app.index("neko: { name: 'Moonlit Neko"))
+
+
 if __name__ == '__main__':
     unittest.main()

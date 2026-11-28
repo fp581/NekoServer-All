@@ -23,7 +23,7 @@ Setup's first page asks one thing: *What would you like this server to do?* Each
 | 🐈 **Ask Neko** | A local AI assistant in the dashboard (off unless you switch it on) |
 | 💾 **Backup cards** | A copy of your photos and Nextcloud files on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in; each card can be read on any Linux computer with nothing installed (off unless you switch it on) |
 
-Always set up, whatever you choose: the **dashboard** (with a PIN, in two themes: Moonlit Neko with its cat, or a quiet Professional one, each light or dark), **backups**, weekly app updates and a monthly backup check, **private access from your own devices** through Tailscale, and **shared folders** on your home network when there is something to share (photos, films and shows, or music).
+Always set up, whatever you choose: the **dashboard** (with a PIN, in two themes: a quiet Professional one, which it starts with, or Moonlit Neko with its cat, each light or dark), **backups**, weekly app updates and a monthly backup check, **private access from your own devices** through Tailscale, and **shared folders** on your home network when there is something to share (photos, films and shows, or music).
 
 Any combination works, including none of the apps. Switching something off later stops it and keeps its data.
 
@@ -119,7 +119,7 @@ One page on the server and on your phone shows how everything is: the apps, the 
 
 ## Two looks
 
-The dashboard has two looks, each light or dark: **Moonlit Neko**, with its cat (dark: Neko night, light: Lamplight), and a quiet **Professional** one with no cat, where only the status has colour. Choose in **Settings → Theme** (in Moonlit Neko the Settings window is called *Make yourself at home*); each browser remembers its own choice. The setup window has its own light and dark switch.
+The dashboard has two looks, each light or dark: a quiet **Professional** one with no cat, where only the status has colour, which is the one it starts with, and **Moonlit Neko**, with its cat (dark: Neko night, light: Lamplight). Choose in **Settings → Theme** (in Moonlit Neko the Settings window is called *Make yourself at home*); each browser remembers its own choice. The setup window starts in Professional as well, with a button for the cat's colours beside its light and dark switch.
 
 <p align="center">
   <img src="docs/media/looks-side-by-side.gif" alt="The two looks side by side, Moonlit Neko on the left and Professional on the right, walking the same pages together: Home, Your apps, Backups, Hardware, Ask Neko and Settings, first dark, then light." width="100%">
