@@ -644,6 +644,47 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(json.loads(monitor.read_text()), config)
         self.assertIn('Media monitor: settings brought up to date', out['log'])
 
+    def test_the_apps_restarted_are_waited_for_before_they_are_told(self):
+        """1.1.0, a real server: Jellyfin was asked for its libraries while it was still
+        starting after the restart, and the change ended "Partly done"."""
+        waited = []
+        wait = lambda apps, seconds: waited.append((apps, seconds))
+        media_locations.answering_again({'restarted': ['jellyfin', 'navidrome']}, ['jellyfin'], wait)
+        self.assertEqual(waited, [(['jellyfin'], media_locations.ANSWER_WAIT)])
+        # An app that was not restarted answers already: nothing is waited for.
+        for out in ({'restarted': ['navidrome']}, {'restarted': []}, {}):
+            media_locations.answering_again(out, ['jellyfin'], wait)
+        self.assertEqual(len(waited), 1)
+        # Jellyfin's first page answers while Jellyfin still starts (its API says 503): its
+        # API is asked. Any other app's sign-in redirect is an answer.
+        import urllib.error
+
+        def opener(answer):
+            def open_(url, timeout=None):
+                asked.append(url)
+                if isinstance(answer, int) and answer >= 300:
+                    raise urllib.error.HTTPError(url, answer, 'x', {}, None)
+                if answer is None:
+                    raise OSError('refused')
+                reply = mock.MagicMock(status=answer)
+                reply.__enter__.return_value = reply
+                return reply
+
+            return mock.Mock(open=open_)
+
+        asked = []
+        self.assertTrue(media_locations.really_answers('jellyfin', opener(200)))
+        self.assertTrue(asked[0].endswith(':8096/System/Info/Public'))
+        self.assertFalse(media_locations.really_answers('jellyfin', opener(503)))
+        self.assertFalse(media_locations.really_answers('jellyfin', opener(302)))
+        self.assertFalse(media_locations.really_answers('jellyfin', opener(None)))
+        self.assertTrue(media_locations.really_answers('navidrome', opener(302)))
+        self.assertFalse(media_locations.really_answers('navidrome', opener(502)))
+        # Each step that talks to an app waits for its own.
+        source = (ROOT / 'media_locations.py').read_text()
+        for asked in ("['jellyfin']", "['navidrome']", 'list(ARR.values())', "['seerr', 'sonarr', 'radarr']"):
+            self.assertIn(f'answering_again(out, {asked})', source)
+
     def test_the_nightly_music_copy_is_switched_on_with_the_folders_answer(self):
         """1.1.0, a real server with the music backup off: "Yes, back it up" for a music
         folder made on an Extra drive, and the page said "copied each night" while nothing

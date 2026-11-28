@@ -1918,6 +1918,14 @@ def chosen_before(chosen):
             uuid = record.get('uuid') if isinstance(record, dict) else None
             if isinstance(uuid, str) and uuid.strip():
                 drive_table.BEFORE_BACK[name] = uuid.strip()
+    # Where each app keeps its files: "ssd", "media", or the UUID of a drive of their own.
+    places = {
+        what: place if isinstance(place, str) else {'uuid': place.get('uuid')}
+        for what, place in ((chosen or {}).get('places') or {}).items()
+        if isinstance(place, str) or (isinstance(place, dict) and place.get('uuid'))
+    }
+    if places:
+        drive_table.BEFORE_BACK['places'] = places
 
 
 def taken_rows(places, installs):
@@ -2373,7 +2381,8 @@ def storage_page(context, inventory, again=False):
             'title': words[0].upper() + words[1:],
             'options': place_options(recommended(ssd_room, threshold), others),
             # Chosen already when the page opens, and named: nothing is left for setup to decide unseen.
-            'recommended': recommended(ssd_room, threshold),
+            'recommended': window_place_before(what, data_drives(config, inventory))
+            or recommended(ssd_room, threshold),
             # Said under the line while the backups' drive is chosen for it.
             'beside_backup': SAME_DRIVE_AS_BACKUP + '.' if what in backed_up_beside(config) else '',
             **(
@@ -2964,8 +2973,15 @@ def place_asked(context, offered, input_fn, key, taken=None):
     import drive_table
 
     options, others = offered
+    before = place_before(key, options, others)
+    prompt = 'Number (Enter for the recommended one): '
+    if before is not None:
+        # Chosen on this page before Back was pressed on the review (1.1.0): Enter takes it.
+        prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
-        answer = drive_table.field(key or 'place', input_fn or input, 'Number (Enter for the recommended one): ')
+        answer = drive_table.field(key or 'place', input_fn or input, prompt)
+        if not answer and before is not None:
+            return before[1]
         if len(options) == 1 and answer.isdecimal() and int(answer) >= 2:
             # Numbered from 2 here: the place_answered numbers count two drives first.
             answer = str(int(answer) + 1)
@@ -2974,6 +2990,36 @@ def place_asked(context, offered, input_fn, key, taken=None):
             return place
         context.log(f'Type a number from 1 to {len(options) + len(others)}, or press Enter.')
     return options[0]
+
+
+def place_before(key, options, others):
+    """(its number in the list as printed, the place) of what was chosen for this line
+    before Back was pressed on the review, while it is still offered; None otherwise."""
+    import drive_table
+
+    chosen = (drive_table.BEFORE_BACK.get('places') or {}).get(key)
+    if isinstance(chosen, str) and chosen in options:
+        return options.index(chosen) + 1, chosen
+    if isinstance(chosen, dict):
+        for number, row in enumerate(others, len(options) + 1):
+            if row.get('uuid') and row['uuid'] == chosen.get('uuid'):
+                return number, row
+    return None
+
+
+def window_place_before(key, rows):
+    """What the window's list has chosen for a line when the page opens after Back: "ssd",
+    "media" or "drive:<number>" (`rows`: the drives of their own offered); None when
+    nothing was chosen before, or that drive is gone."""
+    import drive_table
+
+    chosen = (drive_table.BEFORE_BACK.get('places') or {}).get(key)
+    if isinstance(chosen, str):
+        return chosen
+    if isinstance(chosen, dict):
+        row = next((row for row in rows if row.get('uuid') and row['uuid'] == chosen.get('uuid')), None)
+        return f"drive:{row['number']}" if row else None
+    return None
 
 
 def place_answered(answer, options, others, taken=None):

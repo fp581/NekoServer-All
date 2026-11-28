@@ -451,8 +451,7 @@ def main(argv=None):
             return 0
         time.sleep(CLOSING_SECONDS if WATCH_SECONDS else 0)
     report = desktop.sign_browser_in(ctx, user, home, from_setup=False)
-    if not desktop.finish_later(config, report, print) and report and 'not_signed_in' not in report['apps'].values():
-        tell(user, *DONE_SAID)
+    desktop.finish_later(config, report, print)  # says on the desktop when every app is signed in
     return 0
 
 

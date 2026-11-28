@@ -277,7 +277,7 @@ After a restart (or a power cut):
 - the drives mount, then **Docker** starts (it waits for both drives) and starts every app again;
 - **Tailscale** reconnects, with its phone addresses;
 - the **dashboard** starts, takes its first readings 15 seconds after boot and every minute after that, and restarts itself if it ever stops;
-- the **home network gateway** (the HTTPS addresses at home) starts once the drives and the network are there. If its start check refuses (the PC's home address changed, say), it tries six times, about a minute, then stops and shows as stopped with an error; run setup again (`sudo bash install.sh`) to choose the home address again.
+- the **home network gateway** (the HTTPS addresses at home) starts once the drives and the network are there. If its start check refuses (the PC's home address changed, say), it tries six times, about a minute, then stops and shows as stopped with an error. When the home address changed, NekoServer follows it by itself (1.1.0, `nekoserver-home-address.timer`): once the new address has been there for two looks, five minutes apart, setup is run again without questions and the gateway starts at the new address. With no home-network address at all (a cable out, the router off) nothing is changed, and the gateway comes back with the network.
 
 Server health → *Starts by itself* shows each of these: whether it starts at boot and whether it is working now. A service that stopped with an error is never shown green, even when it starts at boot; Needs attention lists it (urgent for Docker, Tailscale, the dashboard and Samba), together with anything switched off.
 

@@ -3125,7 +3125,7 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             "Home addresses stopped: this server's address at home changed".into(),
             &format!(
-                "This server no longer has the address {} on your home network (a new router, or the router gave it another one), so the apps' home addresses and the shared folders don't answer. Run  sudo bash install.sh  again: it finds the new address and moves them to it. Then reserve that address for this server in your router (\"DHCP reservation\"), so it stays. The Tailscale addresses keep working.",
+                "This server no longer has the address {} on your home network (a new router, or the router gave it another one), so the apps' home addresses and the shared folders don't answer for now. NekoServer moves them to the new address by itself, within about a quarter of an hour (it looks every five minutes, and then runs setup again without questions); this page then shows the new addresses. Reserve that address for this server in your router (\"DHCP reservation\"), so it stays. If this is still here after an hour, run  sudo bash install.sh  on the server. The Tailscale addresses keep working.",
                 text(&s["home_network"]["address"])
             ),
         );

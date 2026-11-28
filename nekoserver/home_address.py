@@ -1,0 +1,142 @@
+"""The server's address on the home network changed: NekoServer moves to the new one itself.
+
+The home addresses of the apps (https://192.168.1.20:8443/), the dashboard's own and the
+shared folders are bound to the address this server had when setup ran. A new router, or
+one that hands out another address after a restart, leaves them answering nowhere; until
+1.1.0 the dashboard then asked the person to run setup again in a terminal (seen on a real
+server moved to another home: every home address was dead until someone did).
+
+This job looks every few minutes (modules/gateway_lan.py installs its timer). When the
+saved address is no longer this server's and the home network gives it another one, and
+that other one is still there at the next look (an address on its way in or out is not
+followed), it runs setup again without questions, as a drive change from the dashboard
+does: setup finds the new address and moves the gateway, the certificates and the shared
+folders to it. Nothing is done while the server has no home-network address at all (a
+cable out, the router off): the saved one is kept, and the gateway comes back by itself.
+
+    sudo python3 home_address.py run --config <settings> [--config <the file setup ran from>]
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+# What the last look found, until the PC restarts: the address seen and what was done.
+SEEN = Path('/run/nekoserver-home-address.json')
+LOG_NAME = 'home-address-setup.log'
+# After a setup run that did not work for an address, that address is tried again after this long.
+TRY_AGAIN = 3600
+FORMAT = 'neko-home-address-v1'
+
+
+def read_seen(path=SEEN):
+    try:
+        value = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(value, dict) or value.get('format') != FORMAT:
+        return {}
+    return {key: found for key, found in value.items() if key != 'format'}
+
+
+def write_seen(found, path=SEEN):
+    from neko_common import atomic_json
+
+    atomic_json(Path(path), {'format': FORMAT, **found})
+
+
+def due(config, seen, now, still_here, candidates, chosen):
+    """(what to do, the new address or None): 'same' (the saved address is this server's),
+    'none' (no home address chosen in the settings), 'offline' (no home-network address
+    at all), 'wait' (a new one, seen for the first time, or tried not long ago) or 'move'."""
+    opts = config.get('gateway') if isinstance(config.get('gateway'), dict) else {}
+    if opts.get('lan_ip') in (None, '', 'auto') or opts.get('lan_cidr') in (None, '', 'auto'):
+        return 'none', None
+    if still_here(config):
+        return 'same', None
+    rows = candidates()
+    if not rows:
+        return 'offline', None
+    new = chosen(rows)['ip']
+    if seen.get('address') != new:
+        return 'wait', new
+    failed = seen.get('failed_at')
+    if isinstance(failed, (int, float)) and now - failed < TRY_AGAIN:
+        return 'wait', new
+    return 'move', new
+
+
+def setup_again(config, settings, log_file, out=print):
+    """This release's setup, without questions and without a system update, as an upgrade
+    and a drive change run it. RuntimeError with why when it did not work."""
+    import upgrade
+    from neko_common import VERSION, mount_path
+
+    bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
+    out('Home address: setup is running (a few minutes); the apps keep running meanwhile')
+    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
+    if problem:
+        raise RuntimeError(problem.replace('its setup', 'setup', 1))
+
+
+def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lock=None):
+    """One look. Returns the exit code (0 unless setup was run and did not work)."""
+    import network_access
+    from neko_common import read_settings
+
+    config = read_settings(settings_files[0])
+    seen = read_seen(seen_path)
+    what, new = due(config, seen, now(), network_access.still_here, network_access.candidates, network_access.chosen)
+    if what in ('same', 'none', 'offline'):
+        if seen:
+            write_seen({}, seen_path)
+        if what == 'offline':
+            out('Home address: this server has no home-network address now; waiting for the network')
+        return 0
+    old = config['gateway']['lan_ip']
+    if what == 'wait':
+        if seen.get('address') != new:
+            write_seen({'address': new, 'at': now()}, seen_path)
+            out(f'Home address: {old} is no longer this server\'s; it has {new} now. Looked at again before moving')
+        return 0
+    out(f'Home address: this server moved from {old} to {new}; running setup again so the apps follow')
+    import migrate
+
+    def work():
+        log = Path(config['data_mount']) / 'installer' / 'state' / LOG_NAME
+        log.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            # The settings kept with the release: what a change on the dashboard writes first.
+            (setup or setup_again)(config, settings_files[0], log, out=out)
+        except RuntimeError as problem:
+            write_seen({'address': new, 'at': now(), 'failed_at': now()}, seen_path)
+            out(f'Home address: setup did not finish ({problem}); tried again in an hour. Its log: {log}')
+            return 1
+        write_seen({}, seen_path)
+        out(f'Home address: the apps\' home addresses and the shared folders are at {new} now')
+        return 0
+
+    code = (lock or migrate.with_operation)(out, work)
+    if code == 2:
+        out('Home address: an upgrade or a drive move is at work; looked at again afterwards')
+        return 0
+    return code
+
+
+def main(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('action', choices=('run',))
+    parser.add_argument('--config', action='append', required=True)
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0:
+        print('Run it with sudo: it changes the server\'s own settings.')
+        return 2
+    return run(args.config)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

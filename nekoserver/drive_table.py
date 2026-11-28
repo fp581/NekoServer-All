@@ -914,13 +914,20 @@ def field(key, input_fn, prompt):
     """One answer of a page: what the setup window sent for it with an earlier question
     of the page, else the question itself, asked in the terminal and in the window.
     Ctrl+D, and the window's Skip, are an empty answer."""
+    return field_and_sender(key, input_fn, prompt)[0]
+
+
+def field_and_sender(key, input_fn, prompt):
+    """field, with whether the answer is the window's own (its list for this line, sent
+    with the page): there an empty answer is a choice ("None for now"), where Enter alone
+    in the terminal takes what the question offers."""
     sent = setup_progress.page_answer(key)
     if sent is not None:
-        return '' if sent[0] == 'skip' else sent[1].strip()
+        return ('' if sent[0] == 'skip' else sent[1].strip()), True
     setup_progress.page_asks(key)
     answer = typed(input_fn, prompt)
-    setup_progress.page_answer(key)  # the window sends every field: this one's copy is not asked for twice
-    return answer
+    # The window sends every field: this one's copy is not asked for twice.
+    return answer, setup_progress.page_answer(key) is not None
 
 
 def own_page(table, key, config, skippable):
@@ -996,9 +1003,14 @@ def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=F
     page, name = own_page(table, key, config, skippable)
     with page:
         for _ in range(attempts):
-            answer = field(name, input_fn, f'Number of {what} ({leave}): ') or (str(best['number']) if best else '')
+            answer, windows = field_and_sender(name, input_fn, f'Number of {what} ({leave}): ')
+            if skippable and windows and not answer:
+                return None  # the window's "None for now", whatever was chosen before
+            answer = answer or (str(best['number']) if best else '')
             if answer.strip().lower() == LOOK_AGAIN and setup_progress.page_looks_again():
                 raise setup_progress.LookAgain
+            if skippable and before and answer.strip().lower() in ('none', 'skip', '0'):
+                return None  # the offline drive chosen before Back, left out this time
             if not answer:
                 return none_chosen(skippable, stopped)
             row = answered(table, key, config, answer, out_fn)
@@ -1012,6 +1024,8 @@ def what_enter_does(best, skippable, before=False):
     be left for later is left by Enter; otherwise Enter takes the drive setup would
     choose (nothing is changed by choosing it), or stops setup when there is none.
     `before`: that drive is the one chosen before Back was pressed, and said as that."""
+    if skippable and before and best is not None:
+        return best, f"Enter for {best['number']}, the one you chose before; none leaves it out for now"
     if skippable:
         return None, 'Enter to skip for now'
     if best is None:

@@ -164,6 +164,10 @@ def finish_later(config, report, log, run=subprocess.run):
         from modules._schedules import remove
 
         remove(units, run, lambda line: None)
+        # Taken away while it was at work (setup ran meanwhile), the job ends "failed" in
+        # systemd's list though nothing is wrong (seen on a real server): forgotten there.
+        run(['systemctl', 'reset-failed', SIGNIN_SERVICE], check=False, capture_output=True, text=True, timeout=60)
+        told_done(config, report)
         return False
     data = safe_path(config['data_mount'])
     definitions = signin_units(data, data / 'installer' / 'releases' / ('v' + VERSION))
@@ -171,6 +175,25 @@ def finish_later(config, report, log, run=subprocess.run):
     write_units(definitions)
     for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', SIGNIN_TIMER]):
         run(command, check=True, capture_output=True, text=True, timeout=60)
+    return True
+
+
+def told_done(config, report, tell=None):
+    """The person who was asked to close Firefox is told that it can be opened again, by
+    whichever finished the sign-in: the job, or setup run meanwhile (1.1.0, a real PC:
+    setup did it and said nothing, and the person waited with Firefox closed). Once."""
+    stamp = safe_path(Path(config['data_mount']) / browser_signin.ASKED_STAMP)
+    signed = bool(report) and bool(report.get('apps')) and 'not_signed_in' not in report['apps'].values()
+    if not signed or not stamp.is_file():
+        return False
+    try:
+        import pwd
+
+        user = pwd.getpwnam(report.get('user', ''))
+    except (KeyError, TypeError):
+        return False
+    (tell or browser_signin.tell)(user, *browser_signin.DONE_SAID)
+    stamp.unlink(missing_ok=True)
     return True
 
 

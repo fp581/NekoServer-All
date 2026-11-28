@@ -428,6 +428,17 @@ class QuestionTests(DriveListCase):
         self.assertIn('(chosen before)', said)
         self.assertNotIn('(recommended)', said)
         self.assertRegex(said, r'\(the apps drive\) \(Enter for \d+, the one you chose before\): \[\]')
+        # The offline drive chosen before: Enter takes it, and "none" still leaves it out.
+        table, config = self.table(), dict(FOLDERS)
+        drive_table.BEFORE_BACK.clear()
+        drive_table.BEFORE_BACK.update(usb=table[6]['uuid'])  # drive 7: not the one setup itself would offer
+        usb = drive_table.chosen_before_back(table, config)['usb']
+        self.assertEqual(usb['number'], 7)
+        talk = Conversation([''])
+        self.assertIs(drive_table.ask(table, 'usb', config, talk.ask, talk.out, skippable=True), usb)
+        self.assertIn('the one you chose before; none leaves it out for now', '\n'.join(talk.lines))
+        talk = Conversation(['none'])
+        self.assertIsNone(drive_table.ask(table, 'usb', config, talk.ask, talk.out, skippable=True))
         # A role that has its drive in the settings keeps it, whatever was chosen before.
         saved = {**FOLDERS, 'storage': {'data_ssd': {'uuid': 'ssd-0001', 'fstype': 'ext4'}}}
         self.assertEqual(drive_table.recommended(self.table(saved), saved)['data_ssd']['uuid'], 'ssd-0001')

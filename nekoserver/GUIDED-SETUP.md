@@ -188,7 +188,7 @@ Nothing is asked here. Setup finds the connection that links this PC to your rou
 Home network: using your cable connection, 192.168.1.20
 ```
 
-With more than one (a cable and Wi-Fi, say), it takes the cable. Other devices at home can then open the apps without Tailscale too. Tip: in your router, reserve this address for the server (often called "DHCP reservation" or "static lease"), so it doesn't change after a restart. If the router does give the server another address later, run `sudo bash install.sh` again: setup finds the new one by itself.
+With more than one (a cable and Wi-Fi, say), it takes the cable. Other devices at home can then open the apps without Tailscale too. Tip: in your router, reserve this address for the server (often called "DHCP reservation" or "static lease"), so it doesn't change after a restart. If the router does give the server another address later, NekoServer moves the home addresses to it by itself within about a quarter of an hour (or run `sudo bash install.sh` to do it at once).
 
 Setup may then open each app in the browser and ask `Could you sign in to Jellyfin?` (and so on for each app). Answer `yes` once you are in.
 

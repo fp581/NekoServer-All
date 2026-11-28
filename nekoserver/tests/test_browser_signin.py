@@ -353,10 +353,21 @@ class DesktopStepTests(unittest.TestCase):
             mock.patch('builtins.print'),
         ):
             self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
-        self.assertEqual(
-            [call.args[1:] for call in told.call_args_list], [browser_signin.WAITING_SAID, browser_signin.DONE_SAID]
-        )
-        self.assertTrue((self.data / browser_signin.ASKED_STAMP).is_file())
+        self.assertEqual([call.args[1:] for call in told.call_args_list], [browser_signin.WAITING_SAID])
+        stamp = self.data / browser_signin.ASKED_STAMP
+        self.assertTrue(stamp.is_file())
+        # Whoever finishes the sign-in (the job, or setup run meanwhile) says so, once, to
+        # the person who was asked; an app still not signed in, or nobody asked: nothing.
+        said = []
+        tell = lambda user, title, words: said.append((user.pw_name, title))
+        waiting = {'user': USER.pw_name, 'apps': {'jellyfin': 'signed_in', 'seerr': 'not_signed_in'}}
+        self.assertFalse(desktop.told_done(self.config, waiting, tell))
+        signed = {'user': USER.pw_name, 'apps': {'jellyfin': 'signed_in'}}
+        self.assertTrue(desktop.told_done(self.config, signed, tell))
+        self.assertEqual(said, [(USER.pw_name, browser_signin.DONE_SAID[0])])
+        self.assertFalse(stamp.exists())
+        self.assertFalse(desktop.told_done(self.config, signed, tell))
+        self.assertEqual(len(said), 1)
         self.assertIn('OnUnitInactiveSec=30s', desktop.signin_units(self.data, self.data)[desktop.SIGNIN_TIMER])
 
     def test_a_message_goes_to_the_persons_own_desktop_or_nowhere(self):

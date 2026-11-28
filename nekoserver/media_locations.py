@@ -889,8 +889,58 @@ def app_rows(rows, out, label, step):
             failed(out, step, reason)
 
 
+# How long an app restarted for a folder is waited for before it is told about the folder.
+ANSWER_WAIT = 180
+
+
+def answering_again(out, apps, wait=None):
+    """The apps of `apps` that this change restarted (restart_apps), waited for until they
+    answer: the step that calls this talks to them next (1.1.0, seen on a real server:
+    Jellyfin was asked for its libraries while it was still starting, and the change ended
+    "Partly done: Jellyfin's library was not updated", though nothing was wrong). One
+    that still does not answer is left to the step itself, which says so."""
+    late = [app for app in apps if app in (out.get('restarted') or [])]
+    if not late:
+        return
+    if wait is None:
+        import onboard
+
+        late = [app for app in late if app in onboard.PORTS]
+        wait = lambda apps, seconds: onboard.wait_ready(apps, seconds, probe=really_answers)
+    wait(late, ANSWER_WAIT)
+
+
+# A page that answers only once the app itself has started. Jellyfin's own first page
+# answers at once while Jellyfin is still starting behind it (and its API says 503), so
+# it is asked for what its API gives (seen on a real server: 503 nine seconds after the
+# restart, with the first page already there).
+STARTED = {'jellyfin': '/System/Info/Public'}
+
+
+def really_answers(app, opener=None):
+    """The app answers as one that has started: its page of STARTED with 200, any other
+    app's first page with anything but a server error (a sign-in redirect is an answer)."""
+    import urllib.error
+
+    import onboard
+
+    try:
+        with (opener or onboard.OPENER).open(
+            f'http://127.0.0.1:{onboard.PORTS[app]}{STARTED.get(app, "/")}', timeout=3
+        ) as response:
+            return response.status == 200 if app in STARTED else response.status < 500
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        exc.close()
+        return app not in STARTED and code < 500
+    except (OSError, ValueError):
+        return False
+
+
 def jellyfin(config, out):
     import media_libraries
+
+    answering_again(out, ['jellyfin'])
 
     root = Path(config['data_mount'])
     if not account_store.get(config, 'jellyfin', verified=True):
@@ -914,11 +964,13 @@ def jellyfin(config, out):
 
 
 def navidrome(config, out):
+    answering_again(out, ['navidrome'])
     app_rows(existing_page.music_libraries(config, True), out, 'Navidrome', 'navidrome')
 
 
 def root_folders(config, settings, out, run=subprocess.run):
     """Sonarr's, Radarr's and Lidarr's folders, as setup's connecting step makes them."""
+    answering_again(out, list(ARR.values()))
     script = Path(__file__).with_name('media-connect.py')
     argv = [sys.executable, '-Es', str(script), '--config', str(settings), '--root-folders', '--apply']
     try:
@@ -933,6 +985,8 @@ def root_folders(config, settings, out, run=subprocess.run):
 
 def seerr(config, out):
     import seerr_providers
+
+    answering_again(out, ['seerr', 'sonarr', 'radarr'])
 
     apps = media_services(config)
     rows = seerr_providers.configure(

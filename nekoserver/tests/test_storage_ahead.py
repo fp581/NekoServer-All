@@ -228,6 +228,23 @@ class AskedAheadTests(unittest.TestCase):
         }
         storage.chosen_before(chosen)
         self.assertEqual(drive_table.BEFORE_BACK, {'data_ssd': 'u1', 'media_hdd': 'u2', 'usb': 'u9'})
+        # Where each app keeps its files is kept too, and is what Enter takes when asked again.
+        row = {'number': 7, 'uuid': 'u7'}
+        storage.chosen_before({**chosen, 'places': {'photos': 'ssd', 'music': row, 'cloud': {'number': 1}}})
+        self.assertEqual(drive_table.BEFORE_BACK['places'], {'photos': 'ssd', 'music': {'uuid': 'u7'}})
+        self.assertEqual(storage.place_before('photos', ['media', 'ssd'], [row]), (2, 'ssd'))
+        self.assertEqual(storage.place_before('music', ['media', 'ssd'], [row]), (3, row))
+        self.assertIsNone(storage.place_before('music', ['media', 'ssd'], []))  # that drive is gone
+        self.assertIsNone(storage.place_before('movies', ['media', 'ssd'], [row]))
+        self.assertEqual(storage.window_place_before('music', [row]), 'drive:7')
+        self.assertEqual(storage.window_place_before('photos', []), 'ssd')
+        context = mock.Mock()
+        with mock.patch.object(drive_table, 'field', return_value='') as asked:
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos'), 'ssd')
+            self.assertEqual(asked.call_args.args[2], 'Number (Enter for 2, as you chose before): ')
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'cloud'), 'media')
+        with mock.patch.object(drive_table, 'field', return_value='1'):
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos'), 'media')
         # Setup starts or stops: forgotten. A page that chose nothing leaves nothing.
         storage.chosen_before(None)
         self.assertEqual(drive_table.BEFORE_BACK, {})
