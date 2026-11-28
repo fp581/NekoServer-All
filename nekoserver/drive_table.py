@@ -525,7 +525,23 @@ SAME_DISK_BACKUPS = (
 SYSTEM_NOT_OFFLINE = (
     'it is the disk Linux runs from; the offline backup must be a drive of its own that you can take away'
 )
+# Said after SYSTEM_DISK on a PC that keeps snapshots of that disk (1.0.1, seen on CachyOS:
+# Btrfs with snapper). The snapshots hold NekoServer's folder as well.
+SYSTEM_SNAPSHOTS = (
+    'This PC also keeps snapshots of that disk ({tools}), and they would hold what NekoServer keeps there too: '
+    'files deleted later go on taking room until the snapshots holding them are removed, and going back to a '
+    'snapshot takes the apps and their files back to that day as well.'
+)
 SYSTEM_FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
+
+
+def system_caution():
+    """What choosing the disk Linux runs from means, with the snapshots a tool on this PC
+    keeps of it (modules/storage.system_snapshots) when NekoServer's folder is in them."""
+    from modules import storage
+
+    tools = storage.system_snapshots()
+    return SYSTEM_DISK + (' ' + SYSTEM_SNAPSHOTS.format(tools=' and '.join(tools)) if tools else '')
 
 
 def system_verdict(key, config):
@@ -745,7 +761,7 @@ def for_window(table, key, config):
             'role': (f'Chosen as {role(has)}' if (has := role_of(row, config)) else ''),
             'why': verdict(row, key, config),
             # What choosing it means, said before it is chosen (the disk Linux runs from).
-            'caution': SYSTEM_DISK if row['system'] and key != 'usb' and not verdict(row, key, config) else '',
+            'caution': system_caution() if row['system'] and key != 'usb' and not verdict(row, key, config) else '',
         }
         for row in table
     ]
@@ -945,7 +961,7 @@ def say_taken(row, key, config, out_fn):
     chosen = said({'said': brief(row)}, first=True)
     out_fn(f'{chosen} is {role(key)}. Nothing on it is changed by choosing it.')
     if row['system']:
-        out_fn(SYSTEM_DISK)
+        out_fn(system_caution())
         if key == 'media_hdd' and 'data_ssd' in system_roles(config):
             out_fn(SAME_DISK_BACKUPS)
     elif shares_with_apps(row, key, config):

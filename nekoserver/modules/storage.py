@@ -633,6 +633,63 @@ def system_free_gb():
     return shutil.disk_usage('/').free // 10**9
 
 
+# ---- snapshots of the disk Linux runs from (1.0.1, seen on CachyOS) ----------------------
+# Linux on Btrfs often comes with a tool that keeps snapshots of "/": snapper with a
+# snapshot around every package update (CachyOS, Garuda), Timeshift in its Btrfs mode
+# (Linux Mint). A role kept on that disk is a folder of the snapshotted tree, so every
+# snapshot keeps the apps' data and the media too: files deleted later go on taking room,
+# and going back to a snapshot takes NekoServer's side back with Linux. Setup changes
+# nothing about the snapshots; the drive list says it before that disk is chosen.
+# openSUSE keeps /var in a subvolume of its own, outside its snapshots: nothing is said there.
+SYSTEM_HOME = '/var/lib/nekoserver'  # the folder both of SYSTEM_FOLDERS are in
+SNAPPER_CONFIGS = 'etc/snapper/configs'
+TIMESHIFT_SETTINGS = 'etc/timeshift/timeshift.json'
+SNAPPER_ROOT = re.compile(r'^\s*SUBVOLUME\s*=\s*(["\']?)/\1\s*$', re.MULTILINE)
+
+
+def snapshot_tools(root='/'):
+    """The tools set up to keep snapshots of the tree Linux runs from, by the names people
+    know them by: snapper with a configuration for "/", Timeshift in its Btrfs mode. Read
+    from their settings, which every account may read; one that cannot be read, or says
+    something else, counts as not there."""
+    found = []
+    try:
+        configs = sorted(p for p in (Path(root) / SNAPPER_CONFIGS).iterdir() if p.is_file())
+        if any(SNAPPER_ROOT.search(p.read_text(errors='replace')) for p in configs):
+            found.append('snapper')
+    except OSError:
+        pass
+    try:
+        settings = json.loads((Path(root) / TIMESHIFT_SETTINGS).read_text(errors='replace'))
+        if isinstance(settings, dict) and str(settings.get('btrfs_mode')).lower() == 'true':
+            found.append('Timeshift')
+    except (OSError, ValueError):
+        pass
+    return found
+
+
+def kept_with_linux(root='/'):
+    """NekoServer's folder on the disk Linux runs from is part of the tree "/" is (Btrfs
+    gives every subvolume a device number of its own): what a snapshot of "/" holds. The
+    folder that is there counts, or the nearest one above it while it is not made yet."""
+    folder = Path(root) / SYSTEM_HOME.lstrip('/')
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return folder.stat().st_dev == Path(root).stat().st_dev
+
+
+def system_snapshots(root='/'):
+    """The snapshot tools whose snapshots would hold a role kept on the disk Linux runs
+    from; [] when there are none, when Linux is not on Btrfs, or when NekoServer's folder
+    is in a subvolume of its own (snapshots stop at one)."""
+    try:
+        if system_filesystem()[1] != 'btrfs' or not kept_with_linux(root):
+            return []
+    except (OSError, RuntimeError):
+        return []
+    return snapshot_tools(root)
+
+
 def on_one_drive_both(config, row):
     """Both roles placed on the drive in this row of the list (the media role chosen on
     the drive the apps were just given): each a folder of it."""
