@@ -60,6 +60,7 @@ const CALLS = new Set([
   'driveOutcome',
   'diskLine',
   'confirmMatches',
+  'mediaAskedDrive',
   'moveWords',
   'kindPlace',
   'besideTick',
@@ -204,6 +205,11 @@ const SPECIAL = {
   backupSummary: argument => app.backupSummary(app.validStatus(argument)),
   jobLine: ([label, job]) => app.jobLine(label, job),
   confirmMatches: ([typed, wanted]) => app.confirmMatches(typed, wanted),
+  // The media form opened from a drive's own button: [what is said, the form as it is left].
+  mediaAskedDrive: ([kinds, form]) => {
+    const said = app.mediaAskedDrive(kinds, form);
+    return [said, form];
+  },
   moveWords: ([words, result]) => app.moveWords(words, result),
   drivesReach: ([signed, controlError, working]) => app.drivesReach(signed, controlError, working),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),

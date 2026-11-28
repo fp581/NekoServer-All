@@ -5777,7 +5777,9 @@ const MEDIA = {
   path: null, // the form's folder box and the list to pick from (made with the form)
   box: null,
   // how: 'in_place', 'copy', or 'made' (a new folder on the Extra drive `drive`, part C).
-  form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '' },
+  // asked: the Extra drive whose "Use for films, shows or music" was pressed on the Drives
+  // page, until the form has been drawn for it.
+  form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '', asked: '' },
   formKey: ''
 };
 const MEDIA_POLL = 2000; // how often the page looks while a change is at work
@@ -6089,11 +6091,32 @@ function mediaRadio(name, value, label, checked, onChange) {
   wrap.radio = input; // the choice itself, for a form that sets it again
   return wrap;
 }
+/* The form opened from a drive's own "Use for films, shows or music" (the Drives page) is
+ * about that drive: the first kind it can still take a folder of is chosen. Before 1.1.0
+ * the form kept its kind, and when that kind had a folder on the drive already it chose
+ * another drive without a word (or "Use it where it is" when no drive was left).
+ * Returns what to say when that drive can take nothing more (said under the form). */
+function mediaAskedDrive(kinds, f) {
+  const drive = f.asked;
+  f.asked = '';
+  if (!drive) {
+    return '';
+  }
+  const offers = k => list(k.drives).some(d => d.drive === drive);
+  const kind = kinds.find(k => k.kind === f.kind && offers(k)) || kinds.find(offers);
+  if (kind) {
+    Object.assign(f, { kind: kind.kind, how: 'made', drive });
+    return '';
+  }
+  f.how = 'in_place';
+  return 'That drive can take no new folder for films, shows or music now: it has one of each already, or it is not connected. Its folders are in the lists above.';
+}
 function mediaForm(kinds) {
   const f = MEDIA.form;
   if (!kinds.some(k => k.kind === f.kind)) {
     f.kind = kinds[0].kind;
   }
+  const askedSaid = mediaAskedDrive(kinds, f);
   const form = el('form', 'card media-form');
   form.append(el('h3', '', 'Add a folder'));
   const kindField = el('label', 'field', 'What is in it'),
@@ -6211,6 +6234,9 @@ function mediaForm(kinds) {
   const go = el('button', 'button', 'Connect folder');
   go.type = 'submit';
   fit();
+  if (askedSaid) {
+    note.textContent = askedSaid;
+  }
   form.addEventListener('submit', e => {
     e.preventDefault();
     if (f.how === 'made') {
@@ -6618,7 +6644,7 @@ function useDisk(row) {
 /* "Use for films, shows or music" on an Extra drive: the Media folders page, with "A new
  * folder on an Extra drive" chosen for this drive (part C). */
 function useDriveForMedia(drive) {
-  Object.assign(MEDIA.form, { how: 'made', drive });
+  Object.assign(MEDIA.form, { how: 'made', drive, asked: drive });
   MEDIA.formKey = '';
   location.hash = '#media';
 }
@@ -6637,6 +6663,7 @@ function extraDriveActions(d, row, busy, actions, nodes) {
   if (d.drive) {
     const media = button('Use for films, shows or music', () => useDriveForMedia(d.drive), 'button small secondary');
     media.setAttribute('aria-label', 'Use ' + text(d.drive_words, d.drive) + ' for films, shows or music');
+    media.disabled = busy; // as every other change of the drives, while one is at work
     actions.append(media);
   }
   if (row.can_release) {

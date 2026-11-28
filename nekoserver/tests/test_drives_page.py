@@ -64,6 +64,35 @@ class DrivesPageTests(unittest.TestCase):
         )
         self.assertEqual(said, [True, True, False, False, False, False, True])
 
+    def test_a_drives_own_button_opens_the_form_for_that_drive(self):
+        """1.1.0: "Use for films, shows or music" on a drive's card kept the form's kind, and
+        when that kind had a folder on the drive already the form chose another drive
+        without a word (or "Use it where it is" when no drive was left)."""
+        d4, d5 = {'drive': 'd4', 'words': 'Extra drive d4'}, {'drive': 'd5', 'words': 'Extra drive d5'}
+        kinds = [
+            {'kind': 'movies', 'drives': [d5]},  # d4 has a films folder already
+            {'kind': 'tv', 'drives': [d4, d5]},
+            {'kind': 'music', 'drives': [d4]},
+        ]
+        form = {'kind': 'movies', 'how': 'in_place', 'drive': 'd4', 'asked': 'd4', 'path': ''}
+        (said, left), (kept, music), (none, other), (nothing, untouched) = page(
+            ('mediaAskedDrive', [kinds, form]),
+            # A kind the drive can take is kept as it was chosen.
+            ('mediaAskedDrive', [kinds, {**form, 'kind': 'music'}]),
+            # Nothing more to make on it: said, and never another drive in its place.
+            ('mediaAskedDrive', [[{'kind': 'movies', 'drives': [d5]}], form]),
+            # The form opened from the menu: left as it is.
+            ('mediaAskedDrive', [kinds, {**form, 'asked': ''}]),
+        )
+        self.assertEqual((said, left['kind'], left['how'], left['drive'], left['asked']), ('', 'tv', 'made', 'd4', ''))
+        self.assertEqual((kept, music['kind'], music['drive']), ('', 'music', 'd4'))
+        self.assertIn('can take no new folder for films, shows or music now', none)
+        self.assertEqual((other['how'], other['drive']), ('in_place', 'd4'))
+        self.assertEqual((nothing, untouched['kind'], untouched['how']), ('', 'movies', 'in_place'))
+        # The button is off while a change of the drives is at work, as the others are.
+        app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
+        self.assertIn('media.disabled = busy;', app)
+
     def test_a_disk_is_one_line_of_what_it_is(self):
         said = page(
             (
