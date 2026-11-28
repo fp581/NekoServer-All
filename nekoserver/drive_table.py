@@ -844,8 +844,9 @@ def recommended(table, config):
     biggest, else any other drive; the offline backup gets a USB drive that is neither.
     With three drives that is the layout every server before 0.50.0 has. The disk Linux
     runs from is recommended only where no drive of its own can have the role; with one
-    drive of its own, both are on it. A role that has its drive already keeps it, and that
-    drive is offered for no other."""
+    drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
+    an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
+    role that has its drive already keeps it, and that drive is offered for no other."""
     chosen = has_role_already(table, config)
     if chosen['media_hdd'] is None:
         chosen['media_hdd'] = best_for(table, 'media_hdd', config, chosen, in_this_pc_first)
@@ -863,10 +864,17 @@ def recommended(table, config):
 
 def apps_beside_media(apps, media, config):
     """The apps' drive: the one found, or the media's drive of its own when no other
-    drive of its own was found for the apps and that one can hold both."""
+    drive of its own was found for the apps and that one can hold both. Never a hard
+    disk in place of an SSD Linux runs from (1.1.0): the apps' databases are written to
+    all the time, and on a laptop's hard disk each write took so long that the apps'
+    accounts timed out and Nextcloud never finished installing (seen on a real PC with
+    one SSD, Linux's, and one hard disk). The apps then stay on the SSD, in a folder of
+    it, and the hard disk has the media and the backups."""
     if of_its_own(apps) or not of_its_own(media):
         return apps
     if verdict(media, 'data_ssd', config) or shared_verdict(media):
+        return apps
+    if apps is not None and 'SSD' in apps['type'] and 'SSD' not in media['type']:
         return apps
     return media
 

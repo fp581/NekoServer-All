@@ -391,6 +391,28 @@ class QuestionTests(DriveListCase):
         photo_backup.select_external(config, more, again.ask, again.out)
         self.assertEqual(again.lines[0], 'Everything connected to this PC:')
 
+    def test_the_apps_are_never_recommended_onto_a_hard_disk_in_place_of_linuxs_ssd(self):
+        """1.1.0, seen on a real laptop (an SSD Linux runs from, and one hard disk): both
+        roles were recommended onto the hard disk, where every database write took so long
+        that the apps' accounts timed out and Nextcloud never finished installing."""
+        system = INVENTORY['blockdevices'][2]  # the NVMe SSD Linux runs from
+        hard_disk, other_ssd = INVENTORY['blockdevices'][4], INVENTORY['blockdevices'][3]
+        with mock.patch.object(drive_table, 'system_verdict', return_value=''):
+            best = drive_table.recommended(self.table(inventory={'blockdevices': [system, hard_disk]}), dict(FOLDERS))
+            self.assertTrue(best['data_ssd']['system'])
+            self.assertEqual(best['media_hdd']['uuid'], 'hdd-0001')
+            # One SSD of its own still takes both, as before: it is no slower than Linux's.
+            best = drive_table.recommended(self.table(inventory={'blockdevices': [system, other_ssd]}), dict(FOLDERS))
+            self.assertEqual((best['data_ssd']['uuid'], best['media_hdd']['uuid']), ('ssd-0001', 'ssd-0001'))
+            # Linux itself on a hard disk: nothing is gained by keeping the apps there.
+            slow = {**system, 'name': 'sdh', 'tran': 'sata', 'rota': True}
+            best = drive_table.recommended(self.table(inventory={'blockdevices': [slow, hard_disk]}), dict(FOLDERS))
+            self.assertEqual(best['data_ssd']['uuid'], 'hdd-0001')
+        # Linux's SSD with no room for the apps: the hard disk, as before.
+        with mock.patch.object(drive_table, 'system_verdict', return_value='it has too little room'):
+            best = drive_table.recommended(self.table(inventory={'blockdevices': [system, hard_disk]}), dict(FOLDERS))
+            self.assertEqual(best['data_ssd']['uuid'], 'hdd-0001')
+
     def test_enter_alone_takes_the_recommended_drive_or_skips_the_usb_drive(self):
         """0.50.0, the wizard (P02): every drive line comes with the recommended drive, so a
         person who changes nothing gets a sensible layout (three drives: the one every
