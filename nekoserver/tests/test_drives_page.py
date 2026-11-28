@@ -84,6 +84,10 @@ class DrivesPageTests(unittest.TestCase):
             # The form opened from the menu: left as it is.
             ('mediaAskedDrive', [kinds, {**form, 'asked': ''}]),
         )
+        # A drive made a minute ago is in no earlier look: the form waits for the look the
+        # button asked for, and what was asked is kept (seen on a real server).
+        ((waiting, kept_form),) = page(('mediaAskedDrive', [[{'kind': 'movies', 'drives': []}], form, False]))
+        self.assertEqual((waiting, kept_form['asked']), ('Looking at what that drive can be used for…', 'd4'))
         self.assertEqual((said, left['kind'], left['how'], left['drive'], left['asked']), ('', 'tv', 'made', 'd4', ''))
         self.assertEqual((kept, music['kind'], music['drive']), ('', 'music', 'd4'))
         self.assertIn('can take no new folder for films, shows or music now', none)

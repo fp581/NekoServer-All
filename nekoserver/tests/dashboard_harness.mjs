@@ -206,8 +206,8 @@ const SPECIAL = {
   jobLine: ([label, job]) => app.jobLine(label, job),
   confirmMatches: ([typed, wanted]) => app.confirmMatches(typed, wanted),
   // The media form opened from a drive's own button: [what is said, the form as it is left].
-  mediaAskedDrive: ([kinds, form]) => {
-    const said = app.mediaAskedDrive(kinds, form);
+  mediaAskedDrive: ([kinds, form, fresh = true]) => {
+    const said = app.mediaAskedDrive(kinds, form, fresh);
     return [said, form];
   },
   moveWords: ([words, result]) => app.moveWords(words, result),

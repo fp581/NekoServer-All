@@ -188,6 +188,34 @@ def existing_verified(app, existing, folders, available, languages):
     return row(PROVIDER + app, 'pass', 'Existing default provider verified through Seerr; settings preserved')
 
 
+def followed(seerr, app, existing, folders):
+    """NekoServer's own provider, saving requests where they are saved now (1.1.0). The
+    Media folders page said "New films are saved there from now on" for a folder chosen
+    for new downloads, while a film asked for in Seerr, which is how most are asked for,
+    was still saved in the library: the provider kept the folder it was made with, and
+    changing it was left to the person, in Seerr's settings (seen on a real server, with a
+    folder made on an Extra drive). The provider setup made ("NekoServer Radarr") follows
+    when the folder it has is one of NekoServer's own (the library's, or a folder of the
+    person's that took new files before): only its folder is changed. A provider the
+    person made, or one given a folder NekoServer does not know, is theirs and is kept.
+    Returns the provider as it is afterwards."""
+    library, directory = folders
+    has = str(existing.get('activeDirectory', '')).rstrip('/')
+    ours = existing.get('name') == 'NekoServer ' + app.capitalize()
+    if not ours or has == directory or not (has == library or OWN_FOLDER.fullmatch(has)):
+        return existing
+    if type(existing.get('id')) is not int or existing['id'] < 0:
+        return existing
+    endpoint = settings_of(app)
+    # (Seerr refuses a body that names the provider's own number: "id is read-only".)
+    body = {key: value for key, value in existing.items() if key != 'id'}
+    seerr.call(f"{endpoint}/{existing['id']}", 'PUT', {**body, 'activeDirectory': directory})
+    kept = [x for x in records(seerr.call(endpoint)) if x.get('id') == existing['id']]
+    if len(kept) != 1 or str(kept[0].get('activeDirectory', '')).rstrip('/') != directory:
+        raise RuntimeError('Seerr did not keep the folder requests are saved in')
+    return kept[0]
+
+
 def new_provider(app, connection, selected, directory, languages):
     """The provider setup makes for the app, as Seerr's settings take it."""
     payload = dict(
@@ -271,7 +299,13 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     available = agreed_profiles(local_profiles, tested, base, directory)
     languages = profiles(tested.get('languageProfiles')) if app == 'sonarr' and major == 3 else None
     if standard:
-        return existing_verified(app, standard[0], (library, directory), available, languages)
+        existing = standard[0]
+        if apply and not verify_only:
+            existing = followed(seerr, app, existing, (library, directory))
+        verified = existing_verified(app, existing, (library, directory), available, languages)
+        if existing is not standard[0]:
+            return row(PROVIDER + app, 'pass', f'Requests are saved in {directory} from now on; nothing else changed')
+        return verified
     selected = standard_profile(available, app.capitalize() + ' request quality profile')
     payload = new_provider(app, connection, selected, directory, languages)
     if not apply:

@@ -5780,7 +5780,9 @@ const MEDIA = {
   // asked: the Extra drive whose "Use for films, shows or music" was pressed on the Drives
   // page, until the form has been drawn for it.
   form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '', asked: '' },
-  formKey: ''
+  formKey: '',
+  looks: 0, // how many looks have been sent and answered (a look asked for a drive just made)
+  askedAt: 0 // `looks` when a drive's own button was pressed: the form waits for a look after it
 };
 const MEDIA_POLL = 2000; // how often the page looks while a change is at work
 const MEDIA_KIND = { movies: 'Films', tv: 'Shows', music: 'Music' };
@@ -5839,6 +5841,9 @@ async function mediaState() {
 /* A change sent (or a look): refused at once with its words, else followed until it ends. */
 async function mediaChange(body, starting) {
   const answer = await postControl('media-change', body);
+  if (body.change === 'look') {
+    MEDIA.looks += 1; // sent and answered: what the page shows next is from after it
+  }
   if (body.change === 'look' && answer.error !== 'E43') {
     // Said on the page until a look goes through: a look refused (the app SSD away) left
     // the page saying "This server plays no films, shows or music", or showing the last
@@ -6076,7 +6081,11 @@ function renderMedia() {
   nodes.push(button('Look again', mediaLook, 'button small secondary'));
   put('media-folders', nodes);
   // The form is drawn again only when what it offers changes: typing in it is never undone.
-  const key = JSON.stringify(kinds.map(k => [k.kind, k.downloads, k.room, list(k.drives).map(d => d.drive)]));
+  // (And again when the look a drive's own button asked for has ended.)
+  const key = JSON.stringify([
+    kinds.map(k => [k.kind, k.downloads, k.room, list(k.drives).map(d => d.drive)]),
+    MEDIA.form.asked && mediaLookedSince()
+  ]);
   if (kinds.length && key !== MEDIA.formKey) {
     MEDIA.formKey = key;
     withFocus(() => put('media-add', [mediaForm(kinds)]));
@@ -6095,28 +6104,38 @@ function mediaRadio(name, value, label, checked, onChange) {
  * about that drive: the first kind it can still take a folder of is chosen. Before 1.1.0
  * the form kept its kind, and when that kind had a folder on the drive already it chose
  * another drive without a word (or "Use it where it is" when no drive was left).
- * Returns what to say when that drive can take nothing more (said under the form). */
-function mediaAskedDrive(kinds, f) {
+ * Returns what to say when that drive can take nothing more (said under the form).
+ * `fresh`: the folders were looked at since the button was pressed. A drive made a minute
+ * ago is in no earlier look (seen on a real server: the form opened with "Use it where
+ * it is", and the drive appeared in it a moment later, unchosen): until a look has ended
+ * the form waits, and what was asked for is kept. */
+function mediaAskedDrive(kinds, f, fresh = true) {
   const drive = f.asked;
-  f.asked = '';
   if (!drive) {
     return '';
   }
   const offers = k => list(k.drives).some(d => d.drive === drive);
   const kind = kinds.find(k => k.kind === f.kind && offers(k)) || kinds.find(offers);
   if (kind) {
-    Object.assign(f, { kind: kind.kind, how: 'made', drive });
+    Object.assign(f, { kind: kind.kind, how: 'made', drive, asked: '' });
     return '';
   }
-  f.how = 'in_place';
+  if (!fresh) {
+    return 'Looking at what that drive can be used for…';
+  }
+  Object.assign(f, { how: 'in_place', asked: '' });
   return 'That drive can take no new folder for films, shows or music now: it has one of each already, or it is not connected. Its folders are in the lists above.';
+}
+/* Whether the folders were looked at since a drive's own button was pressed. */
+function mediaLookedSince() {
+  return MEDIA.looks > MEDIA.askedAt && !object(MEDIA.answer).working;
 }
 function mediaForm(kinds) {
   const f = MEDIA.form;
   if (!kinds.some(k => k.kind === f.kind)) {
     f.kind = kinds[0].kind;
   }
-  const askedSaid = mediaAskedDrive(kinds, f);
+  const askedSaid = mediaAskedDrive(kinds, f, mediaLookedSince());
   const form = el('form', 'card media-form');
   form.append(el('h3', '', 'Add a folder'));
   const kindField = el('label', 'field', 'What is in it'),
@@ -6646,6 +6665,9 @@ function useDisk(row) {
 function useDriveForMedia(drive) {
   Object.assign(MEDIA.form, { how: 'made', drive, asked: drive });
   MEDIA.formKey = '';
+  // A look of its own: the drive may have been made since the folders were last looked at.
+  MEDIA.askedAt = MEDIA.looks;
+  MEDIA.asked = false;
   location.hash = '#media';
 }
 function releaseDisk(d) {
