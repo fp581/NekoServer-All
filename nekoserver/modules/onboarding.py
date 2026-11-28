@@ -123,9 +123,14 @@ def run(ctx):
     cmd = [sys.executable, str(script), '--config', str(config), '--wait', str(wait)]
     if sys.stdin.isatty():
         result = connected_with_you(ctx, settings, cmd)
+        extras_said(ctx, extras_reported(ctx.config))
     else:
         cmd.append('--report-only')
         result = subprocess.run(cmd, check=False).returncode
+        # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:
+        # they are set up without a terminal too (1.0.1; an upgrade or a run from the
+        # weekly update never did, and a server set up before them never got them).
+        extras_said(ctx, extras_without_a_terminal(ctx, settings))
         if not result and not connected_before(ctx):
             # The check without a terminal sees the apps answer, not the connections
             # between them, and can't make them: an unfinished step stays unfinished
@@ -259,6 +264,66 @@ def remove_stale(ctx, release, config):
 
 
 # Said for the connector's row, which has no reason of its own: its messages are above.
+# Extras that never hold setup up (media_readiness.REPORTED_ONLY), and what each is to the
+# person: one that is not on is said with its reason (1.0.1: it was a line of a report
+# nobody was shown, so "search in Jellyfin finds nothing new" came with no word of why).
+EXTRAS = {
+    'jellyfin:search_and_request': 'Searching in Jellyfin for films and shows you do not have',
+    'jellyfin:streamyfin': 'Searching in Streamyfin (the phone app) for films and shows you do not have',
+}
+
+
+def extras_reported(config):
+    """The extras' rows of the report the connecting step wrote."""
+    try:
+        rows = json.loads((Path(config['data_mount']) / 'reports' / 'onboarding.json').read_text()).get('checks', [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [r for r in rows if isinstance(r, dict) and r.get('check') in EXTRAS]
+
+
+def extras_without_a_terminal(ctx, settings):
+    """The two plugins set up with Jellyfin's saved login, nobody asked anything. Their rows."""
+    import media_libraries
+
+    services = media_services(ctx.config)
+    if 'jellyfin' not in services or not settings.get('configure_libraries', True):
+        return []
+    root = ctx.config['data_mount']
+    client = None
+    try:
+        login = account_store.get(ctx.config, 'jellyfin', verified=True)
+        if not login:
+            return []
+        client = media_libraries.Client('jellyfin')
+        media_libraries.sign_in(client, login['username'], login['password'])
+        rows = []
+        if 'seerr' in services:
+            rows += media_libraries.search_and_request_rows(
+                client, root, True, settings.get('search_and_request_in_jellyfin', True)
+            )
+        return rows + media_libraries.streamyfin_rows(
+            client, root, True, settings.get('streamyfin', True), 'seerr' in services
+        )
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+        return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS]
+    finally:
+        if client is not None:
+            client.close()
+
+
+def extras_said(ctx, rows):
+    """Each extra that is not on, with why, in setup's own words."""
+    for row in rows:
+        if row.get('status') != 'pass' and row.get('check') in EXTRAS:
+            ctx.log(
+                EXTRAS[row['check']]
+                + ' is not on yet: '
+                + str(row.get('reason') or 'setup could not finish it')
+                + '. Run  sudo bash install.sh  again to have setup try once more.'
+            )
+
+
 CONNECTOR = (
     'the app connections (Prowlarr and the download sources it was given, the download client, or the '
     "library folders; setup's log says which)"

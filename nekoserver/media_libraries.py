@@ -505,6 +505,18 @@ def search_and_request_rows(jellyfin, root, apply, wanted):
         return [row(jellyfin_requests.CHECK, 'fail', f'Jellyfin Enhanced could not be set up: {exc}')]
 
 
+def streamyfin_rows(jellyfin, root, apply, wanted, with_seerr):
+    """The Streamyfin plugin's rows (streamyfin_plugin.py), said as Jellyfin Enhanced's are."""
+    import streamyfin_plugin
+
+    try:
+        return streamyfin_plugin.connect(jellyfin, root, apply, wanted, with_seerr)
+    except SetupRequired as exc:
+        return [row(streamyfin_plugin.CHECK, 'needs_setup', str(exc))]
+    except (RuntimeError, ValueError, TypeError, KeyError) as exc:
+        return [row(streamyfin_plugin.CHECK, 'fail', f'The Streamyfin plugin could not be set up: {exc}')]
+
+
 def configure(
     root,
     media,
@@ -515,6 +527,7 @@ def configure(
     password=getpass.getpass,
     more=None,
     search_and_request=True,
+    streamyfin=True,
 ):
     """`more`: called with Jellyfin's signed-in client for further libraries (the
     person's own folders, existing_page.libraries); its rows are added to the results.
@@ -552,6 +565,8 @@ def configure(
             finally:
                 sr.close()
             results += search_and_request_rows(jf, root, apply, search_and_request)
+        # Streamyfin's plugin (1.0.1) needs Jellyfin alone; Seerr's address only with Seerr.
+        results += streamyfin_rows(jf, root, apply, streamyfin, 'seerr' in apps)
         return results
     finally:
         jf.close()

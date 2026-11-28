@@ -344,6 +344,10 @@ def run(ctx):
         keep_confirmed(ctx.config, earlier)
         return result
     ctx.log('Private application links saved in reports/gateway-tailnet.json')
+    # Seerr has its address for phones now: Streamyfin's plugin hands it to every phone.
+    import streamyfin_plugin
+
+    streamyfin_plugin.give_address(ctx.config, ctx.log)
     confirmed = phone_confirmed(ctx, earlier, result)
     result['client_acceptance'] = 'user_confirmed' if confirmed else 'needs_setup'
     result['client_acceptance_evidence'] = 'Confirmed by you in the terminal; no independent phone probe'

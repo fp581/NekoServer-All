@@ -38,12 +38,12 @@ def same_id(a, b):
     return str(a or '').replace('-', '').lower() == b.replace('-', '').lower()
 
 
-def installed(client):
+def installed(client, guid=GUID):
     """The plugin as Jellyfin lists it ({Id, Version, Status, ...}), or None."""
     plugins = client.call('/Plugins')
     if not isinstance(plugins, list):
         raise RuntimeError('jellyfin: unsupported list of plugins')
-    return next((p for p in plugins if isinstance(p, dict) and same_id(p.get('Id'), GUID)), None)
+    return next((p for p in plugins if isinstance(p, dict) and same_id(p.get('Id'), guid)), None)
 
 
 def wait_for(what, check, clock, sleep):
@@ -61,38 +61,42 @@ def wait_for(what, check, clock, sleep):
         sleep(5)
 
 
-def install(client, log, clock, sleep):
+NO_BUILD = (
+    'Jellyfin found no {name} for this Jellyfin version in the plugin repository (or could not '
+    'reach it): {waits}. Setup tries again when it runs next'
+)
+WAITS = 'searching and asking for films in Jellyfin waits; Seerr itself works as before'
+
+
+def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITORY, waits=WAITS):
     """The plugin's repository added (the person's own repositories are kept), the
-    plugin installed, and Jellyfin restarted for it. Returns the plugin as listed."""
+    plugin installed, and Jellyfin restarted for it. Returns the plugin as listed.
+    (Jellyfin Enhanced unless another plugin is named: streamyfin_plugin.py.)"""
     repositories = client.call('/Repositories')
     if not isinstance(repositories, list):
         raise RuntimeError('jellyfin: unsupported list of plugin repositories')
-    if not any(isinstance(r, dict) and r.get('Url') == REPOSITORY for r in repositories):
-        client.call('/Repositories', 'POST', [*repositories, {'Name': NAME, 'Url': REPOSITORY, 'Enabled': True}])
-    query = urllib.parse.urlencode({'assemblyGuid': GUID, 'repositoryUrl': REPOSITORY})
+    if not any(isinstance(r, dict) and r.get('Url') == repository for r in repositories):
+        client.call('/Repositories', 'POST', [*repositories, {'Name': name, 'Url': repository, 'Enabled': True}])
+    query = urllib.parse.urlencode({'assemblyGuid': guid, 'repositoryUrl': repository})
     try:
-        client.call(f'/Packages/Installed/{urllib.parse.quote(NAME)}?{query}', 'POST')
+        client.call(f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', 'POST')
     except RuntimeError as exc:
         if str(exc) != 'jellyfin: HTTP 404':
             raise
         # Jellyfin finds no build of it for this Jellyfin (a new Jellyfin, a day before
         # the plugin's build for it), or could not read the plugin's repository.
-        raise SetupRequired(
-            'Jellyfin found no Jellyfin Enhanced for this Jellyfin version in the plugin repository (or could not '
-            'reach it): searching and asking for films in Jellyfin waits; Seerr itself works as before. Setup tries '
-            'again when it runs next'
-        ) from None
-    wait_for('install Jellyfin Enhanced', lambda: installed(client), clock, sleep)
-    log('jellyfin: Jellyfin Enhanced installed; Jellyfin starts again for it (a minute)')
+        raise SetupRequired(NO_BUILD.format(name=name, waits=waits)) from None
+    wait_for(f'install {name}', lambda: installed(client, guid), clock, sleep)
+    log(f'jellyfin: {name} installed; Jellyfin starts again for it (a minute)')
     client.call('/System/Restart', 'POST')
     sleep(10)  # it stops answering first
 
     def loaded():
         """The plugin once Jellyfin has started again with it (no longer waiting for it)."""
-        plugin = installed(client)
+        plugin = installed(client, guid)
         return plugin if plugin and plugin.get('Status') != 'Restart' else None
 
-    return wait_for('start again with Jellyfin Enhanced', loaded, clock, sleep)
+    return wait_for(f'start again with {name}', loaded, clock, sleep)
 
 
 def wanted_settings(root):
