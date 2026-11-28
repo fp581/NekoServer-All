@@ -957,7 +957,10 @@ class SetupWindowTests(unittest.TestCase):
                   'address': 'https://neko.ts.net:8443/', 'qr': 'data:image/svg+xml;base64,C', 'login': 'jellyfin',
                   'stores': stores}]  # fmt: skip
         page = {**self.PART, 'fields': {'show': '', 'answer': '', 'done': ''}, 'asking': 'show', 'steps': steps}
-        seen = self.page([self.asked('Show a login now? Type its number (Enter alone: go on): ', page)])
+        login = {'ok': True, 'username': 'neko_ab12', 'password': 'fetched-' + 'x' * 12}
+        seen = self.page([self.asked('Show a login now? Type its number (Enter alone: go on): ', page, login=login)])
+        # The step's login is on its card from the start: fetched as the page is drawn, nothing pressed.
+        self.assertEqual(seen['posts'], [['api/login', {'app': 'jellyfin'}]])
         self.assertEqual(
             seen['part'][0]['stores'],
             [

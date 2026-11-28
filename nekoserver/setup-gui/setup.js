@@ -793,8 +793,12 @@
       parts.push(address);
     }
     if (step.login) {
-      const { shown, button, note } = loginParts(step.login);
+      // The username and the password are on the step's own card from the start (1.0.1:
+      // the page that says which app to install and its address shows what to sign in
+      // with too); Hide takes them away.
+      const { shown, button, note, show } = loginParts(step.login);
       parts.push(el('div', { class: 'row-inputs' }, button, note), shown);
+      void show();
     }
     return parts;
   }
@@ -1151,8 +1155,7 @@
       shown.hidden = true;
       button.textContent = 'Show login';
     };
-    button.addEventListener('click', async () => {
-      if (!shown.hidden) return hide();
+    const show = async () => {
       note.textContent = '';
       let login = null;
       try {
@@ -1166,8 +1169,9 @@
       }
       showLogin(shown, login);
       button.textContent = 'Hide';
-    });
-    return { shown, button, note };
+    };
+    button.addEventListener('click', () => (shown.hidden ? show() : hide()));
+    return { shown, button, note, show };
   }
 
   /* One card for each saved login: its name and username, and "Show login", which asks
