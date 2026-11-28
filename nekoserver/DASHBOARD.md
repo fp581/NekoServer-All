@@ -154,6 +154,27 @@ Each kind can have up to 8 folders of yours connected; new downloads go to one p
 
 **A folder an app holds open** (a film playing from it, say) can't be disconnected right away: it is closed to new files at once, and the page says to restart the server; it is gone after the restart. **Copy its files into the library** starts at once. While it copies, the page shows how far it is (files and size copied of the total), the same on every device and after a reload, and says that backups and monthly updates wait until the copy is done. While a change is at work the page says **Working on it…**; a second change waits until it has finished, and so does a change while setup, an upgrade or a backup runs.
 
+## Drives
+
+The **Drives** page shows every disk in the server and where each kind of your data is kept. Looking needs your PIN, on every device; erasing a disk or deleting a copy asks for the PIN again and for words you type.
+
+**Adding a drive.** Connect the disk and press **Look again**. A disk that is not in use says what can be done with it:
+
+- **Use this drive**: it has one Linux filesystem (ext4, XFS or Btrfs). Its files are kept.
+- **Erase and prepare**: anything else (a new disk, one from Windows). Everything on it is erased and one ext4 filesystem is made. You type the disk's size and the end of its serial, as the page shows them.
+- No button, with the reason: the disk Linux runs from, a drive that already has a role, a disk that is mounted (unmount it first), a mirror's drive, swap, or a disk smaller than 8 GB.
+
+The drive becomes an **Extra drive** and is connected at every start. **Stop using this drive** disconnects one that holds nothing of NekoServer's; nothing on it is erased.
+
+**Giving your apps room on it.**
+
+- **Use for films, shows or music** on the Extra drive's card opens **Media folders** with *A new folder on an Extra drive* chosen: NekoServer makes a folder there for Jellyfin, Navidrome and the download apps, beside the library, and new downloads can go to it.
+- **Move to…** on a kind's card (photos, films and shows, music, Nextcloud files, backups) moves that kind whole. The files are copied while the apps keep running; for the last step every app pauses and starts again by itself (the page says how long it took last time). The old copy stays on the drive it came from until you press **Delete the old copy**; **Move back** uses it again. Photos and Nextcloud's files are always in one place: they are moved, not spread over two drives. The apps' own settings stay on the apps drive.
+
+**A mirror with a drive missing** shows **Add the replacement drive**, and the rebuild's progress.
+
+**While a change is at work** you can close the page: it goes on, and the page shows how it ended. After a power cut a change is finished or undone before the apps start. When a drive it needs is away, the page names it and offers **Try again** and **Give it up**.
+
 ## Error codes
 
 When something goes wrong, the dashboard shows a short code at the top of the page. "What does this mean?" opens this list.
