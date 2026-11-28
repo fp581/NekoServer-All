@@ -1,8 +1,8 @@
 # Changelog
 
-## v1.0.1 — (in progress)
+## v1.1.0 — (in progress)
 
-Storage from the dashboard: add a drive, move data to it, extra folders per app on more drives, and a button to rebuild a mirror.
+Storage from the dashboard: add a drive, move data to it, extra folders per app on more drives, and a button to rebuild a mirror. The Professional look is the one a new dashboard starts with; the cat (Moonlit Neko) is a choice in Settings. The apps open signed in on the server, and the phone step is one page. (What was being made as 1.0.1 is part of this release: 1.0.1 was never published.)
 
 ### Added
 - **A folder for films, shows or music on an Extra drive** (part C). The Media folders page offers **A new folder on an Extra drive** for each kind while one is connected, and each Extra drive's card on the Drives page has **Use for films, shows or music**, which opens it. NekoServer makes `<drive>/media/<kind>` for the apps and connects it as a folder used where it is (new downloads there if ticked); nothing else on the drive changes. It is kept as NekoServer's folder on that drive, so **Stop using this drive** waits until it is taken away. Music there gets the question asked for music on a NAS, **Back this up too?**, with the same default (yes).
