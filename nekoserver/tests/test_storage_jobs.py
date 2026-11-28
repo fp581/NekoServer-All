@@ -486,6 +486,33 @@ class WhatTheToolReadsTests(unittest.TestCase):
     """The unit's arguments and the settings name the files the root tool reads: only the
     control service's own request file, and the cards' catalogue inside the apps drive."""
 
+    def test_a_request_is_taken_away_when_its_job_ends_and_never_a_newer_one(self):
+        """1.1.0: the request file stayed after the job, and the control service counts a
+        young one as a job on its way: the page said "Working on it…" for up to a minute
+        after a look that took a second."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'request.json'
+            mine = {'format': storage_jobs.FORMAT, 'id': 'a' * 16, 'job': 'look'}
+            path.write_text(json.dumps(mine))
+            storage_jobs.request_done(str(path), mine)
+            self.assertFalse(path.exists())
+            storage_jobs.request_done(str(path), mine)  # gone already: nothing to do
+            newer = {**mine, 'id': 'b' * 16}
+            path.write_text(json.dumps(newer))
+            storage_jobs.request_done(str(path), mine)
+            self.assertEqual(json.loads(path.read_text()), newer)
+            # However the job ends, a refusal and a failure too.
+            path.write_text(json.dumps(mine))
+            with (
+                mock.patch.object(storage_jobs, 'REQUEST', path),
+                mock.patch('neko_common.read_settings', return_value={}),
+                mock.patch('neko_common.take_places'),
+                mock.patch.object(storage_jobs, 'run_request', side_effect=RuntimeError('cut off')),
+                self.assertRaises(RuntimeError),
+            ):
+                storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)])
+            self.assertFalse(path.exists())
+
     def test_only_the_control_services_request_file_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             own = Path(tmp) / 'request.json'

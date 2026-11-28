@@ -2179,6 +2179,23 @@ def read_request(path):
     return request
 
 
+def request_done(path, request):
+    """The request is taken away once its job has ended, however it ended (1.1.0). The
+    control service counts a request file younger than a minute as a job on its way
+    (storage.rs, ON_ITS_WAY: the time systemd may take to start this unit), so a file
+    left behind kept the Drives page on "Working on it…" with every button off for up to
+    a minute after a job that took a second (seen on a real server: the first look).
+    Only this job's own request: a newer one is never touched."""
+    from neko_common import read_journal
+
+    try:
+        waiting = read_journal(path, FORMAT)
+        if waiting and waiting.get('id') == request.get('id'):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def run_request(request, config, settings_files, state=None, folder=None, out=print):
     """One request, start to end. look only reads; every other job holds the operation lock."""
     from neko_common import OPERATION_LOCK, hold_operation
@@ -2730,7 +2747,12 @@ def main(argv=None):
     config = read_settings(given.config[0])
     take_places(config, given.config)
     if given.action == 'run':
-        return run_request(read_request(request_path(given.request)), config, given.config)
+        path = request_path(given.request)
+        request = read_request(path)
+        try:
+            return run_request(request, config, given.config)
+        finally:
+            request_done(path, request)
     return (resume if given.action == 'resume' else finish)(config, given.config)
 
 
