@@ -597,6 +597,7 @@ class Window:
                 body['text'],
                 skip=body.get('skip') is True,
                 fields=fields if isinstance(fields, dict) else None,
+                again=body.get('again') is True,
             )
         )
 

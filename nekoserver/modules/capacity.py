@@ -413,11 +413,30 @@ def installed(config):
     return (Path(config.get('data_mount', '/srv/nekoserver')) / 'docker-engine').is_dir()
 
 
+MEASURING = (
+    'Drive space: adding up your photos and Nextcloud files. With many of them, on a hard disk, this takes a few '
+    'minutes; setup is at work, and nothing needs to be pressed.'
+)
+
+
+def said_measuring(ctx):
+    """Said before the folders are added up, when there is something in them to add up
+    (1.1.0: setup said nothing for minutes on a server with a big photo library on a slow
+    hard disk, and looked stuck; a second Enter then answered the next question unseen)."""
+    try:
+        folders = (photo_library(ctx.config), archive_folder(ctx.config), cloud_files(ctx.config))
+        if any(Path(folder).is_dir() and any(Path(folder).iterdir()) for folder in folders):
+            ctx.log(MEASURING)
+    except (OSError, KeyError, TypeError, RuntimeError, ValueError):
+        pass  # nothing to add up that can be named: the check itself says what it finds
+
+
 def run(ctx, prompt=input, output=print):
     if not ctx.apply:
         ctx.log('Capacity check runs after the drives are chosen')
         return
     rerun = installed(ctx.config)
+    said_measuring(ctx)
     stop, warn = assess(ctx.config)
     if rerun:
         # The minimums are for a new install. Afterwards the drives fill with your own

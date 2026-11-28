@@ -83,7 +83,7 @@ Everything connected to this PC:
   6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
 ```
 
-The names in the details (`sda1`, `sdb1`) are Linux's own and can change at the next start. NekoServer remembers a drive by its ID (the UUID in the details), which you never have to type. Setup never formats a drive; for a new drive the list gives the command to run yourself.
+The names in the details (`sda1`, `sdb1`) are Linux's own and can change at the next start. NekoServer remembers a drive by its ID (the UUID in the details), which you never have to type. Setup never formats a drive; for a new drive the list gives the command to run yourself. Once you have formatted or plugged in a drive, type **r** instead of a drive's number and setup looks at the drives again (1.1.0); where no drive can have a role yet, setup waits for one instead of stopping.
 
 1. Each question names the role and what goes on that drive, for example `Number of the drive for your apps, photos and music (the apps drive)`. Type the drive's **number** from the list and press Enter. A drive that cannot have that role is in the list with the reason ("not this one: it is too small ..."); choosing it anyway says why and asks again.
 2. Each line comes with a recommended drive, marked in the list: press Enter to take it. Nothing is typed back: choosing a drive formats nothing and changes nothing on it, and setup says the choice back in words (`Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Nothing on it is changed by choosing it.`).
@@ -92,7 +92,7 @@ The names in the details (`sda1`, `sdb1`) are Linux's own and can change at the 
 5. The apps themselves (their settings and databases) are installed together, on the apps drive. A drive of their own for one group's apps is not offered yet.
 6. Then the removable drive for the offline backup. It is optional: Enter (in the window, **None for now**) leaves it out, saved as your choice, and nothing asks about it again.
 7. Then whether you already have films, shows or music: the folder of each (and any other folder of the same kind, up to 8, until you answer **That is all**), whether it is used where it is or copied into the library, and whether new ones are saved there too.
-8. **In the setup window** all of this is one page, **Where should NekoServer store your apps and files?**, with a list to choose from on every line and the recommended drive already chosen. A drive that cannot have a role is in the list with the reason and cannot be chosen. Press **Use these drives**.
+8. **In the setup window** all of this is one page, **Where should NekoServer store your apps and files?**, with a list to choose from on every line and the recommended drive already chosen. A drive that cannot have a role is in the list with the reason and cannot be chosen. **Look again** makes the page again from the drives as they are now (after you formatted or plugged one in). Press **Use these drives**. If you go **Back** from the review, the drives you chose are the ones chosen when the page comes again.
 
 Then come two more pages before the review: **the backup times** (Enter keeps the times shown) and **the app passwords** ([step 6](#6-app-passwords)). Then the review, and your `yes` (step 2). Everything from step 4 on happens once setup has started.
 

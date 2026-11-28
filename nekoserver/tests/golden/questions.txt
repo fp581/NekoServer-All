@@ -14,6 +14,8 @@ account_store.py
 backup_secrets.py
     Backup password:
     Same backup password again:
+drive_table.py
+    Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
     existing_new_files
     existing_media

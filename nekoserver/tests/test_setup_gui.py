@@ -277,6 +277,43 @@ class ProgressTests(unittest.TestCase):
         # Off a page, a field is simply asked.
         self.assertEqual(setup_progress.page_field('password', lambda prompt: 'typed', 'PIN: '), 'typed')
 
+    def test_look_again_from_the_window_makes_the_page_again_and_only_where_it_is_offered(self):
+        """1.1.0: the storage page's "Look again" (a drive formatted or plugged in while the
+        page was open). The question waiting is answered empty, and the page's next look at
+        an answer raises LookAgain, whatever field it is; nothing sent with it is kept."""
+        setup_progress.enable()
+        self.addCleanup(setup_progress.disable)
+        with setup_progress.page('storage', {'data_ssd': '', 'photos': ''}, again=True):
+            self.assertTrue(setup_progress.page_looks_again())
+            self.assertIs(setup_progress.page_shown()['again'], True)  # the window shows the button
+            record = setup_progress.question('Number of the drive: ')
+            taken = setup_progress.answer_from_window(record['seq'], '3', fields={'photos': 'ssd'}, again=True)
+            self.assertTrue(taken)
+            setup_progress.answered()
+            for field in ('data_ssd', 'photos'):
+                with self.assertRaises(setup_progress.LookAgain):
+                    setup_progress.page_answer(field)
+        # The page made again starts clean.
+        with setup_progress.page('storage', {'data_ssd': ''}, again=True):
+            self.assertIsNone(setup_progress.page_answer('data_ssd'))
+        # A page that does not offer it (and a question on no page) refuses it: still waiting.
+        with setup_progress.password_page('Dashboard PIN'):
+            self.assertFalse(setup_progress.page_looks_again())
+            record = setup_progress.question('PIN: ', secret=True)
+            self.assertFalse(setup_progress.answer_from_window(record['seq'], '', again=True))
+            self.assertTrue(setup_progress.answer_from_window(record['seq'], '1234'))
+            setup_progress.answered()
+        record = setup_progress.question('Go on? [yes/no]: ')
+        self.assertFalse(setup_progress.answer_from_window(record['seq'], '', again=True))
+        setup_progress.answer_from_window(record['seq'], 'yes')
+        setup_progress.answered()
+        self.assertFalse(setup_progress.page_looks_again())
+        # The window's request carries it (setup_gui passes it on), and the page shows its button.
+        self.assertIn("again=body.get('again') is True", (ROOT / 'setup_gui.py').read_text())
+        script = (ROOT / 'setup-gui/setup.js').read_text()
+        self.assertIn("$('ask-page-again').hidden = page.again !== true;", script)
+        self.assertIn("body = { seq, text: '', again: true }", script)
+
     def test_the_short_yes_or_no_gets_buttons_too(self):
         for text in ('Ready to start? [yes/no]: ', 'Does the NAS ask for a CHAP login? [y/N]: ', 'Go on? [Y/n] '):
             self.assertEqual(setup_progress.question_kind(text, False), 'yesno', text)

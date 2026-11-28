@@ -255,6 +255,78 @@ def in_use(user, run=subprocess.run):
     return False
 
 
+# While Firefox is open the job keeps looking, every two seconds, for this long; the timer
+# starts it again half a minute later, so Firefox closed for a minute is always noticed.
+WATCH_SECONDS = 270
+LOOK_EVERY = 2
+CLOSING_SECONDS = 4  # Firefox writes its settings as it closes
+ASKED_STAMP = 'reports/browser-signin-asked'
+ASK_EVERY = 24 * 3600  # the person is asked to close Firefox once a day at most
+WAITING_SAID = (
+    'Close Firefox for a minute',
+    'Then your NekoServer apps open signed in on this PC. NekoServer notices when Firefox is closed, signs in, '
+    'and tells you when you can open it again.',
+)
+DONE_SAID = (
+    'Your apps now open signed in',
+    'NekoServer signed Firefox on this PC in to them. You can open Firefox again.',
+)
+
+
+def tell(user, title, words, run=subprocess.run, which=shutil.which):
+    """A notification on the person's desktop, when they are signed in to it (their session's
+    message bus is there) and the desktop can show one. True when it was handed over.
+    1.1.0, seen on a real PC: Firefox stayed open for days, the job waited without a word,
+    and every app went on asking for its login."""
+    bus = Path('/run/user') / str(user.pw_uid) / 'bus'
+    if not bus.exists():
+        return False
+    env = ['env', f'DBUS_SESSION_BUS_ADDRESS=unix:path={bus}', f'XDG_RUNTIME_DIR={bus.parent}']
+    as_them = [] if os.geteuid() == user.pw_uid else ['runuser', '-u', user.pw_name, '--']
+    if which('notify-send'):
+        said = ['notify-send', '--app-name=NekoServer', '--icon=dialog-information', title, words]
+    elif which('gdbus'):
+        said = [
+            'gdbus', 'call', '--session', '--dest', 'org.freedesktop.Notifications',
+            '--object-path', '/org/freedesktop/Notifications', '--method', 'org.freedesktop.Notifications.Notify',
+            'NekoServer', '0', 'dialog-information', title, words, '[]', '{}', '-1',
+        ]  # fmt: skip
+    else:
+        return False
+    try:
+        return run([*as_them, *env, *said], capture_output=True, timeout=20, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def ask_to_close(user, stamp, now=time.time):
+    """The person asked, once a day at most, to close Firefox for a minute. True when asked now."""
+    try:
+        if now() - stamp.stat().st_mtime < ASK_EVERY:
+            return False
+    except OSError:
+        pass  # never asked
+    if not tell(user, *WAITING_SAID):
+        return False
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text('')
+    except OSError:
+        pass
+    return True
+
+
+def closed_within(user, seconds, in_use=None, clock=time.monotonic, sleep=time.sleep):
+    """Whether the person's Firefox is closed, looked at every two seconds for `seconds`."""
+    in_use = in_use or globals()['in_use']
+    end = clock() + seconds
+    while in_use(user):
+        if clock() >= end:
+            return False
+        sleep(LOOK_EVERY)
+    return True
+
+
 def port_free(port=PORT):
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -369,10 +441,18 @@ def main(argv=None):
         desktop.finish_later(config, None, print)
         return 0
     if in_use(user):
-        print('Browser sign-in: Firefox is open; waiting for it to be closed')
-        return 0
+        # Asked once a day, then watched for: closed for a minute is enough (1.1.0; before,
+        # the job looked every five minutes and said nothing, so it never met Firefox closed).
+        stamp = Path(config['data_mount']) / ASKED_STAMP
+        if ask_to_close(user, stamp):
+            print('Browser sign-in: asked on the desktop to close Firefox for a minute')
+        if not closed_within(user, WATCH_SECONDS):
+            print('Browser sign-in: Firefox is open; waiting for it to be closed')
+            return 0
+        time.sleep(CLOSING_SECONDS if WATCH_SECONDS else 0)
     report = desktop.sign_browser_in(ctx, user, home, from_setup=False)
-    desktop.finish_later(config, report, print)
+    if not desktop.finish_later(config, report, print) and report and 'not_signed_in' not in report['apps'].values():
+        tell(user, *DONE_SAID)
     return 0
 
 

@@ -278,19 +278,21 @@
 
   /* The ways to answer: off while an answer is on its way, on again for the next question. */
   function askControls(enabled) {
-    for (const id of ['ask-send', 'ask-page-send', 'ask-page-skip']) $(id).disabled = !enabled;
+    for (const id of ['ask-send', 'ask-page-send', 'ask-page-skip', 'ask-page-again']) $(id).disabled = !enabled;
     for (const b of askButtons()) b.disabled = !enabled;
     for (const input of [...Object.values(pageInputs), ...pickInputs]) input.disabled = !enabled;
     for (const option of $('ask-options').children) option.disabled = !enabled;
   }
 
   /* `fields`: the other answers of a page (the backup times, a password's second entry), sent with the one asked. */
-  async function answer(seq, text, skip = false, fields = null) {
+  async function answer(seq, text, skip = false, fields = null, again = false) {
     askControls(false);
     $('ask-note').textContent = skip ? 'Left for now. Setup goes on in a moment…' : 'Sent. Setup goes on in a moment…';
+    if (again) $('ask-note').textContent = 'Looking at the drives again…';
     try {
       let body = { seq, text };
-      if (skip) body = { seq, text: '', skip: true };
+      if (again) body = { seq, text: '', again: true };
+      else if (skip) body = { seq, text: '', skip: true };
       else if (fields) body = { seq, text, fields };
       const { ok } = await post('api/answer', body);
       if (!ok) $('ask-note').textContent = 'That question was already answered in the terminal.';
@@ -319,6 +321,12 @@
     // the terminal); a step that is left takes what Ctrl+D gives there.
     if (page?.form === 'ask' && !page.leave && page.skip != null) void answer(askedSeq, page.skip);
     else void answer(askedSeq, '', true);
+  });
+
+  // The storage page's "Look again": setup reads the drives anew and shows the page again
+  // (a drive formatted or plugged in while the page was open). Nothing chosen on it is sent.
+  $('ask-page-again').addEventListener('click', () => {
+    if (askedSeq != null) void answer(askedSeq, '', false, null, true);
   });
 
   /* ---- pages: related questions shown and answered together.
@@ -1041,7 +1049,7 @@
           ' · ' +
           drive.what +
           (drive.why ? ' (not this one: ' + drive.why.split('. ')[0] + ')' : '') +
-          (String(drive.number) === role.recommended ? ' (recommended)' : ''),
+          (String(drive.number) === role.recommended ? (role.before ? ' (chosen before)' : ' (recommended)') : ''),
         off: drive.why
       }));
       options.unshift({ value: '', text: role.optional ? 'None for now' : 'Choose a drive…' });
@@ -1347,6 +1355,7 @@
     $('ask-page-send').hidden = kind.sends ? !kind.sends(page) : false;
     $('ask-page-skip').hidden = !(typeof kind.skip === 'function' ? kind.skip(page) : kind.skip);
     $('ask-page-skip').textContent = page.skip_label || 'Skip for now';
+    $('ask-page-again').hidden = page.again !== true;
   }
 
   function showQuestion(q, current) {

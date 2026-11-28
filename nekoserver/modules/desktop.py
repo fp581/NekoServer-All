@@ -121,8 +121,9 @@ def shortcuts(config, which=find_program, launcher=LAUNCHER):
 SIGNIN_REPORT = 'reports/browser-signin.json'
 # Firefox's settings folder can be used by one Firefox at a time, and during setup
 # Firefox is open (the setup window is in it). What could not be done then is done by
-# this job: a few minutes after the PC starts, and every few minutes after, it signs in
-# as soon as Firefox is closed, and takes itself away once every app is signed in.
+# this job: a few minutes after the PC starts, and from then on, it watches for Firefox
+# being closed (looking every two seconds; the person is asked on the desktop to close it
+# for a minute), signs in, and takes itself away once every app is signed in.
 SIGNIN = 'nekoserver-browser-signin'
 SIGNIN_TIMER = SIGNIN + '.timer'
 SIGNIN_SERVICE = SIGNIN + '.service'
@@ -130,8 +131,8 @@ SIGNIN_SERVICE = SIGNIN + '.service'
 # is down, a login changed in the app) before it stops trying; setup's next run starts it again.
 SIGNIN_TRIES = 12
 LATER = (
-    'It is done by itself within a few minutes of Firefox being closed, and when this PC next starts; '
-    'until then an app asks for its login once.'
+    'It is done by itself as soon as Firefox is closed for a minute (a message on the desktop asks for that, and '
+    'says when it is done), and when this PC next starts; until then an app asks for its login once.'
 )
 
 
@@ -143,7 +144,7 @@ def signin_units(data, release):
         '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
         f'ExecStart=/usr/bin/python3 -Es {release}/browser_signin.py run --config {release}/config.json\n',
         SIGNIN_TIMER: '[Unit]\nDescription=NekoServer signs this PC\'s browser in to the apps\n'
-        f'[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=5min\nUnit={SIGNIN_SERVICE}\n'
+        f'[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=30s\nUnit={SIGNIN_SERVICE}\n'
         '[Install]\nWantedBy=timers.target\n',
     }
 

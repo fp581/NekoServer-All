@@ -182,6 +182,10 @@ function fillPage(state) {
 function skipPage(state) {
   if (state.skipPage) elements['ask-page-skip'].fire('click');
 }
+// {"lookAgain": true} presses the storage page's Look again.
+function lookAgain(state) {
+  if (state.lookAgain) elements['ask-page-again'].fire('click');
+}
 // A list to pick from: {"search": "rad"} types into its search box.
 function searchList(state) {
   if (state.search == null) return;
@@ -247,6 +251,7 @@ const BEFORE_LOGIN = [
   backOnReview,
   fillPage,
   skipPage,
+  lookAgain,
   searchList,
   tickRecommended,
   tickRows,
@@ -449,6 +454,7 @@ console.log(
     advice: elements['ask-pick-advice']?.textContent ?? '',
     send: elements['ask-page-send']?.textContent ?? '',
     skipHidden: elements['ask-page-skip']?.hidden ?? null,
+    againHidden: elements['ask-page-again']?.hidden ?? null,
     placeholder: elements['ask-input']?.placeholder ?? '',
     yesnoHidden: elements['ask-yesno']?.hidden ?? null,
     retry: (elements['ask-page']?.children ?? [])

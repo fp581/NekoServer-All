@@ -255,7 +255,7 @@ class DesktopStepTests(unittest.TestCase):
         report = self.step(sign_in_all)
         self.assertEqual(set(report['apps'].values()), {'not_signed_in'})
         # 1.0.1: during setup Firefox is open (the setup window is in it); a job finishes it.
-        self.assertIn('It is done by itself within a few minutes of Firefox being closed', self.log[0])
+        self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
         self.assertEqual(report['tries'], 0)  # nothing was tried
 
     def units(self):
@@ -312,14 +312,77 @@ class DesktopStepTests(unittest.TestCase):
             mock.patch.object(desktop, 'finish_later') as later,
             mock.patch('builtins.print'),
         ):
-            with mock.patch.object(browser_signin, 'in_use', return_value=True):
+            with (
+                mock.patch.object(browser_signin, 'in_use', return_value=True),
+                mock.patch.object(browser_signin, 'WATCH_SECONDS', 0),
+                mock.patch.object(browser_signin, 'tell', return_value=True) as told,
+            ):
                 self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
+                # 1.1.0: the person is asked on the desktop to close Firefox, once a day.
+                self.assertEqual(told.call_args.args[1:], browser_signin.WAITING_SAID)
+                self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
+                told.assert_called_once()
             signed.assert_not_called()
             later.assert_not_called()  # the job stays for the next look
             with mock.patch.object(browser_signin, 'in_use', return_value=False):
                 self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
             self.assertFalse(signed.call_args.kwargs['from_setup'])
             later.assert_called_once()
+
+    def test_firefox_closed_for_a_minute_is_noticed_and_the_person_is_told_when_it_is_done(self):
+        """1.1.0, a real PC: Firefox was open for days; the job looked every five minutes,
+        said nothing, and never signed in. It now watches while Firefox is open, signs in
+        when it is closed, and says on the desktop that Firefox can be opened again."""
+        looks = iter([True, True, True, False])
+        clock = Clock()
+        self.assertTrue(browser_signin.closed_within(USER, 60, lambda user: next(looks), clock, clock.sleep))
+        self.assertEqual(clock.now, 3 * browser_signin.LOOK_EVERY)
+        clock = Clock()
+        self.assertFalse(browser_signin.closed_within(USER, 10, lambda user: True, clock, clock.sleep))
+        self.assertLessEqual(clock.now, 10 + browser_signin.LOOK_EVERY)
+        done = {'apps': {'jellyfin': 'signed_in'}}
+        with (
+            mock.patch('os.geteuid', return_value=0),
+            mock.patch('neko_common.read_settings', return_value=self.config),
+            mock.patch.object(desktop.tv, 'desktop_user', return_value=(USER, Path(USER.pw_dir))),
+            mock.patch.object(desktop, 'sign_browser_in', return_value=done),
+            mock.patch.object(desktop, 'finish_later', return_value=False),
+            mock.patch.object(browser_signin, 'in_use', side_effect=[True, True, False]),
+            mock.patch.object(browser_signin.time, 'sleep'),
+            mock.patch.object(browser_signin, 'tell', return_value=True) as told,
+            mock.patch('builtins.print'),
+        ):
+            self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
+        self.assertEqual(
+            [call.args[1:] for call in told.call_args_list], [browser_signin.WAITING_SAID, browser_signin.DONE_SAID]
+        )
+        self.assertTrue((self.data / browser_signin.ASKED_STAMP).is_file())
+        self.assertIn('OnUnitInactiveSec=30s', desktop.signin_units(self.data, self.data)[desktop.SIGNIN_TIMER])
+
+    def test_a_message_goes_to_the_persons_own_desktop_or_nowhere(self):
+        ran = []
+
+        def run(argv, **how):
+            ran.append(argv)
+            return mock.Mock(returncode=0)
+
+        bus = mock.patch.object(browser_signin.Path, 'exists', return_value=True)
+        with bus, mock.patch('os.geteuid', return_value=0):
+            sent = browser_signin.tell(USER, 'Title', 'Words', run, lambda name: '/usr/bin/' + name)
+            self.assertTrue(sent)
+            argv = ran[0]
+            self.assertEqual(argv[:4], ['runuser', '-u', USER.pw_name, '--'])
+            self.assertIn(f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{USER.pw_uid}/bus', argv)
+            self.assertEqual(argv[-2:], ['Title', 'Words'])
+            self.assertIn('notify-send', argv)
+            # No notify-send: the desktop's own message service is asked directly.
+            browser_signin.tell(USER, 'Title', 'Words', run, lambda name: name == 'gdbus' and '/usr/bin/gdbus')
+            self.assertIn('org.freedesktop.Notifications.Notify', ran[1])
+            self.assertFalse(browser_signin.tell(USER, 'Title', 'Words', run, lambda name: None))
+        # Nobody signed in to the desktop: nothing is run.
+        with mock.patch.object(browser_signin.Path, 'exists', return_value=False):
+            self.assertFalse(browser_signin.tell(USER, 'Title', 'Words', run, lambda name: '/usr/bin/' + name))
+        self.assertEqual(len(ran), 2)
 
     def test_nothing_is_done_with_saved_logins_switched_off(self):
         self.config['accounts'] = {'enabled': False}

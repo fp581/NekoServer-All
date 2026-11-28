@@ -918,6 +918,21 @@ class SetupWindowTests(unittest.TestCase):
         # Nothing chosen for a line that needs a drive: said, not sent.
         seen = self.page([self.asked(question, page, leave=True)])
         self.assertEqual((seen['posts'], seen['note']), ([], 'Choose a drive for “Apps drive” first.'))
+        # 1.1.0: the drives looked at again (one formatted or plugged in while the page was
+        # open), where setup offers it: its own button, which sends nothing chosen on the page.
+        self.assertTrue(seen['againHidden'])
+        again = {**page, 'again': True}
+        seen = self.page([self.asked(question, again)])
+        self.assertFalse(seen['againHidden'])
+        seen = self.page([self.asked(question, again, lookAgain=True)])
+        self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'again': True}]])
+        self.assertEqual(seen['note'], 'Looking at the drives again…')
+        # A drive chosen before Back was pressed on the review is said as that.
+        before = {**page, 'roles': [{**page['roles'][0], 'recommended': '2', 'before': True}, *page['roles'][1:]]}
+        seen = self.page([self.asked(question, before)])
+        self.assertEqual(
+            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 466 GB SSD, named "apps" (chosen before)'
+        )
         # The apps and the backups on one drive: sent (setup says what that means).
         both = {'ask-page-data_ssd': '2', 'ask-page-media_hdd': '2'}
         seen = self.page([self.asked(question, page, fill=both)])

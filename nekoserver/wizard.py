@@ -536,6 +536,11 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
         if chosen is None:
             return False
         answer = review_page(path, chosen, asking)
+        if storage:
+            # Back: the page asked again starts from the drives chosen on this one (1.1.0).
+            from modules import storage as storage_step
+
+            storage_step.chosen_before(None if answer in (APPROVED, STOPPED) else chosen)
         if answer == APPROVED:
             keep_storage(path, chosen)
             return True
