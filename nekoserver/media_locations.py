@@ -1218,6 +1218,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         out.update(state='failed', message=f'Something went wrong: {exc}. Nothing more was changed. Run setup again.')
     out['log'] = out['log'][-40:]
     write_result(folder, out)
+    if out.get('asked', {}).get('change') != 'look' and os.geteuid() == 0:
+        neko_common.fresh_readings()  # the Drives page shows the folders made on its drives
     print(f'Media folders: {out["state"]}: {out["message"]}')
     return 0
 

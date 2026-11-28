@@ -353,6 +353,26 @@ def hold_operation(lock=None, wait=False):
     return held
 
 
+COLLECT_UNIT = 'nekoserver-dashboard-collect.service'
+
+
+def fresh_readings(run=None):
+    """The dashboard's readings taken now, not at the next minute: asked for by a job of the
+    Drives or Media folders page as it ends (1.1.0). The page shows what the last reading
+    found, so for up to a minute after a job it showed the drives as they were before it:
+    a disk just connected was not there after "Look again", and "Delete the old copy" was
+    offered for a copy "Move back" had just used again (seen on a real server; the server
+    refused it). Not waited for, and nothing is wrong when it can not be asked."""
+    import subprocess
+
+    try:
+        (run or subprocess.run)(
+            ['systemctl', 'start', '--no-block', COLLECT_UNIT], capture_output=True, timeout=15, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def read_journal(journal, expected_format):
     """A job's record (journal) as a dict, or None when it is missing, unreadable, not a
     JSON object or not of `expected_format` (an upgrade's and a drive move's differ)."""

@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -512,6 +513,29 @@ class WhatTheToolReadsTests(unittest.TestCase):
             ):
                 storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)])
             self.assertFalse(path.exists())
+
+    def test_a_job_that_ends_asks_for_fresh_readings_for_the_page(self):
+        """1.1.0: the page showed the drives as they were before the job for up to a minute."""
+        import neko_common
+
+        ran = []
+        neko_common.fresh_readings(lambda argv, **more: ran.append((argv, more)))
+        self.assertEqual(ran[0][0], ['systemctl', 'start', '--no-block', 'nekoserver-dashboard-collect.service'])
+        # Never a failure of the job: systemctl missing, or taking too long.
+        for error in (OSError('no systemctl'), subprocess.TimeoutExpired('systemctl', 15)):
+            neko_common.fresh_readings(mock.Mock(side_effect=error))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'request.json'
+            path.write_text(json.dumps({'format': storage_jobs.FORMAT, 'id': 'a' * 16, 'job': 'look'}))
+            with (
+                mock.patch.object(storage_jobs, 'REQUEST', path),
+                mock.patch('neko_common.read_settings', return_value={}),
+                mock.patch('neko_common.take_places'),
+                mock.patch.object(storage_jobs, 'run_request', return_value=0),
+                mock.patch('neko_common.fresh_readings') as asked,
+            ):
+                self.assertEqual(storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)]), 0)
+            asked.assert_called_once_with()
 
     def test_only_the_control_services_request_file_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:

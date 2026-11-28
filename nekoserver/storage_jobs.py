@@ -2753,6 +2753,9 @@ def main(argv=None):
             return run_request(request, config, given.config)
         finally:
             request_done(path, request)
+            from neko_common import fresh_readings
+
+            fresh_readings()
     return (resume if given.action == 'resume' else finish)(config, given.config)
 
 

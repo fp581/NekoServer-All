@@ -33,6 +33,8 @@ WRITE = {
     'nekoserver-maintenance-resume.service',
     'nekoserver-maintenance-retry.service',
     'nekoserver-media-folders.service',
+    # Extra room (1.1.0): it changes where new downloads go and tells the apps, as the page's change does.
+    'nekoserver-media-overflow.service',
     'nekoserver-mirror-start.service',
     'nekoserver-music-backup.service',
     'nekoserver-nextcloud-resume.service',
