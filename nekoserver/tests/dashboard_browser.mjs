@@ -178,6 +178,85 @@ const CHECKS = {
     await page.waitForTimeout(500);
     return { shown, dialog, errors: page.errorsSeen };
   },
+  /* Every button of the Drives page pressed in turn (1.1.0: none of them was pressed by a
+     test in a browser): Use this drive, Erase and prepare (its typed words and PIN), Stop
+     using this drive, Move back, Delete the old copy, and an Extra drive's "Use for films,
+     shows or music", which must land on the Media folders form for that drive. What each
+     dialog said and whether its button waited for the words. */
+  async drivesButtons(browser, { width, look }) {
+    const page = await open(browser, 'drives', width, [], look);
+    await page.waitForSelector('.drive-disk button');
+    const press = async words => {
+      await page.evaluate(label => {
+        [...document.querySelectorAll('#drives button, main button')]
+          .find(b => b.textContent.trim() === label && !b.disabled && b.offsetParent)
+          .click();
+      }, words);
+      await page.waitForSelector('#dialog[open]');
+    };
+    const said = () =>
+      page.evaluate(() => ({
+        title: document.querySelector('#dialog h2, #dialog h3')?.textContent ?? '',
+        typed: document.getElementById('drive-confirm') !== null,
+        wide: document.getElementById('dialog').scrollWidth > document.getElementById('dialog').clientWidth + 1
+      }));
+    const confirm = async label => {
+      await page.evaluate(words => {
+        [...document.querySelectorAll('#dialog button')].find(b => b.textContent.trim() === words).click();
+      }, label);
+      await page.waitForTimeout(400);
+    };
+    const typedOff = () => page.evaluate(() => document.querySelector('#dialog button[type=submit]').disabled);
+    const seen = {
+      buttons: await page.evaluate(() =>
+        [...document.querySelectorAll('.drive-disk button, .drive-kind button, #drives .update-actions button')].map(
+          b => b.textContent.trim()
+        )
+      )
+    };
+    await press('Use this drive');
+    seen.use = await said();
+    await confirm('Use this drive');
+    await press('Erase and prepare');
+    seen.erase = await said();
+    seen.eraseFacts = await page.evaluate(() =>
+      [...document.querySelectorAll('#dialog .drive-facts dd')].map(d => d.textContent)
+    );
+    await page.fill('#drive-confirm', 'wrong words');
+    await page.fill('#drive-pin', '2468');
+    seen.eraseOffWrong = await typedOff();
+    await page.fill('#drive-confirm', '500 gb  0002');
+    seen.eraseOffRight = await typedOff();
+    await page.click('#dialog button[type=submit]');
+    await page.waitForTimeout(400);
+    await press('Stop using this drive');
+    seen.release = await said();
+    await confirm('Stop using it');
+    await press('Move back');
+    seen.back = await said();
+    await confirm('Move back');
+    await press('Delete the old copy');
+    seen.remove = await said();
+    await page.fill('#drive-confirm', 'delete music');
+    await page.fill('#drive-pin', '2468');
+    await page.click('#dialog button[type=submit]');
+    await page.waitForTimeout(400);
+    // The Extra drive's own button, clicked: the Media folders form, for that drive.
+    await page.evaluate(() => {
+      [...document.querySelectorAll('main button')]
+        .find(b => b.textContent.trim() === 'Use for films, shows or music')
+        .click();
+    });
+    await page.waitForSelector('#media-drive');
+    await until(page, () => !document.getElementById('media-drive').closest('label').hidden);
+    seen.media = await page.evaluate(() => ({
+      route: location.hash,
+      how: document.querySelector('#media-how-made').checked,
+      drive: document.getElementById('media-drive').value,
+      kind: document.getElementById('media-kind').value
+    }));
+    return { ...seen, errors: page.errorsSeen };
+  },
   /* "Use for films, shows or music" on an Extra drive (the Drives page's button, part C):
      the Media folders form with "A new folder on an Extra drive" chosen for that drive, new
      downloads ticked and the form sent. What the form showed, and focus left on the drive. */
