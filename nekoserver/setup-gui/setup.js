@@ -752,8 +752,34 @@
      its QR code, and "Show login" for the login it is signed in with. */
   function stepExtras(step) {
     const parts = [];
+    // The phone's app in its store: a code to scan for an iPhone, one for an Android phone.
+    const stores = (step.stores || []).filter(store => store.qr);
+    if (stores.length) {
+      parts.push(
+        el(
+          'div',
+          { class: 'step-stores' },
+          el('small', { class: 'muted', text: 'Get the app: scan the code for your phone with its camera.' }),
+          ...stores.map(store => {
+            const code = el('img', {
+              class: 'login-qr',
+              alt: store.app + ' for ' + store.phone + ' as a QR code',
+              width: '120',
+              height: '120'
+            });
+            code.src = store.qr;
+            return el('figure', { class: 'step-store' }, code, el('figcaption', { text: store.phone + ': ' + store.app }));
+          })
+        )
+      );
+    }
     if (step.address) {
-      const address = el('div', { class: 'step-address' }, el('code', { text: step.address }));
+      const address = el(
+        'div',
+        { class: 'step-address' },
+        el('small', { class: 'muted', text: 'The address to enter in the app:' }),
+        el('code', { text: step.address })
+      );
       if (step.qr) {
         const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '120', height: '120' });
         code.src = step.qr;
@@ -1159,27 +1185,39 @@
     $('ask-page').replaceChildren(...cards);
   }
 
-  /* The password as text you can copy, and as a QR code for the phone's camera. */
-  function showLogin(target, login) {
-    const field = el('input', { type: 'text', readonly: '', 'aria-label': 'Password', class: 'login-password' });
-    field.value = login.password;
+  /* One of a login's two values, as large text a phone's camera reads, with Copy. */
+  function loginValue(name, value) {
+    const field = el('input', { type: 'text', readonly: '', 'aria-label': name, class: 'login-password' });
+    field.value = value;
     const copy = el('button', { type: 'button', class: 'secondary', text: 'Copy' });
     copy.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(login.password);
+        await navigator.clipboard.writeText(value);
         copy.textContent = 'Copied';
       } catch {
         field.select?.();
         copy.textContent = 'Select and copy it';
       }
     });
-    const parts = [el('div', { class: 'row-inputs' }, field, copy)];
-    if (login.qr) {
-      const code = el('img', { class: 'login-qr', alt: 'The password as a QR code', width: '180', height: '180' });
-      code.src = login.qr;
-      parts.push(code, el('small', { text: 'Scan it with the phone camera: it shows the password as text to paste.' }));
-    }
-    target.replaceChildren(...parts);
+    return el(
+      'div',
+      { class: 'login-value' },
+      el('small', { class: 'muted', text: name }),
+      el('div', { class: 'row-inputs' }, field, copy)
+    );
+  }
+
+  /* The username and the password as text to copy, far apart (setup.css): a phone's
+     camera pointed at one does not take the other with it. No QR code of either: the
+     page's codes are for the phone's apps and the server's address. */
+  function showLogin(target, login) {
+    // The line of help is first: nothing else stands near the password.
+    target.replaceChildren(
+      el('small', { text: 'Point the phone camera at one, hold on the text and copy it. Capital letters matter.' }),
+      loginValue('Username', login.username),
+      el('div', { class: 'login-apart', 'aria-hidden': 'true' }),
+      loginValue('Password', login.password)
+    );
     target.hidden = false;
   }
 

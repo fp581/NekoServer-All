@@ -3,6 +3,7 @@
 import guided_setup
 import gateway_tools
 import phone_guide
+import setup_progress
 from neko_common import atomic_json
 from pathlib import Path
 import json
@@ -37,7 +38,10 @@ def phone_steps(ctx, result, done=()):
         page = phone_guide.write_page(ctx.config, links)
         page_target = [('page', str(page))]
         first = (
-            'A page with QR codes opened on this PC. Keep it open: every app below has a code '
+            'The setup window has every code on this one page: for each app, a code that opens it in the '
+            'phone\'s app store, and a code of its address, to scan with the phone camera instead of typing.'
+            if setup_progress.has_window()
+            else 'A page with QR codes opened on this PC. Keep it open: every app below has a code '
             'you can scan with the phone camera instead of typing the address.'
         )
     except (OSError, RuntimeError) as exc:
@@ -59,6 +63,14 @@ def phone_steps(ctx, result, done=()):
                 'Turn Tailscale on. It must be on whenever you use your apps, at home or away.',
                 'Done when the Tailscale app on the phone shows "Connected".',
             ],
+            'window': {
+                'lines': [
+                    'Install Tailscale on the phone: scan the code for your phone below.',
+                    'Open it, allow it to add a VPN, and sign in with the SAME account you used for this server.',
+                    'Turn Tailscale on, and leave it on whenever you use your apps. Done when it shows "Connected".',
+                ],
+                'stores': phone_guide.stores_shown(phone_guide.TAILSCALE_STORES),
+            },
         }
     ]
     for app in phone_guide.APPS:

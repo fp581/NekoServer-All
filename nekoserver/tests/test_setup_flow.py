@@ -636,7 +636,7 @@ class SetupWindowTests(unittest.TestCase):
         page = {'form': 'logins', 'fields': {'answer': ''}, 'asking': 'answer', 'apps': apps}
         question = 'Show a login now? Type its number (Enter alone: go on): '
         fetched = 'fetched-' + 'x' * 12
-        login = {'ok': True, 'username': 'neko_ab12', 'password': fetched, 'qr': 'data:image/svg+xml;base64,QR'}
+        login = {'ok': True, 'username': 'neko_ab12', 'password': fetched}
         # Until the button is pressed nothing of the password is on the page.
         seen = self.page([self.asked(question, page, login=login)])
         self.assertEqual(seen['prompt'], 'Your login for this step is saved on this server.')
@@ -652,9 +652,10 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, page, login=login, showLogin=1)])
         self.assertEqual(seen['posts'], [['api/login', {'app': 'jellyfin'}]])
         shown = seen['logins'][0]
-        self.assertEqual(
-            (shown['hidden'], shown['password'], shown['qr'], shown['button']), (False, fetched, login['qr'], 'Hide')
-        )
+        self.assertEqual((shown['hidden'], shown['password'], shown['button']), (False, fetched, 'Hide'))
+        # 1.0.1: the username is shown too, with a space between it and the password for a
+        # phone's camera to copy one without the other, and no QR code of either.
+        self.assertEqual((shown['shownUser'], shown['apart'], shown['pictures']), ('neko_ab12', 'login-apart', 0))
         self.assertTrue(seen['logins'][1]['hidden'])
         # Pressed again it is hidden, and gone from the page.
         seen = self.page([self.asked(question, page, login=login, showLogin=[1, 1])])
@@ -945,6 +946,27 @@ class SetupWindowTests(unittest.TestCase):
             {'id': 'away_from_home', 'title': 'Check it works away from home', 'lines': ['Turn off Wi-Fi.'], 'done': False},
         ],
     }  # fmt: skip
+
+    def test_a_step_of_a_part_has_a_code_for_its_app_in_each_phone_store(self):
+        """1.0.1: the codes on the page are for the phone's apps (and the address), never a password."""
+        stores = [
+            {'phone': 'iPhone', 'app': 'Streamyfin', 'url': 'https://apps.apple.com/app/x', 'qr': 'data:image/svg+xml;base64,A'},
+            {'phone': 'Android', 'app': 'Streamyfin', 'url': 'https://play.google.com/x', 'qr': 'data:image/svg+xml;base64,B'},
+        ]  # fmt: skip
+        steps = [{'id': 'jellyfin', 'title': 'Jellyfin: movies and shows', 'lines': ['Open it.'], 'done': False,
+                  'address': 'https://neko.ts.net:8443/', 'qr': 'data:image/svg+xml;base64,C', 'login': 'jellyfin',
+                  'stores': stores}]  # fmt: skip
+        page = {**self.PART, 'fields': {'show': '', 'answer': '', 'done': ''}, 'asking': 'show', 'steps': steps}
+        seen = self.page([self.asked('Show a login now? Type its number (Enter alone: go on): ', page)])
+        self.assertEqual(
+            seen['part'][0]['stores'],
+            [
+                ['iPhone: Streamyfin', 'data:image/svg+xml;base64,A', 'Streamyfin for iPhone as a QR code'],
+                ['Android: Streamyfin', 'data:image/svg+xml;base64,B', 'Streamyfin for Android as a QR code'],
+            ],
+        )
+        # The terminal's "Show a login now?" is on this same page: its prompt and button are the part's.
+        self.assertEqual((seen['prompt'], seen['send']), ('Set up your phone', 'Continue'))
 
     def test_a_part_shows_what_setup_checked_itself_above_its_steps(self):
         """0.50.0, the wizard (P08): passed, not yet, or not known (never shown as passed)."""

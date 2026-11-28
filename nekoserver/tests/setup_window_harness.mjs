@@ -406,8 +406,17 @@ console.log(
       .map(card => {
         const choice = card.children[card.children.length - 1];
         const input = choice.children[1].children[0];
+        // The phone's app in its store: a code for each kind of phone, its name under it.
+        const stores = card.children.find(part => part.className === 'step-stores');
         return {
           title: card.children[0].textContent,
+          ...(stores
+            ? {
+                stores: stores.children
+                  .filter(part => part.className === 'step-store')
+                  .map(tile => [tile.children[1].textContent, tile.children[0].src, tile.children[0].alt])
+              }
+            : {}),
           lines: card.children.length === 3 ? card.children[1].children.map(line => line.textContent) : [],
           caption: choice.children[0].textContent,
           on: input.checked,
@@ -456,8 +465,11 @@ console.log(
         title: card.children[0].textContent,
         user: card.children[1].textContent,
         hidden: card.children[2].hidden,
-        password: card.children[2].children[0]?.children[0]?.value ?? null,
-        qr: card.children[2].children[1]?.src ?? null,
+        // What Show login put there: a line of help, the username, the space between, the password.
+        shownUser: card.children[2].children[1]?.children[1]?.children[0]?.value ?? null,
+        apart: card.children[2].children[2]?.className ?? null,
+        password: card.children[2].children[3]?.children[1]?.children[0]?.value ?? null,
+        pictures: card.children[2].children.filter(part => part.src).length,
         button: card.children[3].textContent,
         note: card.children[4].textContent
       })),

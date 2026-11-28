@@ -54,16 +54,36 @@ MUSIC_SIGN_IN_BEFORE = (
     'them, so a phone that moves to the administrator starts without them.'
 )
 
+# Where each phone app is, in the phone's own store: the setup window and the phone page
+# show a QR code of it, one for an iPhone and one for an Android phone (1.0.1).
+APP_STORE = 'https://apps.apple.com/app/'
+GOOGLE_PLAY = 'https://play.google.com/store/apps/details?id='
+TAILSCALE_STORES = {
+    'iphone': ('Tailscale', APP_STORE + 'tailscale/id1470499037'),
+    'android': ('Tailscale', GOOGLE_PLAY + 'com.tailscale.ipn'),
+}
+
 APPS = {
+    # Streamyfin is the app for watching (1.0.1): it plays what Jellyfin has, and its own
+    # search finds films and shows the server does not have yet and asks Seerr for them
+    # (streamyfin_plugin gives every phone Seerr's address). Jellyfin's own phone app
+    # still works with the same address and login.
     'jellyfin': {
         'title': 'Jellyfin: movies and shows',
-        'iphone': 'Jellyfin (App Store)',
-        'android': 'Jellyfin (Google Play)',
+        'iphone': 'Streamyfin (App Store)',
+        'android': 'Streamyfin (Google Play)',
+        'stores': {
+            'iphone': ('Streamyfin', APP_STORE + 'streamyfin/id6593660679'),
+            'android': ('Streamyfin', GOOGLE_PLAY + 'com.fredrikburmester.streamyfin'),
+        },
         'steps': [
             OPEN_APP,
-            'Tap "Add Server" (or "Connect"), enter the server address below, and tap "Connect".',
+            'Enter the server address below as the server URL and tap "Connect".',
             'Sign in with your Jellyfin username and password.',
             'Play a short video to check it works.',
+            'A film or show you do not have yet: open Search and choose "Discover", find it and tap "Request". '
+            'It downloads by itself and appears in the app. (No "Discover" there? In Streamyfin open Settings > '
+            'Plugins > Seerr and sign in.)',
         ],
     },
     'seerr': {
@@ -81,6 +101,10 @@ APPS = {
         'title': 'Immich: photo and video backup',
         'iphone': 'Immich (App Store)',
         'android': 'Immich (Google Play)',
+        'stores': {
+            'iphone': ('Immich', APP_STORE + 'immich/id1613945652'),
+            'android': ('Immich', GOOGLE_PLAY + 'app.alextran.immich'),
+        },
         'steps': [
             OPEN_APP,
             'In "Server Endpoint URL" enter the server address below and tap "Next".',
@@ -100,6 +124,10 @@ APPS = {
         'title': 'Navidrome: music',
         'iphone': 'Amperfy (App Store)',
         'android': 'Substreamer or Ultrasonic (Google Play)',
+        'stores': {
+            'iphone': ('Amperfy', APP_STORE + 'amperfy-music/id1530145038'),
+            'android': ('Substreamer', GOOGLE_PLAY + 'com.ghenry22.substream2'),
+        },
         'steps': [
             OPEN_APP,
             'Add a server: enter the server address below as the server URL.',
@@ -111,6 +139,10 @@ APPS = {
         'title': 'Nextcloud: your files',
         'iphone': 'Nextcloud (App Store)',
         'android': 'Nextcloud (Google Play)',
+        'stores': {
+            'iphone': ('Nextcloud', APP_STORE + 'nextcloud/id1125420102'),
+            'android': ('Nextcloud', GOOGLE_PLAY + 'com.nextcloud.client'),
+        },
         'steps': [
             'Install the app and tap "Log in".',
             'Enter the server address below and continue.',
@@ -201,13 +233,32 @@ def window_step(config, app, url):
     adds itself. No command: the window has a button for what the terminal types."""
     info = APPS[app]
     return {
-        'lines': [
-            'Install on the phone: ' + info['iphone'] + ' (iPhone), ' + info['android'] + ' (Android).',
-            'Open it, enter the address below (or scan its code), and sign in.',
-        ],
+        'lines': [install_line(info), 'Open it, enter the address below (or scan its code), and sign in.'],
         'address': url,
         'login': login_of(config, app) if app in LOGIN else '',
+        'stores': stores_shown(info.get('stores')),
     }
+
+
+PHONES = (('iphone', 'iPhone'), ('android', 'Android'))
+
+
+def install_line(info):
+    """Which app to put on the phone, in the window's words: one name when both kinds of
+    phone have the same app."""
+    stores = info.get('stores') or {}
+    names = {stores[phone][0] for phone, _ in PHONES if phone in stores}
+    if len(names) == 1 and len(stores) == 2:
+        return 'Install ' + names.pop() + ' on the phone (iPhone or Android): scan the code for your phone below.'
+    return 'Install on the phone: ' + info['iphone'] + ' (iPhone), ' + info['android'] + ' (Android).'
+
+
+def stores_shown(stores):
+    """[{'phone', 'app', 'url'}] of an app's pages in the phone stores, iPhone first; none
+    for an app that needs no phone app (Seerr, the dashboard: the phone's browser)."""
+    return [
+        {'phone': title, 'app': stores[phone][0], 'url': stores[phone][1]} for phone, title in PHONES if stores and phone in stores
+    ]
 
 
 def qr_svg(text):
@@ -239,10 +290,23 @@ def ensure_qrencode():
         pass
 
 
-def card(title, url, lines, qr, intro=''):
+def store_codes(stores, qr):
+    """The app in each phone store, as a link and a QR code to scan with that phone."""
+    tiles = ''
+    for store in stores_shown(stores):
+        code = qr(store['url'])
+        tiles += (
+            '<a class="store" href="' + html.escape(store['url']) + '">'
+            + ('<span class="qr">' + code + '</span>' if code else '')
+            + '<span>' + html.escape(store['phone'] + ': ' + store['app']) + '</span></a>'
+        )
+    return ('<div class="stores">' + tiles + '</div>') if tiles else ''
+
+
+def card(title, url, lines, qr, intro='', stores=''):
     items = ''.join('<li>' + html.escape(line) + '</li>' for line in lines)
     code = ('<div class="qr" aria-label="QR code for ' + html.escape(url) + '">' + qr + '</div>') if qr else ''
-    lead = ('<p>' + html.escape(intro) + '</p>') if intro else ''
+    lead = (('<p>' + html.escape(intro) + '</p>') if intro else '') + stores
     return (
         '<section><div class="text"><h2>' + html.escape(title) + '</h2>'
         '<p class="url"><a href="'
@@ -271,6 +335,7 @@ def page_html(config, links, qr=qr_svg):
                 'Turn Tailscale on. Leave it on whenever you want to use your apps.',
             ],
             qr(TAILSCALE_DOWNLOAD),
+            stores=store_codes(TAILSCALE_STORES, qr),
         )
     ]
     for number, (app, url) in enumerate(((a, links[a]) for a in APPS if a in links), 2):
@@ -278,7 +343,9 @@ def page_html(config, links, qr=qr_svg):
         steps = [s.replace('the server address below', 'the address above') for s in steps_of(config, app)]
         lines = with_login(steps, login_lines(config, app, page=True))
         intro = 'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.'
-        cards.append(card(str(number) + '. ' + info['title'], url, lines, qr(url), intro))
+        cards.append(
+            card(str(number) + '. ' + info['title'], url, lines, qr(url), intro, store_codes(info.get('stores'), qr))
+        )
     style = (
         'body{margin:0;background:#11101b;color:#f3efff;font:17px/1.5 system-ui,sans-serif}'
         'main{max-width:900px;margin:0 auto;padding:24px 16px}h1{font-size:1.6em}'
@@ -287,6 +354,9 @@ def page_html(config, links, qr=qr_svg):
         'h2{margin:0 0 6px;font-size:1.15em}.url a{color:#b9a7ff;word-break:break-all}'
         '.qr{flex:0 0 170px;background:#fff;border-radius:10px;padding:8px}'
         '.qr svg{width:100%;height:auto;display:block}code{word-break:break-all}'
+        '.stores{display:flex;flex-wrap:wrap;gap:16px;margin:8px 0}'
+        '.store{display:grid;gap:4px;justify-items:center;color:#b9a7ff;font-size:.85em;text-decoration:none}'
+        '.store .qr{display:block;width:110px;padding:6px}'
         '@media(max-width:600px){section{flex-direction:column}.qr{flex-basis:auto;width:170px}}'
     )
     return (

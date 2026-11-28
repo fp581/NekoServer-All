@@ -127,10 +127,36 @@ class PhoneGuideTests(unittest.TestCase):
         )
         self.assertTrue((ROOT / phone_guide.SHOW_TOOL).is_file())
 
+    def test_every_phone_app_has_its_page_in_both_stores_for_a_code(self):
+        """1.0.1: the codes are for the phone's apps. An app used in the phone's browser has none."""
+        for app, info in phone_guide.APPS.items():
+            shown = phone_guide.stores_shown(info.get('stores'))
+            if 'No app needed' in info['iphone'] or 'no app needed' in info['iphone']:
+                self.assertEqual(shown, [], app)
+                continue
+            self.assertEqual([store['phone'] for store in shown], ['iPhone', 'Android'], app)
+            self.assertTrue(shown[0]['url'].startswith('https://apps.apple.com/app/'), app)
+            self.assertTrue(shown[1]['url'].startswith('https://play.google.com/store/apps/details?id='), app)
+            # The app named in the words is the one the code opens.
+            self.assertIn(shown[0]['app'], info['iphone'], app)
+            self.assertIn(shown[1]['app'], info['android'], app)
+        window = phone_guide.window_step({}, 'jellyfin', LINKS['jellyfin'])
+        self.assertEqual([store['app'] for store in window['stores']], ['Streamyfin', 'Streamyfin'])
+        self.assertEqual(
+            window['lines'][0],
+            'Install Streamyfin on the phone (iPhone or Android): scan the code for your phone below.',
+        )
+        # Two different apps are both named.
+        music = phone_guide.window_step({}, 'navidrome', LINKS['navidrome'])['lines'][0]
+        self.assertIn('Amperfy (App Store) (iPhone), Substreamer or Ultrasonic (Google Play) (Android)', music)
+
     def test_page_lists_phone_apps_apart_from_the_numbered_steps(self):
         page = phone_guide.page_html({}, {'jellyfin': LINKS['jellyfin']}, qr=lambda text: '')
         self.assertNotIn('<li>iPhone:', page)
-        self.assertIn('<p>Phone app: iPhone: Jellyfin (App Store)', page)
+        # 1.0.1: Streamyfin is the app for watching, with a link to it in each phone store.
+        self.assertIn('<p>Phone app: iPhone: Streamyfin (App Store)', page)
+        self.assertIn('href="https://apps.apple.com/app/streamyfin/id6593660679"', page)
+        self.assertIn('href="https://play.google.com/store/apps/details?id=com.fredrikburmester.streamyfin"', page)
         self.assertIn('Username: neko_ab12', page)
         self.assertIn('account-setup.py show jellyfin', page)
         self.assertNotIn('sudo cat', page)

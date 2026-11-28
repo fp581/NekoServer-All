@@ -623,12 +623,10 @@ class Window:
             entry = None
         if not entry:
             return 404, b'{"ok": false, "reason": "That login is not saved on this server."}', JSON
-        shown = {
-            'ok': True,
-            'username': entry['username'],
-            'password': entry['password'],
-            'qr': guided_setup.qr_image(entry['password']),
-        }
+        # No QR code of the password (1.0.1): the codes on the page are for the phone's
+        # apps and the server's address; the name and the password are shown far apart,
+        # for the phone's camera to copy one at a time.
+        shown = {'ok': True, 'username': entry['username'], 'password': entry['password']}
         return 200, json.dumps(shown).encode(), JSON
 
     def _finish_offers(self):
@@ -824,6 +822,7 @@ def session(title, config, output=print, opener=None):
     try:
         window = Window(Path('/nonexistent/no-settings-to-change.json'), config, {}, [], session=title)
         if (opener or open_window)(config, window.url):
+            setup_progress.window_shown()
             output('A window opened in your browser with the same questions: answer there or here, as you like.')
         else:
             window.stop()

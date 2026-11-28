@@ -219,8 +219,8 @@ class WindowTests(unittest.TestCase):
         status, login = self.post('api/login', {'app': 'jellyfin'})
         self.assertEqual(status, 200)
         self.assertEqual(
-            login, {'ok': True, 'username': 'neko_ab12', 'password': PLANTED, 'qr': 'data:image/svg+xml;base64,QR'}
-        )
+            login, {'ok': True, 'username': 'neko_ab12', 'password': PLANTED}
+        )  # no QR code of the password (1.0.1)
         # Asked for and gone: it is in no event, and not in what the window polls.
         events = json.dumps([{k: v for k, v in e.items() if k != 'at'} for e in setup_progress.events()])
         with self.browser.open(self.window.url + 'api/state', timeout=5) as response:

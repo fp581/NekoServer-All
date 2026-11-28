@@ -57,6 +57,22 @@ def disable():
         _step = None
         _pending = None
         _page = None
+    window_shown(False)
+
+
+_window = False
+
+
+def window_shown(shown=True):
+    """Said by whoever opened the setup window in a browser on this PC (or closed it)."""
+    global _window
+    _window = bool(shown)
+
+
+def has_window():
+    """Whether the setup window is open on this PC: it then shows a part's QR codes and
+    logins itself, and no other page is opened for them."""
+    return _window
 
 
 def event(kind, **fields):

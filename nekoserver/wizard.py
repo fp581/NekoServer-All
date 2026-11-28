@@ -224,6 +224,7 @@ def setup_window(path, output):
     except (OSError, RuntimeError, ValueError):
         return None
     if setup_gui.open_window(config, window.url):
+        setup_progress.window_shown()
         output(
             '\nA setup window opened in your browser: it explains each step as it happens. Put it where you like.'
             '\nClosed it by mistake? Open  ' + window.url + '  again in a browser on this PC, from this account.'

@@ -1,5 +1,6 @@
 """One-time, interactive desktop handoffs. Never run a browser as root."""
 
+import contextlib
 import getpass
 import os
 from pathlib import Path
@@ -357,14 +358,20 @@ def terminal_qr(text):
     return made.stdout if made.returncode == 0 else ''
 
 
-def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, qr=terminal_qr):
+# Between a username and its password on the screen: far enough apart for a phone's
+# camera to copy one without the other (1.0.1).
+APART = '\n' * 6
+
+
+def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, qr=terminal_qr, paged=None):
     """At a step that asks the person to sign in to apps whose logins setup made or saved
     (0.50.0): says that they are saved, and offers to show one. In the terminal the
     username, the password and a QR code of it go to the screen alone (`screen`), until
     Enter, and the screen is cleared after; nothing of it reaches the log, a report or
     the window's events. In the setup window the same step is a page with a "Show login"
     button for each app, which fetches the login when pressed (setup_gui.Window.login).
-    Does nothing when none of the apps has a saved login."""
+    Does nothing when none of the apps has a saved login. `paged`: the field this
+    question is on a page the caller has open (a part's), instead of a page of its own."""
     import account_store
     import setup_progress
 
@@ -376,8 +383,9 @@ def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, 
     output('Your login for this step is saved on this server (never in a log):')
     for number, login in enumerate(logins, 1):
         output(f"  {number}) {login['title']}: {login['username']}")
-    with setup_progress.page('logins', {'answer': ''}, apps=logins):
-        setup_progress.page_asks('answer')
+    own_page = contextlib.nullcontext() if paged else setup_progress.page('logins', {'answer': ''}, apps=logins)
+    with own_page:
+        setup_progress.page_asks(paged or 'answer')
         while True:
             answer = prompt('Show a login now? Type its number (Enter alone: go on): ').strip()
             if not answer:
@@ -389,7 +397,7 @@ def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, 
             entry = account_store.get(config, login['id'])
             code = qr(entry['password'])
             screen(
-                f"\n  {login['title']}\n  Username: {entry['username']}\n  Password: {entry['password']}\n"
+                f"\n  {login['title']}\n  Username: {entry['username']}\n{APART}  Password: {entry['password']}\n"
                 + (
                     f'\n  Or scan this code with the phone camera: it shows the password as text.\n{code}'
                     if code
@@ -496,31 +504,47 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
     prompt = prompt or input
     output = output or print
     part_said(title, intro, steps, confirmed, output)
-    open_targets(ctx, list(targets), output)
-    try:
-        show_logins(ctx.config, [login for step in todo for login in step.get('logins', ())], prompt, output)
-    except EOFError:
-        # Ctrl+D (or the window's Skip for now) at "Show a login now?" leaves the part
-        # for the next run, as at its own question: it escaped before, and the phone
-        # step failed ("Stopped at a question") with every step after it held up.
-        output('')
-        left_for_later(steps, confirmed, output)
-        return confirmed
+    if not setup_progress.has_window():
+        # With the setup window open, its one page has every code and login of the part:
+        # no other page is opened beside it (1.0.1; a browser page of QR codes and
+        # Tailscale's download page opened as well, for a phone that is not this PC).
+        open_targets(ctx, list(targets), output)
     shown = [window_step(step, step['id'] in confirmed) for step in steps]
     import questions
 
     asked = questions.words(question)  # the part's one question, by its key in questions.py
+    # One page in the window from the first question of the part to its last (1.0.1):
+    # the terminal's "Show a login now?" came as a page of its own before, with the
+    # steps' own Show login buttons on the page after it. The window's Continue
+    # answers both at once ('show' with nothing, as Enter alone does in the terminal).
     with setup_progress.page(
         'part',
-        {'answer': '', 'done': ''},
+        {'show': '', 'answer': '', 'done': ''},
         title=title,
         question=asked['title'],
         hint=asked['hint'],
         steps=shown,
         status=list(status),
     ):
-        setup_progress.page_asks('answer')
-        answer = yes_no('\n' + asked['title'], prompt, output, how='\n' + asked['how'] + ' ')
+        try:
+            show_logins(
+                ctx.config, [login for step in todo for login in step.get('logins', ())], prompt, output, paged='show'
+            )
+            sent = setup_progress.page_answer('answer')  # the window's Continue, sent with 'show'
+            if sent is not None and sent[0] == 'skip':
+                raise EOFError
+        except EOFError:
+            # Ctrl+D (or the window's Skip for now) at "Show a login now?" leaves the part
+            # for the next run, as at its own question: it escaped before, and the phone
+            # step failed ("Stopped at a question") with every step after it held up.
+            output('')
+            left_for_later(steps, confirmed, output)
+            return confirmed
+        if sent is not None:
+            answer = sent[1].strip().lower() in ('yes', 'y')
+        else:
+            setup_progress.page_asks('answer')
+            answer = yes_no('\n' + asked['title'], prompt, output, how='\n' + asked['how'] + ' ')
         marked = setup_progress.page_answer('done')  # the window's switches, when it answered
     confirmed |= part_confirmed(todo, answer, marked)
     left_for_later(steps, confirmed, output)
@@ -545,6 +569,10 @@ def window_step(step, done):
         shown['qr'] = qr_image(own['address'])
     if own.get('login'):
         shown['login'] = own['login']
+    # The phone's app in its store, with a QR code for each kind of phone (1.0.1).
+    stores = [{**store, 'qr': qr_image(store['url'])} for store in own.get('stores', ())]
+    if stores:
+        shown['stores'] = stores
     return shown
 
 
