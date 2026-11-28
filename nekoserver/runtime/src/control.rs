@@ -256,6 +256,27 @@ pub struct Gate {
     tokens: BTreeMap<String, Instant>,
     strikes: BTreeMap<String, Strikes>,
     shared: Allowance,
+    /// Where the unlocks are kept across a restart of this service (kept_in), and the
+    /// ones read from there: each unlock's fingerprint and when it was made.
+    kept: Option<PathBuf>,
+    carried: BTreeMap<String, u64>,
+}
+/// The file the unlocks are kept in while the computer runs (/run: gone at a restart of
+/// the computer, as before). A job of the Drives page runs setup again, which starts this
+/// service again: the page then asked for the PIN a second time, in the middle of
+/// adding a drive, though it had said "Unlocked on this device until you close it or 12
+/// hours pass" (1.1.0, seen on a real server). Never an unlock itself: its SHA-256, which
+/// unlocks nothing, with the time it was made; and the PIN record's own, so that a PIN
+/// chosen again ends every unlock made with the old one.
+pub const UNLOCKS: &str = "/run/nekoserver-control/unlocks.json";
+fn fingerprint(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+fn seconds_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 /// Where an unlock comes from, as the web server determined it (never the page): the
 /// server itself, the device's tailnet address (or else its Tailscale login) that
@@ -302,6 +323,44 @@ impl Gate {
             ..Default::default()
         }
     }
+    /// The unlocks made before this service was started again are still unlocks, for
+    /// what is left of their 12 hours: read from `file`, where each new one is written.
+    pub fn kept_in(mut self, file: PathBuf) -> Self {
+        let found = common::json(&file, 200_000);
+        let same_pin = found["pin"] == json!(self.pin_fingerprint());
+        if same_pin && found["format"] == "neko-unlocks-v1" {
+            let now = seconds_now();
+            for (key, at) in found["unlocks"].as_object().into_iter().flatten() {
+                let at = at.as_u64().unwrap_or(0);
+                let fresh = at <= now && now - at < TOKEN_LIFETIME.as_secs();
+                if key.len() == 64 && fresh && self.carried.len() < 64 {
+                    self.carried.insert(key.clone(), at);
+                }
+            }
+        }
+        self.kept = Some(file);
+        self
+    }
+    fn pin_fingerprint(&self) -> String {
+        fingerprint(&self.pin.as_ref().map(Value::to_string).unwrap_or_default())
+    }
+    /// The unlocks written down (best effort: one that cannot be written lasts until this
+    /// service is started again, as every unlock did before).
+    fn keep(&self) {
+        let Some(file) = &self.kept else { return };
+        let now = seconds_now();
+        let mut unlocks = serde_json::Map::new();
+        for (key, at) in &self.carried {
+            unlocks.insert(key.clone(), json!(at));
+        }
+        for (token, made) in &self.tokens {
+            let age = made.elapsed().as_secs();
+            unlocks.insert(fingerprint(token), json!(now.saturating_sub(age)));
+        }
+        let record =
+            json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks});
+        let _ = common::atomic(file, record.to_string().as_bytes(), 0o600);
+    }
     /// The record for this source, making room when the list is full.
     fn strikes_for(&mut self, source: &str) -> &mut Strikes {
         if !self.strikes.contains_key(source) && self.strikes.len() >= MAX_SOURCES {
@@ -327,6 +386,7 @@ impl Gate {
         }
         self.tokens.retain(|_, t| t.elapsed() < TOKEN_LIFETIME);
         self.tokens.insert(token.clone(), Instant::now());
+        self.keep();
         json!({"ok": true, "token": token})
     }
     /// The PIN typed again (unlock, and the Drives page's erase and delete): None when it
@@ -376,9 +436,17 @@ impl Gate {
     /// server itself too: closing or restarting an app can lose someone's work.
     pub fn signed_in(&mut self, request: &Value) -> bool {
         self.tokens.retain(|_, t| t.elapsed() < TOKEN_LIFETIME);
-        request["token"]
-            .as_str()
-            .is_some_and(|t| self.tokens.contains_key(t))
+        let Some(token) = request["token"].as_str() else {
+            return false;
+        };
+        if self.tokens.contains_key(token) {
+            return true;
+        }
+        // One made before this service was started again, for what is left of its time.
+        let now = seconds_now();
+        self.carried
+            .retain(|_, at| *at <= now && now - *at < TOKEN_LIFETIME.as_secs());
+        !self.carried.is_empty() && self.carried.contains_key(&fingerprint(token))
     }
     fn pin_set(&self) -> bool {
         self.pin.is_some()
@@ -1765,7 +1833,7 @@ pub fn run(a: &Args) -> Result<()> {
         // OpenRGB is reached through its root-only Unix socket: this service stays on
         // the computer's own network (a restarted app is checked to answer there).
         Lighting::new(chosen, PathBuf::from(openrgb::SOCKET), config),
-        Gate::new(pin),
+        Gate::new(pin).kept_in(PathBuf::from(UNLOCKS)),
         lighting,
         options,
     );
@@ -3162,6 +3230,63 @@ mod tests {
     /// A quick PIN record for tests that type many PINs (the real one is slow on purpose).
     fn quick_pin(pin: &str) -> Value {
         json!({"format": "neko-pin-v1", "salt": "s", "rounds": 1000, "hash": pin_hash("s", pin, 1000)})
+    }
+    /// 1.1.0: a job of the Drives page starts this service again (it runs setup), and the
+    /// page asked for the PIN a second time in the middle of adding a drive.
+    #[test]
+    fn an_unlock_lasts_over_a_restart_of_the_service_and_not_over_a_new_pin() {
+        let folder = std::env::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("unlocks.json");
+        let phone = json!({"source": "phone@example.com"});
+        let mut gate = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        let token = gate.unlock("4321", &phone)["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let asks = json!({"source": "phone@example.com", "token": token});
+        assert!(gate.signed_in(&asks));
+        // What is written unlocks nothing: the unlock itself is not in the file.
+        let written = fs::read_to_string(&file).unwrap();
+        assert!(!written.contains(&token));
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // The service started again: the same unlock is still one; another is not.
+        let mut again = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert!(again.signed_in(&asks));
+        assert!(!again.signed_in(&json!({"token": "0".repeat(48)})));
+        assert!(!again.signed_in(&json!({})));
+        // A second unlock after the restart keeps the first one written too.
+        let second = again.unlock("4321", &phone)["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut third = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert!(third.signed_in(&asks) && third.signed_in(&json!({"token": second})));
+        // A PIN chosen again ends every unlock made with the old one.
+        let mut new_pin = Gate::new(Some(quick_pin("9876"))).kept_in(file.clone());
+        assert!(!new_pin.signed_in(&asks));
+        // One older than its 12 hours is none, and neither is one dated in the future.
+        let old = seconds_now() - TOKEN_LIFETIME.as_secs() - 1;
+        let pin = Gate::new(Some(quick_pin("4321"))).pin_fingerprint();
+        for at in [old, seconds_now() + 3600] {
+            let record = json!({"format": "neko-unlocks-v1", "pin": pin, "unlocks": {fingerprint(&token): at}});
+            fs::write(&file, record.to_string()).unwrap();
+            assert!(!Gate::new(Some(quick_pin("4321")))
+                .kept_in(file.clone())
+                .signed_in(&asks));
+        }
+        // A file that is not one, or is not there: no unlock, and the service starts.
+        fs::write(&file, "not json").unwrap();
+        assert!(!Gate::new(Some(quick_pin("4321")))
+            .kept_in(file.clone())
+            .signed_in(&asks));
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(!Gate::new(Some(quick_pin("4321")))
+            .kept_in(file)
+            .signed_in(&asks));
     }
     #[test]
     fn one_device_locked_out_never_locks_out_another_or_the_server() {
