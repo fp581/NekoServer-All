@@ -102,7 +102,9 @@ class SearchAndRequestTests(unittest.TestCase):
         self.said = []
         # Jellyfin's page in its container (refresh_page): counted here, tried below.
         self.refreshed = []
-        page = mock.patch.object(jellyfin_requests, 'refresh_page', lambda log=print: self.refreshed.append(1))
+        page = mock.patch.object(
+            jellyfin_requests, 'refresh_page', side_effect=lambda log=print: self.refreshed.append(1)
+        )
         page.start()
         self.addCleanup(page.stop)
 

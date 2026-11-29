@@ -507,10 +507,7 @@ class Window:
 
     def state(self):
         steps = self._steps()
-        finished = setup_progress.last('finished')
-        again = setup_progress.last('again')
-        if finished and again and again['seq'] > finished['seq']:
-            finished = None  # a step the finishing page chose to try again runs now
+        finished = last_finished()
         phase = self._phase(finished, steps)
         current = next((s for s in steps if s['status'] == 'running'), None)
         asked = setup_progress.pending_question()
@@ -542,14 +539,7 @@ class Window:
             'question': question,
             # A menu of its own: its name and the terminal's last lines.
             'session': {'title': session, 'lines': setup_progress.recent_lines(30)} if session else None,
-            'finish': finished['lines'] if finished else [],
-            # The finishing page (finish_page.py); without one the window shows the lines.
-            'finish_page': finished.get('page') if finished else None,
-            'title': (finished.get('title') or '') if finished else '',
-            'stopped': bool(finished and finished.get('stopped') is True),
-            'complete': bool(finished and finished.get('complete') is True),
-            # The run's one outcome (wizard.judge): the badge and the label say it.
-            'outcome': (finished.get('outcome') or None) if finished else None,
+            **finished_fields(finished),
         }
 
     def show(self, stage, storage_lines=()):
@@ -867,6 +857,31 @@ def screen_size(config, run=subprocess.run):
         return None
     match = SCREEN.search(result.stdout or '')
     return (int(match[1]), int(match[2])) if match and result.returncode == 0 else None
+
+
+def last_finished():
+    """setup_progress's last "finished" event, unless a step the finishing page chose to
+    try again runs now (None then, and while setup runs)."""
+    finished = setup_progress.last('finished')
+    again = setup_progress.last('again')
+    if finished and again and again['seq'] > finished['seq']:
+        return None
+    return finished
+
+
+def finished_fields(finished):
+    """The window's state fields about the finished run (empty ones while it runs)."""
+    finished = finished or {}
+    return {
+        'finish': finished.get('lines', []),
+        # The finishing page (finish_page.py); without one the window shows the lines.
+        'finish_page': finished.get('page'),
+        'title': finished.get('title') or '',
+        'stopped': finished.get('stopped') is True,
+        'complete': finished.get('complete') is True,
+        # The run's one outcome (wizard.judge): the badge and the label say it.
+        'outcome': finished.get('outcome') or None,
+    }
 
 
 def window_size(screen, margin=60):

@@ -467,24 +467,27 @@ def first_answer(config, extras, question, asking):
     return switched(config, extras, answer, output)
 
 
+def first_page_question(path, window):
+    """The question under the first page."""
+    # On a server that is set up already (an update, gate run D) its apps are installed:
+    # what this page holds is that nothing changes before the approval.
+    if neko_common.server_exists(read_json(path) or {}):
+        first = 'Nothing changes until you approve.'
+    else:
+        first = 'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+    # Only where the window is really open: a PC without a desktop was told to use one.
+    window_too = ' (or use the setup window)' if window is not None and setup_progress.has_window() else ''
+    return (
+        f'\n{first} Type the number of a line to switch it on or off, press Enter to go on, '
+        f'or type no to stop{window_too}: '
+    )
+
+
 def first_page(path, asking):
     """The first page, shown until the person goes on: a number switches that line on
     or off (saved at once) and shows the page again. False when setup is to stop."""
     _, output, window, _ = asking
-    # On a server that is set up already (an update, gate run D) its apps are installed:
-    # what this page holds is that nothing changes before the approval.
-    first = (
-        'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
-        if not neko_common.server_exists(read_json(path) or {})
-        else ('Nothing changes until you approve.')
-    )
-    question = (
-        f'\n{first} Type the number of a line to switch it on or off, press Enter to go on, '
-        'or type no to stop'
-        # Only where the window is really open: a PC without a desktop was told to use one.
-        + (' (or use the setup window)' if window is not None and setup_progress.has_window() else '')
-        + ': '
-    )
+    question = first_page_question(path, window)
     more = False
     while True:
         config = read_json(path) or {}
@@ -602,6 +605,14 @@ def keep_storage(path, chosen):
         setup_gui.save_choices(path, config, {})
 
 
+def remember_drives_for_back(answer, chosen):
+    """Back on the review: the storage page asked again starts from the drives chosen on
+    this one (1.1.0). Forgotten once setup starts or stops."""
+    from modules import storage as storage_step
+
+    storage_step.chosen_before(None if answer in (APPROVED, STOPPED) else chosen)
+
+
 def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     """Setup's pages before anything is installed: the first page, the storage page
     (`storage`: choose_storage; nothing is asked without it), then the review and the
@@ -618,10 +629,7 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
             return False
         answer = review_page(path, chosen, asking)
         if storage:
-            # Back: the page asked again starts from the drives chosen on this one (1.1.0).
-            from modules import storage as storage_step
-
-            storage_step.chosen_before(None if answer in (APPROVED, STOPPED) else chosen)
+            remember_drives_for_back(answer, chosen)
         if answer == APPROVED:
             keep_storage(path, chosen)
             return True
@@ -1423,8 +1431,6 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
     runs that step and the steps that waited for it, nothing that is done; then the list
     is shown again. Each step is retried at most `most` times here. Returns the run's exit
     code: 0 once every step is done."""
-    import known_fixes
-
     tried = {}
     while code != 0:
         states = read_json(state_file(read_json(args.config), default_state))
@@ -1442,16 +1448,7 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         if not names:
             break
         output('\nThese steps are not finished. Each can be tried now:')
-        rows = [
-            {
-                'answer': str(number),
-                'title': title(name),
-                'reason': states[name].get('reason', 'no reason recorded'),
-                'fix': known_fixes.fix_for(states[name].get('reason')),
-                'card': failure_card_of(name, states, ran, plan),
-            }
-            for number, name in enumerate(names, 1)
-        ]
+        rows = [retry_row(number, name, states, ran, plan) for number, name in enumerate(names, 1)]
         answer = (asked or guided_setup.retry_question)(rows)
         if not answer:
             break
@@ -1459,15 +1456,34 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         tried[name] = tried.get(name, 0) + 1
         # That step and the steps that waited for it; the run's code only says how those went.
         code = execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': name})) or 1
-        after = read_json(state_file(read_json(args.config), default_state))
-        if tried[name] >= most and (after.get(name) or {}).get('status') != 'success':
-            # The window says it on the step's card too, not only the terminal.
-            setup_progress.event('tried_out', name=name, times=most)
-            output(
-                f'\n{title(name)} was tried {most} times and still does not finish. Run  sudo bash install.sh  '
-                'again later for it; everything that is done stays done.'
-            )
+        if tried[name] >= most:
+            say_if_tried_out(name, read_json(state_file(read_json(args.config), default_state)), most, output)
     return code
+
+
+def retry_row(number, name, states, ran, plan):
+    """One line of the list of steps to retry, with its reason, known fix and card."""
+    import known_fixes
+
+    return {
+        'answer': str(number),
+        'title': title(name),
+        'reason': states[name].get('reason', 'no reason recorded'),
+        'fix': known_fixes.fix_for(states[name].get('reason')),
+        'card': failure_card_of(name, states, ran, plan),
+    }
+
+
+def say_if_tried_out(name, states, most, output):
+    """A step tried `most` times that still did not finish is said, here and on its card."""
+    if (states.get(name) or {}).get('status') == 'success':
+        return
+    # The window says it on the step's card too, not only the terminal.
+    setup_progress.event('tried_out', name=name, times=most)
+    output(
+        f'\n{title(name)} was tried {most} times and still does not finish. Run  sudo bash install.sh  '
+        'again later for it; everything that is done stays done.'
+    )
 
 
 def after_setup(code, path, default_state, output, window, retry=None):

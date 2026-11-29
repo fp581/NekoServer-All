@@ -381,13 +381,16 @@ const accounts = (elements['ask-page-accounts']?.children ?? []).map(row => [
   !row.children[1].hidden,
   !row.children[2].hidden
 ]);
-// A step's page in the browser: each part's tag, its text and what its link points to.
+// A step's page in the browser: each part's tag, its text, what a link in it points to
+// and the address in its box to copy.
+const nested = part => [part, ...(part.children ?? []).flatMap(nested)];
 const handoff = {
   hidden: elements['ask-handoff']?.hidden ?? null,
   parts: (elements['ask-handoff']?.children ?? []).map(part => [
     part.tagName ?? '',
     part.textContent || part.children.map(child => child.textContent).join(' | '),
-    part.children.find(child => child.href)?.href ?? ''
+    nested(part).find(child => child.href)?.href ?? '',
+    nested(part).find(child => child.tagName === 'input')?.value ?? ''
   ])
 };
 // A failed step's card: [label, text] for each of its lines, the fix's steps, the details.

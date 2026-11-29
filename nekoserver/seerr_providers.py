@@ -10,6 +10,7 @@ from neko_common import SHARED, app_port, safe_path
 SPECS = {'sonarr': (app_port('sonarr'), '/data/tv'), 'radarr': (app_port('radarr'), '/data/movies')}
 
 
+OUR_NAME = 'NekoServer '  # the start of each Arr server's name in Seerr
 # What each app's requests are for, as existing_media names the kinds.
 KINDS = {'sonarr': 'tv', 'radarr': 'movies'}
 # A person's own folder, as existing_media.container_path names it (/data/existing/movies,
@@ -158,12 +159,14 @@ SEERR_WAIT = 3
 def seen_through_seerr(seerr, app, standard, connection, verify_only, directory):
     """tested_through_seerr, asked again while Seerr's answer is the one from before the
     folder for requests was added to the app. The last answer, with or without it."""
-    for left in range(SEERR_TRIES - 1, -1, -1):
+    for tries in range(1, SEERR_TRIES + 1):
         tested = tested_through_seerr(seerr, app, standard, connection, verify_only)
         roots = tested.get('rootFolders')
         listed = roots if isinstance(roots, list) else []
-        if not left or any(isinstance(x, dict) and same_folder(x.get('path', ''), directory) for x in listed):
-            return tested
+        if tries == SEERR_TRIES or any(
+            isinstance(x, dict) and same_folder(x.get('path', ''), directory) for x in listed
+        ):
+            break
         time.sleep(SEERR_WAIT)
     return tested
 
@@ -226,7 +229,7 @@ def followed(seerr, app, existing, folders):
     Returns the provider as it is afterwards."""
     library, directory = folders
     has = str(existing.get('activeDirectory', '')).rstrip('/')
-    ours = existing.get('name') == 'NekoServer ' + app.capitalize()
+    ours = existing.get('name') == OUR_NAME + app.capitalize()
     if not ours or has == directory or not (has == library or OWN_FOLDER.fullmatch(has)):
         return existing
     if type(existing.get('id')) is not int or existing['id'] < 0:
@@ -245,7 +248,7 @@ def new_provider(app, connection, selected, directory, languages):
     """The provider setup makes for the app, as Seerr's settings take it."""
     payload = dict(
         connection,
-        name='NekoServer ' + app.capitalize(),
+        name=OUR_NAME + app.capitalize(),
         activeProfileId=selected['id'],
         activeProfileName=selected['name'],
         activeDirectory=directory,
@@ -292,6 +295,31 @@ KEY_MADE_AGAIN = (
 )
 
 
+def check_standard(standard, app, connection, routing, key):
+    """The standard provider Seerr keeps (if any) is the one setup would make: one, the
+    default, pointing at this app with its current key. Raises SetupRequired if not."""
+    if len(standard) == 1 and connection_matches(standard[0], routing) and standard[0].get('apiKey') != key:
+        # Made again in the app: Seerr's requests would fail with the one it keeps.
+        raise SetupRequired(KEY_MADE_AGAIN.format(app=app.capitalize()))
+    if standard and (
+        len(standard) != 1
+        or standard[0].get('isDefault') is not True
+        or not connection_matches(standard[0], connection)
+    ):
+        raise SetupRequired('Existing standard providers/default routing differ; review them in Seerr')
+
+
+def kept_provider(seerr, app, existing, folders, available, languages, follow):
+    """The report row for the provider Seerr has: verified, after it follows the folder
+    for requests when `follow` (a real run)."""
+    directory = folders[1]
+    kept = followed(seerr, app, existing, folders) if follow else existing
+    verified = existing_verified(app, kept, folders, available, languages)
+    if kept is not existing:
+        return row(PROVIDER + app, 'pass', f'Requests are saved in {directory} from now on; nothing else changed')
+    return verified
+
+
 def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     """Seerr's request provider for Sonarr or Radarr: the one that is there, verified
     and kept, or a new one made, saved and read back. `folder`: where requests are
@@ -307,15 +335,7 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     major, base = manager_release(manager)
     connection = {'hostname': app, 'port': port, 'apiKey': key, 'useSsl': False, 'baseUrl': base}
     routing = {k: v for k, v in connection.items() if k != 'apiKey'}
-    if len(standard) == 1 and connection_matches(standard[0], routing) and standard[0].get('apiKey') != key:
-        # Made again in the app: Seerr's requests would fail with the one it keeps.
-        raise SetupRequired(KEY_MADE_AGAIN.format(app=app.capitalize()))
-    if standard and (
-        len(standard) != 1
-        or standard[0].get('isDefault') is not True
-        or not connection_matches(standard[0], connection)
-    ):
-        raise SetupRequired('Existing standard providers/default routing differ; review them in Seerr')
+    check_standard(standard, app, connection, routing, key)
     expected = [x for x in records(manager.call('/rootfolder')) if same_folder(x.get('path', ''), directory)]
     if len(expected) != 1 or expected[0].get('accessible') is not True:
         raise SetupRequired('Expected Arr root folder is missing or inaccessible; run --configure first')
@@ -324,13 +344,8 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     available = agreed_profiles(local_profiles, tested, base, directory)
     languages = profiles(tested.get('languageProfiles')) if app == 'sonarr' and major == 3 else None
     if standard:
-        existing = standard[0]
-        if apply and not verify_only:
-            existing = followed(seerr, app, existing, (library, directory))
-        verified = existing_verified(app, existing, (library, directory), available, languages)
-        if existing is not standard[0]:
-            return row(PROVIDER + app, 'pass', f'Requests are saved in {directory} from now on; nothing else changed')
-        return verified
+        follow = apply and not verify_only
+        return kept_provider(seerr, app, standard[0], (library, directory), available, languages, follow)
     selected = standard_profile(available, app.capitalize() + ' request quality profile')
     payload = new_provider(app, connection, selected, directory, languages)
     if not apply:
@@ -385,7 +400,7 @@ def made_here(value, app):
     the app's own container): a provider someone renamed or pointed elsewhere is theirs."""
     port = SPECS[app][0]
     return (
-        value.get('name') == 'NekoServer ' + app.capitalize()
+        value.get('name') == OUR_NAME + app.capitalize()
         and value.get('hostname') == app
         and value.get('port') == port
         and type(value.get('id')) is int

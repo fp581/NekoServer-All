@@ -226,6 +226,7 @@ def copied(source, target):
     return False
 
 
+BY_UUID = 'UUID='  # findmnt and fstab name a drive by its UUID this way
 # Held by the weekly USB copy (backup.rs) and the recovery menu while they use the drive.
 USB_LOCK = Path('/run/nekoserver-photo-backup.lock')
 
@@ -258,7 +259,7 @@ def measure_usb(uuid, pairs, fstype):
     """usb_room's measurement, with the USB lock held."""
     try:
         found = subprocess.run(
-            ['findmnt', '-n', '-o', 'TARGET', '--source', 'UUID=' + uuid],
+            ['findmnt', '-n', '-o', 'TARGET', '--source', BY_UUID + uuid],
             capture_output=True,
             text=True,
             timeout=20,
@@ -269,7 +270,7 @@ def measure_usb(uuid, pairs, fstype):
             return measure(Path(targets[0].strip()), pairs)
         with tempfile.TemporaryDirectory(prefix='neko-usb-') as folder:
             opened = subprocess.run(
-                usb_mount_command(fstype, False, 'UUID=' + uuid, folder),
+                usb_mount_command(fstype, False, BY_UUID + uuid, folder),
                 capture_output=True,
                 timeout=60,
                 check=False,
@@ -476,7 +477,7 @@ def free_before_mount(uuid, run=subprocess.run):
         return None
     try:
         found = run(
-            ['findmnt', '-n', '-o', 'TARGET', '--source', 'UUID=' + uuid],
+            ['findmnt', '-n', '-o', 'TARGET', '--source', BY_UUID + uuid],
             capture_output=True,
             text=True,
             timeout=20,

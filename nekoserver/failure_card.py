@@ -15,6 +15,8 @@ import known_fixes
 MOST_NAMED = 3  # steps named in a line before "and 4 more"
 SHORT = 220  # the reason in the "What failed" line; the whole of it is in the details
 RUN_AGAIN = 'sudo bash install.sh'
+CAN_DO = 'What you can do'  # two of the card's headings
+SAFE_TO_RETRY = 'Is it safe to retry'
 # Fixes whose steps must be done before a retry can work: until then it fails the same way.
 FIRST = frozenset(('no_internet', 'package_lock', 'docker_down', 'disk_full', 'drive_missing'))
 OWN_CODE = 'unexpected problem in its own code'
@@ -94,24 +96,24 @@ def still_works(name, states, waiting, plan, title, optional):
 def you_can_do(reason, fix, tried_out, waits=False):
     if waits and not tried_out and not fix:
         return [
-            'What you can do',
+            CAN_DO,
             f'Do it now, here. Or leave it: run  {RUN_AGAIN}  again whenever you like, and setup comes back to it.',
         ]
     if tried_out:
         return [
-            'What you can do',
+            CAN_DO,
             f'It was tried {tried_out} times and still does not finish, so setup does not offer it again now. '
             f'Run  {RUN_AGAIN}  again later: it tries only what did not finish.',
         ]
     if fix:
-        return ['What you can do', f'What usually fixes it: {fix["title"]}. Do the steps below, then retry.']
+        return [CAN_DO, f'What usually fixes it: {fix["title"]}. Do the steps below, then retry.']
     if OWN_CODE in str(reason):
         return [
-            'What you can do',
+            CAN_DO,
             'Retry once. If it stops here again, send the setup log (named in the details) with a bug report.',
         ]
     return [
-        'What you can do',
+        CAN_DO,
         # Not "Retry now": while setup runs there is no button for it yet (1.1.0 review);
         # the retry is offered once the other steps are done.
         f'Setup offers to retry it once the other steps are done. Or retry later: run  {RUN_AGAIN}  again '
@@ -122,12 +124,12 @@ def you_can_do(reason, fix, tried_out, waits=False):
 def safe_to_retry(reason, fix, waiting, tried_out):
     if NOT_BEFORE in str(reason):
         return [
-            'Is it safe to retry',
+            SAFE_TO_RETRY,
             'It is safe, but it cannot work before the time named in the details: a retry before then fails the '
             'same way. Everything that is done stays done.',
         ]
     if tried_out:
-        return ['Is it safe to retry', 'Yes, later. Everything that is done stays done.']
+        return [SAFE_TO_RETRY, 'Yes, later. Everything that is done stays done.']
     if not waiting:
         runs = 'only this step'
     elif len(waiting) == 1:
@@ -137,7 +139,7 @@ def safe_to_retry(reason, fix, waiting, tried_out):
     words = f'Yes. A retry runs {runs}; what is done stays done.'
     if fix and fix['id'] in FIRST:
         words += ' Do what usually fixes it first, or it fails the same way.'
-    return ['Is it safe to retry', words]
+    return [SAFE_TO_RETRY, words]
 
 
 def card(name, record, states, title, needs=None, plan=(), log_path='', tried_out=0, optional=False):
@@ -173,7 +175,7 @@ def lines(found, indent='    ', first=None):
     shown = []
     for label, text in found['lines']:
         shown.append(f'{indent if shown or first is None else first}{label}: {text}')
-        if label == 'What you can do' and found.get('fix'):
+        if label == CAN_DO and found.get('fix'):
             shown += [f'{indent}  {number}. {step}' for number, step in enumerate(found['fix']['steps'], 1)]
     shown.append(f'{indent}Details: {found["reason"]}')
     if found.get('log'):

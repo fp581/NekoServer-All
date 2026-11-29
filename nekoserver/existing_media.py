@@ -1162,6 +1162,7 @@ TOO_OLD = (
 )
 
 
+YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
 # A folder NekoServer made on an Extra drive (1.1.0) is not "your folder": its library says
 # where it is, as the dashboard names that drive.
 ON_A_DRIVE = '(Extra drive {drive})'
@@ -1176,11 +1177,11 @@ def library_name(entry):
     other name is found by its folder and keeps its name."""
     name = category_of(entry['holds'])[1]
     if isinstance(entry.get('made'), str) and entry['made']:
-        return name.replace('(your folder)', ON_A_DRIVE.format(drive=entry['made']))
+        return name.replace(YOUR_FOLDER, ON_A_DRIVE.format(drive=entry['made']))
     number = entry['slot'][len(entry['holds']) + 1 :]
     if number == 'new':
-        return name.replace('(your folder)', '(new, your folder)')
-    return name.replace('(your folder)', f'(your folder {number})') if number else name
+        return name.replace(YOUR_FOLDER, '(new, your folder)')
+    return name.replace(YOUR_FOLDER, f'(your folder {number})') if number else name
 
 
 def ready_row(config, entry, how):
@@ -1322,7 +1323,7 @@ def jellyfin_left_over(client, config, apply=False):
 def made_on_a_drive(kind, name):
     """Whether `name` is what library_name calls a folder of this kind that NekoServer
     made on an Extra drive, whichever drive: "Movies (Extra drive d4)"."""
-    pattern = category_of(kind)[1].replace('(your folder)', ON_A_DRIVE)
+    pattern = category_of(kind)[1].replace(YOUR_FOLDER, ON_A_DRIVE)
     return bool(re.fullmatch(re.escape(pattern).replace(r'\{drive\}', r'd\d+'), name))
 
 

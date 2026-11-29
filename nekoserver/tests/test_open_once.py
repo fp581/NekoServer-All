@@ -283,7 +283,8 @@ class WindowHandoffTests(unittest.TestCase):
         self.assertFalse(seen['handoff']['hidden'])
         tags = [part[0] for part in seen['handoff']['parts']]
         self.assertEqual(tags, ['p', 'ol', 'div', 'div'])
-        self.assertEqual(seen['handoff']['parts'][2][2], SIGN_IN)  # a link to click, its text to copy
+        # The address as text to copy, never a link made from setup's answer (SonarCloud S5696).
+        self.assertEqual(seen['handoff']['parts'][2][2:], ['', SIGN_IN])
         self.assertIn('Open again | Check again', seen['handoff']['parts'][3][1])
 
     def test_open_again_and_check_again_send_their_words(self):

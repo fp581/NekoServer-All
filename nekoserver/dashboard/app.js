@@ -3561,6 +3561,21 @@ function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
 /* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
+/* How far a curve's temperature must fall before its fan slows down: a curve saved before
+   1.1.0 had none (0); a new curve starts at 2 °C. */
+function savedHysteresis(s) {
+  if (numeric(s.hysteresis)) {
+    return clamp(s.hysteresis, 0, 10);
+  }
+  return s.mode === 'curve' ? 0 : 2;
+}
+/* The words before a curve's i-th temperature: "Follows", "Follows the hottest of", "and". */
+function sensorLabel(i, count) {
+  if (i) {
+    return 'and';
+  }
+  return count > 1 ? 'Follows the hottest of' : 'Follows';
+}
 function curveSensors(s, temps) {
   const given = values(s.sensors).filter(id => typeof id === 'string' && id);
   if (given.length) {
@@ -3596,8 +3611,7 @@ function draftFrom(setting, temps) {
     ),
     fixed: numeric(s.fixed) ? Math.max(20, s.fixed) : 60, // never below the 20 % floor
     sensors: curveSensors(s, temps),
-    // Curves saved before 1.1.0 had none; a new curve starts at 2 °C.
-    hysteresis: numeric(s.hysteresis) ? clamp(s.hysteresis, 0, 10) : s.mode === 'curve' ? 0 : 2,
+    hysteresis: savedHysteresis(s),
     points: list(s.points).length ? s.points.map(p => [...p]) : PRESETS.Balanced.map(p => [...p]),
     min: numeric(s.min) ? s.min : 20,
     name: text(s.name)
@@ -3671,11 +3685,7 @@ function sensorPicker(card, temps) {
   const box = el('div', 'curve-sensors');
   box.render = () => {
     const rows = card.draft.sensors.map((id, i) => {
-      const wrap = el(
-          'label',
-          'field',
-          i ? 'and' : card.draft.sensors.length > 1 ? 'Follows the hottest of' : 'Follows'
-        ),
+      const wrap = el('label', 'field', sensorLabel(i, card.draft.sensors.length)),
         select = el('select');
       for (const t of temps) {
         const option = el('option', '', temperatureName(t));
@@ -3696,7 +3706,7 @@ function sensorPicker(card, temps) {
         }
         card.touch();
       });
-      const row = el('div', 'sensor-row');
+      const row = el('div', 'curve-sensor-row');
       wrap.append(select);
       row.append(wrap);
       if (i) {
@@ -3978,13 +3988,9 @@ function copyDialog(card) {
         return;
       }
       go.disabled = true;
-      const failed = [];
-      for (const [op, body] of copyRequests(fans, settingFrom(card.draft), chosen)) {
-        const answer = await postControl(op, body);
-        if (!answer.ok) {
-          failed.push(controlMessage(answer));
-        }
-      }
+      const requests = copyRequests(fans, settingFrom(card.draft), chosen);
+      const answers = await Promise.all(requests.map(([op, body]) => postControl(op, body)));
+      const failed = answers.filter(answer => !answer.ok).map(controlMessage);
       go.disabled = false;
       void load('control');
       if (failed.length) {
@@ -4204,71 +4210,77 @@ function updateOutput(card, c, parts) {
     inventory = object(fans.inventory),
     names = object(fans.fan_names),
     saved = savedSetting(card.target, fans);
-  const fresh = draftFrom(saved, list(inventory.temps));
-  // A reading asked for before the last save shows the old setting: never adopt it.
-  const current = (state.controlAsked ?? 0) >= card.savedAt;
-  if (current) {
-    card.acknowledged = saved;
-  } // the server's setting (also from another device)
-  if (
-    current &&
-    !card.dirty &&
-    !card.saving &&
-    card.editor.dragging < 0 &&
-    JSON.stringify(fresh) !== JSON.stringify(card.draft)
-  ) {
-    card.draft = fresh; // changed elsewhere (another device)
-    card.rebuild();
-  }
+  adoptSaved(card, draftFrom(saved, list(inventory.temps)), saved);
   if (card.target.kind === 'group') {
-    const g = object(fans.groups?.[card.id]),
-      outs = values(g.outputs)
-        .map(id => list(inventory.outputs).find(o => o.id === id))
-        .filter(Boolean);
-    parts.title.textContent = text(g.name, 'Fan group');
-    const [look, label] = OUTPUT_STATES[groupState(outs.map(o => object(fans.state?.[o.id]).mode))];
-    parts.badgeNode.className = 'badge ' + look;
-    parts.badgeNode.textContent = label;
-    parts.now.textContent = plural(outs.length, 'fan output') + ' share this setting';
-    const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
-    const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
-    parts.note.textContent =
-      notes.join(' ') || (unknown ? 'Which fans some outputs drive is unknown: use Detect fans.' : '');
-    const key = outs.map(o => o.id + '=' + text(fans.settings?.[o.id]?.name)).join('|');
-    if (parts.members.dataset.key !== key) {
-      parts.members.dataset.key = key;
-      parts.members.replaceChildren(
-        ...outs.map(o => {
-          const row = el('div', 'group-member');
-          const name = outputName(o, fans.settings?.[o.id]);
-          row.append(
-            el('strong', '', name),
-            el('span', 'member-now'),
-            button('Rename', () => renameDialog('output', o.id, text(fans.settings?.[o.id]?.name), outputName(o, {})))
-          );
-          row.dataset.output = o.id;
-          return row;
-        })
-      );
-    }
-    for (const row of parts.members.children) {
-      const o = outs.find(x => x.id === row.dataset.output);
-      row.querySelector('.member-now').textContent = o ? memberLine(o, fans, inventory, names) : '';
-    }
+    updateGroupCard(card, fans, inventory, names, parts);
   } else {
-    const out = list(inventory.outputs).find(o => o.id === card.id) || {};
-    const live = object(fans.state?.[card.id]);
-    parts.title.textContent = outputName(out, saved);
-    const [look, label] = OUTPUT_STATES[live.mode] || OUTPUT_STATES.auto;
-    parts.badgeNode.className = 'badge ' + look;
-    parts.badgeNode.textContent = label;
-    const linked = linkedFans(saved, inventory);
-    parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
-    parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
+    updateOutputCard(card, fans, inventory, names, parts, saved);
   }
   const temperature = curveTemperature(card.draft.sensors, list(inventory.temps));
   card.editor.marker(temperature, Math.max(card.draft.min, curveDuty(card.draft.points, temperature)));
   card.refreshButtons();
+}
+/* The server's setting taken by a card that is not being edited (changed on another device). */
+function adoptSaved(card, fresh, saved) {
+  // A reading asked for before the last save shows the old setting: never adopt it.
+  if ((state.controlAsked ?? 0) < card.savedAt) {
+    return;
+  }
+  card.acknowledged = saved; // the server's setting (also from another device)
+  const idle = !card.dirty && !card.saving && card.editor.dragging < 0;
+  if (idle && JSON.stringify(fresh) !== JSON.stringify(card.draft)) {
+    card.draft = fresh; // changed elsewhere (another device)
+    card.rebuild();
+  }
+}
+/* A group's card: its name, its members' state and one line for each member. */
+function updateGroupCard(card, fans, inventory, names, parts) {
+  const g = object(fans.groups?.[card.id]),
+    outs = values(g.outputs)
+      .map(id => list(inventory.outputs).find(o => o.id === id))
+      .filter(Boolean);
+  parts.title.textContent = text(g.name, 'Fan group');
+  const [look, label] = OUTPUT_STATES[groupState(outs.map(o => object(fans.state?.[o.id]).mode))];
+  parts.badgeNode.className = 'badge ' + look;
+  parts.badgeNode.textContent = label;
+  parts.now.textContent = plural(outs.length, 'fan output') + ' share this setting';
+  const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
+  const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
+  parts.note.textContent =
+    notes.join(' ') || (unknown ? 'Which fans some outputs drive is unknown: use Detect fans.' : '');
+  const key = outs.map(o => o.id + '=' + text(fans.settings?.[o.id]?.name)).join('|');
+  if (parts.members.dataset.key !== key) {
+    parts.members.dataset.key = key;
+    parts.members.replaceChildren(
+      ...outs.map(o => {
+        const row = el('div', 'group-member');
+        const name = outputName(o, fans.settings?.[o.id]);
+        row.append(
+          el('strong', '', name),
+          el('span', 'member-now'),
+          button('Rename', () => renameDialog('output', o.id, text(fans.settings?.[o.id]?.name), outputName(o, {})))
+        );
+        row.dataset.output = o.id;
+        return row;
+      })
+    );
+  }
+  for (const row of parts.members.children) {
+    const o = outs.find(x => x.id === row.dataset.output);
+    row.querySelector('.member-now').textContent = o ? memberLine(o, fans, inventory, names) : '';
+  }
+}
+/* One fan output's card: its name, its state and what it drives now. */
+function updateOutputCard(card, fans, inventory, names, parts, saved) {
+  const out = list(inventory.outputs).find(o => o.id === card.id) || {};
+  const live = object(fans.state?.[card.id]);
+  parts.title.textContent = outputName(out, saved);
+  const [look, label] = OUTPUT_STATES[live.mode] || OUTPUT_STATES.auto;
+  parts.badgeNode.className = 'badge ' + look;
+  parts.badgeNode.textContent = label;
+  const linked = linkedFans(saved, inventory);
+  parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
+  parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
 }
 
 /* ---------- detect ---------- */
@@ -7561,30 +7573,31 @@ function driveOutcome(job) {
     null
   );
 }
+/* The Drives page's answer taken: a look that ended is over, and a first or a stale look is asked for. */
+function drivesAnswered(answer) {
+  DRIVES.answer = answer;
+  DRIVES.refused = null;
+  const working = object(answer.storage_job).working === true;
+  // A look ends when look.json is newer than before it was asked (or after a minute).
+  const lookEnded = answer.looked_at !== DRIVES.lookedBefore || Date.now() - DRIVES.looking > 60000;
+  if (DRIVES.looking && !working && lookEnded) {
+    DRIVES.looking = 0;
+  }
+  if (answer.looked_at === null && !DRIVES.looking && !DRIVES.lookTried && !working) {
+    void drivesLookNow(); // never looked at: the page asks for the first look itself
+  }
+  const stale = working || DRIVES.looking ? '' : drivesLookStale(answer);
+  if (stale && stale !== DRIVES.lookedFor) {
+    DRIVES.lookedFor = stale; // once for each reason, so a look that changes nothing is not asked for again
+    void drivesLookNow();
+  }
+}
 async function drivesState() {
   DRIVES.asked = Date.now();
   const answer = await postControl('storage-state');
   clearTimeout(DRIVES.timer);
   if (answer.ok) {
-    DRIVES.answer = answer;
-    DRIVES.refused = null;
-    const working = object(answer.storage_job).working === true;
-    // A look ends when look.json is newer than before it was asked (or after a minute).
-    if (
-      DRIVES.looking &&
-      !working &&
-      (answer.looked_at !== DRIVES.lookedBefore || Date.now() - DRIVES.looking > 60000)
-    ) {
-      DRIVES.looking = 0;
-    }
-    if (answer.looked_at === null && !DRIVES.looking && !DRIVES.lookTried && !working) {
-      void drivesLookNow(); // never looked at: the page asks for the first look itself
-    }
-    const stale = working || DRIVES.looking ? '' : drivesLookStale(answer);
-    if (stale && stale !== DRIVES.lookedFor) {
-      DRIVES.lookedFor = stale; // once for each reason, so a look that changes nothing is not asked for again
-      void drivesLookNow();
-    }
+    drivesAnswered(answer);
   } else if (answer.error === 'E43') {
     DRIVES.answer = null;
   } else if (!DRIVES.answer) {
@@ -8600,10 +8613,15 @@ setInterval(() => {
   } // "x min ago" and staleness move on their own
 }, 30000);
 
-applyPreferences();
-PREFS.asking = true;
-void loadPreferences(); // this person's own theme, when the server keeps one for them
-route();
+/* The page's start: the theme this browser knows at once, this person's own from the
+   server when it answers, then the page the address names. */
+function start() {
+  applyPreferences();
+  PREFS.asking = true;
+  void loadPreferences(); // this person's own theme, when the server keeps one for them
+  route();
+}
+start();
 // Back online: the animations that could not be fetched are asked for again.
 window.addEventListener('online', () => {
   for (const img of document.querySelectorAll('.cat-box img')) {

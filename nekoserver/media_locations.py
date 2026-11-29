@@ -738,31 +738,40 @@ def overflow_due(config, free=free_bytes):
         left = free(new_files_place(config, kind))
         if left is None or left >= FULL_BELOW:
             continue
-        for slot, entry in entries_of(config, kind).items():
-            room = free(entry['path']) if entry.get(WHEN_FULL) and not entry['new_files'] else None
-            if room is not None and room >= FULL_BELOW:
-                due.append((kind, slot))
-                break
+        slot = extra_room_with_space(config, kind, free)
+        if slot is not None:
+            due.append((kind, slot))
     return due
+
+
+def extra_room_with_space(config, kind, free):
+    """The first extra-room folder of `kind` (in the order they were connected) whose
+    drive is there and has FULL_BELOW free, or None."""
+    for slot, entry in entries_of(config, kind).items():
+        if not entry.get(WHEN_FULL) or entry['new_files']:
+            continue
+        room = free(entry['path'])
+        if room is not None and room >= FULL_BELOW:
+            return slot
+    return None
 
 
 def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_change=None):
     """The timer's run: each kind whose drive is full is switched to its extra room, as
     "Send new downloads here" on the page does it (the same change, told to the apps the
     same way, its end shown on the page). Nothing is done, and nothing written, while no
-    drive is full. Returns the exit code."""
+    drive is full. Never fails the timer's unit: what went wrong is printed for its log."""
     try:
         waiting = due(read_settings(settings_path))
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         print(f'Media folders: extra room not looked at ({exc})')
-        return 0
+        return
     for kind, slot in waiting:
         request = Path(folder) / FACTS.get('overflow_request', 'overflow-request.json')
         asked = {'change': 'target', 'id': os.urandom(8).hex(), 'kind': kind, 'target': slot, 'full': True}
         Path(folder).mkdir(mode=0o700, parents=True, exist_ok=True)
         atomic_json(request, asked)
         (run_change or run)(settings_path, str(request), also, quiet=True)
-    return 0
 
 
 DO = {'add': add, 'remove': remove, 'target': target, 'make': make}
@@ -1296,6 +1305,16 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
             out['message'] += ' ' + PARTLY
 
 
+def change_or_refuse(settings, asked, folder, out, steps, lock):
+    """change(), with a setup step that stopped said as the page's refusal."""
+    try:
+        change(settings, asked, folder, out, steps, lock)
+    except Refusal:
+        raise
+    except RuntimeError as exc:
+        raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
+
+
 def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None, quiet=False):
     """The unit's run: the request read, the change made, the answer written. Returns
     the exit code (0 also for a refusal: it is an answer, not a failure of the unit).
@@ -1324,14 +1343,7 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             if reason and asked['change'] != 'look':
                 raise Refusal(reason)
             settings = Settings(settings_path, also)
-            try:
-                change(settings, asked, folder, out, steps, lock)
-            except RuntimeError as exc:
-                if isinstance(exc, Refusal):
-                    raise
-                raise Refusal(
-                    BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)
-                ) from None
+            change_or_refuse(settings, asked, folder, out, steps, lock)
             out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
         out.update(state='refused', message=str(refused))
@@ -1386,7 +1398,8 @@ def main(argv=None):
             print(f'Media folders: {exc}', file=sys.stderr)
             return 1
     if args.action == 'overflow':
-        return overflow(args.config, args.also)
+        overflow(args.config, args.also)
+        return 0
     return run(args.config, args.request, args.also)
 
 

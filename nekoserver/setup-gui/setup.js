@@ -181,6 +181,31 @@
   }
 
   /* One card for each part a person can leave out, under the heading of its kind. */
+  /* One choice's card: its switch (saved when pressed), what it needs and installs, and
+     the card it sits inside (a switch inside another's card), if any. */
+  function choiceCard(extra, extras) {
+    const input = el('input', { type: 'checkbox', 'aria-label': extra.title });
+    const caption = el('span', { class: 'caption' });
+    const parent = extra.under ? cards.find(card => card.extra.id === extra.under) : null;
+    const node = cardNode(extra, parent, input, caption);
+    input.addEventListener('change', () => {
+      switches[extra.id] = input.checked;
+      chosen[extra.id] = input.checked;
+      showCards();
+      // One after another: two quick presses sent side by side could arrive the other
+      // way round, and the one pressed first would be the one saved.
+      const change = { [extra.id]: input.checked };
+      saving = saving.then(() => save(change));
+    });
+    // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
+    // so it reads before the card goes grey and nothing moves when it does; a switch
+    // inside its card needs no words, the card it is in says it.
+    if (!parent && extra.needs?.length)
+      node.append(el('small', { class: 'card-small card-needs', text: needsSaid(extra, extras) }));
+    if (extra.installs.length) node.append(...installsOf(extra));
+    return { extra, input, caption, node, parent };
+  }
+
   function buildChoices(extras) {
     const box = $('extras');
     box.replaceChildren();
@@ -189,7 +214,7 @@
     // The apps are the page; everything after them (the optional extras, the storage
     // extras) is under "More options", closed: a person who wants photos and films reads
     // four cards, not twelve. What is switched on in there is counted on its heading.
-    const first = (extras.find(extra => extra.part) || {}).part || '';
+    const first = extras.find(extra => extra.part)?.part || '';
     const more = el('div', { class: 'extras more-cards' });
     moreSummary = el('summary', { class: 'more-summary' });
     const folded = el('details', { class: 'more-options', id: 'more-options' }, moreSummary, more);
@@ -199,28 +224,10 @@
         part = extra.part;
         target.append(el('h2', { class: 'part-title', text: part }));
       }
-      const input = el('input', { type: 'checkbox', 'aria-label': extra.title });
-      const caption = el('span', { class: 'caption' });
-      const parent = extra.under ? cards.find(card => card.extra.id === extra.under) : null;
-      const node = cardNode(extra, parent, input, caption);
-      input.addEventListener('change', () => {
-        switches[extra.id] = input.checked;
-        chosen[extra.id] = input.checked;
-        showCards();
-        // One after another: two quick presses sent side by side could arrive the other
-        // way round, and the one pressed first would be the one saved.
-        const change = { [extra.id]: input.checked };
-        saving = saving.then(() => save(change));
-      });
-      // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
-      // so it reads before the card goes grey and nothing moves when it does; a switch
-      // inside its card needs no words, the card it is in says it.
-      if (!parent && (extra.needs || []).length)
-        node.append(el('small', { class: 'card-small card-needs', text: needsSaid(extra, extras) }));
-      if (extra.installs.length) node.append(...installsOf(extra));
-      if (parent) parent.node.append(node);
-      else target.append(node);
-      cards.push({ extra, input, caption, node, more: target === more });
+      const { parent, ...card } = choiceCard(extra, extras);
+      if (parent) parent.node.append(card.node);
+      else target.append(card.node);
+      cards.push({ ...card, more: target === more });
     }
     if (more.children.length) box.append(folded);
     built = true;
@@ -960,6 +967,12 @@
 
   /* One app's row of the accounts page: its user name (or none, for a secret of the server
      itself), the password typed twice, and what is made when it is not typed. */
+  // What a password box asks for: a PIN, a password of at least n characters, or a password.
+  function passwordHint(app) {
+    if (app.pin) return 'PIN (6 to 8 digits)';
+    return app.least ? 'Password (at least ' + app.least + ' characters)' : 'Password';
+  }
+
   function accountRow(page, app) {
     const user = el('input', {
       type: app.email ? 'email' : 'text',
@@ -972,11 +985,7 @@
     user.value = page.fields['user:' + app.id] || '';
     const password = hiddenInput('pass:' + app.id, 'Password for ' + app.name);
     const again = hiddenInput('again:' + app.id, 'The same password again for ' + app.name);
-    password.placeholder = app.pin
-      ? 'PIN (6 to 8 digits)'
-      : app.least
-        ? 'Password (at least ' + app.least + ' characters)'
-        : 'Password';
+    password.placeholder = passwordHint(app);
     again.placeholder = 'The same again';
     // A secret of the server itself (the dashboard PIN, the shared folders' password): no user name.
     if (app.secret_only) user.hidden = true;
@@ -1083,11 +1092,16 @@
   }
 
   /* How the chosen drive stands, under its line (it changes with the choice). */
+  // Said after the drive a role recommends: the one chosen before, or the recommended one.
+  function recommendedWord(role) {
+    return role.before ? ' (chosen before)' : ' (recommended)';
+  }
+
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
     // A caution that begins by saying what the drive is says it once ("the disk Linux runs
     // from · It is the disk Linux runs from: …" was said twice).
-    const said = drive && drive.caution && drive.state && drive.caution.includes(drive.state) ? '' : drive?.state;
+    const said = drive?.state && drive.caution?.includes(drive.state) ? '' : drive?.state;
     facts.textContent = drive ? [said, drive.caution].filter(Boolean).join(' · ') : '';
     if (drive) facts.append(driveDetails(drive));
   }
@@ -1131,7 +1145,7 @@
           ' · ' +
           drive.what +
           (drive.why ? ' (not this one: ' + drive.why.split('. ')[0] + ')' : '') +
-          (String(drive.number) === role.recommended ? (role.before ? ' (chosen before)' : ' (recommended)') : ''),
+          (String(drive.number) === role.recommended ? recommendedWord(role) : ''),
         off: drive.why
       }));
       options.unshift({ value: '', text: role.optional ? 'None for now' : 'Choose a drive…' });
@@ -1189,8 +1203,7 @@
         );
       } else rows.push(row(place.title, [select], ''), beside);
     }
-    rows.push(...unusableDrives(page));
-    rows.push(el('p', { class: 'drives-needs', text: page.network }));
+    rows.push(...unusableDrives(page), el('p', { class: 'drives-needs', text: page.network }));
     $('ask-page').replaceChildren(el('div', { class: 'storage' }, ...rows));
     offTaken(page);
   }
@@ -1381,7 +1394,7 @@
     const box = el(
       'div',
       { class: 'step-address' },
-      loginValue('The page for this step: copy it into your browser', String(link.url || ''))
+      loginValue('The page for this step: copy it into your browser', String(link.url || ''), 'step-url')
     );
     if (link.qr) {
       const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
@@ -1403,9 +1416,10 @@
     return button;
   }
 
-  /* One of a login's two values, as large text a phone's camera reads, with Copy. */
-  function loginValue(name, value) {
-    const field = el('input', { type: 'text', readonly: '', 'aria-label': name, class: 'login-password' });
+  /* One of a login's two values, as large text a phone's camera reads, with Copy.
+     `look`: the field's class (a page's address is smaller text, the whole of it shown). */
+  function loginValue(name, value, look = 'login-password') {
+    const field = el('input', { type: 'text', readonly: '', 'aria-label': name, class: look });
     field.value = value;
     const copy = el('button', { type: 'button', class: 'secondary', text: 'Copy' });
     copy.addEventListener('click', async () => {
@@ -1798,7 +1812,7 @@
   }
 
   function stepList(target, steps, current, groups) {
-    if (!groups || !groups.length) {
+    if (!groups?.length) {
       target.replaceChildren(...steps.map(s => stepRow(s, current)));
       return;
     }
@@ -2042,20 +2056,23 @@
     return el('li', {}, ...parts);
   }
 
+  /* A titled list of the finishing page's items (with a line under the title), or nothing. */
+  function itemList(title, items, under) {
+    if (!items?.length) return null;
+    const note = under ? el('small', { class: 'muted', text: under }) : null;
+    return el(
+      'div',
+      { class: 'retry' },
+      el('div', { class: 'row-title', text: title }),
+      note,
+      el('ul', {}, ...items.map(itemRow))
+    );
+  }
+
   /* The finishing page: a card for each app, what is left, the backups, the dashboard,
      and how to come back later. */
   function buildFinish(page) {
     const cards = page.apps.map(appCard);
-    const list = (title, items, under) =>
-      items?.length
-        ? el(
-            'div',
-            { class: 'retry' },
-            el('div', { class: 'row-title', text: title }),
-            ...(under ? [el('small', { class: 'muted', text: under })] : []),
-            el('ul', {}, ...items.map(itemRow))
-          )
-        : null;
     const portal = page.portal
       ? el(
           'div',
@@ -2067,7 +2084,7 @@
     const note = page.reach_note && cards.length ? el('small', { class: 'muted', text: page.reach_note }) : null;
     // What needs fixing or waits for you comes first, above the apps' cards (1.1.0 review:
     // "Setup needs attention" was followed by every app before the thing to fix).
-    const first = [list('Needs fixing', page.attention), list('Still waiting for you', page.waiting)];
+    const first = [itemList('Needs fixing', page.attention), itemList('Still waiting for you', page.waiting)];
     const more = [
       portal,
       el(
@@ -2076,7 +2093,7 @@
         el('div', { class: 'row-title', text: 'Backups' }),
         el('div', { class: 'finish-states' }, ...page.backups.map(stateChip))
       ),
-      list('Optional', page.optional, 'Nothing else waits for these.'),
+      itemList('Optional', page.optional, 'Nothing else waits for these.'),
       page.tests.length
         ? el(
             'div',

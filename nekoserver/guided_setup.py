@@ -516,6 +516,21 @@ def terminal_qr(text):
 APART = '\n' * 6
 
 
+def show_one_login(login, entry, screen, wait, qr):
+    """One saved login on the screen alone, until Enter; the screen is cleared after."""
+    code = qr(entry['password'])
+    scan = f'\n  Or scan this code with the phone camera: it shows the password as text.\n{code}' if code else ''
+    screen(
+        f"\n  {login['title']}\n  Username: {entry['username']}\n{APART}  Password: {entry['password']}\n"
+        + scan
+        + '  Capital letters matter: type it exactly as shown.\n'
+    )
+    try:
+        wait('  Press Enter to hide it (the screen is cleared): ')
+    finally:
+        screen(CLEAR_SCREEN)
+
+
 def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, qr=terminal_qr, paged=None):
     """At a step that asks the person to sign in to apps whose logins setup made or saved
     (0.50.0): says that they are saved, and offers to show one. In the terminal the
@@ -547,21 +562,7 @@ def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, 
                 output(f'Type a number from 1 to {len(logins)}, or press Enter alone to go on.')
                 continue
             login = logins[int(answer) - 1]
-            entry = account_store.get(config, login['id'])
-            code = qr(entry['password'])
-            screen(
-                f"\n  {login['title']}\n  Username: {entry['username']}\n{APART}  Password: {entry['password']}\n"
-                + (
-                    f'\n  Or scan this code with the phone camera: it shows the password as text.\n{code}'
-                    if code
-                    else ''
-                )
-                + '  Capital letters matter: type it exactly as shown.\n'
-            )
-            try:
-                wait('  Press Enter to hide it (the screen is cleared): ')
-            finally:
-                screen(CLEAR_SCREEN)
+            show_one_login(login, account_store.get(config, login['id']), screen, wait, qr)
             output('The login is hidden again.')
 
 
@@ -574,7 +575,6 @@ def checkpoint(
     prepare=None,
     prompt=None,
     output=None,
-    keys=KEYS,
     logins=(),
     question=None,
     ask=None,
@@ -605,7 +605,7 @@ def checkpoint(
     step = {'title': title, 'question': question, 'ask': ask, 'values': values or {}, 'window': window}
     try:
         while True:
-            show_step(output, title, instructions, keys, no_label(ask))
+            show_step(output, title, instructions, KEYS, no_label(ask))
             current = prepared_targets(targets, prepare, output)
             open_once(ctx, current, output)
             show_logins(ctx.config, logins, prompt, output)
@@ -1437,8 +1437,14 @@ def daily_words(config):
     parts.append(
         "the copy of this PC's own settings " + ('an hour after it' if parts else 'an hour after the time you choose')
     )
-    if len(parts) == 1:
-        return parts[0]
+    return as_a_list(parts)
+
+
+def as_a_list(parts):
+    """Words as a list in a sentence: "", "a", "a and b", "a, b and c"."""
+    parts = list(parts)
+    if len(parts) < 2:
+        return ''.join(parts)
     return ', '.join(parts[:-1]) + ' and ' + parts[-1]
 
 
@@ -1456,7 +1462,7 @@ def weekly_words(config):
     from modules import photo_backup
 
     photos, cloud = photo_backup.copies(config)
-    what = ' and '.join(name for name, on in (('your photos', photos), ('your Nextcloud files', cloud)) if on)
+    what = as_a_list(name for name, on in (('your photos', photos), ('your Nextcloud files', cloud)) if on)
     return what + (", with Immich's database copy 45 minutes before it" if photos else '')
 
 
@@ -1594,7 +1600,7 @@ def backups_as_shown(ctx, shown, counts):
         said.append(f'the weekly USB copy on {shown["weekly_day"]} at {shown["weekly"]}')
     said.append(f'the monthly check on the 1st at {shown["monthly"]}')
     kept = [f'the newest {count_offered(field)} {field["what"]}' for field in counts if count_offered(field)]
-    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + ' and '.join(kept) + '.' if kept else '')
+    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + as_a_list(kept) + '.' if kept else '')
 
 
 def one_backup_question(ctx, shown, counts, prompt, output):

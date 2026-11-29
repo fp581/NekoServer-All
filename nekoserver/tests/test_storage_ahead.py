@@ -41,7 +41,7 @@ class ChangesTests(unittest.TestCase):
             page,
         )
         self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
-        self.assertIn('rows.push(...unusableDrives(page));', page)
+        self.assertIn('rows.push(...unusableDrives(page), ', page)
         self.assertIn("text: 'Cannot be used yet:'", page)
 
     def test_only_what_the_page_changed_is_kept(self):

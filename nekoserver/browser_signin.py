@@ -124,7 +124,7 @@ class Marionette:
         while b':' not in self.buffer:
             self.more()
         length, self.buffer = self.buffer.split(b':', 1)
-        if not re.fullmatch(rb'[0-9]{1,8}', length):  # at most 100 MB less one
+        if not re.fullmatch(rb'\d{1,8}', length):  # at most 100 MB less one
             raise Refused('the browser sent an answer that cannot be read')
         size = int(length)
         while len(self.buffer) < size:
@@ -214,6 +214,16 @@ def keep_cookie(browser, app, now=time.time):
             browser.send('WebDriver:AddCookie', cookie={**cookie, 'expiry': int(now()) + YEAR})
 
 
+def type_once(browser, app, username, password):
+    """The saved login typed into the app's page: True once it is (an app's sign-in boxes
+    may not be on the page yet). Seerr signs in from its page's own script."""
+    if app != 'seerr':
+        return type_login(browser, username, password)
+    if browser.script(SEERR, username, password) is not True:
+        raise Refused('the app did not take the saved login from the browser')
+    return True
+
+
 def sign_in(browser, app, port, username, password, seconds=45, clock=time.monotonic, sleep=time.sleep):
     """Sign this browser in to `app` at its local address. Returns 'already' (it was signed
     in), 'signed_in', or raises Refused with what stopped it."""
@@ -227,15 +237,10 @@ def sign_in(browser, app, port, username, password, seconds=45, clock=time.monot
         if clock() >= end:
             break
         if not typed:
-            if app == 'seerr':
-                if browser.script(SEERR, username, password) is not True:
-                    raise Refused('the app did not take the saved login from the browser')
-                typed = True
-            else:
-                typed = type_login(browser, username, password)
-                if typed:
-                    # A refused login leaves the page where it is: given time, then over.
-                    end = min(end, clock() + 25)
+            typed = type_once(browser, app, username, password)
+            if typed and app != 'seerr':
+                # A refused login leaves the page where it is: given time, then over.
+                end = min(end, clock() + 25)
         sleep(0.5)
     if typed:
         raise Refused('the app did not sign the browser in with the saved login')

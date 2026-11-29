@@ -97,7 +97,7 @@ pub fn save(folder: &Path, key: &str, asked: &Value) -> std::result::Result<Valu
     let choices = Value::Object(choices);
     let path = file(folder, key);
     if !path.exists() {
-        let people = std::fs::read_dir(folder).map(|d| d.count()).unwrap_or(0);
+        let people = std::fs::read_dir(folder).map(Iterator::count).unwrap_or(0);
         if people >= MOST {
             return Err("E42");
         }

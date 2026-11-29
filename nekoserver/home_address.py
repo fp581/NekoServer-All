@@ -130,6 +130,37 @@ def gateway_started(run=None):
     return True
 
 
+def nothing_to_move(to_do, seen, seen_path, out, gateway):
+    """A look that found no move: the server is offline ('offline'), at its address
+    ('same') or has none to compare ('none'). Returns the exit code (0)."""
+    if to_do == 'offline':
+        if not seen.get('offline'):
+            write_seen({'offline': True}, seen_path)
+            out('Home address: this server has no home-network address now; waiting for the network')
+        return 0
+    if seen:
+        write_seen({}, seen_path)
+    if to_do == 'same' and seen.get('offline') and (gateway or gateway_started)():
+        out('Home address: the home gateway had given up waiting for the network; started again')
+    return 0
+
+
+def follow_the_move(config, settings_file, new, seen_path, out, now, setup):
+    """Setup run again so the apps follow the server to `new`. Returns the exit code."""
+    log = Path(config['data_mount']) / 'installer' / 'state' / LOG_NAME
+    log.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # The settings kept with the release: what a change on the dashboard writes first.
+        (setup or setup_again)(config, settings_file, log, out=out)
+    except RuntimeError as problem:
+        write_seen({'address': new, 'at': now(), 'failed_at': now()}, seen_path)
+        out(f'Home address: setup did not finish ({problem}); tried again in an hour. Its log: {log}')
+        return 1
+    write_seen({}, seen_path)
+    out(f'Home address: the apps\' home addresses and the shared folders are at {new} now')
+    return 0
+
+
 def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lock=None, sleep=None, gateway=None):
     """One look. Returns the exit code (0 unless setup was run and did not work)."""
     import network_access
@@ -142,17 +173,8 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
 
     seen = read_seen(seen_path)
     to_do, new = look(seen)
-    if to_do == 'offline':
-        if not seen.get('offline'):
-            write_seen({'offline': True}, seen_path)
-            out('Home address: this server has no home-network address now; waiting for the network')
-        return 0
-    if to_do in ('same', 'none'):
-        if seen:
-            write_seen({}, seen_path)
-        if to_do == 'same' and seen.get('offline') and (gateway or gateway_started)():
-            out('Home address: the home gateway had given up waiting for the network; started again')
-        return 0
+    if to_do in ('offline', 'same', 'none'):
+        return nothing_to_move(to_do, seen, seen_path, out, gateway)
     old = config['gateway']['lan_ip']
     if to_do == 'wait':
         if seen.get('address') == new:
@@ -171,18 +193,7 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
     import migrate
 
     def work():
-        log = Path(config['data_mount']) / 'installer' / 'state' / LOG_NAME
-        log.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            # The settings kept with the release: what a change on the dashboard writes first.
-            (setup or setup_again)(config, settings_files[0], log, out=out)
-        except RuntimeError as problem:
-            write_seen({'address': new, 'at': now(), 'failed_at': now()}, seen_path)
-            out(f'Home address: setup did not finish ({problem}); tried again in an hour. Its log: {log}')
-            return 1
-        write_seen({}, seen_path)
-        out(f'Home address: the apps\' home addresses and the shared folders are at {new} now')
-        return 0
+        return follow_the_move(config, settings_files[0], new, seen_path, out, now, setup)
 
     code = (lock or migrate.with_operation)(out, work)
     if code == 2:

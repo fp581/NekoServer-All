@@ -90,22 +90,25 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(self.sign_in(Page(boxes_after=6)), 'signed_in')
 
     def test_a_refused_login_is_not_called_signed_in(self):
+        page = Page()
         with self.assertRaises(browser_signin.Refused) as raised:
-            self.sign_in(Page(), password='wrong')
+            self.sign_in(page, password='wrong')
         self.assertIn('did not sign the browser in', str(raised.exception))
         self.assertNotIn('wrong', str(raised.exception))
 
     def test_an_app_that_never_shows_a_sign_in_page_is_said(self):
+        page = Page(boxes_after=10_000)
         with self.assertRaises(browser_signin.Refused) as raised:
-            self.sign_in(Page(boxes_after=10_000))
+            self.sign_in(page)
         self.assertIn('no sign-in page', str(raised.exception))
 
     def test_seerr_is_signed_in_from_its_page_with_its_own_login(self):
         page = Page()
         self.assertEqual(self.sign_in(page, app='seerr'), 'signed_in')
         self.assertEqual(page.typed, {})
+        refused = Page()
         with self.assertRaises(browser_signin.Refused):
-            self.sign_in(Page(), app='seerr', password='wrong')
+            self.sign_in(refused, app='seerr', password='wrong')
 
     def test_qbittorrents_cookie_is_kept_after_the_browser_closes(self):
         page = Page(cookies=[{'name': 'QBT_SID_8080', 'value': 'x', 'path': '/', 'domain': '127.0.0.1'}])

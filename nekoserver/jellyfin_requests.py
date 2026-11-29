@@ -148,6 +148,14 @@ def refresh_page(log=print, docker=None):
     return True
 
 
+def save_settings(client, endpoint, settings, changes, wanted_values):
+    """The plugin's settings saved with `changes`, then read back: all of `wanted_values` kept."""
+    client.call(endpoint, 'POST', {**settings, **changes})
+    kept = client.call(endpoint)
+    if not isinstance(kept, dict) or any(kept.get(k) != v for k, v in wanted_values.items()):
+        raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
+
+
 def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `clock`, `sleep`: time.monotonic and time.sleep unless a test gives its own."""
@@ -155,10 +163,9 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     if not wanted:
         return [row(CHECK, 'pass', 'Switched off (onboarding.search_and_request_in_jellyfin)')]
     plugin = installed(client)
-    if plugin is None:
-        if not apply:
-            return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be installed and connected to Seerr')]
-        plugin = install(client, log, clock, sleep)
+    if plugin is None and not apply:
+        return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be installed and connected to Seerr')]
+    plugin = plugin or install(client, log, clock, sleep)
     if plugin.get('Status') != 'Active':
         # NotSupported: no build for this Jellyfin yet; Malfunctioned, Disabled: said as they are.
         raise SetupRequired(
@@ -174,10 +181,7 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     if changes and not apply:
         return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be connected to Seerr')]
     if changes:
-        client.call(endpoint, 'POST', {**settings, **changes})
-        kept = client.call(endpoint)
-        if not isinstance(kept, dict) or any(kept.get(k) != v for k, v in wanted_values.items()):
-            raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
+        save_settings(client, endpoint, settings, changes, wanted_values)
         log('jellyfin: search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)')
     if apply:
         # On every run, not only the one that installs it: a server set up before 1.0.1

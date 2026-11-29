@@ -1558,17 +1558,17 @@ p.fan-now {
   gap: 8px;
   align-items: flex-start;
 }
-.sensor-row {
+.curve-sensor-row {
   display: flex;
   gap: 8px;
   align-items: flex-end;
   width: 100%;
 }
-.sensor-row .field {
+.curve-sensor-row .field {
   flex: 1;
   min-width: 0;
 }
-.sensor-row .field select {
+.curve-sensor-row .field select {
   width: 100%;
 }
 .curve-point {

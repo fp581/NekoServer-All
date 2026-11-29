@@ -87,6 +87,7 @@ TESTS_FILE = ('reports', 'setup', 'person-tests.json')
 # Written by the TV step only when it set the TV up (modules/tv.REPORT).
 TV_REPORT = ('reports', 'tv-setup.json')
 RUNNING_STATES = ('running',)
+STEP_ID = 'step:'  # a setup step's item id: 'step:' + its name
 BROKEN_STEP = ('failed', 'blocked', 'running', 'missing')
 LONGEST_FILE = 2_000_000
 
@@ -347,7 +348,7 @@ def step_items(facts):
         # An optional extra is marked as one: it is listed, and stops nothing (outcome).
         optional = {'optional': True} if step in OPTIONAL_STEPS or step in facts.get('later', ()) else {}
         if state == 'needs_setup':
-            item = {'id': 'step:' + step, **optional, **row(WAITING, 'step_waits_for_you', do='finish_step', step=step)}
+            item = {'id': STEP_ID + step, **optional, **row(WAITING, 'step_waits_for_you', do='finish_step', step=step)}
             pending.append(item)
         elif state == 'blocked' and waits_for_the_person_before(facts, step):
             # It waits for a step that waits for the person, and runs by itself once that one
@@ -355,9 +356,9 @@ def step_items(facts):
             # a fault: nothing says what it waits for.) Called failed, a server whose
             # Tailscale sign-in was left for later read "Setup needs attention" (1.1.0, a
             # first install in a VM).
-            pending.append({'id': 'step:' + step, **optional, **row(WAITING, 'step_waits_for_another')})
+            pending.append({'id': STEP_ID + step, **optional, **row(WAITING, 'step_waits_for_another')})
         elif state in BROKEN_STEP:
-            item = {'id': 'step:' + step, **optional, **row(FAILED, 'step_did_not_finish', do='retry_step', step=step)}
+            item = {'id': STEP_ID + step, **optional, **row(FAILED, 'step_did_not_finish', do='retry_step', step=step)}
             (pending if optional else attention).append(item)
     return attention, pending
 
@@ -694,7 +695,7 @@ def home_answers(config, urls, timeout=REACH_SECONDS):
     try:
         ca = safe_path(app_drive(config) / 'gateway/caddy-state/caddy/pki/authorities/local/root.crt')
         context = ssl.create_default_context(cafile=str(ca))
-    except (OSError, RuntimeError, ValueError, ssl.SSLError):
+    except (OSError, RuntimeError, ValueError):  # ssl.SSLError is an OSError
         return {}
     opener = local_opener(urllib.request.HTTPSHandler(context=context))
     found = {}

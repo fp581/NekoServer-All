@@ -447,8 +447,9 @@ class QuestionTests(DriveListCase):
         """1.1.0: r instead of a number, where the storage page offers it."""
         table, config = self.table(), dict(FOLDERS)
         with setup_progress.page(drive_table.STORAGE_PAGE, {'data_ssd': ''}, again=True):
+            talk = Conversation([' R '])
             with self.assertRaises(setup_progress.LookAgain):
-                drive_table.ask(table, 'data_ssd', config, Conversation([' R ']).ask, lambda line: None)
+                drive_table.ask(table, 'data_ssd', config, talk.ask, lambda line: None)
         # Asked alone (the weekly backup step): r is no number, said as any other.
         talk = Conversation(['r', '2'])
         row = drive_table.ask(table, 'data_ssd', config, talk.ask, talk.out)

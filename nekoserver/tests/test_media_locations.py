@@ -1267,7 +1267,7 @@ class DriveFolderTests(unittest.TestCase):
         code = media_locations.run(self.pc.kept, request, self.pc.own, lock=backup_at_work, quiet=True)
         self.assertEqual(code, 0)
         self.assertEqual((self.pc.control / 'result.json').read_bytes(), shown)
-        self.assertEqual(self.pc.settings()['placement']['movies']['extra'][0]['new_files'], False)
+        self.assertFalse(self.pc.settings()['placement']['movies']['extra'][0]['new_files'])
 
     def test_a_folder_on_a_drive_that_is_gone_can_still_be_taken_away(self):
         """1.1.0, on a real server: with the drive dead, "Take away" was refused by the drive

@@ -186,11 +186,24 @@ def service(unit, what):
     return look
 
 
+def login_signs_in(config, app):
+    """True when the app takes its saved login now, False when it refuses it, None when
+    it did not answer (or not in a form setup knows: nothing was refused)."""
+    import account_setup
+
+    try:
+        account_setup.signs_in(config, app, seconds=LOGIN_WAIT)
+    except (account_setup.HTTPFailure, account_setup.NotRunning, OSError, KeyError, TypeError, ValueError):
+        return None
+    except RuntimeError:
+        return False
+    return True
+
+
 def logins(config, looks, clock=time.monotonic):
     """Each saved login the accounts step proved still signs in to its app. Only apps
     whose container runs are asked, each for a few seconds; a login the app refuses is
     gone, an app that does not answer is "could not check"."""
-    import account_setup
     import account_store
     from neko_common import APPS
 
@@ -210,16 +223,16 @@ def logins(config, looks, clock=time.monotonic):
         if running.get(app, ('missing',))[0] != 'running' or clock() >= deadline:
             unsure = True
             continue
-        try:
-            account_setup.signs_in(config, app, seconds=LOGIN_WAIT)
-        except (account_setup.HTTPFailure, account_setup.NotRunning, OSError, KeyError, TypeError, ValueError):
-            unsure = True  # no answer, or not in a form setup knows: nothing was refused
-        except RuntimeError:
+        signs_in = login_signs_in(config, app)
+        if signs_in is False:
             name = APPS.get(app, (app,))[0]
             return GONE, f'The saved login for {name} worked before, but {name} did not take it just now'
+        unsure = unsure or signs_in is None
     return (UNKNOWN, 'some apps could not be asked') if unsure else (OK, 'every saved login signs in')
 
 
+NOTHING_LOST = 'Nothing you set up is lost.'  # what stays, for a step that keeps no files of its own
+OWN_REPORT = 'a schedule whose own report says whether it ran'  # a step whose timer's report is its check
 # step: (its look, what stays as it is while it is set up again)
 CHECKS = {
     'storage': (drives, 'Nothing on your drives is erased.'),
@@ -227,9 +240,9 @@ CHECKS = {
     'media': (containers_of('media'), 'Your library and settings are kept.'),
     'photos': (containers_of('photos'), 'Your photos and settings are kept.'),
     'nextcloud': (containers_of('nextcloud'), 'Your files and settings are kept.'),
-    'tailscale': (tailnet, 'Nothing you set up is lost.'),
+    'tailscale': (tailnet, NOTHING_LOST),
     'gateway_tailnet': (private_addresses, 'What you set up on your phone is kept.'),
-    'gateway_lan': (service('nekoserver-gateway-lan.service', 'Access at home'), 'Nothing you set up is lost.'),
+    'gateway_lan': (service('nekoserver-gateway-lan.service', 'Access at home'), NOTHING_LOST),
     'dashboard': (service('nekoserver-dashboard.socket', 'The dashboard'), 'Its settings are kept.'),
     'accounts': (logins, 'No account is made again and no password is changed.'),
 }
@@ -245,22 +258,22 @@ TRUSTED = {
     'account_credentials': 'logins chosen by you, kept in a file; the accounts step proves they sign in',
     'server_os': 'system settings (sleep, log size) that only change when someone changes them',
     'recovery_checkpoint': 'a snapshot taken once; it is not something that runs',
-    'photo_preservation': 'a schedule whose own report says whether it ran',
-    'photo_backup': 'a schedule whose own report says whether it ran',
+    'photo_preservation': OWN_REPORT,
+    'photo_backup': OWN_REPORT,
     'hardware_video': 'a settings change inside the apps, with no quick look from outside',
     'onboarding': 'connections between the apps, only seen by signing in to each',
     'music': 'the music player\'s settings; its container is the movie, TV and music apps\' step\'s',
-    'music_backup': 'a schedule whose own report says whether it ran',
+    'music_backup': OWN_REPORT,
     'assistant': 'optional, and its model may still be downloading',
     'samba': 'its service is named differently on each Linux',
-    'media_monitor': 'a schedule whose own report says whether it ran',
+    'media_monitor': OWN_REPORT,
     'tv': 'what you confirmed on the TV: only you can say it still works',
     'desktop': 'shortcuts in the desktop\'s menu',
-    'app_backup': 'a schedule whose own report says whether it ran',
+    'app_backup': OWN_REPORT,
     'notifications': 'what you confirmed on your phone: only you can say it still works',
-    'heartbeat': 'a schedule whose own report says whether it ran',
-    'host_backup': 'a schedule whose own report says whether it ran',
-    'maintenance': 'a schedule whose own report says whether it ran',
+    'heartbeat': OWN_REPORT,
+    'host_backup': OWN_REPORT,
+    'maintenance': OWN_REPORT,
     'backup_cards': 'cards printed or saved by you',
 }
 
@@ -293,7 +306,7 @@ def gone(found):
 
 def said(step, words, checks=None):
     """The one line said about a step set up again: what was found, and what is kept."""
-    kept = (CHECKS if checks is None else checks).get(step, (None, 'Nothing you set up is lost.'))[1]
+    kept = (CHECKS if checks is None else checks).get(step, (None, NOTHING_LOST))[1]
     return f'{words}: setting it up again. {kept}'
 
 

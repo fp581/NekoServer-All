@@ -470,7 +470,7 @@ class SigninTests(unittest.TestCase):
         }
         for state, expected in cases.items():
             found = finish_states.account({'logins': {'jellyfin': state}}, 'jellyfin')
-            self.assertEqual((found['state'], found['reason']), expected, state)
+            self.assertEqual(expected, (found['state'], found['reason']), state)
 
     def test_the_browser_is_signed_in_now_only_when_this_run_saw_it(self):
         report = {
@@ -492,7 +492,7 @@ class SigninTests(unittest.TestCase):
         }
         for app, states in expected.items():
             found = finish_states.browser({'browser': report}, app)
-            self.assertEqual((found['state'], found['reason']), states, app)
+            self.assertEqual(states, (found['state'], found['reason']), app)
 
     def test_a_report_from_before_this_run_says_nothing_was_seen_now(self):
         with tempfile.TemporaryDirectory() as folder:

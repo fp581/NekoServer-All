@@ -265,6 +265,25 @@ def browser_logins(config):
     return logins
 
 
+def sign_in_or_say_why(ctx, logins, user, home, sign_in_all):
+    """{app: what signing in found}: sign_in_all's answer, or for every app why nothing
+    was tried (said in the log too)."""
+    try:
+        return sign_in_all(logins, user, home, output=ctx.log)
+    except browser_signin.Refused as exc:
+        if str(exc) == 'Firefox is open':
+            ctx.log(
+                'Browser sign-in: Firefox is open on this PC (the setup window is in it), so the apps could '
+                'not be signed in to in it yet. ' + LATER
+            )
+        else:
+            ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
+        return dict.fromkeys((app for app, *_ in logins), str(exc))
+    except (OSError, ValueError) as exc:
+        ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
+        return dict.fromkeys((app for app, *_ in logins), 'the browser could not be started')
+
+
 def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     """Sign the desktop's own browser in to every app, so its shortcut opens the app
     signed in. Never fails setup: what could not be done is said, and tried again by the
@@ -281,20 +300,7 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     if not logins:
         ctx.log('Browser sign-in: no app has a verified saved login yet; it is done by the run that verifies them')
         return None
-    try:
-        results = sign_in_all(logins, user, home, output=ctx.log)
-    except browser_signin.Refused as exc:
-        if str(exc) == 'Firefox is open':
-            ctx.log(
-                'Browser sign-in: Firefox is open on this PC (the setup window is in it), so the apps could '
-                'not be signed in to in it yet. ' + LATER
-            )
-        else:
-            ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
-        results = {app: str(exc) for app, *_ in logins}
-    except (OSError, ValueError) as exc:
-        ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
-        results = dict.fromkeys((app for app, *_ in logins), 'the browser could not be started')
+    results = sign_in_or_say_why(ctx, logins, user, home, sign_in_all)
     waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
     # The apps the browser was seen signed in to now. One carried over from an earlier run
     # below is not among them: the finishing page says "signed in earlier, not checked now".

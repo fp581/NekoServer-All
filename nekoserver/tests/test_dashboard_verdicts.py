@@ -162,7 +162,7 @@ class FanSliderTests(unittest.TestCase):
         code = pieces(
             consts=('numeric', 'list', 'values', 'object', 'text', 'MAX_CURVE_SENSORS'),
             objects=('PRESETS',),
-            functions=('firstOf', 'clamp', 'curveSensors', 'draftFrom'),
+            functions=('firstOf', 'clamp', 'curveSensors', 'savedHysteresis', 'draftFrom'),
         )
         result = run(code + "\nconsole.log(JSON.stringify(draftFrom({mode: 'fixed', fixed: 5}, []).fixed));")
         self.assertEqual(result, 20)

@@ -1905,6 +1905,23 @@ def settled(run=subprocess.run):
         pass
 
 
+def uuid_chosen(added, name, key):
+    """The UUID of the drive chosen for `name` in a settings section's additions (`key`:
+    the one setting it is kept under, None for a record with its own "uuid"), or None."""
+    record = added.get(name) if key is None else {'uuid': added.get(key)}
+    uuid = record.get('uuid') if isinstance(record, dict) else None
+    return (uuid.strip() or None) if isinstance(uuid, str) else None
+
+
+def places_chosen(places):
+    """Where each app keeps its files: "ssd", "media", or {"uuid": …} of a drive of their own."""
+    return {
+        what: place if isinstance(place, str) else {'uuid': place.get('uuid')}
+        for what, place in places.items()
+        if isinstance(place, str) or (isinstance(place, dict) and place.get('uuid'))
+    }
+
+
 def chosen_before(chosen):
     """The drives of a storage page gone back from (Back on the review), kept for the page
     asked again (drive_table.BEFORE_BACK); `chosen`: what choose_ahead returned, None to
@@ -1920,16 +1937,10 @@ def chosen_before(chosen):
         change = settings.get(section)
         added = change[0] if isinstance(change, tuple) and isinstance(change[0], dict) else {}
         for name in names:
-            record = added.get(name) if key is None else {'uuid': added.get(key)}
-            uuid = record.get('uuid') if isinstance(record, dict) else None
-            if isinstance(uuid, str) and uuid.strip():
-                drive_table.BEFORE_BACK[name] = uuid.strip()
-    # Where each app keeps its files: "ssd", "media", or the UUID of a drive of their own.
-    places = {
-        what: place if isinstance(place, str) else {'uuid': place.get('uuid')}
-        for what, place in ((chosen or {}).get('places') or {}).items()
-        if isinstance(place, str) or (isinstance(place, dict) and place.get('uuid'))
-    }
+            uuid = uuid_chosen(added, name, key)
+            if uuid:
+                drive_table.BEFORE_BACK[name] = uuid
+    places = places_chosen((chosen or {}).get('places') or {})
     if places:
         drive_table.BEFORE_BACK['places'] = places
 
@@ -2973,6 +2984,15 @@ def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, 
     return place_asked(context, (options, others), input_fn, key, taken)
 
 
+def look_again_if_asked(answer):
+    """r, as at a drive's number: the page looks at the drives again (setup_progress.LookAgain)."""
+    import drive_table
+    import setup_progress
+
+    if answer.strip().lower() == drive_table.LOOK_AGAIN and setup_progress.page_looks_again():
+        raise setup_progress.LookAgain
+
+
 def place_asked(context, offered, input_fn, key, taken=None):
     """The place the person names among `offered` (the drives, the drives of their own),
     asked three times at most; the recommended one (the first) after that."""
@@ -2986,11 +3006,7 @@ def place_asked(context, offered, input_fn, key, taken=None):
         prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
         answer = drive_table.field(key or 'place', input_fn or input, prompt)
-        if answer.strip().lower() == drive_table.LOOK_AGAIN:
-            import setup_progress
-
-            if setup_progress.page_looks_again():
-                raise setup_progress.LookAgain  # r, as at a drive's number
+        look_again_if_asked(answer)
         if not answer and before is not None:
             return before[1]
         if len(options) == 1 and answer.isdecimal() and int(answer) >= 2:

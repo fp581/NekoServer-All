@@ -983,6 +983,26 @@ def answered(table, key, config, answer, out_fn):
     return say_taken(row, key, config, out_fn)
 
 
+def show_choices(table, key, config, out_fn):
+    """The numbered drives for the role `key`, the recommended one (or the one chosen
+    before Back) marked. Returns (that drive's row or None, whether it was chosen before)."""
+    best = recommended(table, config).get(key)
+    mark = f"  {best['number']}) " if best is not None else None
+    before = best is not None and chosen_before_back(table, config).get(key) is best
+    beside_best = '  (chosen before)' if before else '  (recommended)'
+    for line in listed(table, key, config):
+        out_fn(line + beside_best if mark and line.startswith(mark) else line)
+    return best, before
+
+
+def left_out(answer, windows, before):
+    """An answer that leaves a drive that may wait out: the window's "None for now"
+    (whatever was chosen before), or none, skip or 0 for the drive chosen before Back."""
+    if windows and not answer:
+        return True
+    return before and answer.strip().lower() in ('none', 'skip', '0')
+
+
 def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=False):
     """The drive for the role `key`, chosen by its number in the list. Nothing is typed
     back: choosing a drive formats nothing and changes nothing on it, and the choice is
@@ -996,13 +1016,7 @@ def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=F
     its own."""
     input_fn = input_fn or input  # looked up now: setup's own, or a test's stand-in
     what = asked_for(config, key)
-    best = recommended(table, config).get(key)
-    mark = f"  {best['number']}) " if best is not None else None
-    before = best is not None and chosen_before_back(table, config).get(key) is best
-    for line in listed(table, key, config):
-        out_fn(
-            line + (('  (chosen before)' if before else '  (recommended)') if mark and line.startswith(mark) else '')
-        )
+    best, before = show_choices(table, key, config, out_fn)
     best, leave = what_enter_does(best, skippable, before)
     stopped = (
         f'No drive was chosen for {role(key)}. Run  sudo bash install.sh  again to choose it; nothing was changed.'
@@ -1011,13 +1025,11 @@ def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=F
     with page:
         for _ in range(attempts):
             answer, windows = field_and_sender(name, input_fn, f'Number of {what} ({leave}): ')
-            if skippable and windows and not answer:
-                return None  # the window's "None for now", whatever was chosen before
+            if skippable and left_out(answer, windows, before):
+                return None
             answer = answer or (str(best['number']) if best else '')
             if answer.strip().lower() == LOOK_AGAIN and setup_progress.page_looks_again():
                 raise setup_progress.LookAgain
-            if skippable and before and answer.strip().lower() in ('none', 'skip', '0'):
-                return None  # the offline drive chosen before Back, left out this time
             if not answer:
                 return none_chosen(skippable, stopped)
             row = answered(table, key, config, answer, out_fn)

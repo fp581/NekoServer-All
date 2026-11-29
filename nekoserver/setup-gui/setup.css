@@ -972,6 +972,28 @@ a.button {
   font-size: 22px;
   letter-spacing: 0.04em;
 }
+/* a step's page address to copy: the whole address, in the page's own text size */
+.step-url {
+  width: min(42em, 100%);
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace;
+  font-size: 14px;
+}
+.step-address .login-value {
+  flex: 1 1 20em;
+  justify-items: stretch;
+}
+.step-address .login-value .row-inputs {
+  flex-wrap: nowrap;
+}
+.step-address .step-url {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 /* the phone's app in its store: a code for each kind of phone, its name under it */
 .step-stores {
   display: flex;

@@ -99,19 +99,21 @@ def page_opened(form, output):
 
 # ----- the steps under a few headings
 
+NEEDS_YOU = 'needs you'  # two of the words below, used by name too
+NOT_HERE = 'not on this PC'
 # The words for people, by the installer's status of a step.
 WORDS = {
     'success': 'completed',
     'running': 'running',
-    'needs_setup': 'needs you',
+    'needs_setup': NEEDS_YOU,
     'failed': 'failed',
     'blocked': 'waiting',
     'pending': 'waiting',
-    'unavailable': 'not on this PC',
+    'unavailable': NOT_HERE,
 }
 # A group's status, from its steps: the first of these that any step has decides it.
 # A step that failed wins over one that runs, so a failure is never hidden by the next step.
-GROUP_ORDER = ('failed', 'needs you', 'running', 'waiting', 'completed', 'not on this PC')
+GROUP_ORDER = ('failed', NEEDS_YOU, 'running', 'waiting', 'completed', NOT_HERE)
 
 
 def group_of(table, name):
@@ -129,13 +131,13 @@ def group_status(steps, asking=None):
     for step in steps:
         word = WORDS.get(step['status'], 'waiting')
         if step['id'] == asking and word in ('running', 'waiting'):
-            word = 'needs you'
+            word = NEEDS_YOU
         if word == 'failed' and step.get('optional'):
             word = 'completed'
         found.add(word)
-    if found == {'not on this PC'}:
-        return 'not on this PC'
-    found.discard('not on this PC')
+    if found == {NOT_HERE}:
+        return NOT_HERE
+    found.discard(NOT_HERE)
     return next((word for word in GROUP_ORDER if word in found), 'waiting')
 
 
@@ -158,7 +160,7 @@ def grouped(table, steps, asking=None):
                 'title': title,
                 'status': status,
                 # A failure is the person's to look at as well.
-                'open': status in ('running', 'needs you', 'failed'),
+                'open': status in ('running', NEEDS_YOU, 'failed'),
                 'steps': [step['id'] for step in members],
             }
         )

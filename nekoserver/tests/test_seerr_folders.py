@@ -207,8 +207,9 @@ class SeerrAnswersFromBeforeTests(unittest.TestCase):
     def test_a_folder_seerr_never_sees_is_still_said_and_the_tries_end(self):
         seerr, asked = self.stale_then_fresh(stale_answers=99)
         with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):
+            arr = radarr()
             with self.assertRaisesRegex(sp.SetupRequired, 'cannot see the expected Arr root folder'):
-                sp.provider(seerr, radarr(), '/srv', 'radarr', True, False, OWN)
+                sp.provider(seerr, arr, '/srv', 'radarr', True, False, OWN)
         self.assertEqual(len(asked), sp.SEERR_TRIES)
         self.assertEqual(seerr.saved[0]['activeDirectory'], '/data/movies')
 
