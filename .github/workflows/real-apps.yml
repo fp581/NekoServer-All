@@ -198,9 +198,22 @@ jobs:
         # (the recommended answer: strong passwords made, no TMDB key typed in), "no" to a
         # yes or no with none. The folder is the release wanted, so the offer of a newer
         # one (release_folder.py) is left out.
+        # An earlier release cannot add the sites Cloudflare guards (it has no Byparr), so
+        # it ends with the apps' connecting step left for later, as on a person's PC: the
+        # upgrade is what must finish it. Any other step not done fails here.
         working-directory: nekoserver
         timeout-minutes: 45
-        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 "$RUNNER_TEMP/at_a_terminal.py"
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          done=0
+          sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 "$RUNNER_TEMP/at_a_terminal.py" || done=$?
+          if [[ "$done" != 0 && -n "$FROM" ]]; then
+            left="$(sudo grep -ohE '(FAILED|NEEDS SETUP|BLOCKED) [a-z_]+' /srv/nekoserver/installer/state/install.log | sort -u)"
+            echo "Left for later by $FROM: $left"
+            [[ "$left" == 'NEEDS SETUP onboarding' ]] && done=0
+          fi
+          exit "$done"
 
       - name: Upgrade to this release, without a terminal (as from the dashboard)
         if: matrix.from != ''
