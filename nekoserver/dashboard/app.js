@@ -7612,7 +7612,7 @@ function drivesLookStale(answer) {
   const disksLine = disks =>
     list(disks)
       .map(disk => [text(disk.by_id), text(disk.serial), Number(disk.size_bytes) || 0].join('|'))
-      .sort()
+      .sort((a, b) => a.localeCompare(b))
       .join(',');
   const connected = list(state.status?.disks);
   const connectedLine = disksLine(connected);

@@ -294,7 +294,7 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
         results = {app: str(exc) for app, *_ in logins}
     except (OSError, ValueError) as exc:
         ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
-        results = {app: 'the browser could not be started' for app, *_ in logins}
+        results = dict.fromkeys((app for app, *_ in logins), 'the browser could not be started')
     waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
     # The apps the browser was seen signed in to now. One carried over from an earlier run
     # below is not among them: the finishing page says "signed in earlier, not checked now".

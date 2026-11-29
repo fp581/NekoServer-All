@@ -113,7 +113,7 @@ jobs:
             sudo dpkg --configure -a || true  # an install stopped halfway is finished first
             # The runner's list of mirrors, when it has one: the main archive alone from now on.
             if [ -f /etc/apt/apt-mirrors.txt ]; then
-              printf 'http://archive.ubuntu.com/ubuntu/\tpriority:1\n' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+              printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\n' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
               sudo apt-get update -qq || true
             fi
           done

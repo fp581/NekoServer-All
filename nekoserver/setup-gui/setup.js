@@ -1380,7 +1380,9 @@
       'div',
       { class: 'step-address' },
       el('small', { class: 'muted', text: 'The page for this step. Click it, or copy it into your browser:' }),
-      el('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer', text: link.url })
+      webAddress(link.url)
+        ? el('a', { href: webAddress(link.url), target: '_blank', rel: 'noopener noreferrer', text: link.url })
+        : el('code', { text: link.url })
     );
     if (link.qr) {
       const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
@@ -1388,6 +1390,17 @@
       box.append(code);
     }
     return box;
+  }
+
+  /* An http(s) address, as a link may open it; anything else (a javascript: address, say) is
+     shown as text only, never made a link. */
+  function webAddress(url) {
+    try {
+      const parsed = new URL(String(url));
+      return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : null;
+    } catch {
+      return null;
+    }
   }
 
   /* "Open again" and "Check again": the word the terminal takes for each, sent as the answer. */
