@@ -62,7 +62,7 @@ globalThis.document = {
     elements[id] ??= element(id);
     return elements[id];
   },
-  createElement: tag => element(tag)
+  createElement: tag => Object.assign(element(tag), { tagName: tag })
 };
 let poll = 0;
 // {"refuseStart": "why"} in any state: Start setup is answered as the server's 409 is.
@@ -246,6 +246,10 @@ function chooseOption(state) {
   elements['ask-options'].children[state.choose - 1].fire('click');
   elements.ask.fire('submit');
 }
+// A step that sent you to a page: {"handoff": "open"} presses Open again, "check" Check again.
+function pressHandoff(state) {
+  if (state.handoff) elements['ask-handoff-' + state.handoff].fire('click');
+}
 const BEFORE_CONTINUE = [pressTheStart, pressCard, pressInsideCard, checkBoxes];
 const BEFORE_LOGIN = [
   backOnReview,
@@ -257,7 +261,8 @@ const BEFORE_LOGIN = [
   tickRows,
   slideParts,
   continuePart,
-  pressChoice
+  pressChoice,
+  pressHandoff
 ];
 const AFTER_LOGIN = [retryCard, leaveCards, chooseOption];
 
@@ -358,8 +363,18 @@ const accounts = (elements['ask-page-accounts']?.children ?? []).map(row => [
   !row.children[1].hidden,
   !row.children[2].hidden
 ]);
+// A step's page in the browser: each part's tag, its text and what its link points to.
+const handoff = {
+  hidden: elements['ask-handoff']?.hidden ?? null,
+  parts: (elements['ask-handoff']?.children ?? []).map(part => [
+    part.tagName ?? '',
+    part.textContent || part.children.map(child => child.textContent).join(' | '),
+    part.children.find(child => child.href)?.href ?? ''
+  ])
+};
 console.log(
   JSON.stringify({
+    handoff,
     posts,
     savesAtOnce,
     parts,

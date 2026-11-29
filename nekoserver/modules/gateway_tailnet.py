@@ -255,6 +255,18 @@ def updated_with_https_on(ctx, configure_routes, latest):
         return {'status': 'needs_setup', 'reason': 'Secure addresses not set up: ' + str(exc)}
 
 
+# The setup window's page for the two Tailscale settings: everything on it, without the terminal.
+SECURE_ADDRESSES_PAGE = {
+    'why': 'These two settings give each app a safe address that only your own devices can open.',
+    'steps': [
+        'Open the Tailscale DNS page below. Turn on "MagicDNS" (press "Enable MagicDNS" if you see it).',
+        'Further down, under "HTTPS Certificates", press "Enable HTTPS" and accept. Tailscale says this '
+        "server's name becomes publicly listed; your files and apps do not.",
+        'Come back here and press "Check again".',
+    ],
+}
+
+
 def secure_addresses(ctx):
     """Turn on Tailscale HTTPS addresses for the apps; asks only if HTTPS is not on yet."""
     result = {}
@@ -280,7 +292,7 @@ def secure_addresses(ctx):
         ctx,
         'Tailscale: turn on secure addresses',
         [
-            'A Tailscale settings page (DNS) opened in the browser.',
+            'Setup opens a Tailscale settings page (DNS) in the browser (its address is below).',
             'Find "MagicDNS" and make sure it is ON (click "Enable MagicDNS" if you see it).',
             'Scroll to "HTTPS Certificates" and click "Enable HTTPS". Tailscale explains '
             'that your server\'s name becomes visible in public certificate logs; your '
@@ -293,6 +305,7 @@ def secure_addresses(ctx):
         [('url', gateway_tools.DNS_PAGE)],
         verify=configure_routes,
         ask='tailscale_https',
+        window=SECURE_ADDRESSES_PAGE,
     ):
         return answering(result)
     return {'status': 'needs_setup', 'reason': 'Private HTTPS configuration pending; reapply to resume'}

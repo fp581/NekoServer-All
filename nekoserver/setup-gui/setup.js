@@ -1210,24 +1210,87 @@
     return { shown, button, note, show };
   }
 
-  /* One card for each saved login: its name and username, and "Show login", which asks
-     setup's own server for the password (and a QR code of it) and shows it until Hide. */
+  /* A card for one saved login: its name and username, and "Show login", which asks
+     setup's own server for the password and shows it until Hide. */
+  function loginCard(app) {
+    const { shown, button, note } = loginParts(app.id);
+    return el(
+      'div',
+      { class: 'retry login' },
+      el('div', { class: 'row-title', text: app.title }),
+      el('p', { class: 'retry-why', text: 'Username: ' + app.username }),
+      shown,
+      button,
+      note
+    );
+  }
+
   function buildLogins(page) {
     pageInputs = {};
     pickInputs = [];
-    const cards = page.apps.map(app => {
-      const { shown, button, note } = loginParts(app.id);
-      return el(
-        'div',
-        { class: 'retry login' },
-        el('div', { class: 'row-title', text: app.title }),
-        el('p', { class: 'retry-why', text: 'Username: ' + app.username }),
-        shown,
-        button,
-        note
+    $('ask-page').replaceChildren(...page.apps.map(loginCard));
+  }
+
+  /* A step that sends you to a page in your browser (guided_setup.handoff). Before 1.1.0
+     the window showed only its yes or no, the steps and the link were in the terminal
+     alone, and every "Not yet" opened the page again in a new tab. Now the page has, in
+     one place: what to do and why (the Tailscale steps), the address as a link to click
+     or copy (with its QR code there), "Open again", which asks setup to open it once
+     more, "Check again", which runs the step's check without opening anything, and
+     "Show login" for the step's saved login. Setup knows only that it opened the page,
+     not whether that tab is still open, so nothing here says it is. */
+  function buildHandoff(page) {
+    const target = $('ask-handoff');
+    const shown = page?.handoff;
+    target.hidden = !shown;
+    if (!shown) {
+      target.replaceChildren();
+      return;
+    }
+    const parts = [];
+    if (shown.why) parts.push(el('p', { class: 'retry-why', text: shown.why }));
+    const steps = shown.steps || [];
+    if (steps.length)
+      parts.push(
+        el('ol', { class: 'handoff-steps', id: 'ask-handoff-steps' }, ...steps.map(line => el('li', { text: line })))
       );
+    const links = shown.links || [];
+    parts.push(...links.map(handoffLink));
+    if (steps.length && !links.length && shown.missing) parts.push(el('p', { class: 'muted', text: shown.missing }));
+    const buttons = [];
+    if (shown.open) buttons.push(handoffButton('open', 'Open again', 'Opening the page again…'));
+    if (shown.check) buttons.push(handoffButton('check', 'Check again', 'Checking again…'));
+    if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
+    parts.push(...(shown.logins || []).map(loginCard));
+    target.replaceChildren(...parts);
+  }
+
+  /* The page's address: a link that opens it in a new tab, its text to copy, and its QR code when setup made one. */
+  function handoffLink(link) {
+    const box = el(
+      'div',
+      { class: 'step-address' },
+      el('small', { class: 'muted', text: 'The page for this step. Click it, or copy it into your browser:' }),
+      el('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer', text: link.url })
+    );
+    if (link.qr) {
+      const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
+      code.src = link.qr;
+      box.append(code);
+    }
+    return box;
+  }
+
+  /* "Open again" and "Check again": the word the terminal takes for each, sent as the answer. */
+  function handoffButton(word, label, note) {
+    const button = el('button', { type: 'button', class: 'secondary', id: 'ask-handoff-' + word, text: label });
+    button.addEventListener('click', () => {
+      if (askedSeq == null) return;
+      void answer(askedSeq, word);
+      $('ask-note').textContent = note;
     });
-    $('ask-page').replaceChildren(...cards);
+    pickInputs.push(button); // off with the other controls while the answer is on its way
+    return button;
   }
 
   /* One of a login's two values, as large text a phone's camera reads, with Copy. */
@@ -1424,6 +1487,7 @@
     $('ask-yesno').hidden = !yesno;
     $('ask-skip').hidden = !canSkip(q);
     showPage(q, page);
+    buildHandoff(q.page);
     showChoices(page || yesno ? { ...q, context: [] } : q);
     const input = $('ask-input');
     input.type = q.secret ? 'password' : 'text';
