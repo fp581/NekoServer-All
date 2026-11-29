@@ -3560,7 +3560,6 @@ function fanName(fan, names = fanNames()) {
 function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
-/* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
 /* How far a curve's temperature must fall before its fan slows down: a curve saved before
    1.1.0 had none (0); a new curve starts at 2 °C. */
 function savedHysteresis(s) {
@@ -3576,6 +3575,7 @@ function sensorLabel(i, count) {
   }
   return count > 1 ? 'Follows the hottest of' : 'Follows';
 }
+/* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
 function curveSensors(s, temps) {
   const given = values(s.sensors).filter(id => typeof id === 'string' && id);
   if (given.length) {

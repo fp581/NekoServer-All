@@ -180,7 +180,6 @@
     return 'Needs ' + titles.join(' or ') + ' switched on.';
   }
 
-  /* One card for each part a person can leave out, under the heading of its kind. */
   /* One choice's card: its switch (saved when pressed), what it needs and installs, and
      the card it sits inside (a switch inside another's card), if any. */
   function choiceCard(extra, extras) {
@@ -206,6 +205,7 @@
     return { extra, input, caption, node, parent };
   }
 
+  /* One card for each part a person can leave out, under the heading of its kind. */
   function buildChoices(extras) {
     const box = $('extras');
     box.replaceChildren();
@@ -965,14 +965,14 @@
     showAccountRows();
   }
 
-  /* One app's row of the accounts page: its user name (or none, for a secret of the server
-     itself), the password typed twice, and what is made when it is not typed. */
   // What a password box asks for: a PIN, a password of at least n characters, or a password.
   function passwordHint(app) {
     if (app.pin) return 'PIN (6 to 8 digits)';
     return app.least ? 'Password (at least ' + app.least + ' characters)' : 'Password';
   }
 
+  /* One app's row of the accounts page: its user name (or none, for a secret of the server
+     itself), the password typed twice, and what is made when it is not typed. */
   function accountRow(page, app) {
     const user = el('input', {
       type: app.email ? 'email' : 'text',
@@ -1091,12 +1091,12 @@
     );
   }
 
-  /* How the chosen drive stands, under its line (it changes with the choice). */
   // Said after the drive a role recommends: the one chosen before, or the recommended one.
   function recommendedWord(role) {
     return role.before ? ' (chosen before)' : ' (recommended)';
   }
 
+  /* How the chosen drive stands, under its line (it changes with the choice). */
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
     // A caution that begins by saying what the drive is says it once ("the disk Linux runs

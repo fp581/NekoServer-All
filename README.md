@@ -23,7 +23,7 @@ Setup's first page asks one thing: *What would you like this server to do?* Each
 | 🐈 **Ask Neko** | A local AI assistant in the dashboard (off unless you switch it on) |
 | 💾 **Backup cards** | A copy of your photos and Nextcloud files on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in; each card can be read on any Linux computer with nothing installed (off unless you switch it on) |
 
-Always set up, whatever you choose: the **dashboard** (with a PIN, in two themes: a quiet Professional one, which it starts with, or Moonlit Neko with its cat, each light or dark), **backups**, weekly app updates and a monthly backup check, **private access from your own devices** through Tailscale, and **shared folders** on your home network when there is something to share (photos, films and shows, or music).
+Always set up, whatever you choose: the **dashboard** (with a PIN, and five themes to choose from on its Themes page: a quiet Professional one, which it starts with, Moonlit Neko with its cat, High contrast, Ocean and Rose, each light or dark), **backups**, weekly app updates and a monthly backup check, **private access from your own devices** through Tailscale, and **shared folders** on your home network when there is something to share (photos, films and shows, or music).
 
 Any combination works, including none of the apps. Switching something off later stops it and keeps its data.
 
