@@ -179,8 +179,13 @@ def prowlarr_call(key, path, method='GET', payload=None, seconds=180):
         headers={'X-Api-Key': key, 'Content-Type': 'application/json'},
         method=method,
     )
-    with urllib.request.urlopen(request, timeout=seconds) as answer:
-        body = answer.read()
+    try:
+        with urllib.request.urlopen(request, timeout=seconds) as answer:
+            body = answer.read()
+    except urllib.error.HTTPError as exc:
+        raise Failed(
+            f'Prowlarr refused {method} {path}: HTTP {exc.code} {exc.read(400).decode(errors="replace")}'
+        ) from None
     return json.loads(body) if body.strip() else None
 
 
@@ -196,21 +201,21 @@ def answers_directly(key, entry):
 def upgrade_test(root, key):
     section('An upgrade from 1.1.0: sites added by hand, no Byparr; then the update\'s step')
     # Prowlarr as 1.1.0 left it: what the sources step made is taken out, with Byparr's
-    # proxy and tag and setup's records, and three sites are added by hand (saved as
+    # proxy and setup's records (an unused tag is left: 1.1.0 made none, and setup reuses it), and three sites are added by hand (saved as
     # Prowlarr's own Add Indexer does when its test fails: forceSave).
     for row in json.loads(prowlarr_get(key, '/api/v1/indexer')):
         prowlarr_call(key, f'/api/v1/indexer/{row["id"]}', 'DELETE')
     for row in json.loads(prowlarr_get(key, '/api/v1/indexerproxy')):
         prowlarr_call(key, f'/api/v1/indexerproxy/{row["id"]}', 'DELETE')
-    for row in json.loads(prowlarr_get(key, '/api/v1/tag')):
-        prowlarr_call(key, f'/api/v1/tag/{row["id"]}', 'DELETE')
     for record in (connect.RECOMMENDED_ADDED, connect.CLOUDFLARE_CHECKED, connect.RECOMMENDED_OFFER):
         root.joinpath(*record).unlink(missing_ok=True)
     schemas = {str(s.get('name')): s for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
     profiles = connect.listed('prowlarr', key, '/appprofile')
     by_hand = ['1337x', 'EZTV', 'The Pirate Bay']
     for name in by_hand:
-        prowlarr_call(key, '/api/v1/indexer?forceSave=true', 'POST', connect.prepared(schemas[name], profiles))
+        entry = connect.prepared(schemas[name], profiles)
+        entry['tags'] = []
+        prowlarr_call(key, '/api/v1/indexer?forceSave=true', 'POST', entry)
     print('   by hand:', ', '.join(by_hand))
     # The update runs the step with nobody at the terminal; then "Add them" on the
     # dashboard runs it again with that answer (nekoserver-recommended-sources@yes).
