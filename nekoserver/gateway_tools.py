@@ -1206,6 +1206,17 @@ def apply_tailnet(config):
         return _apply_tailnet(config)
 
 
+def home_address(host):
+    """`host` is an address on a home network (a private IPv4 address, not this PC's own)."""
+    import ipaddress
+
+    try:
+        address = ipaddress.ip_address(host)
+    except (ValueError, TypeError):
+        return False
+    return address.version == 4 and address.is_private and not address.is_loopback
+
+
 def configure_cloud_origin(config, host, port):
     """Make Nextcloud answer on this gateway host without breaking any other gateway.
 
@@ -1258,7 +1269,11 @@ def configure_cloud_origin(config, host, port):
     # while it is still one of its gateway addresses (whatever that gateway's port).
     cli = get('overwrite.cli.url')
     known = urlsplit(cli).hostname if isinstance(cli, str) and cli.startswith(HTTPS) else None
-    if known not in [*values, host] or known in ('localhost', '127.0.0.1'):
+    # An earlier home address of this server (1.1.0, seen on a real server moved to another
+    # home: the old address stays a trusted host, so the links of background jobs went on
+    # naming it for good): the home gateway's new address takes its place.
+    moved = home_address(known) and home_address(host) and known != host
+    if known not in [*values, host] or known in ('localhost', '127.0.0.1') or moved:
         command(base + [OCC_SET, 'overwrite.cli.url', '--value=https://' + host + ':' + str(port)])
     trust_gateway_proxies(base, get('trusted_proxies'), cloud_proxies(compose))
 

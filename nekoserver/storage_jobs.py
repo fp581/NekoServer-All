@@ -12,6 +12,7 @@ This file holds the one list of reasons a disk is never offered (`refusal`) and 
 way a disk is erased (`erase`): the mirror's rebuild (mirror_add.py) uses both, and no
 other code writes a partition table or a filesystem."""
 
+import contextlib
 import json
 import re
 import os
@@ -1316,6 +1317,18 @@ def release(job):
     drop_fstab_line(extra_mount_root() / name)
     if os.path.ismount(extra_mount_root() / name):
         run(['umount', str(extra_mount_root() / name)])
+    # Its empty mount folder goes too, so the name is free for the next drive (1.1.0: each
+    # drive given up left its folder, and a server's second Extra drive ever was "d10").
+    # Only an empty folder with nothing mounted on it can be removed this way.
+    # Setup closed the folder (chattr +i) so nothing is written in it while its drive is
+    # away: opened first, or it can not be removed.
+    left = extra_mount_root() / name
+    if left.is_dir() and not left.is_symlink() and not os.path.ismount(left):
+        if shutil_which('chattr'):
+            with contextlib.suppress(RuntimeError, OSError):
+                run(['chattr', '-i', str(left)])
+        with contextlib.suppress(OSError):
+            os.rmdir(left)
     done = f'{place_words(name)} is no longer used. You can unplug it.'
     # The dashboard, the backups and the checks each keep their own copy of the drives, and
     # setup writes them (as it does when a drive is added). Without it they kept the drive
@@ -1381,8 +1394,25 @@ def setup_again(job):
         migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
     finally:
         os.environ.pop(LOCK_WAIT, None)
+        old_setup_logs_gone(job.state)
         if before is not None:
             os.umask(before)
+
+
+SETUP_LOGS_KEPT = 20
+
+
+def old_setup_logs_gone(folder, kept=SETUP_LOGS_KEPT):
+    """Each job that runs setup again leaves its log (setup-<job>.log); the newest twenty
+    are kept (1.1.0: none was ever removed)."""
+    try:
+        logs = sorted(Path(folder).glob('setup-*.log'), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for log in logs[kept:]:
+        with contextlib.suppress(OSError):
+            if log.is_file() and not log.is_symlink():
+                log.unlink()
 
 
 # Where the system's umask is read: the one a login starts with, so the one setup has when

@@ -358,7 +358,12 @@ class DriveTests(Jobs):
             mock.patch('modules.storage.own_line', lambda f: 'd3' in f[1]),
             mock.patch.object(storage_jobs, 'run', mock.Mock()),
         ):
+            mount = self.root / 'drives' / 'd3'
+            mount.mkdir(parents=True, exist_ok=True)
+            for left in mount.iterdir():
+                left.rmdir()
             self.assertEqual(self.run_job('release', drive='d3'), 0)
+            self.assertFalse(mount.exists())  # its empty mount folder goes: the name is free again
             self.assertEqual(fstab.read_text(), 'UUID=x / ext4 defaults 0 1\n')
             self.assertNotIn('d3', self.saved()['storage'])
             # 1.1.0: setup runs again, without the drive, so the dashboard, the backups and
@@ -378,6 +383,21 @@ class DriveTests(Jobs):
             self.assertIn('is no longer used. You can unplug it. Setup could not be run again', said)
             self.assertIn('sudo bash install.sh', said)
             self.assertNotIn('d3', self.saved()['storage'])
+
+    def test_only_the_newest_setup_logs_are_kept(self):
+        folder = self.root / 'logs'
+        folder.mkdir()
+        for n in range(25):
+            log = folder / f'setup-{n:02d}.log'
+            log.write_text('x')
+            os.utime(log, (1_800_000_000 + n, 1_800_000_000 + n))
+        (folder / 'result.json').write_text('{}')
+        storage_jobs.old_setup_logs_gone(folder)
+        left = sorted(p.name for p in folder.iterdir())
+        self.assertEqual(len(left), storage_jobs.SETUP_LOGS_KEPT + 1)
+        self.assertIn('result.json', left)
+        self.assertIn('setup-24.log', left)
+        self.assertNotIn('setup-04.log', left)
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
