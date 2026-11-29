@@ -24,6 +24,7 @@ LOOKS = {
     'is-enabled',
     'is-failed',
     'is-system-running',
+    'get-default',
     'show',
     'cat',
     'status',
@@ -60,13 +61,14 @@ def the_real_one(argv, env=None):
     """Whether the systemctl this would run is the machine's own. A test's stand-in (a
     script in a folder the test put first on PATH, which notes what it was asked) is run
     as it always was."""
-    path = (env or os.environ).get('PATH', os.defpath)
+    path = (os.environ if env is None else env).get('PATH', os.defpath)
     found = shutil.which(str(argv[0]), path=path)
-    return found is None or os.path.dirname(os.path.realpath(found)) in SYSTEM
+    # Where it was found, not where a link leads: a stand-in may be a link to /bin/true.
+    return found is None or os.path.dirname(os.path.abspath(found)) in SYSTEM
 
 
 def guarded(real):
-    def start(self, args, *more, **how):
+    def start(self, args=None, *more, **how):
         if changes(args) and the_real_one(args, how.get('env')):
             REFUSED.append([str(word) for word in args])
             args = ['true' if 'daemon-reload' in args and '--user' not in args else 'false']

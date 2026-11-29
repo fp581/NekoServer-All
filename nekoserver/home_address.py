@@ -99,10 +99,12 @@ GATEWAY = 'nekoserver-gateway-lan.service'
 
 
 def gateway_started(run=None):
-    """The home gateway started again when it is switched on and not running, with the
-    address there: after a start with the router off for long it gives up (six tries,
-    about half an hour), and nothing started it again when the network came back with the
-    same address. True when it was started here."""
+    """The home gateway started again when it is switched on and failed: after a start with
+    the router off for long it gives up (six tries), and nothing started it again when the
+    network came back with the same address. Called once, and only after this job itself
+    saw the server without a home-network address since the PC started: a gateway that
+    fails for another reason (its port taken, a NAS held back) is left to what stopped
+    it, not started every five minutes. True when it was started here."""
     import subprocess
 
     run = run or subprocess.run
@@ -115,7 +117,9 @@ def gateway_started(run=None):
         except (OSError, subprocess.SubprocessError):
             return ''
 
-    if says('is-enabled') != 'enabled' or says('is-active') in ('active', 'activating', 'reloading', ''):
+    # Only one that failed: a gateway stopped on purpose (a NAS away, a drive under repair,
+    # setup's own stop) is "inactive", and is never started from here.
+    if says('is-enabled') != 'enabled' or says('is-active') != 'failed':
         return False
     says('reset-failed')
     try:
@@ -134,11 +138,14 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
     seen = read_seen(seen_path)
     what, new = due(config, seen, now(), network_access.still_here, network_access.candidates, network_access.chosen)
     if what in ('same', 'none', 'offline'):
+        if what == 'offline':
+            if not seen.get('offline'):
+                write_seen({'offline': True}, seen_path)
+                out('Home address: this server has no home-network address now; waiting for the network')
+            return 0
         if seen:
             write_seen({}, seen_path)
-        if what == 'offline':
-            out('Home address: this server has no home-network address now; waiting for the network')
-        if what == 'same' and (gateway or gateway_started)():
+        if what == 'same' and seen.get('offline') and (gateway or gateway_started)():
             out('Home address: the home gateway had given up waiting for the network; started again')
         return 0
     old = config['gateway']['lan_ip']

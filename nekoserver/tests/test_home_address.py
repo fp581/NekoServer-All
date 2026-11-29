@@ -119,10 +119,10 @@ class RunTests(unittest.TestCase):
         self.look(now=1000.0 + home_address.TRY_AGAIN)
         self.assertEqual(len(self.setups), 2)
 
-    def test_a_network_that_is_away_is_waited_for_and_nothing_is_kept(self):
+    def test_a_network_that_is_away_is_waited_for_and_no_address_is_kept(self):
         self.rows = []
         self.look()
-        self.assertEqual(home_address.read_seen(self.seen), {})
+        self.assertEqual(home_address.read_seen(self.seen), {'offline': True})  # for the gateway, later
         self.assertIn('no home-network address now', self.said[-1])
         self.assertEqual((self.setups, self.slept), ([], []))
 
@@ -130,8 +130,20 @@ class RunTests(unittest.TestCase):
         """A start with the router off for long: the gateway gives up after six tries, and
         nothing started it again when the network came back with the same address."""
         self.here, self.gateway_down = True, True
+        # Not after a look that never saw the network away: a gateway that fails for another
+        # reason, or was stopped on purpose (a NAS held back, a drive under repair), is not
+        # started every five minutes (from a review of this very change).
+        self.assertEqual(self.look(), 0)
+        self.assertEqual(self.said, [])
+        self.here, self.rows = False, []
+        self.assertEqual(self.look(), 0)
+        self.assertEqual(self.look(), 0)
+        self.assertEqual(len(self.said), 1)  # said once while the network is away
+        self.here, self.rows = True, NEW
         self.assertEqual(self.look(), 0)
         self.assertIn('started again', self.said[-1])
+        self.assertEqual(self.look(), 0)
+        self.assertEqual(len(self.said), 2)  # once: the next look leaves it alone
         self.assertEqual(self.setups, [])
         said = {'is-enabled': 'enabled', 'is-active': 'failed'}
         ran = []
@@ -142,7 +154,14 @@ class RunTests(unittest.TestCase):
 
         self.assertTrue(home_address.gateway_started(run))
         self.assertEqual(ran, ['is-enabled', 'is-active', 'reset-failed', 'start'])
-        for enabled, active in (('enabled', 'active'), ('enabled', 'activating'), ('disabled', 'failed'), ('', '')):
+        for enabled, active in (
+            ('enabled', 'active'),
+            ('enabled', 'activating'),
+            ('enabled', 'inactive'),
+            ('enabled', 'deactivating'),
+            ('disabled', 'failed'),
+            ('', ''),
+        ):
             said.update({'is-enabled': enabled, 'is-active': active})
             ran.clear()
             self.assertFalse(home_address.gateway_started(run), (enabled, active))

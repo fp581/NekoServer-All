@@ -5775,7 +5775,14 @@ async function keepPreferences(keys) {
     PREFS.asked = true;
     PREFS.who = typeof answer.who === 'string' ? answer.who : null;
     PREFS.kept = answer.kept === true;
-    saveStore('unsent', []);
+  }
+  if (typeof answer.ok === 'boolean') {
+    // Answered, kept or refused: these are no longer waiting (one the server refuses is not
+    // sent for ever). What another save added meanwhile stays on the list.
+    saveStore(
+      'unsent',
+      words(readStore('unsent', [])).filter(key => !changed.includes(key))
+    );
   }
 }
 /* Who the choice is remembered for, in a sentence. */
@@ -5849,7 +5856,11 @@ function themesLink() {
  * the switch at the top is its choice too). */
 function themesShown() {
   if (state.route === 'themes') {
+    const held = document.activeElement?.id || ''; // the page's own controls keep their ids
     renderThemes();
+    if (held.startsWith('theme')) {
+      $(held)?.focus();
+    }
   }
 }
 function renderThemes() {
