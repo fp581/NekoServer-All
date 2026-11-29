@@ -38,7 +38,7 @@ When the PC is ready, the terminal shows a short welcome text and setup's first 
 
 ![The setup window](../docs/media/setup-window.webp)
 
-The window opens in the **Night** look, like the dashboard. The ☾ / ☀ button at its top right switches to **Lamplight** (light) and back; the browser remembers your choice.
+The window opens in the quiet **Professional** look, dark, like the dashboard. The ☾ / ☀ button at its top right switches between dark and light, and the ◐ button beside it changes to the cat's colours (Moonlit Neko) and back; the browser remembers your choice.
 
 The first page lists what this server can do, each with a switch that says yes or no (in the terminal: a numbered line; type its number to switch it):
 
