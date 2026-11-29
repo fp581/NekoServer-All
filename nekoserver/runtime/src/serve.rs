@@ -911,6 +911,7 @@ fn control(
             "update-check" => "app_update_check",
             "upgrade-nekoserver" => "app_upgrade_nekoserver",
             "update-sources" => "app_recommended_sources",
+            "app-streaming-key" => "app_streaming_key",
             "desktop-close" => "desktop_close",
             "desktop-force" => "desktop_force",
             "ask" => "app_ask",

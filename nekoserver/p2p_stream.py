@@ -37,7 +37,7 @@ from pathlib import Path
 
 import jellyfin_requests
 from media_libraries import SetupRequired, folders, row
-from neko_common import app_port, local_opener, safe_path
+from neko_common import app_port, atomic_write, local_opener, read_settings, safe_path
 
 NAME = 'P2P Stream'
 # The plugin's own ID and repository (its manifest.json; it needs Jellyfin 12.4 or later).
@@ -63,6 +63,11 @@ LIBRARIES = (('P2P Movies', 'movies', 'Streaming films'), ('P2P Shows', 'tvshows
 PROWLARR = 'http' + '://prowlarr:9696'
 PROWLARR_HERE = f'http://127.0.0.1:{app_port("prowlarr")}'
 TMDB_QUESTION = 'tmdb_key'  # its words are in questions.py
+# A server with no TMDB key says so to the dashboard, which asks for it (its card on the
+# Apps page). The key pasted there waits in the SSD's secrets, readable by root only, for
+# nekoserver-streaming-key.service, which gives it to the plugin and removes it.
+NEEDS_KEY = ('reports', 'streaming-needs-key.json')
+KEY_WAITING = ('secrets', 'streaming-tmdb-key')
 
 
 # ---- Prowlarr's download sources ------------------------------------------------------------
@@ -205,6 +210,7 @@ def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=
         log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
     catalog_folders(root)
     ensure_libraries(client, log)
+    key_needed(root, not wanted_now.get('TmdbApiKey'))
     if not wanted_now.get('TmdbApiKey'):
         return [row(CHECK, 'needs_setup', NO_TMDB)]
     if not sources:
@@ -214,8 +220,18 @@ def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=
 
 NO_TMDB = (
     'Streaming in Jellyfin needs a free TMDB API key (themoviedb.org: make an account, then Settings, API). '
-    'Run  sudo bash install.sh  in a terminal and paste it when asked'
+    'Paste it on the dashboard (Apps page), or run  sudo bash install.sh  in a terminal and paste it when asked'
 )
+
+
+def key_needed(root, needed):
+    """Tells the dashboard whether to ask for the TMDB key (NEEDS_KEY)."""
+    report = safe_path(Path(root).joinpath(*NEEDS_KEY))
+    if needed:
+        report.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(report, json.dumps({'needed': True}) + '\n', 0o644)
+    else:
+        report.unlink(missing_ok=True)
 
 
 def refresh_sources(config, log=print, factory=None):
@@ -249,3 +265,51 @@ def refresh_sources(config, log=print, factory=None):
     finally:
         if client is not None:
             client.close()
+
+
+def give_key(config, log=print, factory=None):
+    """The TMDB key pasted on the dashboard (KEY_WAITING) given to P2P Stream, which is
+    installed first when it is not; the key's file is removed either way, so a key that
+    did not work is pasted again. Returns 0 when streaming has its key."""
+    import account_store
+    import media_libraries
+
+    root = config['data_mount']
+    waiting = safe_path(Path(root).joinpath(*KEY_WAITING))
+    try:
+        key = waiting.read_text().strip()
+    except OSError:
+        log('No TMDB key is waiting: paste it on the dashboard again')
+        return 1
+    finally:
+        if waiting.exists():
+            waiting.unlink()
+    client = None
+    try:
+        login = account_store.get(config, 'jellyfin', verified=True)
+        if not login:
+            raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
+        client = (factory or media_libraries.Client)('jellyfin')
+        media_libraries.sign_in(client, login['username'], login['password'])
+        rows = connect(client, root, True, ask=lambda *_: key, log=log)
+    except (SetupRequired, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+        log(f'Streaming in Jellyfin could not take the key yet ({exc})')
+        return 1
+    finally:
+        if client is not None:
+            client.close()
+    if any(r.get('status') != 'pass' for r in rows):
+        log('Streaming in Jellyfin: ' + '; '.join(str(r.get('reason')) for r in rows if r.get('status') != 'pass'))
+        return 1
+    log('Streaming in Jellyfin has its TMDB key: search in Jellyfin for a film you do not have')
+    return 0
+
+
+if __name__ == '__main__':
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description='Streaming in Jellyfin (P2P Stream)')
+    parser.add_argument('action', choices=['set-key'], help='give P2P Stream the TMDB key pasted on the dashboard')
+    parser.add_argument('--config', required=True)
+    sys.exit(give_key(read_settings(parser.parse_args().config)))

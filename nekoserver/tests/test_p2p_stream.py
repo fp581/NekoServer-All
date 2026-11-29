@@ -196,5 +196,67 @@ class RefreshTests(unittest.TestCase):
             self.assertIn('could not be updated yet', said[-1])
 
 
+class DashboardKeyTests(unittest.TestCase):
+    """The user: the upgrade never asked for the TMDB key (setup asks only at a terminal).
+    The dashboard asks for it when the plugin has none, and gives it to the plugin."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for app in ('jellyfin', 'prowlarr'):
+            (self.root / 'appdata' / app).mkdir(parents=True)
+        (self.root / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
+        self.needed = self.root.joinpath(*p2p_stream.NEEDS_KEY)
+        self.waiting = self.root.joinpath(*p2p_stream.KEY_WAITING)
+
+    def give(self, jellyfin, said):
+        with (
+            mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+        ):
+            return p2p_stream.give_key({'data_mount': str(self.root)}, said.append, factory=lambda app: jellyfin)
+
+    def test_no_key_is_said_to_the_dashboard_and_the_pasted_one_reaches_the_plugin(self):
+        jellyfin = Jellyfin()
+        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES):
+            p2p_stream.connect(jellyfin, self.root, True, ask=lambda prompt: '', log=lambda line: None)
+        self.assertEqual(json.loads(self.needed.read_text()), {'needed': True})
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef\n')
+        said = []
+        self.assertEqual(self.give(jellyfin, said), 0)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+        self.assertFalse(self.waiting.exists())  # read once, then gone
+        self.assertFalse(self.needed.exists())  # the dashboard stops asking
+        self.assertFalse([line for line in said if '0123456789abcdef' in line])
+        self.assertIn('has its TMDB key', said[-1])
+
+    def test_a_key_that_could_not_be_given_is_removed_and_said(self):
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef')
+        said = []
+        with mock.patch('account_store.get', return_value=None):
+            self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
+        self.assertFalse(self.waiting.exists())
+        self.assertIn('could not take the key yet', said[-1])
+        self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
+        self.assertIn('No TMDB key is waiting', said[-1])
+
+    def test_the_dashboard_service_gives_it(self):
+        from modules import maintenance
+
+        text = (ROOT / 'modules/maintenance.py').read_text()
+        self.assertIn('p2p_stream.py set-key --config', text)
+        self.assertTrue(hasattr(maintenance, 'run'))
+        rust = (ROOT / 'runtime/src/control.rs').read_text()
+        self.assertIn('"secrets/streaming-tmdb-key"', rust)
+        self.assertEqual('/'.join(p2p_stream.KEY_WAITING), 'secrets/streaming-tmdb-key')
+        self.assertIn('nekoserver-streaming-key.service', rust)
+        collect = (ROOT / 'runtime/src/collect.rs').read_text()
+        self.assertIn('/'.join(p2p_stream.NEEDS_KEY), collect)
+
+
 if __name__ == '__main__':
     unittest.main()
