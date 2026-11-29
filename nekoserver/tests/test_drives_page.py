@@ -26,6 +26,18 @@ class DrivesPageTests(unittest.TestCase):
                 'driveOutcome',
                 {'working': False, 'result': {'state': 'resumed', 'message': 'Moved.', 'power_cut': True}},
             ),
+            # The job's own words already name the power cut: it is said once.
+            (
+                'driveOutcome',
+                {
+                    'working': False,
+                    'result': {
+                        'state': 'resumed',
+                        'message': 'The power went off during the job; it was finished at the start.',
+                        'power_cut': True,
+                    },
+                },
+            ),
             ('driveOutcome', {'working': False, 'unfinished': True, 'result': {'state': 'working'}}),
             ('driveOutcome', {'working': False, 'result': {'state': 'working', 'message': 'Copying'}}),
             ('driveOutcome', {'working': False, 'result': None}),
@@ -40,6 +52,11 @@ class DrivesPageTests(unittest.TestCase):
                 ['fail', 'Not done', 'Not enough room.'],
                 ['warning', 'Put back as it was', 'Put back.' + cut],
                 ['pass', 'Finished after a restart', 'Moved.' + cut],
+                [
+                    'pass',
+                    'Finished after a restart',
+                    'The power went off during the job; it was finished at the start.',
+                ],
                 [
                     'warning',
                     'Not finished yet',

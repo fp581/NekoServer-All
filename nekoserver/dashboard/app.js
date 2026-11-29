@@ -6962,7 +6962,10 @@ function driveOutcome(job) {
       text(r.message, 'A change was cut off. It is finished or put back at the next start, or now with Try again.')
     ];
   }
-  const cut = r.power_cut === true ? ' The power went off during it.' : '';
+  // Said once: the job's own words name the power cut for most ends (the page read "The power
+  // went off during the job; it was finished at the start. The power went off during it.").
+  const cut =
+    r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off during it.' : '';
   return firstOf(
     [
       [!j.result, null],
