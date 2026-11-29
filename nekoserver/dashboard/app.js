@@ -5570,6 +5570,19 @@ function nekoserverTab(s) {
           (next.published_at ? ' · published ' + text(next.published_at).slice(0, 10) : '')
       )
     );
+    if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
+      // The update night upgrades by itself once the release has waited (1.2.1).
+      const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
+      card.append(
+        el(
+          'p',
+          'section-note',
+          'Installs by itself on the first update night from ' +
+            from.toLocaleDateString() +
+            ' (checked afterwards, and the previous release put back if it fails). Upgrade NekoServer installs it now.'
+        )
+      );
+    }
     const actions = el('div', 'update-actions');
     actions.append(button('Upgrade NekoServer', () => confirmUpgrade(text(next.tag))));
     if (text(next.notes).startsWith('https://github.com/fp581/NekoServer-All/releases/')) {

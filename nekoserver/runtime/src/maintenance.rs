@@ -5151,6 +5151,21 @@ pub fn update_apps(a: &Args) -> Result<()> {
     if result.is_err() && undone.get() {
         let _ = backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true));
     }
+    // NekoServer's own new release, once it has waited the settle days: started after
+    // the apps' night went well, and after this run lets go of its locks (the upgrade
+    // takes them itself). It checks the result and puts the previous release back when
+    // it fails, as Upgrade NekoServer on the dashboard does.
+    let release = (only.is_none() && result.is_ok())
+        .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+        .flatten();
+    drop((_usb, _lock));
+    if let Some(tag) = release {
+        let unit = format!("nekoserver-upgrade@{tag}.service");
+        match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+            (0, _) => println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(&cfg), "day", "days")),
+            _ => println!("NekoServer: the upgrade to {tag} could not be started; the next update night tries again, or press Upgrade NekoServer on the dashboard"),
+        }
+    }
     result
 }
 /// An app whose update failed and could not be put back either: the night is a failure,

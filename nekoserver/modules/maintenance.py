@@ -68,6 +68,8 @@ def options(config):
             )
     if opts.get('nekoserver_channel', 'stable') not in ('beta', 'stable'):
         raise RuntimeError('Invalid maintenance.nekoserver_channel: use "beta" or "stable"')
+    if not isinstance(opts.get('nekoserver_auto_upgrade', True), bool):
+        raise RuntimeError('Invalid maintenance.nekoserver_auto_upgrade: use true or false')
     if opts.get('update_day', 'Wed') not in DAYS:
         raise RuntimeError('Invalid maintenance.update_day: use Mon, Tue, Wed, Thu, Fri, Sat or Sun')
     if int(time[:2]) >= opts.get('night_end_hour', 6):

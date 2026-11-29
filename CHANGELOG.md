@@ -6,6 +6,7 @@ A clear way to update a server that runs an older release.
 
 ### Added
 - **`sudo bash install.sh` offers the newest release.** When GitHub has a newer release than the folder holds (on the server's release channel), setup says so before it starts and asks to get it (`git pull`, fast-forward only). Setup then starts again with the new files and offers **Review this update**. Before, a folder never brought up to date with `git pull` found nothing to update and only offered to change settings.
+- **The update night upgrades NekoServer too.** A new release, once it has waited the settle days (7 by default) since the check found it, is installed on the weekly update night after the apps, through the same upgrade as the dashboard's button (checked afterwards, the previous release put back if it fails). The NekoServer tab says from which night. `"nekoserver_auto_upgrade": false` under `"maintenance"` turns it off.
 - **Check for updates on the NekoServer tab.** The tab offered a new release only once the daily check had seen it, so a release published after that day's check waited until the next day. The button looks now. (Until a server runs 1.2.1, the same button on the **Apps** tab does it.)
 
 ## v1.2.0 — (in progress)
