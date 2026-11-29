@@ -799,7 +799,7 @@
   function stepExtras(step) {
     const parts = [];
     // The phone's app in its store: a code to scan for an iPhone, one for an Android phone.
-    const stores = (step.stores || []).filter(store => store.qr);
+    const stores = (step.stores || []).filter(store => qrPicture(store.qr));
     if (stores.length) {
       parts.push(
         el(
@@ -813,7 +813,7 @@
               width: '120',
               height: '120'
             });
-            code.src = store.qr;
+            code.src = qrPicture(store.qr);
             return el(
               'figure',
               { class: 'step-store' },
@@ -831,9 +831,9 @@
         el('small', { class: 'muted', text: 'The address to enter in the app:' }),
         el('code', { text: step.address })
       );
-      if (step.qr) {
+      if (qrPicture(step.qr)) {
         const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '120', height: '120' });
-        code.src = step.qr;
+        code.src = qrPicture(step.qr);
         address.append(code);
       }
       parts.push(address);
@@ -1387,6 +1387,13 @@
     target.replaceChildren(...parts);
   }
 
+  /* A QR code as setup draws it: an SVG picture in the answer itself. Anything else
+     (an address to load from, a script) is not a QR code, and shows nothing. */
+  function qrPicture(value) {
+    const picture = String(value || '');
+    return /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+=*$/.test(picture) ? picture : '';
+  }
+
   /* The page's address as text to copy (with Copy), and its QR code when setup made one.
      Not a link: the address comes from setup's answer, and "Open again" opens it in the
      browser setup started, so the window never turns that text into something to click. */
@@ -1396,9 +1403,9 @@
       { class: 'step-address' },
       loginValue('The page for this step: copy it into your browser', String(link.url || ''), 'step-url')
     );
-    if (link.qr) {
+    if (qrPicture(link.qr)) {
       const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
-      code.src = link.qr;
+      code.src = qrPicture(link.qr);
       box.append(code);
     }
     return box;

@@ -132,17 +132,16 @@ def gateway_started(run=None):
 
 def nothing_to_move(to_do, seen, seen_path, out, gateway):
     """A look that found no move: the server is offline ('offline'), at its address
-    ('same') or has none to compare ('none'). Returns the exit code (0)."""
+    ('same') or has none to compare ('none'). It only notes what it saw."""
     if to_do == 'offline':
         if not seen.get('offline'):
             write_seen({'offline': True}, seen_path)
             out('Home address: this server has no home-network address now; waiting for the network')
-        return 0
+        return
     if seen:
         write_seen({}, seen_path)
     if to_do == 'same' and seen.get('offline') and (gateway or gateway_started)():
         out('Home address: the home gateway had given up waiting for the network; started again')
-    return 0
 
 
 def follow_the_move(config, settings_file, new, seen_path, out, now, setup):
@@ -174,7 +173,8 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
     seen = read_seen(seen_path)
     to_do, new = look(seen)
     if to_do in ('offline', 'same', 'none'):
-        return nothing_to_move(to_do, seen, seen_path, out, gateway)
+        nothing_to_move(to_do, seen, seen_path, out, gateway)
+        return 0
     old = config['gateway']['lan_ip']
     if to_do == 'wait':
         if seen.get('address') == new:
