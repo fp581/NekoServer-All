@@ -146,8 +146,8 @@ def no_backup_drive(config, inventory):
             'as exFAT or ext4 (this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again'
         )
     return (
-        'No eligible backup drive: it must be a formatted drive of its own, not a partition of the system disk, '
-        'the SSD or the media HDD; connect it first'
+        'No drive connected now can be the offline backup: it must be a formatted drive of its own (a USB drive, '
+        'say), not the disk Linux runs from, the apps drive or the media and backups drive. Plug one in first'
     )
 
 

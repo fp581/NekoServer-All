@@ -756,8 +756,8 @@ class DriveSizeTests(unittest.TestCase):
         self.assertEqual(config['storage']['media_hdd']['uuid'], 'hdd-0001')
         self.assertEqual(out[0], 'Everything connected to this PC:')  # the list comes first (0.50.0)
         self.assertIn(
-            'Now choose the drive for your apps, photos and music (the apps drive). It needs at least 20 GB free, so '
-            'a drive of 22 GB or more (100 GB or more is recommended).',
+            'Now choose the drive for your apps, photos and music (the apps drive). It needs at least 20 GB free '
+            '(a drive of 22 GB or more). 100 GB or more is recommended.',
             out,
         )
         too_small = 'it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted)'

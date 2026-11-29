@@ -29,33 +29,65 @@ Any combination works, including none of the apps. Switching something off later
 
 ## What you need
 
-- A 64-bit Intel or AMD PC (x86_64; a Raspberry Pi or another ARM board will not do) with **Arch Linux, Nyarch, Debian 12+, Ubuntu 24.04+, Fedora 42+, RHEL 10+ or openSUSE Leap 16+ / Tumbleweed** (also Rocky Linux, AlmaLinux, CentOS Stream 10+, and systems built on Arch, Debian or Ubuntu, such as Linux Mint). Fedora, RHEL and openSUSE support is new and was tried only in a test setup without SELinux. NekoServer has not been proven on many real installs yet, so try it on a spare PC or a virtual machine first.
-- **Somewhere to keep things. One drive is enough.** Setup shows every drive connected to the PC and you choose, line by line, where the apps, your media and the backups go:
-  - One drive can hold everything: a drive of its own, or the disk Linux runs from (about 70 GB free). Setup says what that means before you choose it: if that one drive fails, your files and their backups are lost together.
-  - With more drives, put the apps on the fastest and the media and backups on the biggest. Immich's photos, the films and shows, the music and Nextcloud's files can each be kept on a drive of their own. The apps themselves are installed together, on one drive.
-  - Drives must already be formatted (ext4 is the safe choice). Setup never formats one.
-- **A network storage box (NAS) is optional.** Your media and the backups can be on a NAS, as a disk of its own (iSCSI) or as a folder it shares (NFS). The apps always stay on a drive in or on this PC. NAS storage is experimental; folders shared the Windows way (SMB) are not supported yet. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested.
-- **A removable drive for an offline backup is optional.** A weekly copy of your photos and Nextcloud files onto a drive of 16 GB or more that you can take away. "None for now" is an answer; run setup again to add one later.
+- **A PC:** a 64-bit Intel or AMD PC (x86_64). A Raspberry Pi or another ARM board will not do.
+- **Linux on it**, one of:
+  - Arch Linux or Nyarch
+  - Debian 12 or newer
+  - Ubuntu 24.04 or newer (also Linux Mint and others built on Debian, Ubuntu or Arch)
+  - Fedora 42 or newer, RHEL 10 or newer (also Rocky Linux, AlmaLinux, CentOS Stream 10)
+  - openSUSE Leap 16 or newer, or Tumbleweed
 
-How much room each line needs is shown on the storage page, for your own choices, before anything is installed.
+Fedora, RHEL and openSUSE support is new and was tried only in a test setup without SELinux. NekoServer has not been proven on many real installs yet, so try it on a spare PC or a virtual machine first.
+
+**Somewhere to keep things. One drive is enough.** Setup shows every drive connected to the PC, and you choose where the apps, your media and the backups go.
+
+- **One drive** can hold everything: a drive of its own, or the disk Linux runs from (about 70 GB free). Setup says what that means before you choose it: if that one drive fails, your files and their backups are lost together.
+- **With more drives**, put the apps on the fastest and the media and backups on the biggest. Photos, films and shows, music and Nextcloud's files can each have a drive of their own. The apps themselves are installed together, on one drive.
+- **Drives must already be formatted** (ext4 is the safe choice). Setup never formats one.
+
+How much room each choice needs is shown on the storage page, before anything is installed.
+
+**Optional:**
+
+- **A removable drive for an offline backup:** a weekly copy of your photos and Nextcloud files onto a drive of 16 GB or more that you can take away. "None for now" is an answer; run setup again to add one later.
+- **A network storage box (NAS):** your media and the backups can be on a NAS, as a disk of its own (iSCSI) or as a folder it shares (NFS). The apps always stay on a drive in or on this PC. NAS storage is experimental; folders shared the Windows way (SMB) are not supported yet. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested.
 
 ## Install
 
-Open a terminal (Ctrl+Alt+T on most desktops).
+1. **Open a terminal** (Ctrl+Alt+T on most desktops).
+2. **Check that `sudo` works.** Type `sudo true` and press Enter. It asks for your own login password (nothing appears while you type it; that is normal). If it then says nothing, go on to step 3.
 
-**Does `sudo` say `command not found`, or that you are `not in the sudoers file`?** Debian does this when a root password was set during its installation. Become root with `su -` (it asks for that root password), then run `apt install sudo` and `usermod -aG sudo yourname` (your own login name), type `exit`, log out, log in again, and go on below. On Arch, also as root: `pacman -S sudo`, `usermod -aG wheel yourname` and `echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel`, then `exit`, log out and log in again. On another Linux, install sudo with its package manager and let your account use it.
+   If it says `command not found`, or that you are `not in the sudoers file` (Debian does this when a root password was set during its installation):
 
-Then run:
+   - Become root: type `su -` and give the root password.
+   - On Debian: `apt install sudo`, then `usermod -aG sudo yourname` (your own login name).
+   - On Arch: `pacman -S sudo`, then `usermod -aG wheel yourname`, then `echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel`.
+   - On another Linux: install sudo with its package manager and let your account use it.
+   - Type `exit`, log out, log in again, and start again at step 1.
+3. **Copy these three lines into the terminal**, pressing Enter after each:
 
-```bash
-git clone https://github.com/fp581/NekoServer-All.git
-cd NekoServer-All/nekoserver
-sudo bash install.sh
-```
+   ```bash
+   git clone https://github.com/fp581/NekoServer-All.git
+   cd NekoServer-All/nekoserver
+   sudo bash install.sh
+   ```
 
-`git: command not found`? Install it first (`sudo apt update && sudo apt install git`; Fedora and RHEL: `sudo dnf install git`; openSUSE: `sudo zypper install git`; Arch: `sudo pacman -S git`), then run the three lines again.
+4. **Answer setup's questions.** On a PC with a desktop a **setup window** opens in your browser beside the terminal. Both show the same pages; answer in whichever you like. Nothing is installed until you approve the review page.
 
-On a PC with a desktop a **setup window** opens in your browser beside the terminal. Both show the same pages; answer in whichever you like. The walk through every page is in **[nekoserver/GUIDED-SETUP.md](nekoserver/GUIDED-SETUP.md)**.
+Every page is walked through in **[nekoserver/GUIDED-SETUP.md](nekoserver/GUIDED-SETUP.md)**.
+
+### If git is missing
+
+`git: command not found`? Install git, then run the three lines again:
+
+| Your Linux | Type this |
+| --- | --- |
+| Debian, Ubuntu, Mint | `sudo apt update && sudo apt install git` |
+| Fedora, RHEL | `sudo dnf install git` |
+| openSUSE | `sudo zypper install git` |
+| Arch | `sudo pacman -S git` |
+
+### One exact release
 
 To install one exact release instead of the newest, name its tag when you clone, for example `git clone --branch v1.0.0 https://github.com/fp581/NekoServer-All.git`.
 

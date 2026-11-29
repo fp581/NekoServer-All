@@ -1030,8 +1030,35 @@
   /* How the chosen drive stands, under its line (it changes with the choice). */
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
-    facts.textContent = drive ? [drive.state, drive.caution].filter(Boolean).join(' · ') : '';
+    // A caution that begins by saying what the drive is says it once ("the disk Linux runs
+    // from · It is the disk Linux runs from: …" was said twice).
+    const said = drive && drive.caution && drive.state && drive.caution.includes(drive.state) ? '' : drive?.state;
+    facts.textContent = drive ? [said, drive.caution].filter(Boolean).join(' · ') : '';
     if (drive) facts.append(driveDetails(drive));
+  }
+
+  /* The drives no line of the storage page can use, each with why and how to make it
+     usable (a new disk with no filesystem: the command to format it). The lists name such
+     a drive with the first sentence of why only, and it cannot be chosen there, so the way
+     to make it usable was said nowhere on the page but in the terminal's text above it. */
+  function unusableDrives(page) {
+    const seen = new Map();
+    for (const role of page.roles) {
+      for (const drive of role.rows) {
+        const before = seen.get(drive.number) || { what: drive.what, why: drive.why || '', usable: false };
+        seen.set(drive.number, {
+          what: drive.what,
+          why: (drive.why || '').length > before.why.length ? drive.why : before.why,
+          usable: before.usable || !drive.why
+        });
+      }
+    }
+    const unusable = [...seen.values()].filter(drive => !drive.usable && drive.why);
+    if (!unusable.length) return [];
+    return [
+      el('p', { class: 'drives-needs', text: 'Cannot be used yet:' }),
+      ...unusable.map(drive => el('p', { class: 'drives-needs', text: drive.what + ': ' + drive.why }))
+    ];
   }
 
   /* The storage page: every line is a list to choose from. A drive is named by what it
@@ -1094,6 +1121,7 @@
         );
       } else rows.push(row(place.title, [select], ''), beside);
     }
+    rows.push(...unusableDrives(page));
     rows.push(el('p', { class: 'drives-needs', text: page.network }));
     $('ask-page').replaceChildren(el('div', { class: 'storage' }, ...rows));
   }
@@ -1371,15 +1399,20 @@
     if (q.seq === askedSeq) return; // already on screen; keep what is being typed
     askedSeq = q.seq;
     askedQuestion = q;
-    $('ask-label').textContent = current ? 'A QUESTION · ' + current.title : 'A QUESTION';
     const context = $('ask-context');
     context.textContent = q.context.join('\n');
     const page = pageOf(q);
+    // The storage page is a page of choices, not a question with the terminal's text above
+    // it (1.1.0: it stood under "A QUESTION" with the whole of the terminal's drive list,
+    // which the page's own lists already say; the person asked what the question was).
+    const label = page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION';
+    $('ask-label').textContent = current ? label + ' · ' + current.title : label;
     // A list to pick from shows every row itself (the terminal's last lines are its tail),
     // and the retry cards say what the terminal said.
     // A question in its own words shows what came before it only when it is about that.
     const alone =
-      ['pick', 'retry', 'logins', 'drives', 'part'].includes(page?.form) || (page?.form === 'ask' && !page.above);
+      ['pick', 'retry', 'logins', 'drives', 'part', 'storage'].includes(page?.form) ||
+      (page?.form === 'ask' && !page.above);
     context.hidden = !q.context.length || alone;
     context.scrollTop = context.scrollHeight; // the last lines matter most
     let prompt = q.text;

@@ -608,7 +608,7 @@ class StoragePageTests(DriveListCase):
             )
             # Each role's drives with why one cannot be it: the capacity is said in numbers.
             ssd = page['roles'][0]
-            self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free, so a drive of 22 GB or more'))
+            self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free (a drive of 22 GB or more). 100 GB'))
             self.assertIn('it is too small: the apps drive needs a drive of at least 22 GB', ssd['rows'][4]['why'])
             self.assertEqual(ssd['rows'][1]['why'], '')
             self.assertEqual([place['key'] for place in page['places']], ['photos', 'movies', 'music', 'cloud'])

@@ -30,6 +30,17 @@ def settings(**more):
 
 
 class ChangesTests(unittest.TestCase):
+    def test_the_windows_drives_page_has_no_terminal_text_above_it(self):
+        """1.1.0, from the person: the window's drives page stood under "A QUESTION" with
+        the terminal's whole drive list above its own lists ("there is no question there").
+        The page has its own heading, and says itself which drives cannot be used and how
+        to make them usable (the one thing only the terminal's text had said)."""
+        page = (ROOT / 'setup-gui/setup.js').read_text()
+        self.assertIn("['pick', 'retry', 'logins', 'drives', 'part', 'storage'].includes(page?.form)", page)
+        self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
+        self.assertIn('rows.push(...unusableDrives(page));', page)
+        self.assertIn("text: 'Cannot be used yet:'", page)
+
     def test_only_what_the_page_changed_is_kept(self):
         before = settings(photos={'deploy_immich': True, 'external_backup_network': 'old'})
         after = copy.deepcopy(before)

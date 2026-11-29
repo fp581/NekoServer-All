@@ -28,8 +28,8 @@ ROLES = {
     'usb': ('the offline backup drive',),
 }
 NAMES_CHANGE = (
-    'The details give each drive Linux\'s own name for it (sdb1, nvme0n1p2), which can change at the next start. '
-    'NekoServer remembers a drive by the ID in its details, which you never have to type.'
+    'The short names in the details (sdb1, nvme0n1p2) are Linux\'s own and can change at the next start. '
+    'You never have to type them: NekoServer remembers each drive by its ID.'
 )
 NEVER_FORMATS = 'Setup never formats a drive and changes nothing by showing this list.'
 
@@ -54,8 +54,8 @@ TAKEN_AHEAD = []
 BEFORE_BACK = {}
 LOOK_AGAIN = 'r'  # typed instead of a drive's number, where the page offers it
 LOOK_AGAIN_SAID = (
-    'Formatted or plugged in a drive just now? Type r instead of a number (or press Look again in the setup '
-    'window) and setup looks at the drives again.'
+    'Tip: if a drive is missing from the list below, or you format or plug one in now, type r instead of a '
+    'number (in the setup window: Look again) and setup looks at the drives again.'
 )
 # The drives of a group's own given up as lost on the storage page (gate run C17), for the
 # finishing page: {name: {'what': the groups in words, 'apps': [...]}}.
@@ -720,8 +720,8 @@ def needs(key):
 
     smallest, recommended = storage.sizes(key)
     return (
-        f'It needs at least {smallest} GB free, so a drive of {storage.drive_needed(smallest)} GB or more '
-        f'({recommended} GB or more is recommended).'
+        f'It needs at least {smallest} GB free (a drive of {storage.drive_needed(smallest)} GB or more). '
+        f'{recommended} GB or more is recommended.'
     )
 
 

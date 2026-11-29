@@ -68,7 +68,7 @@ Q = {
     'ask_again': {
         'screen': 'Setup run again',
         'title': 'Change any of these answers?',
-        'hint': 'Your answers from last time are listed above. "Keep them" goes straight on.',
+        'hint': 'Your answers from last time are listed above. "Keep them" (in the terminal: no) goes straight on.',
         'kind': 'yesno',
         'above': True,
         'yes': 'Ask me again',

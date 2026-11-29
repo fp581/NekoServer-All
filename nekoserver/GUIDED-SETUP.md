@@ -8,46 +8,84 @@ The technical details (how the setup window works inside, every guided step, run
 
 Have these ready:
 
-- **Your drives plugged in and formatted** (ext4 is the safe choice): a fast one for the apps (this guide calls it the SSD), a big one for your films and the backups (the HDD) and, if you have one, a USB drive for the offline backup. One drive, or the disk Linux runs from, can also hold everything. Setup never formats a drive. It needs at least **20 GB free on the SSD** and **50 GB free on the HDD** to start; **100 GB** and **500 GB** or more are recommended.
+- **Your drives, plugged in and formatted** (ext4 is the safe choice). Setup never formats a drive.
+  - A fast one for the apps. This guide calls it the SSD. It needs at least **20 GB** free; **100 GB** or more is recommended.
+  - A big one for your films and the backups. This guide calls it the HDD. It needs at least **50 GB** free; **500 GB** or more is recommended.
+  - If you have one, a USB drive for the offline backup.
+  - One drive, or the disk Linux runs from, can also hold everything.
 - **Your phone**, with its app store working.
-- **Only if you want to choose your own logins:** a PIN you will remember (6 to 8 digits) for the dashboard. With the recommended choice, setup makes every password and the PIN for you.
 - **About an hour**, and the PC connected to the internet.
+- **Only if you want to choose your own logins:** a PIN you will remember (6 to 8 digits) for the dashboard. With the recommended choice, setup makes every password and the PIN for you.
 
-Open a **terminal**: press **Ctrl+Alt+T**, or open the apps menu and search for **Terminal**. Then type (or copy and paste) these two lines, pressing Enter after each:
+Then start setup:
 
-```bash
-cd NekoServer-All/nekoserver
-sudo bash install.sh
-```
+1. Open a **terminal**: press **Ctrl+Alt+T**, or open the apps menu and search for **Terminal**.
+2. If you have not downloaded NekoServer yet, type this line and press Enter:
+
+   ```bash
+   git clone https://github.com/fp581/NekoServer-All.git
+   ```
+
+3. Type these two lines, pressing Enter after each:
+
+   ```bash
+   cd NekoServer-All/nekoserver
+   sudo bash install.sh
+   ```
 
 `sudo` asks for **your own login password**. Nothing appears while you type it; that is normal. Press Enter when done.
 
-Answers are typed in the terminal and finished with Enter: `yes` or `no`, a number from a list, or a password. You can stop at any time with **Ctrl+C**. Running `sudo bash install.sh` again later continues where it stopped; nothing already done is lost.
+How to answer:
+
+- In the terminal, type the answer and press Enter: `yes` or `no`, a number from a list, or a password.
+- **Ctrl+C** stops setup at any time.
+- Running `sudo bash install.sh` again later continues where it stopped. Nothing already done is lost.
 
 ## What setup asks, screen by screen
 
 ### 1. Getting the PC ready (no questions, 5 to 15 minutes)
 
-Setup first installs the programs the apps need, and then builds NekoServer's own background program. The terminal shows a lot of text; you don't need to read it. On Arch, the whole system is updated first. There is no setup window yet during this part.
+Setup first installs the programs the apps need, and then builds NekoServer's own background program.
+
+- The terminal shows a lot of text. You don't need to read it.
+- On Arch, the whole system is updated first.
+- There is no setup window yet during this part.
 
 If it stops with an error here, it says what went wrong. Most often it is the internet connection, or a website that your network blocks. Fix that, then run `sudo bash install.sh` again.
 
 ### 2. Welcome, and the setup window
 
-When the PC is ready, the terminal shows a short welcome text and setup's first page, **What would you like this server to do?** On a PC with a desktop, a small **setup window** opens in your web browser at the same time. It shows the same questions as the terminal, with buttons. You can answer in either place.
+When the PC is ready, the terminal shows a short welcome and setup's first page, **What would you like this server to do?**
+
+On a PC with a desktop, a small **setup window** opens in your web browser at the same time. It shows the same questions as the terminal, with buttons. You can answer in either place.
 
 ![The setup window](../docs/media/setup-window.webp)
 
-The window opens in the quiet **Professional** look, dark, like the dashboard. The ☾ / ☀ button at its top right switches between dark and light, and the ◐ button beside it changes to the cat's colours (Moonlit Neko) and back; the browser remembers your choice.
+The window opens in the quiet **Professional** look, dark, like the dashboard. Two buttons at its top right change that: ☾ / ☀ switches between dark and light, and ◐ changes to the cat's colours (Moonlit Neko) and back. The browser remembers your choice.
 
-The first page lists what this server can do, each with a switch that says yes or no (in the terminal: a numbered line; type its number to switch it):
+**The first page is a list of switches.** Each line says yes or no. In the window, press a switch. In the terminal, type the number of a line to switch it.
 
-- **Apps**: Photos and phone backup (Immich), Movies and shows (Jellyfin), Music (Navidrome), Personal files (Nextcloud). Inside Movies and shows and inside Music is one more switch, **Also find and download new ones**, on unless you switch it off: off leaves Jellyfin, or Navidrome, alone; see [the media groups](#the-media-apps-three-groups-a-yes-or-no-each) below.
-- **Optional extras**, off until you switch them on: a TV connected to this PC (Steam Big Picture; it needs **Movies and shows**, because its TV mode opens Jellyfin, and its card is greyed while that is off), alerts on your phone when something fails, a warning from outside when the server stops checking in, and a local AI assistant for the dashboard ("Ask Neko"; see ASSISTANT.md). With the drives: media and backup drives in a NAS (a storage box on your home network), and **Backup cards** (SD cards or USB sticks you keep somewhere else). These switches are your answer: no step asks "do you want this?" again.
+- **Apps:** Photos and phone backup (Immich), Movies and shows (Jellyfin), Music (Navidrome), Personal files (Nextcloud).
+- **Also find and download new ones:** one more switch inside Movies and shows, and one inside Music. It is on unless you switch it off. Off leaves Jellyfin, or Navidrome, alone. See [the media groups](#the-media-apps-three-groups-a-yes-or-no-each) below.
+- **Optional extras**, off until you switch them on:
+  - A TV connected to this PC (Steam Big Picture). It needs **Movies and shows**, because its TV mode opens Jellyfin; its card is greyed while that is off.
+  - Alerts on your phone when something fails.
+  - A warning from outside when the server stops checking in.
+  - A local AI assistant for the dashboard ("Ask Neko"; see ASSISTANT.md).
+- **Storage extras:** media and backup drives in a NAS (a storage box on your home network), and **Backup cards** (SD cards or USB sticks you keep somewhere else).
 
-Each card has a line **Installs N packages** where it adds some: press it to see what that part adds to the PC. Choosing something never moves the rest of the page. **Continue** (in the terminal: Enter) goes on to the drives ([Choosing the drives](#choosing-the-drives), below), the backup times, the app passwords ([step 6](#6-app-passwords)), and then to the review, **Ready to install NekoServer**: the apps that will be installed, the extras, what is left out, what is always set up, where your apps and files are kept, and what setup still stops to ask you. One button starts it, **Install selected apps** (in the terminal: type `yes`; `back` returns to the first page; Enter alone approves nothing). Nothing is installed or mounted before it. Each switch is written to `my-config.json` as you press it, and at the approval every switch is saved with its answer, so no step asks "install this?" again.
+These switches are your answer: no step asks "do you want this?" again. Where a card adds programs to the PC it has a line **Installs N packages**; press it to see which.
 
-On a PC that already has NekoServer, setup says so before this page: which release is set up and where, or that a setup was cut off and at which step, with the choices that apply (continue, review this update, change apps or settings, restore from a backup).
+**Continue** (in the terminal: Enter) goes on to three short pages, and then to the review:
+
+1. The drives ([Choosing the drives](#choosing-the-drives), below).
+2. The backup times. Enter keeps the times shown.
+3. The app passwords ([step 6](#6-app-passwords)).
+4. The review, **Ready to install NekoServer**. It lists the apps that will be installed, the extras, what is left out, what is always set up, where your apps and files are kept, and what setup still stops to ask you.
+
+**Nothing is installed or mounted before you approve the review.** One button starts it, **Install selected apps**. In the terminal, type `yes`; `back` returns to the first page; Enter alone approves nothing.
+
+On a PC that already has NekoServer, setup says so before this page: which release is set up and where, or that a setup was cut off and at which step. It then offers the choices that apply: continue, review this update, change apps or settings, or restore from a backup.
 
 ### 3. Your drives
 
@@ -61,13 +99,25 @@ The three media groups are on setup's first page, and each can be left out:
 - **Movies and shows**: **Jellyfin** to watch your films and shows, with video on the graphics chip. With **Also find and download new ones** on (it is, unless you switch it off): **Seerr** to ask for new ones, and **Sonarr, Radarr and Prowlarr** with **qBittorrent**, which find and download them.
 - **Music**: **Navidrome**, your music player, with the music backup. With **Also find and download new ones** on: **Lidarr**, with Prowlarr and qBittorrent, finds and downloads music; it does not need Movies and shows.
 
-All three together take about 6 GB on the apps drive and about 2 GB of memory when idle. Any combination works: all of them, photos alone, music alone, or none for a smaller server. The dashboard, the backups and Tailscale are set up either way, and the shared folders when there is something to share (photos, films and shows, or music). A group you leave out is not asked about again: no place for its files, no sign-in, no test.
+Good to know:
 
-You can change your mind. Run `sudo bash install.sh` again and switch the line on the first page the other way. **Yes later** installs its apps as on any server. **No later never deletes anything**: the apps of that group are stopped, and their settings, your photos, music and films and every backup stay where they are, so yes brings them back as they were.
+- All three together take about 6 GB on the apps drive and about 2 GB of memory when idle.
+- Any combination works: all of them, photos alone, music alone, or none for a smaller server.
+- The dashboard, the backups and Tailscale are set up either way, and the shared folders when there is something to share (photos, films and shows, or music).
+- A group you leave out is not asked about again: no place for its files, no sign-in, no test.
+
+You can change your mind. Run `sudo bash install.sh` again and switch the line on the first page the other way.
+
+- **Yes later** installs its apps as on any server.
+- **No later never deletes anything.** The apps of that group are stopped. Their settings, your photos, music and films and every backup stay where they are, so yes brings them back as they were.
 
 #### Choosing the drives
 
-The drives are chosen after the first page and before the one approval; they are mounted (connected to their folders) once setup has started. Before the first drive question, setup shows **everything connected to this PC**, numbered. Each drive says what it is (its model, its size, whether it is an SSD, an HDD, an NVMe drive, a USB drive or a disk on a NAS (a storage box on your home network), and the name you gave it), what it can be used as or why it cannot be used, and its details (Linux's name for it, how it is formatted, where it is open, how full it is):
+Setup first shows **everything connected to this PC**, numbered. For each drive it says:
+
+- what it is: its model, its size, its kind (SSD, HDD, NVMe, USB, or a disk on a NAS) and the name you gave it;
+- what it can be used as, or why it cannot be used;
+- its details: Linux's name for it, how it is formatted, where it is open and how full it is.
 
 ```text
 Everything connected to this PC:
@@ -83,18 +133,31 @@ Everything connected to this PC:
   6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
 ```
 
-The names in the details (`sda1`, `sdb1`) are Linux's own and can change at the next start. NekoServer remembers a drive by its ID (the UUID in the details), which you never have to type. Setup never formats a drive; for a new drive the list gives the command to run yourself. Once you have formatted or plugged in a drive, type **r** instead of a drive's number and setup looks at the drives again (1.1.0); where no drive can have a role yet, setup waits for one instead of stopping.
+Three things to know about this list:
 
-1. Each question names the role and what goes on that drive, for example `Number of the drive for your apps, photos and music (the apps drive)`. Type the drive's **number** from the list and press Enter. A drive that cannot have that role is in the list with the reason ("not this one: it is too small ..."); choosing it anyway says why and asks again.
-2. Each line comes with a recommended drive, marked in the list: press Enter to take it. Nothing is typed back: choosing a drive formats nothing and changes nothing on it, and setup says the choice back in words (`Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Nothing on it is changed by choosing it.`).
-3. The same follows for the media and backups drive, which every backup goes to (the window's line **Media and backups drive**). The disk Linux runs from can be chosen for either (a PC with one drive): setup then keeps that part in a folder of it and says what that means (if that disk fails, both go together; a full disk stops Linux too).
-4. Then where Immich's photos, the films and shows, the music and Nextcloud's files are kept: the drive of the apps, the backups' drive, or another connected drive of their own, so the backups can be alone on a drive. Enter takes the recommended place. Photos (and music, where its backup is switched on) kept on the backups' drive are told that their backup copy is then on the same drive: it protects against a mistake, not against losing that drive.
-5. The apps themselves (their settings and databases) are installed together, on the apps drive. A drive of their own for one group's apps is not offered yet.
-6. Then the removable drive for the offline backup. It is optional: Enter (in the window, **None for now**) leaves it out, saved as your choice, and nothing asks about it again.
-7. Then whether you already have films, shows or music: the folder of each (and any other folder of the same kind, up to 8, until you answer **That is all**), whether it is used where it is or copied into the library, and whether new ones are saved there too.
-8. **In the setup window** all of this is one page, **Where should NekoServer store your apps and files?**, with a list to choose from on every line and the recommended drive already chosen. A drive that cannot have a role is in the list with the reason and cannot be chosen. **Look again** makes the page again from the drives as they are now (after you formatted or plugged one in). Press **Use these drives**. If you go **Back** from the review, the drives you chose are the ones chosen when the page comes again.
+- **You never type a drive's name.** The names in the details (`sda1`, `sdb1`) are Linux's own and can change at the next start. NekoServer remembers a drive by its ID (the UUID in the details).
+- **Setup never formats a drive.** For a new drive the list gives the command to run yourself.
+- **Formatted or plugged in a drive just now?** Type **r** instead of a drive's number (in the window: **Look again**) and setup looks at the drives again. Where no drive can have a role yet, setup waits for one instead of stopping.
 
-Then come two more pages before the review: **the backup times** (Enter keeps the times shown) and **the app passwords** ([step 6](#6-app-passwords)). Then the review, and your `yes` (step 2). Everything from step 4 on happens once setup has started.
+**In the terminal** the questions come one after another. For each, type the drive's **number** and press Enter, or just press Enter to take the recommended one.
+
+1. **The apps drive**, for your apps, photos and music.
+2. **The media and backups drive**, which every backup goes to.
+3. **Where each kind of file is kept:** Immich's photos, the films and shows, the music and Nextcloud's files. Each can be on the apps drive, on the backups' drive, or on another connected drive of its own.
+4. **The removable drive for the offline backup.** It is optional: Enter (in the window, **None for now**) leaves it out. That is saved as your choice, and nothing asks about it again.
+5. **Films, shows or music you already have:** the folder of each, whether it is used where it is or copied into the library, and whether new ones are saved there too. You can name more folders of each kind (up to 8, until you answer **That is all**).
+
+**In the setup window** all of this is one page, **Where should NekoServer store your apps and files?** Every line has a list to choose from, with the recommended drive already chosen. Press **Use these drives** when done. If you go **Back** from the review, the drives you chose are still chosen when the page comes again.
+
+What setup tells you as you choose:
+
+- **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Nothing on it is changed by choosing it.`
+- **A drive that cannot have a role is still in the list, with the reason** ("not this one: it is too small ..."). In the terminal, choosing it anyway says why and asks again. In the window it cannot be chosen.
+- **The disk Linux runs from can be chosen** (a PC with one drive). Setup then keeps that part in a folder of it and says what that means: if that disk fails, both go together, and a full disk stops Linux too.
+- **Photos or music kept on the backups' drive** are told that their backup copy is then on the same drive. That protects against a mistake, not against losing that drive.
+- **The apps themselves** (their settings and databases) are installed together, on the apps drive. A drive of their own for one group's apps is not offered yet.
+
+Then come the backup times and the app passwords ([step 6](#6-app-passwords)), then the review, and your `yes` (step 2). Everything from step 4 on happens once setup has started; the drives are mounted (connected to their folders) then too.
 
 ### 4. Tailscale: reaching your server from anywhere
 
@@ -134,20 +197,30 @@ Setup now downloads and starts the apps: Jellyfin, Immich, Nextcloud, Navidrome 
 
 ### 8. Connecting the apps, music and the shared-folder password
 
-These three steps ask a few questions of their own. Since 0.50.0 they are asked in the setup window too, like every other question: answer in the window or in the terminal, whichever you like.
+These three steps ask a few questions of their own. Answer in the window or in the terminal, whichever you like.
 
-- **Connecting the media apps.** Setup may ask which download sources (Prowlarr calls them indexers) to add. If you don't know what to choose, just press Enter: that adds the recommended ones, which are already ticked (with nothing ticked, Enter skips it). You can add or remove sources later in Prowlarr.
-  - **Several at once.** In the setup window the whole of Prowlarr's catalogue is one list that scrolls, with a search box and a tick box on every row; each row says whether the source is public or needs an account, its language, and whether it is for torrents or Usenet. Tick as many as you like (the page counts them) and press **Add the selected ones**. In the terminal, filter the list by name if you like, then type the numbers together: `1 4 7`, or a range such as `1-5`.
-  - **The ones that need no account are added at once.** Each one that needs a login or a key then gets a small form of its own (the login is typed hidden). **Skip for now** leaves that one out; the others are not affected.
-  - **One that Prowlarr refuses** is shown with Prowlarr's reason and **Retry this step**, which asks for its values again (a mistyped key is the usual cause). The others are added all the same.
-  - **Recommended.** NekoServer ships a short list of recommended sources. They are a group of their own and are ticked from the start: one button ticks them again in the window, and `r` chooses them in the terminal. The list is a small file (`recommended-indexers.json`) of names from Prowlarr's own catalogue; a name Prowlarr no longer has is left out.
-  - Use only providers and content you are authorized to access.
+**Download sources (the media apps).** Setup may ask which download sources to add. Prowlarr calls them indexers.
 
-When you run `sudo bash install.sh` again later, setup shows how you answered the optional questions last time (the media apps, the backup times, the download sources, the indexers, the playback test) and asks `Change any of these answers?`. Answer `no` to keep those answers and move on; `yes` asks them again.
-- **Music** (only if the automatic check did not pass). If setup asks for `Listener username:` and a password, type the login of Navidrome's listener, the account the music check signs in with (not your own login on a server set up with 0.50.0 or later). To see it, open a second terminal (Ctrl+Alt+T) and run the command in [Seeing an app's password](#seeing-an-apps-password) with `show navidrome_listener`.
-- **The shared-folder password** (only if it was not chosen on the accounts page, in step 6, for example after three mismatches there). This is the password other computers at home use to open the shared folders. In the terminal, type it, press Enter, then type it again; nothing appears while you type. In the window it is one page with two hidden fields, which must match before it can be sent. A password typed here is handed straight to Samba and not kept. One from the accounts page is kept with the app logins, so "Show login" shows it.
+- **Don't know what to choose? Press Enter.** That adds the recommended ones, which are already ticked. With nothing ticked, Enter skips the question. You can add or remove sources later in Prowlarr.
+- **In the window**, Prowlarr's whole catalogue is one list that scrolls, with a search box and a tick box on every row. Each row says whether the source is public or needs an account, its language, and whether it is for torrents or Usenet. Tick as many as you like and press **Add the selected ones**.
+- **In the terminal**, filter the list by name if you like, then type the numbers together: `1 4 7`, or a range such as `1-5`. `r` chooses the recommended ones.
+- **Sources that need no account are added at once.** Each one that needs a login or a key gets a small form of its own (the login is typed hidden). **Skip for now** leaves that one out; the others are not affected.
+- **A source Prowlarr refuses** is shown with Prowlarr's reason and **Retry this step**, which asks for its values again. A mistyped key is the usual cause. The others are added all the same.
+- Use only providers and content you are authorized to access.
 
-Setup may also ask you to **play something** in Jellyfin as a test. That is optional: answer `yes` once a video played, or press Ctrl+C to skip it (at this one question Ctrl+C skips the test and setup goes on; in the window: **Skip for now**).
+The recommended sources are a short list NekoServer ships (`recommended-indexers.json`), with names from Prowlarr's own catalogue. A name Prowlarr no longer has is left out.
+
+**Music** (only if the automatic check did not pass). If setup asks for `Listener username:` and a password, type the login of Navidrome's listener. That is the account the music check signs in with, not your own login (on a server set up before 0.50.0 it is your own). To see it, open a second terminal (Ctrl+Alt+T) and run the command in [Seeing an app's password](#seeing-an-apps-password) with `show navidrome_listener`.
+
+**The shared-folder password** (only if it was not chosen on the accounts page in step 6). This is the password other computers at home use to open the shared folders.
+
+- In the terminal: type it, press Enter, then type it again. Nothing appears while you type.
+- In the window: one page with two hidden fields, which must match before it can be sent.
+- A password typed here is handed straight to Samba and not kept. One from the accounts page is kept with the app logins, so "Show login" shows it.
+
+**A playback test** (optional). Setup may ask you to play something in Jellyfin. Answer `yes` once a video played. To skip it, press Ctrl+C in the terminal (at this one question Ctrl+C skips the test and setup goes on), or **Skip for now** in the window.
+
+**Running setup again later.** Setup shows how you answered the optional questions last time (the media apps, the backup times, the download sources, the indexers, the playback test) and asks `Change any of these answers?` Answer `no` to keep them and move on; `yes` asks them again.
 
 ### 9. The dashboard PIN
 
@@ -217,18 +290,35 @@ If something still needs you, the finishing screen says what. Fix it, then run `
 
 ## If something goes wrong
 
-- **A step did not finish?** Setup says why. When the reason is one it knows a fix for (no internet or a blocked site, another program installing packages, Docker not running, a full drive, a drive not connected, a download cut off, Tailscale still getting its certificate), it shows the fix as a few steps under the reason. Do them, then press **Retry this step** in the window, or answer `yes` to `Retry this step now? [yes/no]` in the terminal: that step runs again, and then the steps that waited for it. Nothing that is done runs again. A step can be retried three times in one run; after that, come back to it later with `sudo bash install.sh`. At the end of the run, setup lists every step that did not finish, each with its fix and its own Retry (type its number in the terminal, or press Enter alone to finish). The dashboard shows a failed step under **Needs attention** with the same fix and the command to run; it never starts setup itself.
-- **Setup stopped, or you closed the terminal?** Run `sudo bash install.sh` again in the same folder. It continues where it stopped. Steps you already confirmed (Tailscale, the phone, the TV tests) are not asked again, and the optional questions (download sources, indexers, the playback test) are asked again only if you say so.
-- **Upgraded from the dashboard?** The server then runs a newer release than the folder you downloaded. `sudo bash install.sh` in that folder stops and says so: run `git pull` in `NekoServer-All` first, then `sudo bash install.sh` again.
-- **Answered `yes` too early?** If setup can check the result, it shows the step again. If not, the finishing screen lists what is still untested.
-- **Closed the setup window?** Copy the address the terminal showed (it starts with `http://127.0.0.1:`) into a browser on this PC, from your own account: the window opens again. A window still open elsewhere then says it was opened somewhere else. Or just go on in the terminal: every question is asked there too.
-- **No setup window at all?** On a PC without a desktop, or when no browser could be opened, the terminal shows everything. Nothing is missing.
+**A step did not finish.** Setup says why.
+
+- When it knows a fix, it shows the fix as a few steps under the reason. It knows these: no internet or a blocked site, another program installing packages, Docker not running, a full drive, a drive not connected, a download cut off, Tailscale still getting its certificate.
+- Do the steps, then press **Retry this step** in the window, or answer `yes` to `Retry this step now? [yes/no]` in the terminal. That step runs again, and then the steps that waited for it. Nothing that is done runs again.
+- A step can be retried three times in one run. After that, come back to it later with `sudo bash install.sh`.
+- At the end of the run, setup lists every step that did not finish, each with its fix and its own Retry (type its number in the terminal, or press Enter alone to finish).
+- The dashboard shows a failed step under **Needs attention** with the same fix and the command to run. It never starts setup itself.
+
+**Setup stopped, or you closed the terminal.** Run `sudo bash install.sh` again in the same folder. It continues where it stopped. Steps you already confirmed (Tailscale, the phone, the TV tests) are not asked again, and the optional questions (download sources, indexers, the playback test) are asked again only if you say so.
+
+**You upgraded from the dashboard.** The server then runs a newer release than the folder you downloaded. `sudo bash install.sh` in that folder stops and says so. Run `git pull` in `NekoServer-All` first, then `sudo bash install.sh` again.
+
+**You answered `yes` too early.** If setup can check the result, it shows the step again. If not, the finishing screen lists what is still untested.
+
+**You closed the setup window.** Copy the address the terminal showed (it starts with `http://127.0.0.1:`) into a browser on this PC, from your own account. The window opens again; a window still open elsewhere then says it was opened somewhere else. Or just go on in the terminal: every question is asked there too.
+
+**There is no setup window at all.** On a PC without a desktop, or when no browser could be opened, the terminal shows everything. Nothing is missing.
 
 ## Seeing an app's password
 
 Your app passwords are saved on the server, and only the administrator can read them.
 
-**During setup** (since 0.50.0), every step that asks you to sign in to an app offers its login right there. In the setup window the step has a **Show login** button for each app: press it and the username and the password appear, each with **Copy**, in large letters and far apart, so a phone's camera pointed at one copies that one alone; **Hide** takes them away again. (The window shows no QR code of a password: its codes are for the phone's apps in the App Store and on Google Play, and for the server's address.) In the terminal the step asks `Show a login now? Type its number (Enter alone: go on):`; the login is put on the screen, and the screen is cleared when you press Enter. Right after setup makes a login it says so, with its username. A login shown this way is written to no log, no report and not to the dashboard, and the window fetches it from setup on this PC only when you press the button.
+**During setup**, every step that asks you to sign in to an app offers its login right there.
+
+- **In the window**, the step has a **Show login** button for each app. Press it and the username and the password appear, each with **Copy**. They are in large letters and far apart, so a phone's camera pointed at one copies that one alone. **Hide** takes them away again.
+- **In the terminal**, the step asks `Show a login now? Type its number (Enter alone: go on):`. The login is put on the screen, and the screen is cleared when you press Enter.
+- Right after setup makes a login it says so, with its username.
+- The window shows no QR code of a password. Its codes are for the phone's apps in the App Store and on Google Play, and for the server's address.
+- A login shown this way is written to no log, no report and not to the dashboard. The window fetches it from setup on this PC only when you press the button.
 
 **Any time later**, to see one app's login on the screen (with a QR code for your phone), run this in a terminal:
 

@@ -2545,7 +2545,7 @@ def nextcloud_enabled(config):
 OPTIONAL_QUESTIONS = {
     MEDIA_SECTION: 'Media apps',
     'backup_times': 'Backup times',
-    'indexers': 'Indexers (Prowlarr)',
+    'indexers': 'Download sources (Prowlarr)',
     'playback': 'Playback test',
 }
 

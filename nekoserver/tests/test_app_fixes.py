@@ -633,7 +633,7 @@ class OptionalAnswersTests(unittest.TestCase):
             self.assertEqual(asked, [])
             self.assertIn('Last time, the optional questions were answered this way:', printed)
             self.assertNotIn('  Download sources: none added', printed)
-            self.assertIn('  Indexers (Prowlarr): none chosen', printed)
+            self.assertIn('  Download sources (Prowlarr): none chosen', printed)
             self.assertIn('  Playback test: skipped', printed)
             self.assertTrue(any('Change any of these answers?' in line for line in printed), printed)
             self.assertIn('Optional questions: kept as answered last time', logs)

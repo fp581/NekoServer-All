@@ -3062,7 +3062,7 @@ def choose_usb(context):
     try:
         chosen = select_external(context.config, inventory, out_fn=context.log)
     except RuntimeError as exc:
-        context.log(f'Offline backup drive not chosen yet ({exc}); you will be asked again at the weekly backup step')
+        context.log(f'No offline backup drive yet. {exc}. Setup asks again at the weekly backup step.')
         return
     if chosen is None:
         # "None for now" is an answer: the weekly copy is left out, and nothing asks again.

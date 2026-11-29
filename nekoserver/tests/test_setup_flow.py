@@ -756,7 +756,7 @@ class SetupWindowTests(unittest.TestCase):
         page = {
             'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': self.DRIVES, 'skippable': False,
             'what': 'Choose the drive for your apps, photos and music (the apps drive).',
-            'needs': 'It needs at least 20 GB free, so a drive of 22 GB or more (100 GB or more is recommended).',
+            'needs': 'It needs at least 20 GB free (a drive of 22 GB or more). 100 GB or more is recommended.',
             'names': names,
         }  # fmt: skip
         question = (
@@ -1324,7 +1324,7 @@ class BackupDriveMessageTests(unittest.TestCase):
         }
         with self.assertRaises(RuntimeError) as caught:
             photo_backup.select_external(config, inventory)
-        self.assertIn('connect it first', str(caught.exception))
+        self.assertIn('Plug one in first', str(caught.exception))
         self.assertNotIn('nvme1n1', str(caught.exception))
         self.assertNotIn('this erases it', str(caught.exception))
 
