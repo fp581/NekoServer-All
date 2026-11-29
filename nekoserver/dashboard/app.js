@@ -5627,6 +5627,7 @@ function applyPreferences() {
   document.body.classList.toggle('tv', size === 'tv');
   if (state.routed) {
     renderCats(); // a new motion setting; before the first route, route() draws them
+    themesShown(); // the Themes page marks what is chosen now, however it was chosen
   }
 }
 /* The toggle at the top right: night or Lamplight, whichever is not showing (a "Same as
@@ -5649,7 +5650,7 @@ function labelThemeToggle() {
 function toggleTheme() {
   themeChoice = shownTheme() === 'dark' ? 'light' : 'dark';
   saveStore('theme', themeChoice);
-  void keepPreferences();
+  void keepPreferences(['theme']);
   const root = document.documentElement;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     applyPreferences();
@@ -5671,11 +5672,22 @@ function toggleTheme() {
  * which). The browser's own copy is still what the page starts with, so nothing flashes. */
 const KEPT = ['look', 'theme', 'size', 'motion'];
 const KEPT_FIRST = { look: FIRST_LOOK, theme: 'dark', size: 'normal', motion: 'system' };
+// What each may be, as the server takes it (preferences.rs): anything else a browser kept
+// (from an older release, say) is said as the first one, or the whole request is refused.
+const KEPT_VALUES = {
+  theme: ['light', 'dark', 'system'],
+  size: ['normal', 'large', 'tv'],
+  motion: ['system', 'on', 'off']
+};
 // edits: how many times a choice was made here (an answer asked for before one is old).
 const PREFS = { who: null, kept: false, asked: false, asking: false, edits: 0 };
 function preferencesNow() {
-  const now = Object.fromEntries(KEPT.map(key => [key, text(readStore(key, KEPT_FIRST[key]), KEPT_FIRST[key])]));
-  return { ...now, look: look() }; // a theme this release has, whatever the browser kept
+  const kept = key => {
+    const value = readStore(key, KEPT_FIRST[key]);
+    return KEPT_VALUES[key].includes(value) ? value : KEPT_FIRST[key];
+  };
+  // The theme: one this release has, whatever the browser kept.
+  return { look: look(), theme: kept('theme'), size: kept('size'), motion: kept('motion') };
 }
 /* Whether this browser keeps anything (a private window may not). One that does not has
  * only the choices it started with: they are never sent to the server over what the
@@ -5718,33 +5730,52 @@ function takePreferences(answer) {
 async function loadPreferences() {
   const edits = PREFS.edits;
   const answer = await askPreferences(null);
+  PREFS.asking = false; // asked: one that got no answer is asked again when Themes is next opened
   if (answer.ok !== true) {
     return;
   }
   const had = object(answer.preferences);
+  const unsent = words(readStore('unsent', []));
   if (edits !== PREFS.edits || !browserKeeps()) {
     // A choice made here while the server was being asked is the newer one (and is on its
     // way there); a browser that keeps nothing shows who it is, and stays as it is.
     takePreferences({ ...answer, preferences: null });
+  } else if (unsent.length) {
+    // Chosen here while the server could not be reached: sent now, and never undone by
+    // what the server still has. The rest is taken from the server as always.
+    const theirs = Object.fromEntries(Object.entries(had).filter(([key]) => !unsent.includes(key)));
+    if (takePreferences({ ...answer, preferences: theirs })) {
+      themeChoice = null;
+      applyPreferences();
+    }
+    void keepPreferences(unsent);
   } else if (takePreferences(answer)) {
     themeChoice = null;
     applyPreferences();
   } else if (PREFS.kept && !KEPT.some(key => typeof had[key] === 'string')) {
-    void keepPreferences(); // nothing kept for them yet: what this browser has is the start
+    void keepPreferences(KEPT); // nothing kept for them yet: what this browser has is the start
   }
   if (state.route === 'themes') {
-    renderThemes();
+    withFocus(renderThemes);
   }
 }
-async function keepPreferences() {
+/* The choices just made (`keys`) sent to the server: only those, so a device that switches
+ * to light does not send its own theme over the one chosen on another. One that could not
+ * be sent is remembered ("unsent") and sent at the next start. */
+async function keepPreferences(keys) {
   PREFS.edits += 1;
   if (!browserKeeps()) {
     return;
   }
-  const answer = await askPreferences(preferencesNow());
+  const changed = [...new Set([...words(readStore('unsent', [])), ...keys])].filter(key => KEPT.includes(key));
+  saveStore('unsent', changed);
+  const now = preferencesNow();
+  const answer = await askPreferences(Object.fromEntries(changed.map(key => [key, now[key]])));
   if (answer.ok === true) {
+    PREFS.asked = true;
     PREFS.who = typeof answer.who === 'string' ? answer.who : null;
     PREFS.kept = answer.kept === true;
+    saveStore('unsent', []);
   }
 }
 /* Who the choice is remembered for, in a sentence. */
@@ -5760,7 +5791,9 @@ function themesRemembered() {
   }
   return 'Remembered in this browser only: on the home network the dashboard does not know who you are. Open it through Tailscale and your theme follows you to every device.';
 }
-function chooseTheme(key, scheme) {
+/* `from`: the control pressed (a picture's id, the checkbox's), which is drawn anew with
+ * the page: the keyboard stays on it. */
+function chooseTheme(key, scheme, from) {
   saveStore('look', key);
   if (scheme) {
     themeChoice = scheme;
@@ -5769,13 +5802,16 @@ function chooseTheme(key, scheme) {
   const done = () => {
     applyPreferences();
     renderThemes();
+    if (from) {
+      $(from)?.focus();
+    }
   };
   if (typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     document.startViewTransition(done);
   } else {
     done();
   }
-  void keepPreferences();
+  void keepPreferences(scheme ? ['look', 'theme'] : ['look']);
 }
 /* A small picture of a theme in one scheme: a strip of the side bar, a panel with a
  * heading, a line of text, the three statuses and a button, all in the theme's own
@@ -5786,11 +5822,10 @@ function themePicture(key, scheme, chosen) {
   picture.type = 'button';
   picture.dataset.nekoPreview = l.colours || l.base;
   picture.style.colorScheme = scheme;
+  picture.id = 'theme-' + key + '-' + scheme;
+  // Chosen or not is said by aria-pressed alone (in the name too, it was read out twice).
   picture.setAttribute('aria-pressed', chosen ? 'true' : 'false');
-  picture.setAttribute(
-    'aria-label',
-    l.short + ', ' + (scheme === 'dark' ? l.dark : l.light) + (chosen ? ' (chosen)' : '')
-  );
+  picture.setAttribute('aria-label', l.short + ', ' + (scheme === 'dark' ? l.dark : l.light));
   const side = el('span', 'theme-picture-side');
   side.append(el('i'), el('i'), el('i'));
   const panel = el('span', 'theme-picture-panel');
@@ -5800,7 +5835,7 @@ function themePicture(key, scheme, chosen) {
   }
   panel.append(el('b', '', 'Aa'), el('span', 'theme-picture-line'), statuses, el('span', 'theme-picture-button'));
   picture.append(side, panel, el('span', 'theme-picture-name', scheme === 'dark' ? l.dark : l.light));
-  picture.addEventListener('click', () => chooseTheme(key, scheme));
+  picture.addEventListener('click', () => chooseTheme(key, scheme, picture.id));
   return picture;
 }
 /* Settings' way to the page that shows every theme. */
@@ -5809,6 +5844,13 @@ function themesLink() {
   link.href = '#themes';
   link.addEventListener('click', () => $('dialog').close?.());
   return link;
+}
+/* The Themes page drawn again when it is the one shown (a choice made in Settings or with
+ * the switch at the top is its choice too). */
+function themesShown() {
+  if (state.route === 'themes') {
+    renderThemes();
+  }
 }
 function renderThemes() {
   if (!PREFS.asked && !PREFS.asking) {
@@ -5831,7 +5873,9 @@ function renderThemes() {
   const follow = el('label', 'media-choice'),
     box = el('input');
   Object.assign(box, { type: 'checkbox', id: 'themes-follow', checked: setting === 'system' });
-  box.addEventListener('change', () => chooseTheme(now, box.checked ? 'system' : shown));
+  // As things are when it is pressed, not when the page was drawn: the theme may have been
+  // changed in Settings or with the switch at the top since (the page then put the old one back).
+  box.addEventListener('change', () => chooseTheme(look(), box.checked ? 'system' : shownTheme(), box.id));
   follow.append(box, el('span', '', 'Light or dark as this device is set'));
   put('themes-list', cards);
   put('themes-more', [follow, hint(themesRemembered()), hint('Text size and the cat’s motion are in Settings (⚙).')]);
@@ -5851,7 +5895,7 @@ function choice(label, key, options, fallback) {
     }
     saveStore(key, select.value);
     applyPreferences();
-    void keepPreferences();
+    void keepPreferences([key]);
     if (key === 'look') {
       preferences(); // again, so the light and dark choices carry the theme's own names
       $('dialog').querySelector('select')?.focus();

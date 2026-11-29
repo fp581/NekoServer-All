@@ -139,6 +139,27 @@ class RememberedTests(unittest.TestCase):
         self.assertIn('Remembered in this browser only: on the home network', browser)
         self.assertFalse(unknown)  # a theme this release does not have is left alone
 
+    def test_only_the_choice_made_is_sent_and_one_not_sent_is_sent_later(self):
+        """From a review of 1.1.0: every request sent all four choices, so a second device
+        that only switched to light sent its own theme over the one chosen on the first;
+        and a choice made while the server could not be reached was undone at the next
+        load, by what the server still had."""
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn("void keepPreferences(['theme']);", source)  # the switch at the top
+        self.assertIn('void keepPreferences([key]);', source)  # a choice in Settings
+        self.assertIn("void keepPreferences(scheme ? ['look', 'theme'] : ['look']);", source)
+        self.assertIn("saveStore('unsent', changed);", source)
+        self.assertIn("void keepPreferences(unsent);", source)
+        # The server changes only what was sent (preferences.rs).
+        rust = (ROOT / 'runtime/src/preferences.rs').read_text()
+        self.assertIn('choices.insert(name.clone(), value.clone());', rust)
+        # The page's checkbox reads the theme as it is when pressed, and the page is drawn
+        # again whenever the look is applied.
+        self.assertIn("chooseTheme(look(), box.checked ? 'system' : shownTheme(), box.id)", source)
+        self.assertIn('themesShown(); // the Themes page marks what is chosen now', source)
+        # A browser's odd kept value is never sent (the server would refuse the whole request).
+        self.assertIn('KEPT_VALUES[key].includes(value) ? value : KEPT_FIRST[key]', source)
+
 
 if __name__ == '__main__':
     unittest.main()

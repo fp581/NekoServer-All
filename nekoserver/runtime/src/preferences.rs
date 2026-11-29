@@ -78,7 +78,17 @@ pub fn read(folder: &Path, key: &str) -> Value {
 /// A person's choices kept. Err when they are not choices, the folder is full of other
 /// people, or the file could not be written.
 pub fn save(folder: &Path, key: &str, asked: &Value) -> std::result::Result<Value, &'static str> {
-    let choices = checked(asked).ok_or("E42")?;
+    let asked = checked(asked).ok_or("E42")?;
+    // Only what was sent changes: a device that switches to light keeps the theme chosen on
+    // another one (each request used to replace everything kept).
+    let mut choices = match read(folder, key) {
+        Value::Object(kept) => kept,
+        _ => serde_json::Map::new(),
+    };
+    for (name, value) in asked.as_object().into_iter().flatten() {
+        choices.insert(name.clone(), value.clone());
+    }
+    let choices = Value::Object(choices);
     let path = file(folder, key);
     if !path.exists() {
         let people = std::fs::read_dir(folder).map(|d| d.count()).unwrap_or(0);
@@ -190,6 +200,11 @@ mod tests {
         assert_eq!(
             read(&dir, &amy.0),
             json!({"look": "neko", "theme": "light"})
+        );
+        // One choice sent changes that one: the rest is kept as it was.
+        assert_eq!(
+            save(&dir, &amy.0, &json!({"theme": "dark"})),
+            Ok(json!({"look": "neko", "theme": "dark"}))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
