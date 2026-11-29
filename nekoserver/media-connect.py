@@ -1420,7 +1420,8 @@ def chosen_actions(args, root, config, apps, selected):
             )
         )
         if args.apply:
-            # Jellyfin's streaming finds what it plays through the same sources (p2p_stream.py).
+            # Jellyfin's streaming finds what it plays through the same sources, and is set up
+            # here when an upgrade without a terminal connected nothing else (p2p_stream.py).
             import p2p_stream
 
             actions.append(('indexers', lambda: p2p_stream.refresh_sources({**config, 'data_mount': str(root)})))

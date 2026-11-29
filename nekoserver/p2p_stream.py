@@ -252,28 +252,26 @@ def signed_in(config, factory=None):
 
 
 def refresh_sources(config, log=print, factory=None):
-    """After download sources were added in Prowlarr (the indexers step): the plugin's
-    list brought up to date, signed in with Jellyfin's saved login. Never fails the step
-    that calls it: what could not be done is said, and done by the next run."""
+    """After download sources were added in Prowlarr (the indexers step): streaming set up
+    as the step that connects Jellyfin sets it up (installed when missing, its two search
+    libraries made, the sources brought up to date), signed in with Jellyfin's saved login.
+    An upgrade without a terminal (the dashboard's, the update night's) connects nothing
+    else, so this is where it gets done there; the TMDB key is asked at a terminal only,
+    and otherwise on the dashboard. Never fails the step that calls it: what could not be
+    done is said, and done by the next run."""
     if not config.get('onboarding', {}).get('streaming', True):
         return
     root = config['data_mount']
     client = None
     try:
-        key = prowlarr_key(root)
-        client = signed_in(config, factory) if key else None
+        client = signed_in(config, factory) if prowlarr_key(root) else None
         if client is None:
             return
-        if jellyfin_requests.installed(client, GUID) is None:
-            return  # installed by the step that connects Jellyfin, with the sources
-        current = client.call(settings_endpoint())
-        sources = prowlarr_sources(key)
-        wanted = wanted_settings(current, sources, key)
-        if wanted != current:
-            client.call(settings_endpoint(), 'POST', wanted)
-            log(f'Streaming in Jellyfin now finds releases through Prowlarr\'s {len(sources)} download sources')
-    except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
-        log(f'Streaming in Jellyfin: its list of download sources could not be updated yet ({exc})')
+        for result in connect(client, root, True, log=log):
+            if result.get('status') != 'pass':
+                log(f'Streaming in Jellyfin: {result.get("reason")}')
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
+        log(f'Streaming in Jellyfin could not be set up yet ({exc})')
     finally:
         if client is not None:
             client.close()

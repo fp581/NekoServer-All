@@ -174,11 +174,15 @@ class ProwlarrSourcesTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
-    """After the indexers step: the plugin's list brought up to date with the saved login."""
+    """After the indexers step: streaming set up with the saved login, as the step that
+    connects Jellyfin sets it up. The user: after an upgrade from the dashboard the plugin
+    had its key and Jellyfin's search still found nothing to play (its search libraries
+    were never made: that step only reported, without a terminal)."""
 
-    def test_new_sources_reach_the_plugin_and_a_failure_is_only_said(self):
+    def test_new_sources_and_the_search_libraries_reach_jellyfin_and_a_failure_is_only_said(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'appdata/prowlarr').mkdir(parents=True)
+            (Path(d) / 'appdata/jellyfin').mkdir(parents=True)
             (Path(d) / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
             jellyfin, said = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'k'}), []
             with (
@@ -188,12 +192,13 @@ class RefreshTests(unittest.TestCase):
             ):
                 p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
             self.assertEqual(len(jellyfin.settings['Indexers']), 2)
+            self.assertTrue({'Streaming films', 'Streaming shows'} <= {f['Name'] for f in jellyfin.libraries})
             with (
                 mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
                 mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
             ):
                 p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
-            self.assertIn('could not be updated yet', said[-1])
+            self.assertIn('could not be set up yet', said[-1])
 
 
 class DashboardKeyTests(unittest.TestCase):

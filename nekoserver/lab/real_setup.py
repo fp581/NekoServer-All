@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Setup itself, run for real on a PC (a GitHub runner): a fresh install, and upgrades from
-earlier releases, each ending with the apps connected, Byparr running and the download
-sites Cloudflare guards in Prowlarr. (.github/workflows/real-apps.yml, job real-setup.)
+earlier releases, each ending with the apps connected, Byparr running, the download
+sites Cloudflare guards in Prowlarr and streaming in Jellyfin set up
+(.github/workflows/real-apps.yml, job real-setup).
 
 Run in a NekoServer folder (the release being installed); my-config.json is the one there:
 
@@ -91,6 +92,11 @@ def setup_finished(data):
     containers = running_containers()
     print('   running:', ', '.join(sorted(containers)))
     check('neko-prowlarr-byparr-1' in containers, 'Byparr runs beside Prowlarr')
+    # Made with the two libraries Jellyfin's search puts what it finds in (p2p_stream.py),
+    # by an upgrade without a terminal too.
+    catalog = data / 'appdata' / 'jellyfin' / 'p2pstream'
+    made = sorted(p.name for p in catalog.iterdir()) if catalog.is_dir() else []
+    check({'P2P Movies', 'P2P Shows'} <= set(made), "streaming's search folders are made", made)
 
 
 def sources_added(key):
