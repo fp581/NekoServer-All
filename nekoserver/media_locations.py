@@ -1002,7 +1002,7 @@ def jobs(config, out):
     music backup did not copy a music folder it was told to back up, and the apps were
     not stopped while a new folder's share was away."""
     import native_runtime
-    from modules import app_backup, host_backup, media_monitor, server_os
+    from modules import app_backup, dashboard, host_backup, media_monitor, server_os
     from neko_common import refresh_settings
 
     log = out['log'].append
@@ -1018,6 +1018,10 @@ def jobs(config, out):
     # The hourly check of the apps compares their download folders with its own copy:
     # the old one reported a folder changed here as wrong until setup ran (review of 0.52).
     media_monitor.refresh(config, log)
+    # The dashboard's own copy: a folder made on an Extra drive makes that drive one it
+    # watches (1.1.0; it was written by setup alone).
+    dashboard.refresh(config, log)
+    server_os.refresh_drive_unit(config, log)
     music_schedule(config, log)
 
 

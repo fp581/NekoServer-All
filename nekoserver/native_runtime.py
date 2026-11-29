@@ -371,6 +371,13 @@ def storage_config(config):
     if config.get('locations'):
         found['locations'] = config['locations']
     found['paths'] = saved_paths(config)
+    from neko_common import made_folders
+
+    made = made_folders(config)
+    if made:
+        # The drives that hold only a folder the Media folders page made: watched as the
+        # ones a kind is placed on (drive_return.rs, backup.rs: common::drives_watched).
+        found['placement'] = made
     import placement
 
     elsewhere = placement.apps_elsewhere(config)

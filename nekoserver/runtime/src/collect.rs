@@ -793,6 +793,22 @@ fn extra_drive_name(cfg: &Value, drive: &str) -> String {
     if !apps.is_empty() {
         holds.push(format!("apps: {}", apps.join(", ")));
     }
+    // A drive that holds only a folder the Media folders page made (1.1.0: it read
+    // "Drive d10 ()", seen on a real server with such a drive pulled out).
+    let folders = common::made_on(cfg, drive);
+    if !folders.is_empty() {
+        holds.push(format!(
+            "a folder of your {}",
+            folders
+                .iter()
+                .map(|kind| chars(kind, 20))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if holds.is_empty() {
+        return format!("Drive {drive}");
+    }
     format!("Drive {drive} ({})", holds.join("; "))
 }
 /// The drives the cards show: the disk Linux runs from, the two every server has, and
@@ -7220,6 +7236,11 @@ mod split_tests {
             "storage": {"data_ssd": {"uuid": "a"}, "media_hdd": {"uuid": "b"}, "d4": {"uuid": "d"}},
             "placement": {"music": {"extra": [{"path": "/mnt/nekoserver-drives/d4/media/music", "made": "d4"}]}}});
         assert_eq!(apps_on_drive(&made, "d4"), ["navidrome", "lidarr"]);
+        assert_eq!(
+            extra_drive_name(&made, "d4"),
+            "Drive d4 (a folder of your music)"
+        );
+        assert_eq!(extra_drive_name(&made, "d9"), "Drive d9");
         let rows = &source
             [source.find("fn storage_rows(").unwrap()..source.find("fn storage(cfg").unwrap()];
         assert!(rows.contains("common::drives_watched(cfg)"));

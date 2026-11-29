@@ -611,6 +611,8 @@ class MediaFoldersTests(unittest.TestCase):
             mock.patch.object(app_backup, 'refresh') as apps,
             mock.patch.object(host_backup, 'refresh') as host,
             mock.patch.object(media_locations, 'music_schedule') as music,
+            mock.patch('modules.dashboard.refresh') as page,
+            mock.patch.object(server_os, 'refresh_drive_unit') as waited,
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(storage.read_text()), native_runtime.storage_config(config))
@@ -618,6 +620,8 @@ class MediaFoldersTests(unittest.TestCase):
         apps.assert_called_once()
         host.assert_called_once()
         music.assert_called_once()  # the nightly music copy follows the settings too
+        page.assert_called_once()  # the dashboard's own copy too (a drive it now watches)
+        waited.assert_called_once()  # and the drives drive-return waits for
         self.assertIn('Backups: settings brought up to date', out['log'])
 
     def test_the_hourly_media_check_gets_the_new_folders_at_once(self):
@@ -640,10 +644,70 @@ class MediaFoldersTests(unittest.TestCase):
             mock.patch.object(app_backup, 'refresh'),
             mock.patch.object(host_backup, 'refresh'),
             mock.patch.object(media_locations, 'music_schedule'),
+            mock.patch('modules.dashboard.refresh'),
+            mock.patch.object(server_os, 'refresh_drive_unit'),
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(monitor.read_text()), config)
         self.assertIn('Media monitor: settings brought up to date', out['log'])
+
+    def test_a_drive_holding_only_a_made_folder_is_one_the_jobs_and_the_dashboard_watch(self):
+        """1.1.0, a real server: an Extra drive with only the films' folder on it was pulled
+        and plugged in again. It was not mounted again, its apps were not restarted, and the
+        dashboard said nothing: the runtime knew how to watch such a drive (common.rs
+        drives_watched reads "placement"), and no settings file it reads named the folder."""
+        import native_runtime
+        import neko_common
+        from modules import dashboard
+
+        made = {'path': '/mnt/nekoserver-drives/d4/media/movies', 'holds': 'movies', 'use': 'in_place', 'made': 'd4'}
+        own = {'path': '/mnt/tank/films', 'holds': 'movies', 'use': 'in_place'}
+        config = {
+            **self.pc.config,
+            'storage': {**self.pc.config.get('storage', {}), 'd4': {'uuid': 'u4', 'fstype': 'ext4', 'added': True}},
+            'placement': {'movies': {'install': 'ssd', 'extra': [own, made, {**made, 'made': 'd9'}]}},
+        }
+        wanted = {'movies': {'extra': [{'path': made['path'], 'made': 'd4'}]}}  # the made one, on a drive there is
+        self.assertEqual(neko_common.made_folders(config), wanted)
+        self.assertEqual(neko_common.made_folders(self.pc.config), {})
+        with (
+            mock.patch.object(native_runtime, 'saved_paths', return_value={}),
+            mock.patch.object(existing_media, 'backed_up', return_value=[]),
+            mock.patch.object(native_runtime, 'shared_folders', return_value=[]),
+        ):
+            self.assertEqual(native_runtime.storage_config(config)['placement'], wanted)
+            self.assertNotIn('placement', native_runtime.storage_config(self.pc.config))
+        source = (ROOT / 'modules/dashboard.py').read_text()
+        self.assertIn("clean['placement'] = made", source)
+        self.assertTrue(callable(dashboard.refresh))
+        # drive-return is started when that drive appears: its unit is written again, once.
+        from modules import server_os
+
+        unit = self.pc.top / 'nekoserver-drive-return.service'
+        escaped = lambda argv, **how: mock.Mock(stdout='dev-' + argv[-1].rsplit('/', 1)[1] + '.device\n')
+        before = {**config, 'placement': {}}
+        before['storage'] = {**config['storage'], 'data_ssd': {'uuid': 'u1'}, 'media_hdd': {'uuid': 'u2'}}
+        after = {**before, 'placement': config['placement']}
+        unit.write_text(server_os.drive_unit('/opt/x/nekoserver-runtime', server_os.drive_devices(before, escaped)))
+        ran, said = [], []
+
+        def run(argv, **how):
+            ran.append(argv[:3])
+            return escaped(argv, **how) if argv[0] == 'systemd-escape' else mock.Mock(stdout='')
+
+        self.assertTrue(server_os.refresh_drive_unit(after, said.append, run, unit))
+        self.assertIn('WantedBy=dev-u1.device dev-u2.device dev-u4.device\n', unit.read_text())
+        self.assertIn('ExecStart=/opt/x/nekoserver-runtime drive-return ', unit.read_text())
+        self.assertIn(['systemctl', 'reenable', server_os.DRIVE_UNIT], ran)
+        ran.clear()
+        self.assertFalse(server_os.refresh_drive_unit(after, said.append, run, unit))  # as it is already
+        self.assertNotIn(['systemctl', 'daemon-reload'], ran)
+        unit.write_text('[Unit]\nDescription=Someone else\'s\n')
+        self.assertFalse(server_os.refresh_drive_unit(after, said.append, run, unit))  # not NekoServer's: left alone
+        # What the runtime reads there: the row's "extra" entries and their "made".
+        rust = (ROOT / 'runtime/src/common.rs').read_text()
+        self.assertIn('cfg["placement"]', rust)
+        self.assertIn('entry["made"]', rust)
 
     def test_the_apps_restarted_are_waited_for_before_they_are_told(self):
         """1.1.0, a real server: Jellyfin was asked for its libraries while it was still

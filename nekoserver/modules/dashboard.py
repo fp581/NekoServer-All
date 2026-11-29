@@ -687,6 +687,13 @@ def collector_settings(cfg, smart, interval=60):
     places = {k: v for k, v in (cfg.get('locations') or {}).items() if isinstance(v, str)}
     if places:
         clean['locations'] = places
+    from neko_common import made_folders
+
+    made = made_folders(cfg)
+    if made:
+        # A drive holding only a folder the Media folders page made has a card of its own
+        # too, and is said when it is away (collect.rs: common::drives_watched).
+        clean['placement'] = made
     clean['media'] = {'services': media_services(cfg)}
     # Whether any media group is on, and each group once one has an answer of its own (a
     # server with none keeps the file it had: "wanted" alone says it all).

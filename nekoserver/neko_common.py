@@ -1633,6 +1633,31 @@ def drives_watched(config):
     return found
 
 
+def made_folders(config):
+    """The folders the Media folders page made on Extra drives, as the runtime's jobs and
+    the dashboard read them ("placement": {row: {"extra": [{"path", "made"}]}}; common.rs
+    made_on and drives_watched): {} with none. Until 1.1.0 no job was told of them: the
+    runtime knew how to watch such a drive, and its settings never named one (seen on a
+    real server: a drive holding only the films' folder was pulled and plugged in again,
+    and it was not mounted again, its apps not restarted, and nothing on the dashboard
+    said it was away)."""
+    found = {}
+    placement = config.get('placement')
+    for row, entry in sorted(placement.items()) if isinstance(placement, dict) else ():
+        extra = entry.get('extra') if isinstance(entry, dict) else None
+        made = [
+            {'path': e['path'], 'made': e['made']}
+            for e in (extra if isinstance(extra, list) else ())
+            if isinstance(e, dict)
+            and isinstance(e.get('path'), str)
+            and isinstance(e.get('made'), str)
+            and e['made'] in extra_drives(config)
+        ]
+        if made:
+            found[row] = {'extra': made}
+    return found
+
+
 def photo_library(config):
     """Immich's photos and videos (its upload location)."""
     return files_root(config, 'photos') / LOCATIONS['photos'][1][0]
