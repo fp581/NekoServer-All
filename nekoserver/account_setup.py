@@ -654,14 +654,15 @@ def verify_project(config, app, quarantined=False):
     return int(given[0]['HostPort'])
 
 
-def signs_in(config, app, client_factory=Client):
+def signs_in(config, app, client_factory=Client, seconds=60):
     """Whether `app` takes its saved login now, for the weekly update (before and after it
     installs a new version). Read-only: with `allow_create` off the app checks below never
     make or change an account, and nothing is written to the saved logins. Returns None
     when there is no saved login to try, or it could not be tried (Nextcloud with
     two-factor sign-in on, Seerr with password sign-in off, qBittorrent letting this PC
     in without one); raises with the reason
-    (never a password) when the app refuses it."""
+    (never a password) when the app refuses it. `seconds`: how long to wait for the app
+    to answer (a short look before "Continue unfinished setup" waits only a few)."""
     entry = store.get(config, app)
     if not entry:
         return None
@@ -669,7 +670,7 @@ def signs_in(config, app, client_factory=Client):
     # The port is the one proved to be the app's (the held-back one during an update).
     client = client_factory(app, verify_project(config, app, quarantined=True))
     try:
-        wait(app, client, 60)
+        wait(app, client, seconds)
         if app in ARR:
             arr(client, entry, config, app)
         elif app == 'seerr':

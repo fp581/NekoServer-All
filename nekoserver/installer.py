@@ -24,6 +24,7 @@ import capabilities
 import guided_setup
 import host
 import known_fixes
+import resume_checks
 from neko_common import (
     atomic_json,
     mount_path,
@@ -593,9 +594,10 @@ def previous_states(state_path, args):
     return previous
 
 
-def selected_steps(args, config, previous, modules):
+def selected_steps(args, config, previous, modules, lost=()):
     """The steps asked for: a profile, one step, a step to retry with those that waited
-    for it, the failed ones again, or the ones switched on."""
+    for it, the failed ones again, or the ones switched on. `lost`: the finished steps
+    whose result is not there any more (looked_again): set up again with what needs them."""
     if args.profile:
         if args.profile not in config.get('profiles', {}):
             raise InstallerError('Unknown profile: ' + args.profile)
@@ -604,15 +606,34 @@ def selected_steps(args, config, previous, modules):
         return [args.module]
     if getattr(args, 'retry_step', None):
         # "Retry this step" at the end of a run: that step and the steps that waited for
-        # it, and nothing that is already done.
-        return retry_selection(args.retry_step, previous, modules)
+        # it, and nothing that is already done (unless what it made is gone).
+        return retry_selection(args.retry_step, previous, modules, lost)
     if args.retry_failed:
-        return [
+        left = [
             name
             for name in modules
             if previous.get(name, {}).get('status') in ('failed', 'blocked', 'needs_setup', 'running')
         ]
+        ran = {name for name, record in previous.items() if record.get('status') != UNAVAILABLE}
+        chosen = set(left + resume_checks.with_what_needs_them(lost, modules, ran))
+        # In the order a full run takes them, so the earliest one left is the first one done.
+        full = [name for name in config.get('profiles', {}).get('full', []) if name in modules]
+        return [name for name in dict.fromkeys(full + list(modules)) if name in chosen]
     return [k for k in modules if config.get('modules', {}).get(k, {}).get('enabled', False)]
+
+
+def looked_again(args, config, previous, modules):
+    """{step: the line that says so} for the finished steps that "Continue unfinished
+    setup" (--retry-failed) or "Retry this step" would skip, but whose result is not there
+    any more (resume_checks). Every other run runs its steps anyway: nothing is looked at."""
+    if getattr(args, 'retry_step', None) in modules:
+        steps = resume_checks.needs(args.retry_step, modules)
+    elif args.retry_failed and not (args.profile or args.module):
+        steps = set(modules)
+    else:
+        return {}
+    found = resume_checks.looked(config, previous, [name for name in modules if name in steps])
+    return {step: resume_checks.said(step, words) for step, words in resume_checks.gone(found).items()}
 
 
 def read_only_plan(args, plan, modules, added):
@@ -765,10 +786,10 @@ def finished(plan, tally, log):
     return WAITING if tally.failures else 0
 
 
-def checked_plan(args, config, modules, previous):
+def checked_plan(args, config, modules, previous, lost=()):
     """The steps of this run, in order, checked with the settings; and the lines about
     settings that look mistyped."""
-    selected = selected_steps(args, config, previous, modules)
+    selected = selected_steps(args, config, previous, modules, lost)
     plan = ordered(modules, selected)
     if getattr(args, 'retry_step', None):
         plan = [name for name in plan if name in selected]
@@ -781,14 +802,15 @@ def checked_plan(args, config, modules, previous):
     return plan, mistyped
 
 
-def opened_log(args, state_dir, plan, previous, mistyped):
-    """The run's log, opened, with the profile run (a full run with --apply) and the
-    mistyped settings written in it."""
+def opened_log(args, state_dir, plan, previous, lines):
+    """The run's log, opened, with the profile run (a full run with --apply) and `lines`
+    written in it (the settings that look mistyped, the steps set up again as their
+    result is gone)."""
     log = RunLog(safe_path(state_dir / (INSTALL_LOG if args.apply else 'inspection.log')))
     roll_log(log.path)
     if args.apply and not (args.module or args.retry_failed or getattr(args, 'retry_step', None)):
         record_profile(safe_path(state_dir / PROFILE_FILE), args.profile, plan, previous, log)
-    for line in mistyped:
+    for line in lines:
         log(line)
     return log
 
@@ -877,9 +899,12 @@ def _execute(args, root=ROOT):
     state_path = safe_path(state_dir / 'state.json')
     safe_path(state_dir / INSTALL_LOG)
     previous = previous_states(state_path, args)
-    plan, mistyped = checked_plan(args, config, modules, previous)
+    lost = looked_again(args, config, previous, modules)
+    plan, mistyped = checked_plan(args, config, modules, previous, lost)
+    # Said once the log is open (and in the setup window), in the order they are set up.
+    lines = mistyped + [lost[name] for name in plan if name in lost]
     if args.check or args.dry_run:
-        for line in mistyped:
+        for line in lines:
             print(line)
     if args.apply and set(plan) & RUNTIME_STEPS:
         from native_runtime import payload
@@ -890,7 +915,7 @@ def _execute(args, root=ROOT):
     make_state_folder(on_the_ssd, state_dir, given, config)
     if not args.apply:
         state_path = safe_path(state_dir / 'inspection-state.json')
-    log = opened_log(args, state_dir, plan, previous, mistyped)
+    log = opened_log(args, state_dir, plan, previous, lines)
     ctx = run_context(args, config, log, as_read, plan, previous)
     save_profiles(ctx, added, profiles_changed, args.apply)
     review_retention(ctx, args.apply)
@@ -976,10 +1001,11 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None):
     return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
 
 
-def retry_selection(name, states, modules):
+def retry_selection(name, states, modules, lost=()):
     """What "Retry this step" runs at the end of a run: the step, then the steps that
     waited for it (a waiting step names the steps it waits for). Steps already done
-    are not among them."""
+    are not among them, unless one it needs is `lost` (its result gone): that one first,
+    with the steps between it and this one."""
     if name not in modules:
         raise InstallerError(f'Unknown step: {name}')
     waited = [
@@ -987,7 +1013,8 @@ def retry_selection(name, states, modules):
         for other, record in states.items()
         if other in modules and record.get('status') == 'blocked' and name in (record.get('waiting_for') or [])
     ]
-    return [name, *waited]
+    before = resume_checks.with_what_needs_them(lost, modules, resume_checks.needs(name, modules)) if lost else []
+    return list(dict.fromkeys([*before, name, *waited]))
 
 
 def waiting_for(name, modules, states, complete_status):

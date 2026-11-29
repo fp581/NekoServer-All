@@ -269,10 +269,14 @@ def planned_steps(config, states, root):
     return [step for step in wanted if isinstance(step, str)] or sorted(states)
 
 
-def look(root=ROOT, settings=None, units=SYSTEMD_UNITS, default_state=None, journals=JOURNALS, by_uuid=BY_UUID):
+def look(
+    root=ROOT, settings=None, units=SYSTEMD_UNITS, default_state=None, journals=JOURNALS, by_uuid=BY_UUID, recheck=None
+):
     """What is on this PC, read and not judged. `settings`: the settings file this run
     uses (my-config.json beside setup when not given). `default_state`: where setup keeps
-    its record before the app drive is chosen (installer.DEFAULT_STATE)."""
+    its record before the app drive is chosen (installer.DEFAULT_STATE). `recheck(settings,
+    states)`: for a setup that was cut off, whether what each finished step made is still
+    there ({step: (ok | gone | unknown, words)}, resume_checks.looked); not asked when None."""
     root = Path(root)
     own = Path(settings) if settings else root / MY_SETTINGS
     config = read_object(own)
@@ -285,7 +289,7 @@ def look(root=ROOT, settings=None, units=SYSTEMD_UNITS, default_state=None, jour
     any_unit, running = unit_versions(units)
     engine = below(data, 'docker-engine')
     states = step_states(data, default_state)
-    return {
+    seen = {
         'this_version': numbers(VERSION),
         'settings': str(own) if config else None,
         'older': [(version, str(path)) for version, path in older],
@@ -301,7 +305,11 @@ def look(root=ROOT, settings=None, units=SYSTEMD_UNITS, default_state=None, jour
         'drives_named': drives_named(known),
         'missing': missing_drives(known, by_uuid),
         'missing_groups': missing_group_drives(known, by_uuid),
+        'checked': {},
     }
+    if recheck is not None and (cut_off(seen) or {}).get('kind') == SETUP:
+        seen['checked'] = recheck(known, states)
+    return seen
 
 
 def optional_steps():
@@ -340,13 +348,31 @@ def installed_version(seen):
 def cut_off(seen):
     """The job that was cut off and can go on, or None: {'kind', 'step', 'left'}. An
     upgrade or a drive move comes before setup's own steps (they hold the server
-    half-changed); for setup, `step` is the first one that did not finish."""
+    half-changed); for setup, `step` is the first one that did not finish, or that
+    finished but whose result is gone now (`checked`, when it was looked at), and also:
+    'gone': {step: words} of those finished ones, 'cut': whether `step` was cut off while
+    it worked (left "running": the PC restarted, or setup was closed), 'done': how many
+    steps before it are done, 'checked': how many of those were looked at just now and
+    are still there."""
     if seen['jobs']:
         return {'kind': seen['jobs'][0], 'step': None, 'left': []}
     broken, _ = steps_left(seen)
-    if seen['states'] and broken:
-        return {'kind': SETUP, 'step': broken[0], 'left': broken}
-    return None
+    if not (seen['states'] and broken):
+        return None
+    looked = seen.get('checked') or {}
+    gone = {step: looked[step][1] for step in seen['plan'] if looked.get(step, (None,))[0] == 'gone'}
+    step = next(step for step in seen['plan'] if step in gone or step in broken)
+    before = seen['plan'][: seen['plan'].index(step)]
+    done = [s for s in before if seen['states'].get(s) == 'success']
+    return {
+        'kind': SETUP,
+        'step': step,
+        'left': broken,
+        'gone': gone,
+        'cut': seen['states'].get(step) == 'running',
+        'done': len(done),
+        'checked': sum(looked.get(s, (None,))[0] == 'ok' for s in done),
+    }
 
 
 def kind_of(seen, job):
@@ -389,7 +415,8 @@ def judge(seen):
      'settings': the settings file found (this folder's, else an earlier folder's), or None,
      'settings_from': the release of the earlier folder those settings are in, or None,
      'job': None, or {'kind': setup | upgrade | drive_move, 'step': the step setup goes
-            on at (setup only), 'left': the steps that did not finish},
+            on at (setup only), 'left': the steps that did not finish, and for setup what
+            cut_off says besides},
      'waiting': the steps that wait for the person (a server works without them),
      'missing': the drives the settings name that are not connected ('data_ssd', 'media_hdd'),
      'choices': the choices that apply, in the order to show them,
@@ -418,6 +445,8 @@ def judge(seen):
     }
 
 
-def found(root=ROOT, settings=None, units=SYSTEMD_UNITS, default_state=None, journals=JOURNALS, by_uuid=BY_UUID):
+def found(
+    root=ROOT, settings=None, units=SYSTEMD_UNITS, default_state=None, journals=JOURNALS, by_uuid=BY_UUID, recheck=None
+):
     """What this PC has, and the choices that apply (`judge` of `look`)."""
-    return judge(look(root, settings, units, default_state, journals, by_uuid))
+    return judge(look(root, settings, units, default_state, journals, by_uuid, recheck))

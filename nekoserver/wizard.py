@@ -1035,14 +1035,47 @@ def installed_found(found):
     return lines
 
 
+def done_said(job):
+    """How many earlier parts are done, and how many of them were looked at just now
+    (only those with a look: resume_checks.CHECKS)."""
+    done, checked = job.get('done') or 0, job.get('checked') or 0
+    if not done:
+        return ''
+    parts = '1 earlier part is done' if done == 1 else f'{done} earlier parts are done'
+    if checked == done:
+        return f'; {parts} and {"was" if done == 1 else "were"} checked just now.'
+    if checked:
+        return f'; {parts}, and {checked} of them {"was" if checked == 1 else "were"} checked just now.'
+    return f'; {parts}.'
+
+
+def stopped_said(job):
+    """Where a setup that did not finish stopped, and that Continue picks up there. A
+    step left "running" was cut off mid-way (the PC restarted, setup was closed): said
+    so, and that nothing done is lost. A finished step whose result is gone is said too."""
+    if not job.get('step'):
+        return ['Setup was started here and stopped before it finished.']
+    step = title(job['step'])
+    if job.get('cut'):
+        head = f'Setup was cut off while it worked on {step} (the PC was restarted, or setup was closed).'
+        lines = [head + ' Nothing that was done is lost. Continue picks up there' + (done_said(job) or '.')]
+    else:
+        lines = [f'Setup stopped at {step}. Continue picks up there' + (done_said(job) or '.')]
+    import resume_checks
+
+    for gone, words in (job.get('gone') or {}).items():
+        kept = resume_checks.CHECKS.get(gone, (None, ''))[1]
+        lines.append(f'{words}: Continue sets it up again. {kept}'.rstrip())
+    return lines
+
+
 def what_found(found):
     """What kind of NekoServer is on this PC, in words."""
     kind, job = found['kind'], found.get('job') or {}
     if kind == 'unfinished' and job.get('kind') in JOBS_CUT_OFF:
         return [JOBS_CUT_OFF[job['kind']]]
     if kind == 'unfinished':
-        where = f" It stopped at: {title(job['step'])}." if job.get('step') else ''
-        return ['Setup was started here and stopped before it finished.' + where]
+        return stopped_said(job)
     if kind == 'installed':
         return installed_found(found)
     if kind == 'older_folder':
@@ -1133,9 +1166,14 @@ def what_is_here(root, config, default_state):
     """install_state.found for this run, or None when the PC cannot be read (setup then
     goes on as on a new PC, and says nothing it does not know)."""
     import install_state
+    import resume_checks
+
+    def recheck(settings, states):
+        # Only reads, and gives up within seconds: what could not be looked at is not counted.
+        return resume_checks.looked(settings, states, list(states))
 
     try:
-        return install_state.found(root=root, settings=config, default_state=default_state)
+        return install_state.found(root=root, settings=config, default_state=default_state, recheck=recheck)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         return None
 
