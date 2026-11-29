@@ -135,7 +135,7 @@ jobs:
           fetch-depth: 0
 
       - name: The checks of this release, kept aside
-        run: cp nekoserver/lab/real_setup.py nekoserver/lab/at_a_terminal.py "$RUNNER_TEMP/"
+        run: cp nekoserver/lab/real_setup.py nekoserver/lab/at_a_terminal.py nekoserver/lab/lsblk_overlay.py "$RUNNER_TEMP/"
 
       - name: The earlier release, for an upgrade
         if: matrix.from != ''
@@ -154,6 +154,18 @@ jobs:
           echo 'import posixpath; posixpath.ismount = (lambda p, m=posixpath.ismount, real=posixpath.realpath: m(p) or real(p) in {line.split()[1] for line in open("/proc/self/mounts")})' \
             | sudo tee "$site/neko-bound-mounts.pth" >/dev/null
           echo "NEKO_BOUND_MOUNTS=$site/neko-bound-mounts.pth" >>"$GITHUB_ENV"
+
+      - name: An earlier release sees the runner's disk once, as 1.2.1 does
+        # Some runners run Linux from a copy-on-write overlay over the disk's partition
+        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.1 took
+        # the partition for a copy of the drive and stopped (lab/lsblk_overlay.py).
+        if: matrix.from != ''
+        run: |
+          findmnt -no SOURCE /
+          if [ "$(lsblk -no TYPE "$(findmnt -no SOURCE /)")" = dm ]; then
+            sudo install -m 0755 "$RUNNER_TEMP/lsblk_overlay.py" /usr/local/sbin/lsblk
+            echo "NEKO_LSBLK=/usr/local/sbin/lsblk" >>"$GITHUB_ENV"
+          fi
 
       - name: The settings of a person with one disk who chose the media apps
         working-directory: nekoserver
@@ -192,6 +204,7 @@ jobs:
         working-directory: nekoserver
         run: |
           if [ -n "${NEKO_BOUND_MOUNTS:-}" ]; then sudo rm -f "$NEKO_BOUND_MOUNTS"; fi
+          if [ -n "${NEKO_LSBLK:-}" ]; then sudo rm -f "$NEKO_LSBLK"; fi
           git checkout --quiet "$GITHUB_SHA"
           sudo SUDO_USER="$(id -un)" bash install.sh --profile media --apply </dev/null
 

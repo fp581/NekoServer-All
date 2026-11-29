@@ -138,15 +138,30 @@ fn raid_members(rows: &Value) -> Vec<String> {
         .filter_map(|row| row["pkname"].as_str().map(str::to_string))
         .collect()
 }
+/// The devices under a device-mapper overlay that shows their filesystem as its own (a
+/// dm snapshot, as a GitHub runner's /dev/mapper/cow-root over its disk's partition): the
+/// overlay is what Linux mounts, and the partition beneath it is the same drive, not a
+/// copy left connected. LVM's own layers are `lvm_snapshots`.
+fn under_overlay(rows: &Value, uuid: &str) -> Vec<String> {
+    rows["blockdevices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["type"] == "dm" && !uuid.is_empty() && row["uuid"].as_str() == Some(uuid))
+        .filter_map(|row| row["pkname"].as_str().map(str::to_string))
+        .collect()
+}
 fn with_uuid(rows: &Value, uuid: &str) -> Vec<String> {
     let snapshots = lvm_snapshots(rows);
     let members = raid_members(rows);
+    let beneath = under_overlay(rows, uuid);
     let mut found: Vec<String> = rows["blockdevices"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|row| !uuid.is_empty() && row["uuid"].as_str() == Some(uuid))
         .filter(|row| !members.iter().any(|m| row["kname"].as_str() == Some(m)))
+        .filter(|row| !beneath.iter().any(|b| row["kname"].as_str() == Some(b)))
         .filter_map(|row| row["path"].as_str().map(str::to_string))
         .filter(|path| !snapshots.contains(path))
         .collect();
@@ -455,6 +470,21 @@ mod tests {
             {"path":"/dev/sdd1","uuid":"u-1","type":"part","name":"sdd1","kname":"sdd1","pkname":"sdd"}]});
         // sdb is left out; a copy on another drive (sdd1) is still found.
         assert_eq!(with_uuid(&rows, "u-1"), ["/dev/md0", "/dev/sdd1"]);
+    }
+    #[test]
+    fn the_partition_under_an_overlay_is_not_a_copy_but_a_copy_beside_it_is() {
+        // A GitHub runner: its disk's partition, and the copy-on-write overlay over it
+        // that Linux runs from, both showing the one filesystem.
+        let part = json!({"path":"/dev/nvme0n1p1","uuid":"u-9","type":"part","name":"nvme0n1p1","kname":"nvme0n1p1","pkname":"nvme0n1"});
+        let overlay = json!({"path":"/dev/mapper/cow-root","uuid":"u-9","type":"dm","name":"cow-root","kname":"dm-0","pkname":"nvme0n1p1"});
+        let rows = json!({"blockdevices":[part.clone(), overlay.clone()]});
+        assert_eq!(with_uuid(&rows, "u-9"), vec!["/dev/mapper/cow-root"]);
+        let copy = json!({"path":"/dev/sdb1","uuid":"u-9","type":"part","name":"sdb1","kname":"sdb1","pkname":"sdb"});
+        let rows = json!({"blockdevices":[part, overlay, copy]});
+        assert_eq!(
+            with_uuid(&rows, "u-9"),
+            vec!["/dev/mapper/cow-root", "/dev/sdb1"]
+        );
     }
     fn lvm_row(name: &str, kname: &str, parent: &str, uuid: Option<&str>) -> Value {
         json!({"path":format!("/dev/mapper/{name}"),"uuid":uuid,"type":"lvm","name":name,"kname":kname,"pkname":parent})
