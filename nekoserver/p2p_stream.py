@@ -234,24 +234,36 @@ def key_needed(root, needed):
         report.unlink(missing_ok=True)
 
 
+def signed_in(config, factory=None):
+    """Jellyfin signed in with its saved administrator login, or None before there is one."""
+    import account_store
+    import media_libraries
+
+    login = account_store.get(config, 'jellyfin', verified=True)
+    if not login:
+        return None
+    client = (factory or media_libraries.Client)('jellyfin')
+    try:
+        media_libraries.sign_in(client, login['username'], login['password'])
+    except BaseException:
+        client.close()
+        raise
+    return client
+
+
 def refresh_sources(config, log=print, factory=None):
     """After download sources were added in Prowlarr (the indexers step): the plugin's
     list brought up to date, signed in with Jellyfin's saved login. Never fails the step
     that calls it: what could not be done is said, and done by the next run."""
-    import account_store
-    import media_libraries
-
     if not config.get('onboarding', {}).get('streaming', True):
         return
     root = config['data_mount']
     client = None
     try:
-        login = account_store.get(config, 'jellyfin', verified=True)
         key = prowlarr_key(root)
-        if not login or not key:
+        client = signed_in(config, factory) if key else None
+        if client is None:
             return
-        client = (factory or media_libraries.Client)('jellyfin')
-        media_libraries.sign_in(client, login['username'], login['password'])
         if jellyfin_requests.installed(client, GUID) is None:
             return  # installed by the step that connects Jellyfin, with the sources
         current = client.call(settings_endpoint())
@@ -271,9 +283,6 @@ def give_key(config, log=print, factory=None):
     """The TMDB key pasted on the dashboard (KEY_WAITING) given to P2P Stream, which is
     installed first when it is not; the key's file is removed either way, so a key that
     did not work is pasted again. Returns 0 when streaming has its key."""
-    import account_store
-    import media_libraries
-
     root = config['data_mount']
     waiting = safe_path(Path(root).joinpath(*KEY_WAITING))
     try:
@@ -286,11 +295,9 @@ def give_key(config, log=print, factory=None):
             waiting.unlink()
     client = None
     try:
-        login = account_store.get(config, 'jellyfin', verified=True)
-        if not login:
+        client = signed_in(config, factory)
+        if client is None:
             raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
-        client = (factory or media_libraries.Client)('jellyfin')
-        media_libraries.sign_in(client, login['username'], login['password'])
         rows = connect(client, root, True, ask=lambda *_: key, log=log)
     except (SetupRequired, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
         log(f'Streaming in Jellyfin could not take the key yet ({exc})')
