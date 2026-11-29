@@ -139,6 +139,10 @@ class LookTests(unittest.TestCase):
         away = self.look()['away'][0]
         self.assertEqual((away['can_release'], away['why_not']), (False, 'Your photos are on it. Move them first.'))
         page = (ROOT / 'dashboard/app.js').read_text()
+        # The page looks again by itself when a disk's contents are no longer what the look
+        # found (blank now, a filesystem then, or the other way round).
+        self.assertIn("return (blankNow && !!row.fs) || (!blankNow && blankThen);", page)
+        self.assertTrue(storage_jobs.on_it({'filesystems': [], 'partitions': 0}).startswith('Nothing'))
         self.assertIn("nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));", page)
         self.assertIn("releaseDisk({ drive: row.drive, drive_words: name })", page)
 

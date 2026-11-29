@@ -7034,6 +7034,19 @@ function drivesLookStale(answer) {
   if (connected.length && connectedLine !== disksLine(object(answer.look).disks)) {
     return 'disks:' + connectedLine;
   }
+  // The same disk with other contents than the look found: emptied or formatted on another
+  // PC and plugged back in (1.1.0, seen on a real server: a disk that was blank by then was
+  // still offered as "Use this drive", which the job then refused).
+  const looked = list(object(answer.look).disks);
+  const changed = connected.filter(disk => {
+    const row = object(looked.find(found => found.by_id === disk.by_id));
+    const blankNow = !text(disk.fstype),
+      blankThen = text(row.on_it).startsWith('Nothing');
+    return (blankNow && !!row.fs) || (!blankNow && blankThen);
+  });
+  if (changed.length) {
+    return 'contents:' + changed.map(disk => text(disk.by_id) + '=' + text(disk.fstype)).join(',');
+  }
   const serverStarted = Number(state.status?.generated_at) - Number(object(state.status?.metrics).uptime_seconds);
   return answer.looked_at < serverStarted ? 'start:' + answer.looked_at : '';
 }
