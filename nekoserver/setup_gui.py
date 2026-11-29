@@ -613,6 +613,10 @@ class Window:
         if page.get('form') == 'part':
             # A step of a part (the phone's): the login its own Show login button names.
             offered = [step.get('login') for step in page.get('steps', []) if step.get('login')]
+        # A step's own question (an app's sign-in check): the logins on its page
+        # (guided_setup.handoff), so the login is there where it is asked for.
+        handoff = page.get('handoff') if isinstance(page.get('handoff'), dict) else {}
+        offered += [row.get('id') for row in handoff.get('logins') or [] if isinstance(row, dict)]
         offered = [*offered, *self._finish_offers()[0]]  # the finishing page's cards
         if not isinstance(app, str) or app not in offered:
             return 403, b'{"ok": false, "reason": "No sign-in step is asking for that login now."}', JSON

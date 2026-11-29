@@ -19,10 +19,12 @@ from neko_common import VERSION, find_program, safe_path
 NEXT_NIGHT = 'the next night'
 
 
-def yes_no(question, prompt=None, output=None, how=' [yes/no]: '):
+def yes_no(question, prompt=None, output=None, how=' [yes/no]: ', others=()):
     """Ask until the answer is yes or no. Returns True or False, or None when the person
     pressed Ctrl+D (leave it for now). Ctrl+C stops setup (KeyboardInterrupt goes on),
-    as it does everywhere else. The one yes/no question used across NekoServer."""
+    as it does everywhere else. The one yes/no question used across NekoServer.
+    `others`: more words the question takes ("open", at a step that opened a page),
+    returned as they are."""
     prompt = prompt or input
     output = output or print
     while True:
@@ -38,7 +40,9 @@ def yes_no(question, prompt=None, output=None, how=' [yes/no]: '):
             return True
         if answer in ('no', 'n'):
             return False
-        output('Please type yes or no.')
+        if answer in others:
+            return answer
+        output('Please type ' + ', '.join(('yes', 'no', *others)[:-1]) + ' or ' + ('yes', 'no', *others)[-1] + '.')
 
 
 def interactive(ctx):
@@ -267,13 +271,159 @@ def prepared_targets(targets, prepare, output):
 
 
 def open_targets(ctx, targets, output):
+    """Launches each target; returns the ones that were launched."""
+    launched = []
     for kind, target in targets:
         opened = launch(ctx, target, kind)
+        if opened:
+            launched.append((kind, target))
         if kind in ('url', 'page'):
             # Print only to the user's console, not the durable installer logger.
             output(('Opened: ' if opened else 'Open this address manually: ') + target)
         elif not opened:
             output('Automatic launch unavailable. Open ' + kind + ' from your desktop menu.')
+    return launched
+
+
+# ----- what setup already launched, so a step does not launch it again
+#
+# Before 1.1.0 a step opened its page again on every "Not yet", every "Retry this step"
+# and every rerun of setup: a new tab of the Tailscale sign-in each time, and the
+# person lost track of which one to use. Now each page (or desktop app) is launched
+# once per setup, and "Open again" launches it once more on request. The record says
+# only that setup launched it; nobody knows whether its tab is still open.
+#
+# In memory it is kept by the full address. In the file (for a rerun) each one is kept
+# as its site and a fingerprint of the full address, never the address itself: its
+# path or query can carry a sign-in code (Tailscale's login.tailscale.com/a/<code>).
+LAUNCHED_FILE = 'opened-pages.json'
+LAUNCHED_FORMAT = 'neko-opened-pages-v1'
+# A record older than this is from an earlier setup: that setup's page opens again.
+ONE_SETUP = 12 * 3600
+_launched = {}  # the full address (an app: its name) -> when setup launched it
+OPEN_AGAIN, CHECK_AGAIN = 'open', 'check'  # the words the terminal takes besides yes and no
+
+
+def seconds_now():
+    import time  # here, not at the top: this file has a loop variable named time
+
+    return time.time()
+
+
+def target_key(kind, target):
+    return target if kind in ('url', 'page') else kind
+
+
+def fingerprint(key):
+    import hashlib
+
+    return hashlib.sha256(key.encode('utf-8')).hexdigest()
+
+
+def site_of(key):
+    """The site of an address (scheme, host and port, no path or query); an app's name as it is."""
+    try:
+        parts = urlsplit(key)
+        if not parts.hostname:
+            return key if '/' not in key else 'a page of this PC'
+        return f'{parts.scheme}://{parts.hostname}' + (f':{parts.port}' if parts.port else '')
+    except ValueError:
+        return 'an address'
+
+
+def launched_file(config):
+    """Where the record is kept between runs: beside setup's own state on the apps drive
+    (installer.state_folders), or None while that drive or folder is not there (the
+    record is then kept for this run alone)."""
+    mount = config.get('data_mount') if isinstance(config, dict) else None
+    if not isinstance(mount, str) or not mount or '\x00' in mount:
+        return None
+    real = os.path.realpath(mount)
+    folder = Path(real) / 'installer' / 'state'
+    if not os.path.ismount(real) or folder.is_symlink() or not folder.is_dir():
+        return None
+    return folder / LAUNCHED_FILE
+
+
+def read_launched(path):
+    """{fingerprint: {'site', 'fingerprint', 'at'}} from the file; empty when it is missing or unreadable."""
+    import json
+
+    if path is None:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        rows = data.get('opened', []) if data.get('format') == LAUNCHED_FORMAT else []
+        return {row['fingerprint']: row for row in rows if isinstance(row.get('at'), (int, float))}
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        return {}
+
+
+def write_launched(path, rows, now):
+    """The record written again with the rows of this setup; nothing when it cannot be."""
+    from neko_common import atomic_json
+
+    if path is None:
+        return
+    kept = [row for row in rows.values() if now - row['at'] < ONE_SETUP]
+    try:
+        atomic_json(path, {'format': LAUNCHED_FORMAT, 'opened': kept})
+    except (OSError, RuntimeError, ValueError):
+        pass  # not writable: the record of this run is in memory still
+
+
+def launched_before(config, kind, target, now):
+    """Whether setup launched this target earlier in this setup (this run, or a run the file recorded)."""
+    key = target_key(kind, target)
+    if now - _launched.get(key, -ONE_SETUP) < ONE_SETUP:
+        return True
+    row = read_launched(launched_file(config)).get(fingerprint(key))
+    return bool(row) and now - row['at'] < ONE_SETUP
+
+
+def note_launched(config, targets, now):
+    """These targets were launched now: in memory and in the file."""
+    if not targets:
+        return
+    path = launched_file(config)
+    rows = read_launched(path)
+    for kind, target in targets:
+        key = target_key(kind, target)
+        _launched[key] = now
+        rows[fingerprint(key)] = {'site': site_of(key), 'fingerprint': fingerprint(key), 'at': now}
+    write_launched(path, rows, now)
+
+
+def forget_launched(config, targets):
+    """A step that is done: its targets leave the record (a later step may open them)."""
+    path = launched_file(config)
+    rows = read_launched(path)
+    for kind, target in targets:
+        key = target_key(kind, target)
+        _launched.pop(key, None)
+        rows.pop(fingerprint(key), None)
+    if path is not None and path.exists():
+        write_launched(path, rows, seconds_now())
+
+
+def open_once(ctx, targets, output):
+    """Launches the targets setup has not launched yet in this setup. One it has is
+    named, with how to launch it again, and is not launched."""
+    now = seconds_now()
+    fresh = []
+    for kind, target in targets:
+        if not launched_before(ctx.config, kind, target, now):
+            fresh.append((kind, target))
+        elif kind in ('url', 'page'):
+            output(f'Setup opened this page earlier, so it is not opened again: {target}')
+        else:
+            output(f'Setup started {kind} earlier, so it is not started again.')
+    note_launched(ctx.config, open_targets(ctx, fresh, output) or (), now)
+
+
+def open_again(ctx, targets, output):
+    """ "Open again": each target launched once more, as asked."""
+    note_launched(ctx.config, open_targets(ctx, targets, output) or (), seconds_now())
 
 
 def check_passed(verify, output):
@@ -426,47 +576,118 @@ def checkpoint(
     question=None,
     ask=None,
     values=None,
+    window=None,
 ):
-    """No repeats instructions/opening; yes must also pass any supplied verifier. `logins`:
+    """No repeats the instructions; yes must also pass any supplied verifier. `logins`:
     the saved logins (account_store's names) this step asks the person to sign in with,
-    offered to be shown before the question (show_logins). `question`: what yes means
-    here, in the step's own words ("Does the Tailscale app on the phone show
-    Connected?"); every step says its own, so no step ends in a question that could be
-    any step's.
+    offered to be shown before the question (show_logins), and on the question's page in
+    the setup window too. `question`: what yes means here, in the step's own words ("Does
+    the Tailscale app on the phone show Connected?"); every step says its own, so no step
+    ends in a question that could be any step's.
+
+    Each target is launched once per setup (open_once): not again on No, on a failed
+    check, on "Retry this step" or on a rerun. A new one (`prepare` gave another sign-in
+    link) is. "open" (the window's "Open again") launches them once more, and "check"
+    (its "Check again", with `verify`) runs the check alone. `window`: {'steps': [2-4
+    short lines], 'why': one line} for a step whose window page says everything itself
+    (the Tailscale sign-in and its secure addresses), with the link's QR code.
 
     EOF (Ctrl+D) leaves this step pending; Ctrl+C stops setup. Background/read-only runs never launch or
     prompt. Callers retain machine and witnessed evidence as separate concepts.
     """
-    import setup_progress
-
     if not interactive(ctx):
         return False
     prompt = prompt or input
     output = output or print
+    step = {'title': title, 'question': question, 'ask': ask, 'values': values or {}, 'window': window}
     try:
         while True:
             show_step(output, title, instructions, keys, no_label(ask))
-            open_targets(ctx, prepared_targets(targets, prepare, output), output)
+            current = prepared_targets(targets, prepare, output)
+            open_once(ctx, current, output)
             show_logins(ctx.config, logins, prompt, output)
-            if ask:
-                # The step's own question, in the words of questions.py: the window may
-                # leave it for later ("Skip for now", as Ctrl+D here).
-                import questions
-
-                answer = questions.yes_no(ask, prompt, output, leave=True, **(values or {}))
-            else:
-                with setup_progress.page(CONFIRM_STEP, {'answer': ''}):
-                    setup_progress.page_asks('answer')
-                    answer = yes_no(question or f'Is this done: {title}?', prompt, output)
+            answer = step_answer(ctx, step, current, verify, logins, prompt, output)
             if answer is None:
                 raise EOFError
-            if not answer:
-                output('Reopening this step and repeating its instructions.')
-            elif check_passed(verify, output):
+            if answer is CHECKED or (answer and check_passed(verify, output)):
+                forget_launched(ctx.config, current)
                 return True
+            if not answer:
+                output("Here are this step's instructions again.")
     except EOFError:
         output('\nThis step is left for later. Run  sudo bash install.sh  again to finish it; your answers are kept.')
         return False
+
+
+CHECKED = 'checked'  # step_answer: "Check again" ran the step's check, and it passed
+
+
+def step_answer(ctx, step, targets, verify, logins, prompt, output):
+    """The answer to a step's question: True, False, None (left for later), or CHECKED.
+    "open" and "check" are answered here, and the question is asked again: neither
+    repeats the instructions or runs the step's preparation again."""
+    others = (OPEN_AGAIN, CHECK_AGAIN) if verify else (OPEN_AGAIN,)
+    if not targets:
+        others = (CHECK_AGAIN,) if verify else ()
+    shown = handoff(ctx.config, targets, verify, logins, step['window'])
+    while True:
+        say_handoff(targets, others, output)
+        answer = asked(step, shown, others, prompt, output)
+        if answer == OPEN_AGAIN:
+            open_again(ctx, targets, output)
+        elif answer == CHECK_AGAIN:
+            if check_passed(verify, output):
+                return CHECKED
+        else:
+            return answer
+
+
+def asked(step, shown, others, prompt, output):
+    """The step's own question, asked once in the terminal and the window."""
+    import setup_progress
+
+    extra = {'handoff': shown} if shown else {}
+    if step['ask']:
+        # The step's own question, in the words of questions.py: the window may
+        # leave it for later ("Skip for now", as Ctrl+D here).
+        import questions
+
+        return questions.yes_no(step['ask'], prompt, output, leave=True, others=others, extra=extra, **step['values'])
+    with setup_progress.page(CONFIRM_STEP, {'answer': ''}, **extra):
+        setup_progress.page_asks('answer')
+        return yes_no(step['question'] or f"Is this done: {step['title']}?", prompt, output, others=others)
+
+
+def handoff(config, targets, verify, logins, window):
+    """What the step's page in the setup window shows besides its question: the
+    addresses as links ("Open again" launches them once more), "Check again" when the
+    step has a check of its own, its saved logins ("Show login"), and for a step that
+    says everything itself, its short steps, why, and each link's QR code. None for a
+    step with none of these."""
+    links = [{'url': target} for kind, target in targets if kind == 'url' and valid_url(target)]
+    rows = saved_logins(config, logins) if logins else []
+    if not (targets or rows or window):
+        return None
+    shown = {'links': links, 'open': bool(targets), 'check': bool(verify), 'logins': rows}
+    if window:
+        shown.update(steps=list(window.get('steps', ())), why=window.get('why', ''), missing=window.get('missing', ''))
+        for link in links:
+            link['qr'] = qr_image(link['url'])
+    return shown
+
+
+def say_handoff(targets, others, output):
+    """In the terminal, under the step: its addresses, and the words it takes besides yes and no."""
+    for kind, target in targets:
+        if kind == 'url':
+            output('The page for this step: ' + target)
+    said = []
+    if OPEN_AGAIN in others:
+        said.append('type open to open it again')
+    if CHECK_AGAIN in others:
+        said.append('type check to check again without opening anything')
+    if said:
+        output('Besides yes and no: ' + ', or '.join(said) + '.')
 
 
 # The page a step's own yes/no is asked on (the window: a question that can be left).

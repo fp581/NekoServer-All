@@ -167,7 +167,7 @@ Tailscale is a free app that lets your own phone and laptop reach the server pri
 2. Press **Connect** when the page asks, to add this PC to your account.
 3. Go back to the terminal and answer `yes` to `Is this server connected to Tailscale?`. Setup checks it itself, too.
 
-Answer `no` to see the step again and reopen the page. If no page opened, the step says what to do instead: run `sudo tailscale up` in a second terminal and open the link it prints.
+Answer `no` to see the step again. Setup opens each page once: `no`, a retry and a rerun of setup do not open it again (a new sign-in link from Tailscale does open). Type `open` (in the setup window: **Open again**) to open it once more, or `check` (**Check again**) to check without opening anything; the setup window also shows the link and its QR code. If no page opened, the step says what to do instead: run `sudo tailscale up` in a second terminal and open the link it prints.
 
 ### 5. Drive space
 
@@ -363,7 +363,7 @@ During interactive `--apply`, a step that needs a browser, desktop app or phone:
 1. Prints the step name, where to do it, what to enter and the result to check.
 2. Opens the appropriate local browser page or installed desktop application as the normal desktop user.
 3. Asks its own question, which says what yes means for that step: `Is this server connected to Tailscale?`, `Could you sign in to Jellyfin?` (the words of every question are in `questions.py`).
-4. On **no**, repeats the instructions and opens the step again. An interrupted Tailscale authorization obtains/reopens its current authorization flow.
+4. On **no**, repeats the instructions. A page or app already opened in this setup is not opened again (the record is `installer/state/opened-pages.json` on the apps drive, with each page's site and a fingerprint, never its full address); `open` opens it once more. An interrupted Tailscale authorization obtains its current authorization flow, and a new link is opened.
 5. On **yes**, runs any available automatic verification. If it fails, the step repeats instead of reporting success.
 
 `y`/`n` also work, case-insensitively. Other input is rejected. Ctrl+D or an unavailable input stream (or **Skip for now** in the setup window) leaves the step pending (Ctrl+C stops setup), preserves saved account choices and allows an interactive reapply later. No answer is inferred from elapsed time. No terminal polling loop or Python service remains running after installation.

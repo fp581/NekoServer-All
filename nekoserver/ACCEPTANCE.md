@@ -74,7 +74,7 @@ The runner prints the tests required by the chosen profile. Perform each applica
 sudo python3 /srv/nekoserver/installer/releases/v1.1.0/acceptance.py --profile full --save --manual
 ```
 
-The command reruns automatic checks and, by default, opens relevant pages/apps and asks yes/no for each witnessed test. Yes records that specific test as user-reported; no repeats its instructions and reopens its targets. Ctrl+D leaves that test pending. Confirmation timestamps and user_reported labels are retained. Do not confirm a planned/unperformed test. These answers never override an automatic failure. With guided_setup.enabled=false, the legacy explicit PASS exact_test_id / FAIL exact_test_id / Enter prompt remains available.
+The command reruns automatic checks and, by default, opens relevant pages/apps and asks yes/no for each witnessed test. Yes records that specific test as user-reported; no repeats its instructions; a page or app it opened is not opened again unless you type `open` (in the setup window: Open again). Ctrl+D leaves that test pending. Confirmation timestamps and user_reported labels are retained. Do not confirm a planned/unperformed test. These answers never override an automatic failure. With guided_setup.enabled=false, the legacy explicit PASS exact_test_id / FAIL exact_test_id / Enter prompt remains available.
 
 | Witnessed test | Required exercise |
 | --- | --- |

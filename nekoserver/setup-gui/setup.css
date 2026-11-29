@@ -868,6 +868,14 @@ a.button {
   display: inline-block;
   text-decoration: none;
 }
+/* the numbered steps of a step that sends you to a page in your browser */
+.handoff-steps {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
+}
 /* a step's address on the phone: the address itself, and its QR code beside it */
 .step-address {
   display: flex;
