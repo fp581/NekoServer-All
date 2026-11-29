@@ -21,6 +21,7 @@ from neko_common import (
     remember_answer,
 )
 from source_import import source_list
+from neko_common import mounted_here
 
 KINDS = ('movies', 'tv', 'music')
 # What the folder to give holds, per category: its folders are copied into the library as
@@ -212,7 +213,7 @@ def main():
     # mounted its folder is an empty one on the system disk: writing there would fill the
     # system disk and hide the list once the SSD comes back.
     data = mount_path(settings['data_mount'])
-    if not os.path.ismount(data):
+    if not mounted_here(data):
         raise SystemExit(
             f'Nothing was saved: the data SSD is not mounted at {data}. Connect it (or restart) and try again.'
         )

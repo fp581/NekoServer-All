@@ -31,6 +31,7 @@ from neko_common import (
     music_library,
     safe_path,
 )
+from neko_common import mounted_here
 
 # The apps on this computer: no proxy (sudo can keep http_proxy), no redirects.
 OPENER = local_opener()
@@ -49,7 +50,7 @@ def mount_ok(path):
     real = os.path.realpath(path)
     if not real.startswith(os.sep) or real != os.path.abspath(path):
         return False
-    return os.path.isdir(real) and not os.path.islink(real) and os.path.ismount(real)
+    return os.path.isdir(real) and not os.path.islink(real) and mounted_here(real)
 
 
 def report(root, media, check_http=True, apps=APPS, music=None):

@@ -2175,6 +2175,17 @@ def is_mount_point(path, table=None):
     return os.path.normpath(str(path)) in {point for point, _ in mounts}
 
 
+def mounted_here(path):
+    """A drive, or a folder of one, is mounted at `path`: what the folder itself says
+    (os.path.ismount) or what the kernel's mount table says. The apps kept in a folder of
+    the disk Linux runs from are a folder bound in place on the same filesystem, which
+    os.path.ismount does not call a mount: on ext4 (Debian, Ubuntu) a first install with
+    the apps on the Linux disk stopped at its sixth step, "Mounted data SSD required"
+    (1.1.0, found by a first install in a VM; on Btrfs the folder is a subvolume, which
+    is one, so the test server never showed it)."""
+    return os.path.ismount(path) or is_mount_point(path)
+
+
 def on_a_share(path, table=None):
     """`path` is at or under a network mount (or that can't be told): a look at it may wait."""
     mounts = network_mounts(table)

@@ -437,6 +437,20 @@ class FirstCheckupTests(unittest.TestCase):
         self.assertIn('journalctl -u nekoserver-host-backup.service', text)
         self.assertIn('Needs a look: Drive space', text)
 
+    def test_a_check_that_waits_for_something_to_be_set_up_is_not_a_fault(self):
+        # 1.1.0, a real run: 80 passed, six "still to set up", and the server read "needs attention".
+        run, _ = self.systemctl(set())  # no backup is switched on here: the checks alone decide
+        out = []
+        waits = ['Check after a real reboot' + first_checkup.STILL]
+        ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, waits))
+        self.assertTrue(ok)
+        text = '\n'.join(out)
+        self.assertNotIn('Needs a look', text)
+        self.assertIn('Nothing is wrong with these', text)
+        self.assertIn('      Check after a real reboot', text)
+        ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, [*waits, 'Drive space']))
+        self.assertFalse(ok)
+
     def test_a_partial_backup_is_not_called_done(self):
         # systemctl says it finished fine; its own report says part was left out.
         self.report('host', 'partial', missing={'source': 'Steam was open'})

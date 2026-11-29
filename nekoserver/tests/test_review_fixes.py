@@ -728,21 +728,36 @@ class TailscaleStartReasonTests(unittest.TestCase):
         link = 'https://login.tailscale.com/a/g17550712efaf1e2a'
         gave_up = mock.Mock(returncode=1, stdout='{"BackendState":"NoState"}\n', stderr='timeout waiting\n')
         status = mock.Mock(returncode=0, stdout=json.dumps({'BackendState': 'NeedsLogin', 'AuthURL': link}))
-        with mock.patch.object(tailscale.subprocess, 'run', side_effect=[gave_up, status]) as run:
+        nothing_yet = mock.Mock(returncode=0, stdout='{"BackendState":"NoState"}')
+        with mock.patch.object(tailscale.subprocess, 'run', side_effect=[nothing_yet, gave_up, status]) as run:
             self.assertEqual(tailscale.login_targets(), [('url', link)])
-        self.assertEqual(run.call_args_list[0][0][0][:3], ['tailscale', 'up', '--json'])
-        self.assertEqual(run.call_args_list[1][0][0], ['tailscale', 'status', '--json'])
+        # The status first (1.1.0: a link already there is used without asking again),
+        # then tailscale up, then the status once more.
+        self.assertEqual(run.call_args_list[0][0][0], ['tailscale', 'status', '--json'])
+        self.assertEqual(run.call_args_list[1][0][0][:3], ['tailscale', 'up', '--json'])
+        self.assertEqual(run.call_args_list[2][0][0], ['tailscale', 'status', '--json'])
+
+    def test_a_link_tailscale_already_holds_is_used_without_asking_again(self):
+        # 1.1.0, a first install: every "Not yet" ran tailscale up again, up to 45 silent seconds.
+        from modules import tailscale
+
+        link = 'https://login.tailscale.com/a/g17550712efaf1e2a'
+        status = mock.Mock(returncode=0, stdout=json.dumps({'BackendState': 'NeedsLogin', 'AuthURL': link}))
+        with mock.patch.object(tailscale.subprocess, 'run', return_value=status) as run:
+            self.assertEqual(tailscale.login_targets(), [('url', link)])
+        self.assertEqual([call[0][0][1] for call in run.call_args_list], ['status'])
 
     def test_a_link_from_tailscale_up_itself_is_used_at_once(self):
         from modules import tailscale
 
         link = 'https://login.tailscale.com/a/1d88c76401334e'
         printed = '{"BackendState":"NoState"}\n{"BackendState":"NeedsLogin","AuthURL":"%s"}\n' % link
+        nothing_yet = mock.Mock(returncode=0, stdout='{"BackendState":"NoState"}')
         with mock.patch.object(
-            tailscale.subprocess, 'run', return_value=mock.Mock(returncode=1, stdout=printed)
+            tailscale.subprocess, 'run', side_effect=[nothing_yet, mock.Mock(returncode=1, stdout=printed)]
         ) as run:
             self.assertEqual(tailscale.login_targets(), [('url', link)])
-        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_count, 2)  # the status (no link yet), then tailscale up
         # Only Tailscale's own sign-in host is trusted as a link.
         self.assertEqual(tailscale.login_url_in('{"AuthURL":"https://evil.example/a/1"}'), '')
 

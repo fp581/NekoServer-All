@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 
+import drive_table
 import guided_setup
 import questions
 from neko_common import cloud_files, photo_library, regular_files, sha256_file, usb_mount_command, version_parts
@@ -450,7 +451,7 @@ def said_measuring(ctx):
 # free space the chosen drives have before setup opens them. The step during the run goes
 # on without asking only for the same drives and warnings about the same drives; anything
 # else (a warning that could not be told before, other drives) is asked there as before.
-ACCEPTED = {}
+ACCEPTED = drive_table.SPACE_ACCEPTED  # shared with the wizard's page (see there)
 
 
 def chosen_drives(config):

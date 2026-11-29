@@ -73,5 +73,45 @@ class FirstPageTests(unittest.TestCase):
         self.assertIn("{ class: 'group group-' + kind }", page)
 
 
+class AnsweredAheadReachesTheStepTests(unittest.TestCase):
+    def test_the_drive_space_answer_is_seen_by_the_installers_own_copy_of_the_step(self):
+        """1.1.0, found in a first install in a VM: the warning accepted on the storage page
+        was asked again a minute after the approval. The installer loads each step as a
+        module of its own, so the answer the wizard wrote into `modules.capacity` was not
+        in the copy the installer runs. It is kept in drive_table, which both share."""
+        from modules import capacity as the_wizards
+
+        the_installers = installer.load_modules(Path(installer.__file__).parent / 'modules')['capacity']['object']
+        self.assertIsNot(the_installers, the_wizards)
+        self.addCleanup(the_wizards.ACCEPTED.clear)
+        the_wizards.ACCEPTED.update(drives={'data_ssd': ('u1', 'ext4')}, warned={'the apps drive'})
+        self.assertEqual(the_installers.ACCEPTED, the_wizards.ACCEPTED)
+        self.assertIs(the_installers.ACCEPTED, the_wizards.ACCEPTED)
+
+
+class AppsOnTheLinuxDiskTests(unittest.TestCase):
+    def test_a_folder_bound_in_place_counts_as_mounted(self):
+        """1.1.0, found by a first install in a VM (Debian 12, ext4): with the apps kept in
+        a folder of the disk Linux runs from, /srv/nekoserver is that folder bound in
+        place. os.path.ismount says no to it (same filesystem as its parent), and the
+        install stopped at "Mounted data SSD required for installer preservation"."""
+        from unittest import mock
+
+        import neko_common
+
+        with (
+            mock.patch.object(neko_common.os.path, 'ismount', return_value=False),
+            mock.patch.object(neko_common, 'mount_table', return_value=[('/', 'ext4'), ('/srv/nekoserver', 'ext4')]),
+        ):
+            self.assertTrue(neko_common.mounted_here('/srv/nekoserver'))
+            self.assertFalse(neko_common.mounted_here('/srv/elsewhere'))
+        # The steps of a first install ask it this way, not the folder alone.
+        root = Path(neko_common.__file__).parent
+        for name in ('modules/recovery.py', 'installer.py', 'onboard.py', 'upgrade.py', 'modules/media_monitor.py'):
+            source = (root / name).read_text()
+            self.assertIn('mounted_here(', source, name)
+            self.assertNotIn('os.path.ismount(', source, name)
+
+
 if __name__ == '__main__':
     unittest.main()

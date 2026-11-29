@@ -60,6 +60,13 @@ LOOK_AGAIN_SAID = (
 # The drives of a group's own given up as lost on the storage page (gate run C17), for the
 # finishing page: {name: {'what': the groups in words, 'apps': [...]}}.
 STARTED_EMPTY = {}
+# The drive-space warnings the person chose to go on with on the storage page, for the
+# drive space step of the same run: {'drives': the drives chosen, 'warned': the drives
+# warned about}. Kept here, not in the step's own file: the installer loads each step as a
+# module of its own (installer.load_modules), so what the wizard wrote into its copy of the
+# step the step never saw, and asked the same question again a minute after the approval
+# (1.1.0, found in a first install in a VM).
+SPACE_ACCEPTED = {}
 
 
 def role(key):

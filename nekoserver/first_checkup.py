@@ -85,11 +85,14 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
     acceptance.save(config, report)
     # Anything not passed needs a look, a check still waiting for setup included.
     problems = [
-        c.get('name', c.get('id', '?')) + (' (still to set up)' if c.get('status') == 'needs_setup' else '')
+        c.get('name', c.get('id', '?')) + (STILL if c.get('status') == 'needs_setup' else '')
         for c in checks
         if c.get('status') != 'pass'
     ]
     return sum(c.get('status') == 'pass' for c in checks), problems
+
+
+STILL = ' (still to set up)'  # after the name of a check that waits for something to be set up
 
 
 def run_jobs(config, output, run):
@@ -112,7 +115,11 @@ def run_jobs(config, output, run):
 
 
 def run(config, output=print, run=subprocess.run, checks=inspect):
-    """Returns True when every backup and check passed."""
+    """Returns True when every backup ran and no check found something wrong. A check
+    that waits for something still to be set up (the first real restart, a USB drive for
+    the offline copy, a restore tried by the person) is listed apart and is not a fault:
+    counted as one, it made every new server end "Setup needs attention" (1.1.0, seen in a
+    real run: 80 checks passed, six waited, and nothing was wrong)."""
     output('\nFirst checkup and backup')
     output('Everything is set up, so the first backups run now instead of tonight, and the')
     output('whole server is checked once. This takes a few minutes to an hour, depending on')
@@ -125,8 +132,14 @@ def run(config, output=print, run=subprocess.run, checks=inspect):
         output(f'  Checkup could not finish ({exc}). Run  sudo python3 acceptance.py --save  later.')
         return False
     output(f'  Checkup: {passed} checks passed.')
-    for name in problems:
+    waiting = [name[: -len(STILL)] for name in problems if name.endswith(STILL)]
+    wrong = [name for name in problems if not name.endswith(STILL)]
+    for name in wrong:
         output(f'    Needs a look: {name}')
+    if waiting:
+        output('    Nothing is wrong with these; they are checked once they are set up or have happened:')
+        for name in waiting:
+            output(f'      {name}')
     if problems:
         output('  The checklist on the dashboard explains each one.')
-    return not failed and not problems
+    return not failed and not wrong

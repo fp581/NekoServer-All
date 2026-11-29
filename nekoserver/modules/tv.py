@@ -34,6 +34,7 @@ def command(argv, timeout=30):
 
 
 from gpu import graphics, vulkan_packages  # noqa: E402  (shared with hardware_video)
+from neko_common import mounted_here
 
 
 def previous_checks(root):
@@ -488,7 +489,7 @@ def checked_places(cfg, opts):
     if any(key in opts and type(opts[key]) is not bool for key in ('desktop_shortcuts', 'bluetooth', 'keep_awake')):
         raise RuntimeError('TV switches must be JSON booleans')
     root = safe_path(cfg['data_mount'])
-    if not os.path.ismount(root):
+    if not mounted_here(root):
         raise RuntimeError('Mounted application SSD required for the TV report')
     return user, home, root
 

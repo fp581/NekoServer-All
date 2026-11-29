@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import host
 from neko_common import VERSION, find_program, safe_path
+from neko_common import mounted_here
 
 
 # When a nightly job that a backup time moved runs first (the backups page's review).
@@ -262,6 +263,9 @@ def prepared_targets(targets, prepare, output):
     """The step's targets and what `prepare` adds to them (nothing when it fails, said)."""
     current = list(targets)
     if prepare:
+        # Said first: what it prepares can take most of a minute (a sign-in link from
+        # Tailscale), and a silent screen looks like setup has stopped.
+        output('One moment: getting this step ready (this can take up to a minute)...')
         try:
             current.extend(prepare() or ())
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
@@ -339,7 +343,7 @@ def launched_file(config):
         return None
     real = os.path.realpath(mount)
     folder = Path(real) / 'installer' / 'state'
-    if not os.path.ismount(real) or folder.is_symlink() or not folder.is_dir():
+    if not mounted_here(real) or folder.is_symlink() or not folder.is_dir():
         return None
     return folder / LAUNCHED_FILE
 

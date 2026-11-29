@@ -32,6 +32,7 @@ from neko_common import (
 from installer import validate_config
 from modules import docker as docker_module
 import native_runtime
+from neko_common import mounted_here
 
 # The settings file, next to the installer and in its preserved copy on the SSD.
 CONFIG_NAME = 'config.json'
@@ -188,7 +189,7 @@ def lock(config, changes_apps=True, patient=None, limit=1800):
     # The installer folder is made only on the mounted SSD: with the SSD missing it would
     # be made on the system disk underneath (a lock the backups never see, and a folder
     # that later stops the SSD's own mount there).
-    if not path.parent.is_dir() and not os.path.ismount(mount):
+    if not path.parent.is_dir() and not mounted_here(mount):
         raise RuntimeError(f'The data SSD is not mounted at {mount}; connect it (or restart) and try again')
     path.parent.mkdir(parents=True, exist_ok=True)
     if patient is None:

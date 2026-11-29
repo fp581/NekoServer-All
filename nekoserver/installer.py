@@ -43,6 +43,7 @@ from neko_common import (
     readable_output,
     stopping_on_hangup,
 )
+from neko_common import mounted_here
 
 # The installer's own log lines (a step's status), as against a step's own words.
 MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ', 'Finished:')
@@ -569,7 +570,7 @@ def state_folders(args, config):
     if '\x00' in str(config['data_mount']):
         return given, given, False
     data = os.path.realpath(config['data_mount'])
-    if not data.startswith(os.sep) or not os.path.ismount(data):
+    if not data.startswith(os.sep) or not mounted_here(data):
         return given, given, False
     state_dir = Path(config['data_mount']) / 'installer' / 'state'
     # A mounted SSD named another way than its real path ("//srv/...", a link on the way)
@@ -967,7 +968,7 @@ def note_unfinished(config, states, log):
     from wizard import title
 
     data = os.path.realpath(mount_path(config['data_mount']))
-    if not os.path.ismount(data):
+    if not mounted_here(data):
         return
     # The SSD's path comes from the settings file: the report is written only once its
     # folder is proved to lie on the SSD with every link followed.
@@ -1095,7 +1096,7 @@ def tidy_old_releases(config, states, log):
         return
     # The SSD folder as the settings were checked to name it (under /srv or /mnt), and mounted.
     data = os.path.realpath(mount_path(config['data_mount']))
-    if not data.startswith(('/srv/', '/mnt/')) or not os.path.ismount(data):
+    if not data.startswith(('/srv/', '/mnt/')) or not mounted_here(data):
         return
     from native_runtime import retire_old
 

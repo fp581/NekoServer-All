@@ -16,6 +16,7 @@ from neko_common import (
     write_units,
     SYSTEMD_UNITS,
 )
+from neko_common import mounted_here
 
 DEPENDENCIES = ['storage', 'recovery']
 DESCRIPTION = 'Install scheduled media connection checks (Rust runtime)'
@@ -63,7 +64,7 @@ def run(context):
     if os.geteuid() != 0:
         raise RuntimeError('Requires sudo')
     data = safe_path(context.config['data_mount'])
-    if not data.is_dir() or not os.path.ismount(data):
+    if not data.is_dir() or not mounted_here(data):
         raise RuntimeError('Dedicated SSD mount required')
     if not shutil.which('systemctl'):
         raise RuntimeError('systemd required')

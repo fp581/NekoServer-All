@@ -36,6 +36,7 @@ import qbit_setup
 import questions
 import account_store
 import setup_progress
+from neko_common import mounted_here
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -1212,7 +1213,7 @@ def mounted_ssd(parser, args, config):
     real = os.path.realpath(root)
     if not real.startswith(os.sep) or real != os.path.abspath(root):
         parser.error('Data SSD must be mounted at --data-root (its real path: no links, no //)')
-    if not os.path.isdir(real) or not os.path.ismount(real):
+    if not os.path.isdir(real) or not mounted_here(real):
         parser.error('Data SSD must be mounted at --data-root')
     return Path(real)
 
