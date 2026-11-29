@@ -4,7 +4,6 @@ which steps run, what an inspection run writes, and what a step that waits says.
 import argparse
 import functools
 import json
-import os
 import sys
 import tempfile
 import unittest

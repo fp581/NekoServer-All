@@ -8,7 +8,6 @@ from the info hash of a public definition), so a mistake in the templates shows 
 
 import hashlib
 import importlib.util
-import json
 import os
 import re
 import sys

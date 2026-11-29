@@ -633,7 +633,7 @@ class ManyFilesTests(Base):
         name, Linux's own FAT and exFAT EINVAL; neither has links (EPERM)."""
         self.card.add('DCIM/meeting 10:30.jpg', b'colon')
         self.card.add('DCIM/fine.jpg', b'fine')
-        real_rename, real_link = os.rename, os.link
+        real_rename = os.rename
 
         def like_exfat(src, dst, **kwargs):
             if ':' in dst:

@@ -1624,7 +1624,7 @@ class OnboardingCompletionTests(unittest.TestCase):
             with (
                 mock.patch.object(onboard, 'mount_ok', return_value=True),
                 mock.patch.object(onboard, 'report', return_value=[]) as checked,
-                mock.patch.object(onboard, 'run_program', return_value=0) as call,
+                mock.patch.object(onboard, 'run_program', return_value=0),
                 mock.patch.object(onboard.media_readiness, 'check', return_value=[]),
                 mock.patch('builtins.print'),
             ):

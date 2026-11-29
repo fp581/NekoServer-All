@@ -46,7 +46,6 @@ class MirrorStartTests(unittest.TestCase):
     def install(self, mdadm, before=None):
         calls, written, removed = [], {}, []
         run = lambda argv, **_: calls.append(argv) or mock.Mock(stdout='dev-x.device\n', returncode=0)
-        units = Path('/etc/systemd/system')
 
         def exists(path):
             return before is not None and path.name in before

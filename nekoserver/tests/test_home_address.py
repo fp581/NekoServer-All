@@ -2,7 +2,6 @@
 after a restart) and NekoServer moves to it by itself. Seen on a real server moved to
 another home: every home address was dead until someone ran setup in a terminal."""
 
-import json
 import sys
 import tempfile
 import unittest
