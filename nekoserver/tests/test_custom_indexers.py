@@ -195,9 +195,10 @@ class DefinitionTests(unittest.TestCase):
         # every TV search with nothing, so the categories must send Sonarr past it.
         paths = self.definition['search']['paths']
         self.assertEqual([p.get('categories') for p in paths], [['movie'], ['series']])
-        # A TV search that names no category reaches the film path: "-none", no streams.
-        variables, categories = query('tt0903747', season='1', ep='1')
-        self.assertEqual(asked(self.definition, variables, categories), SITE + 'stream/movie/tt0903747-none.json')
+        # A TV search that names no category (Jellyfin's P2P Stream asks so) reaches the
+        # first path, which asks for the episode all the same.
+        variables, categories = query('tt0903747', season='2', ep='5')
+        self.assertEqual(asked(self.definition, variables, categories), SITE + 'stream/series/tt0903747:2:5.json')
 
     def test_a_search_by_name_alone_finds_nothing_and_never_guesses_an_id(self):
         # Torrentio answers ANY "tt" number with streams, so none may be made up.
