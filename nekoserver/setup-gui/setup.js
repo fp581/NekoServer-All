@@ -1550,7 +1550,49 @@
   }
 
   const ECHO = /\(from the setup window\)\s*$/;
-  const YES_NO = /\s*\[(?:yes\/no|[yY]\/[nN])\]:?\s*$/;
+
+  /* ---- no terminal text in the window (1.1.0, from the person: "no spillage of CLI text").
+     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
+     skips", "Type 1 or 2, then press Enter"), its headings ("=== ... ==="), its echo of the
+     window's answers, its numbered lists and Linux's device details. The window has its own
+     buttons and lists for all of these, so they are taken out of everything it shows from
+     the terminal: a question's words, the lines above it, and the reply to an answer. */
+  // A part of a sentence that only says how to answer in the terminal.
+  const HOW_TO_TYPE = [
+    /\s*\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g, // [yes/no], [yes/no, Enter = no], [1/2]
+    /\s*\((?=[^()]*\b(?:Enter|press|type)\b)[^()]*\)/gi, // (Enter for 04:15), (Enter alone skips), (type stop to end setup)
+    /,?\s*or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
+    /\s*Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*(?:then press Enter)?[.:]?/gi
+  ];
+  // A whole line that is about the terminal alone.
+  const TERMINAL_LINE = [
+    ECHO,
+    /^\s*(?:={3,}|-{3,}|─{3,})/, // a heading or a ruled line
+    /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i,
+    /^\s*Details: /, // Linux's own names for a drive (the window's lists have Details)
+    /^\s*Tip: .*\btype r\b/i,
+    /^\s*\[?\d{1,3}\s?[\]).:=]\s+\S/ // a numbered line of a list: the window shows its own buttons
+  ];
+
+  function plainPrompt(text, rules = HOW_TO_TYPE) {
+    let plain = String(text || '');
+    for (const pattern of rules) plain = plain.replace(pattern, '');
+    // "Press Enter when the drive is ready…": the window's button is Send.
+    plain = plain.replace(/\bpress Enter\b/gi, m => (m[0] === 'P' ? 'Press Send' : 'press Send'));
+    plain = plain
+      .replace(/\s+/g, ' ')
+      .replace(/[\s:,;]+$/, '')
+      .trim();
+    // A prompt that is all "Type …" keeps its words, less the keys.
+    if (!plain && rules === HOW_TO_TYPE) return plainPrompt(text, HOW_TO_TYPE.slice(0, 2));
+    return plain || 'Your answer';
+  }
+
+  // `buttons`: the numbered lines are the window's buttons, so not said again as lines.
+  function plainLines(lines, buttons = false) {
+    const rules = buttons ? TERMINAL_LINE : TERMINAL_LINE.slice(0, -1);
+    return lines.filter(line => line.trim() && !rules.some(pattern => pattern.test(line))).map(line => line.trim());
+  }
   const SAID_LINES = 3; // more than this since the last answer is a listing, not a reply to it
 
   /* A question in its own words (an 'ask' page) hides the terminal's text above it. What the
@@ -1562,7 +1604,7 @@
     let said = [];
     if (page?.form === 'ask' && !page.above) {
       const echoed = context.map(line => ECHO.test(line)).lastIndexOf(true);
-      said = context.slice(echoed + 1).filter(line => line.trim() && !line.startsWith('==='));
+      said = plainLines(context.slice(echoed + 1));
       if (said.length > SAID_LINES) said = [];
     }
     $('ask-said').textContent = said.map(line => line.trim()).join(' ');
@@ -1586,9 +1628,10 @@
     // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
     // the terminal's record, not news: a page answered all at once left a block of them above
     // the next question (1.1.0 review: the accounts page under the backup times' echo).
-    const lines = q.context.filter(line => !ECHO.test(line));
-    context.textContent = lines.join('\n');
     const page = pageOf(q);
+    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
+    const lines = plainLines(q.context, buttons);
+    context.textContent = lines.join('\n');
     // The storage page is a page of choices, not a question with the terminal's text above
     // it (1.1.0: it stood under "A QUESTION" with the whole of the terminal's drive list,
     // which the page's own lists already say; the person asked what the question was).
@@ -1606,9 +1649,9 @@
     context.scrollTop = context.scrollHeight; // the last lines matter most
     let prompt = q.text;
     if (page) prompt = PAGES[page.form].prompt(page);
-    else if (q.secret) prompt = q.text + ' (hidden while you fill it in, here or in the terminal)';
-    // "[yes/no]:" is how the terminal is answered; the window has its Yes and No buttons.
-    else if (q.kind === 'yesno') prompt = q.text.replace(YES_NO, '');
+    else if (q.secret) prompt = plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
+    // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
+    else prompt = plainPrompt(q.text);
     $('ask-prompt').textContent = prompt;
     const yesno = q.kind === 'yesno' && !page; // a page has its own buttons
     $('ask-answer').hidden = yesno || !!page;
@@ -2103,6 +2146,7 @@
     // The terminal's ruled lines and its own title are the card's title here.
     $('finish-lines').textContent = state.finish
       .filter(l => !/^=+$/.test(l.trim()) && l.trim().replace(/!$/, '') !== title.replace(/!$/, ''))
+      .filter(l => !l.trim() || plainLines([l]).length)
       .join('\n')
       .trim();
     $('steps-final').hidden = !state.steps.length;

@@ -1456,3 +1456,9 @@ a.button {
 .review-part.wide {
   grid-column: 1 / -1;
 }
+
+/* What the terminal said, shown in the window as words, not as a terminal (1.1.0). */
+.context,
+pre.finish {
+  font-family: inherit;
+}
