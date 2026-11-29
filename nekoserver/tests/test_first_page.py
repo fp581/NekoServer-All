@@ -249,7 +249,11 @@ class TerminalTests(Base):
         self.assertIn('=== What would you like this server to do? ===', said)
         self.assertIn(' [x]  2. Movies and shows - Jellyfin', said)
         self.assertIn('      [x]  3. Also find and download new ones', said)  # set in, under its card
-        self.assertIn(' [ ]  7. A TV connected to this PC', said)
+        # The extras after the apps are one line until they are asked for (1.1.0: twelve
+        # switches with a paragraph each filled two screens before the first question).
+        self.assertNotIn(' [ ]  7. A TV connected to this PC', said)
+        self.assertTrue(any(line.startswith('More options (7 to 12): a TV, phone alerts') for line in said), said)
+        self.assertIn('  Switched on: none.', said)
         self.assertIn('=== Ready to install NekoServer ===', said)
         self.assertIn('  - Jellyfin: movies & shows', said)
         # Yes saved every part with its answer.
@@ -258,6 +262,14 @@ class TerminalTests(Base):
             {'photos': True, 'movies': True, 'music': True, 'movies_downloads': True, 'music_downloads': True},
         )
         self.assertEqual(saved['tv'], {'wanted': False})
+
+    def test_m_shows_the_folded_options_and_m_again_folds_them(self):
+        started, asked, said, saved = self.run_page('m', 'm', '', 'yes')
+        self.assertTrue(started)
+        self.assertEqual(
+            sum(line == ' [ ]  7. A TV connected to this PC' for line in said), 1
+        )  # shown once, then folded
+        self.assertEqual(saved['tv'], {'wanted': False})  # looking changes nothing
 
     def test_a_number_switches_its_line_and_the_page_is_shown_again(self):
         started, asked, said, saved = self.run_page('3 8', '', 'yes')
@@ -305,7 +317,8 @@ class TerminalTests(Base):
 
         self.assertTrue(wizard.wait_to_start(self.path, prompt, said.append, None))
         self.assertIn('A choice was changed in the setup window meanwhile. Here they are as they stand now.', said)
-        self.assertIn(' [x] 10. Add a local AI assistant', said)
+        # It is under "More options", folded: its line there names what is switched on.
+        self.assertIn('  Switched on: Add a local AI assistant.', said)
         self.assertEqual(said.count('=== Ready to install NekoServer ==='), 2)
 
     def test_back_on_the_review_shows_the_first_page_again(self):

@@ -278,7 +278,7 @@ class FinishItemsTests(unittest.TestCase):
             [
                 ('Account', 'its account is made'),
                 ('Saved login', 'done (NekoServer used the saved login successfully)'),
-                ('Firefox on this PC', "this PC's Firefox was signed in by an earlier setup; not checked now"),
+                ('Firefox on this PC', "this PC's Firefox was signed in by an earlier setup. It was not looked at this time, because Firefox was open"),
             ],
         )  # fmt: skip
         self.assertIn('Phones and TVs: you sign in there yourself', jellyfin['signin']['devices'])

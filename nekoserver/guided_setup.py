@@ -1267,6 +1267,7 @@ def choose_backup_times(ctx, prompt=None, output=None):
         weekly_words=weekly_words(ctx.config),
     )
     with page:
+        prompt, output = one_backup_question(ctx, shown, counts, prompt, output)
         chosen = ask_backup_times(ctx, now, night_end, prompt, output)
         kept = ask_backup_counts(counts, prompt, output)
     keep_counts(ctx, kept, output)
@@ -1579,6 +1580,63 @@ def ask_past_clock_change(ctx, which, chosen, valid, hint, prompt, output):
         output,
         typed_time,
     )
+
+
+CHANGE_TIMES = ('change', 'c')  # typed at the one backups question to choose every time and count
+
+
+def backups_as_shown(ctx, shown, counts):
+    """The times and counts the backups page offers, in one sentence."""
+    said = [f'every night at {shown["daily"]}']
+    if weekly_copy(ctx.config):
+        said.append(f'the weekly USB copy on {shown["weekly_day"]} at {shown["weekly"]}')
+    said.append(f'the monthly check on the 1st at {shown["monthly"]}')
+    kept = [f'the newest {count_offered(field)} {field["what"]}' for field in counts if count_offered(field)]
+    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + ' and '.join(kept) + '.' if kept else '')
+
+
+def one_backup_question(ctx, shown, counts, prompt, output):
+    """One question in the terminal where there were five (1.1.0: a first install asked the
+    daily time, the weekly day, its time, the monthly time and how many backups to keep,
+    one after another, and Enter was the answer to each). It says the times and counts
+    offered and asks once: Enter keeps them all, "change" asks each as before. Returns the
+    (prompt, output) the questions after it are asked with: for "keep them all" a prompt
+    that answers Enter and an output that says nothing.
+
+    The setup window is not asked this: its page shows every field at once, and what it
+    sends for the first field answers this question, so the rest is taken from it as
+    before. A count that needs a look (one from an earlier release, outside the limits) is
+    never passed over: each question is then asked."""
+    import setup_progress
+
+    if any(field['review'] or field['earlier'] for field in counts):
+        return prompt, output
+    output('\n=== When the backups run ===')
+    output(backups_as_shown(ctx, shown, counts))
+    try:
+        first = setup_progress.page_field(
+            'daily', prompt, 'Press Enter to keep these (recommended), or type change to choose your own: '
+        )
+    except EOFError:
+        first = ''  # Ctrl+D, or the window's "Skip for now": what is shown is kept, as before
+    typed = (first or '').strip()
+    if not typed:
+        return (lambda _question='': ''), (lambda _line='': None)
+    if typed.lower() in CHANGE_TIMES:
+        return prompt, output
+    # A time typed here, or the daily time the window sent with its page: it is the answer
+    # to the first question that follows, and the rest are asked (or come from the window).
+    return once_then(typed, prompt), output
+
+
+def once_then(first, prompt):
+    """A prompt that gives `first` as its first answer, then asks as `prompt` does."""
+    waiting = [first]
+
+    def ask(question=''):
+        return waiting.pop() if waiting else prompt(question)
+
+    return ask
 
 
 def ask_backup_times(ctx, now, night_end, prompt, output):

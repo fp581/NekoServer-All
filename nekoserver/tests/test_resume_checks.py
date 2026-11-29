@@ -357,6 +357,13 @@ class TheFoundPage(unittest.TestCase):
             ],
         )
 
+    def test_a_step_left_for_the_person_is_where_setup_stopped_not_the_one_waiting_for_it(self):
+        """1.1.0, a first install in a VM: the Tailscale sign-in was left for later, the step
+        after it waited for it, and the page said setup had stopped at that later step."""
+        states = {'system': 'success', 'storage': 'needs_setup', 'docker': 'blocked', 'media': 'blocked'}
+        job = install_state.judge(self.seen(states))['job']
+        self.assertEqual((job['step'], job['done']), ('storage', 1))
+
     def test_it_picks_up_at_the_earliest_step_whose_result_is_gone(self):
         states = {'system': 'success', 'storage': 'success', 'docker': 'success', 'media': 'failed'}
         words = 'The program that runs your apps (Docker) was set up before, but it is not running now'

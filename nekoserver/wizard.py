@@ -354,24 +354,45 @@ def line_or_start(question, prompt, output, window, stdin=None):
     return pressed
 
 
-def show_first_page(config, output):
+MORE = ('m', 'more')  # typed on the first page: show (or fold again) what is under "More options"
+
+
+def show_first_page(config, output, more=False):
     """Setup's first page as the terminal shows it: every part that can be left out on
-    a numbered line with its mark. Returns the extras in the order of their numbers."""
+    a numbered line with its mark. Returns the extras in the order of their numbers.
+
+    The apps are shown; what comes after them (the optional extras, the storage extras) is
+    one line, "More options", until `more` (1.1.0: twelve switches with a paragraph each
+    filled two screens before the first question; the window folds them the same way).
+    Each keeps its number either way, and what is switched on among them is named."""
     output('')
     output('=== ' + explanations.PAGE_TITLE + ' ===')
     output(explanations.PAGE_HINT)
     now = explanations.states(config)
     part = None
+    first_part = explanations.shown()[0]['part'] if explanations.shown() else None
+    folded = []
     for number, extra in enumerate(explanations.shown(), 1):
+        on = now[extra['id']] and explanations.offered(config, extra)
+        if not more and extra['part'] != first_part:
+            folded.append((number, extra, on))
+            continue
         if extra['part'] != part:
             part = extra['part']
             output('')
             output(dict(explanations.PARTS)[part])
-        on = now[extra['id']] and explanations.offered(config, extra)
         # A switch inside a card (finding and downloading) is listed under it, set in.
         indent = '     ' if extra.get('under') else ''
         output(f"{indent} [{'x' if on else ' '}] {number:2d}. {extra['title']}")
         output(indent + '        ' + extra['explanation'])
+    if folded:
+        output('')
+        chosen = [extra['title'] for _, extra, on in folded if on]
+        output(
+            f'More options ({folded[0][0]} to {folded[-1][0]}): a TV, phone alerts, an outage warning, an AI '
+            'assistant, a NAS, backup cards. Type m to see them.'
+        )
+        output('  Switched on: ' + (', '.join(chosen) if chosen else 'none') + '.')
     return explanations.shown()
 
 
@@ -425,6 +446,7 @@ def save_choices(path, window, changes, settle=False):
 
 APPROVED, STOPPED = 'approved', 'stopped'
 GO_ON = 'go on'
+SHOW_MORE = 'show more'  # first_answer: the line under "More options" was asked for (or to fold it)
 
 
 def first_answer(config, extras, question, asking):
@@ -441,6 +463,8 @@ def first_answer(config, extras, question, asking):
         return STOPPED
     if answer in ('', 'yes', 'y'):
         return GO_ON
+    if answer in MORE:
+        return SHOW_MORE
     return switched(config, extras, answer, output)
 
 
@@ -457,17 +481,28 @@ def first_page(path, asking):
     )
     question = (
         f'\n{first} Type the number of a line to switch it on or off, press Enter to go on, '
-        'or type no to stop' + (' (or use the setup window)' if window is not None else '') + ': '
+        'or type no to stop'
+        # Only where the window is really open: a PC without a desktop was told to use one.
+        + (' (or use the setup window)' if window is not None and setup_progress.has_window() else '')
+        + ': '
     )
+    more = False
     while True:
         config = read_json(path) or {}
         show_stage(window, 'apps', output=output)
-        extras = show_first_page(config, output)
+        extras = show_first_page(config, output, more)
         answer = None
         while answer is None:
             answer = first_answer(config, extras, question, asking)
+        if answer == SHOW_MORE:
+            more = not more
+            continue
         if answer in (GO_ON, STOPPED):
             return answer == GO_ON
+        # A switch under "More options" was changed by its number: they are shown from now
+        # on, so the person sees what they switched.
+        apps = {extra['id'] for extra in extras if extra['part'] == extras[0]['part']}
+        more = more or any(changed not in apps for changed in answer)
         if answer and not save_choices(path, window, answer):
             output('That could not be saved: the settings file cannot be read right now.')
 
@@ -896,7 +931,7 @@ REASONS = {
     'account_made': 'its account is made',
     'account_not_confirmed': 'the app did not take the saved login, so its account is not confirmed',
     'browser_signed_in_now': "this PC's Firefox is signed in (seen during this setup)",
-    'browser_signed_in_earlier': "this PC's Firefox was signed in by an earlier setup; not checked now",
+    'browser_signed_in_earlier': "this PC's Firefox was signed in by an earlier setup. It was not looked at this time, because Firefox was open",
     'browser_waits_for_firefox_closed': 'Firefox was open; NekoServer signs it in once you close it for a minute',
     'browser_not_signed_in': "this PC's Firefox is not signed in; the app asks for its login when opened",
     'browser_not_tried_here': "this PC's Firefox was not signed in by setup",

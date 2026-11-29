@@ -356,12 +356,16 @@ def cut_off(seen):
     are still there."""
     if seen['jobs']:
         return {'kind': seen['jobs'][0], 'step': None, 'left': []}
-    broken, _ = steps_left(seen)
+    broken, waiting = steps_left(seen)
     if not (seen['states'] and broken):
         return None
     looked = seen.get('checked') or {}
     gone = {step: looked[step][1] for step in seen['plan'] if looked.get(step, (None,))[0] == 'gone'}
-    step = next(step for step in seen['plan'] if step in gone or step in broken)
+    # The earliest one, a step that waits for the person among them: named as where setup
+    # stopped, a later step that only waits for that one sent the person to the wrong
+    # place ("stopped at Access from anywhere and phone setup", when it was the Tailscale
+    # sign-in before it that had been left; 1.1.0, a first install in a VM).
+    step = next(step for step in seen['plan'] if step in gone or step in broken or step in waiting)
     before = seen['plan'][: seen['plan'].index(step)]
     done = [s for s in before if seen['states'].get(s) == 'success']
     return {
