@@ -53,10 +53,19 @@ def follow_moves(ctx, run=subprocess.run):
 
 
 def forget_moves(run=subprocess.run):
-    """No home addresses on this server (any more): the job is taken away."""
-    from modules._schedules import remove
+    """No home addresses on this server (any more): the job is taken away. Its timer is
+    switched off and its files go; its service is never stopped, as setup may be running
+    inside it (the job runs setup again: stopping it would end that setup half way)."""
+    from neko_common import MANAGED_UNIT
 
-    remove([SYSTEMD_UNITS / name for name in MOVE_UNITS], run, lambda line: None)
+    there = [SYSTEMD_UNITS / name for name in MOVE_UNITS]
+    there = [path for path in there if path.is_file() and path.read_text().startswith(MANAGED_UNIT)]
+    if not there:
+        return
+    run(['systemctl', 'disable', '--now', MOVE_UNITS[1]], check=False, capture_output=True, text=True, timeout=60)
+    for path in there:
+        path.unlink()
+    run(['systemctl', 'daemon-reload'], check=False, capture_output=True, text=True, timeout=60)
 
 
 def run(ctx):

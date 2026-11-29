@@ -117,6 +117,39 @@ class RunTests(unittest.TestCase):
         self.assertIn('looked at again afterwards', self.said[-1])
 
 
+class SetupTests(unittest.TestCase):
+    def test_setup_runs_with_the_systems_umask_and_waits_for_a_backup(self):
+        """The job's unit keeps its own files private (UMask=0077); setup makes folders the
+        apps use, so it must not run with that (as a drive change from the dashboard)."""
+        import os
+
+        import storage_jobs
+        import upgrade
+
+        seen = {}
+
+        def setup(run, bundle, settings, account, log):
+            seen['umask'] = os.umask(0o077)
+            os.umask(seen['umask'])
+            seen['wait'] = os.environ.get(storage_jobs.LOCK_WAIT)
+            return None
+
+        before = os.umask(0o077)
+        try:
+            with (
+                mock.patch.object(upgrade, 'kept_release', return_value=Path('/srv/x/r')),
+                mock.patch.object(upgrade, 'owner', return_value='ana'),
+                mock.patch.object(upgrade, 'setup_problem', setup),
+                mock.patch.object(storage_jobs, 'system_umask', return_value=0o022),
+            ):
+                home_address.setup_again({'data_mount': '/srv/x'}, 'kept.json', 'log', out=lambda line: None)
+                self.assertEqual(os.umask(0o077), 0o077)  # the job's own again afterwards
+        finally:
+            os.umask(before)
+        self.assertEqual(seen, {'umask': 0o022, 'wait': str(storage_jobs.SETUP_LOCK_WAIT)})
+        self.assertNotIn(storage_jobs.LOCK_WAIT, os.environ)
+
+
 class UnitTests(unittest.TestCase):
     def test_the_job_runs_this_releases_program_with_both_settings_files(self):
         units = gateway_lan.move_units('/srv/n', '/home/ana/NekoServer/my-config.json')
@@ -134,6 +167,22 @@ class UnitTests(unittest.TestCase):
         # Setup run from the copy kept on the SSD names that one file once.
         again = gateway_lan.move_units('/srv/n', f'{bundle}/config.json')[gateway_lan.MOVE_UNITS[0]]
         self.assertEqual(again.count('--config'), 1)
+
+    def test_the_job_is_taken_away_without_stopping_the_service_setup_may_run_in(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            for name, text in gateway_lan.move_units('/srv/n').items():
+                (folder / name).write_text(text)
+            (folder / 'other.service').write_text('[Unit]\nDescription=Someone else\n')
+            ran = []
+            with mock.patch.object(gateway_lan, 'SYSTEMD_UNITS', folder):
+                gateway_lan.forget_moves(lambda argv, **how: ran.append(argv))
+                self.assertEqual([p.name for p in folder.iterdir()], ['other.service'])
+                self.assertEqual(ran[0], ['systemctl', 'disable', '--now', gateway_lan.MOVE_UNITS[1]])
+                self.assertFalse(any('stop' in argv for argv in ran))
+                ran.clear()
+                gateway_lan.forget_moves(lambda argv, **how: ran.append(argv))  # nothing there: nothing run
+                self.assertEqual(ran, [])
 
 
 if __name__ == '__main__':

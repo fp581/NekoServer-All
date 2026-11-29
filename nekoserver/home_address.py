@@ -76,7 +76,20 @@ def setup_again(config, settings, log_file, out=print):
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
     out('Home address: setup is running (a few minutes); the apps keep running meanwhile')
-    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
+    import storage_jobs
+
+    # As a drive change from the dashboard runs it (storage_jobs.setup_again): with the
+    # system's umask, not this job's private one (setup makes folders the apps use; made
+    # 0700 they lock the apps out), and waiting for a backup at work instead of failing.
+    wanted = storage_jobs.system_umask()
+    before = None if wanted is None else os.umask(wanted)
+    os.environ[storage_jobs.LOCK_WAIT] = str(storage_jobs.SETUP_LOCK_WAIT)
+    try:
+        problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
+    finally:
+        os.environ.pop(storage_jobs.LOCK_WAIT, None)
+        if before is not None:
+            os.umask(before)
     if problem:
         raise RuntimeError(problem.replace('its setup', 'setup', 1))
 

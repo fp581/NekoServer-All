@@ -1020,9 +1020,20 @@ def jobs(config, out):
     media_monitor.refresh(config, log)
     # The dashboard's own copy: a folder made on an Extra drive makes that drive one it
     # watches (1.1.0; it was written by setup alone).
-    dashboard.refresh(config, log)
-    server_os.refresh_drive_unit(config, log)
-    music_schedule(config, log)
+    # Each on its own: one that can not be done never keeps the next from being done; the
+    # first trouble is still said (the step shows as not finished).
+    trouble = []
+    for refresh in (
+        lambda: dashboard.refresh(config, log),
+        lambda: server_os.refresh_drive_unit(config, log),
+        lambda: music_schedule(config, log),
+    ):
+        try:
+            refresh()
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            trouble.append(exc)
+    if trouble:
+        raise trouble[0]
 
 
 MUSIC_TIMER = 'nekoserver-music-backup.timer'
