@@ -181,8 +181,10 @@ jobs:
       - name: Install (the earlier release, for an upgrade), at a terminal
         # As a person runs it: at a terminal, Enter at every question (the recommended
         # answer: strong passwords made, no TMDB key typed in). The folder is the release
-        # wanted, so the offer of a newer one (release_folder.py) is left out.
+        # wanted, so the offer of a newer one (release_folder.py) is left out. A question
+        # Enter does not answer asks again until this step's time is up.
         working-directory: nekoserver
+        timeout-minutes: 45
         run: |
           # One Enter every 3 seconds (for 40 minutes at most): typed ahead all at once, they
           # are thrown away by a password question (getpass empties what was typed ahead),
