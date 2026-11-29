@@ -301,7 +301,7 @@ class AskedAheadTests(unittest.TestCase):
         self.assertEqual(
             lines[-3:],
             [
-                'Your movies in /mnt/tank/films: used where they are, and new ones are saved there',
+                'Your films in /mnt/tank/films: used where they are, and new ones are saved there',
                 'New shows are saved in /mnt/big/shows',
                 'Your music in /mnt/tank/music: copied into the NekoServer library; your folder is kept as it is',
             ],

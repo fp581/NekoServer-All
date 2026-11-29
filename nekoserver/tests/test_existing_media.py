@@ -139,7 +139,7 @@ class CheckTests(unittest.TestCase):
         refused = self.refusal()
         self.assertEqual(refused.code, 'not_mounted')
         self.assertIn(f'Nothing is mounted at {self.pc.nas} now', str(refused))
-        self.assertIn('not your movies', str(refused))
+        self.assertIn('not your films', str(refused))
         # A share mounted on first use that did not connect.
         self.pc.mounts[str(self.pc.nas)] = ('systemd-1', 'autofs')
         self.assertEqual(self.refusal().code, 'not_mounted')
@@ -216,7 +216,7 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(found['read_only'])
         self.assertEqual(found['new_files']['code'], 'read_only')
         self.assertIn('is read-only here (nas:/tank', found['new_files']['reason'])
-        self.assertIn('Choose another folder for new movies', found['new_files']['reason'])
+        self.assertIn('Choose another folder for new films', found['new_files']['reason'])
         self.assertEqual([write for *_, write in asked], [False], 'no write is tried on a read-only mount')
         # Exported read-only by the NAS though mounted for writing: the write says so.
         found, _ = self.pc.check(new_files=True, said={'write': 'write Read-only file system'})
@@ -250,7 +250,7 @@ class CheckTests(unittest.TestCase):
                 self.assertNotIn('group', reason, fstype)
                 self.assertIn('formatted for Windows', reason)
                 self.assertIn('uid=1000,gid=1000  to its mount options', reason)
-                self.assertIn('choose another folder for new movies', reason)
+                self.assertIn('choose another folder for new films', reason)
             refused = self.refusal(said={'read': 'read Permission denied'})
             self.assertIn('uid=1000,gid=1000  to its mount options', str(refused))
         # A Linux drive keeps its own advice.
@@ -873,7 +873,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_the_folder_in_a_library_of_another_kind_is_not_passed(self):
         """Review of 0.51.2: the folder of films in a music library passed, on its path."""
-        for kind, said in (('music', 'which is for music, not for movies'), (None, 'which is for mixed content')):
+        for kind, said in (('music', 'which is for music, not for films'), (None, 'which is for mixed content')):
             mine = {'Name': 'Mine', 'Locations': ['/data/existing/movies/'], 'CollectionType': kind, 'ItemId': '4'}
             client = Jellyfin([mine])
             (row,) = self.libraries(client)
@@ -1137,7 +1137,7 @@ class NewFilesTests(unittest.TestCase):
         self.assertIn(f'{self.new} {library / "movies-new"} none bind,ro,nofail', existing_media.fstab_lines(one)[1])
         said = existing_media.stays_words(existing_media.download_only(config, 'movies'))
         self.assertIn('stays connected, used where it is (read-only)', said)
-        self.assertIn('the movies in it stay in your library', said)
+        self.assertIn('the films in it stay in your library', said)
         # And back: a folder of their own takes them from the films' folder, in its place.
         found, _ = self.pc.check(folder=self.new, new_files=True)
         back = existing_media.with_choice(one, existing_media.entry_for('movies', found, use=existing_media.NEW))

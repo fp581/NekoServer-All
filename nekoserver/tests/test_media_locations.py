@@ -538,7 +538,7 @@ class MediaFoldersTests(unittest.TestCase):
             [('movies', 'in_place', False), ('movies-new', 'in_place', False)],
         )
         self.assertEqual(films['target'], 'library')
-        stays = existing_media.STAYS.format(path=new, what='movies')
+        stays = existing_media.STAYS.format(path=new, what='films')
         self.assertIn(stays, to_library['notes'])
         self.assertIn(f'{new} {self.pc.point(slot="movies-new")} none bind,ro,nofail', self.pc.fstab.read_text())
         self.assertEqual(self.pc.load_state()['bound'][self.pc.point(slot='movies-new')], str(new))
@@ -557,7 +557,7 @@ class MediaFoldersTests(unittest.TestCase):
             [(f['slot'], f['use'], f['new_files']) for f in self.kind(moved)['folders']],
             [('movies', 'in_place', True), ('movies-new', 'in_place', False)],
         )
-        self.assertIn(existing_media.STAYS.format(path=new, what='movies'), moved['notes'])
+        self.assertIn(existing_media.STAYS.format(path=new, what='films'), moved['notes'])
         # A folder added with new downloads does the same.
         (more,) = self.big_drive('more-films')
         self.pc.ask(change='target', kind='movies', target='library')

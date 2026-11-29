@@ -154,7 +154,9 @@ def fix_for(fstype, uid, gid):
     return (FIX_WINDOWS if fstype in WINDOWS_STYLE else FIX_LOCAL).format(uid=uid, gid=gid)
 
 
-WHAT = {'movies': 'movies', 'tv': 'shows', 'music': 'music'}
+# As the pages that ask about them say it (existing_page.KINDS): "films", not "movies" (1.1.0:
+# one message said "New films are saved there" and "New movies are downloaded to").
+WHAT = {'movies': 'films', 'tv': 'shows', 'music': 'music'}
 
 
 def app_user(config):

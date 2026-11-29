@@ -352,7 +352,7 @@ class DownloadOnlyStaysTests(unittest.TestCase):
                 ('/mnt/tank/kids', 'in_place', True, 'movies-2'),
             ],
         )
-        self.assertIn(existing_media.STAYS.format(path='/mnt/big/new-films', what='movies'), said)
+        self.assertIn(existing_media.STAYS.format(path='/mnt/big/new-films', what='films'), said)
 
 
 class CopyTests(unittest.TestCase):
