@@ -859,10 +859,18 @@ def retry_question(rows, leave='', ask=None, output=None):
 
 def say_unfinished(rows, one, output):
     """Each step that did not finish, with its reason and the fix setup knows for it."""
+    import failure_card
     import known_fixes
 
     for row in rows:
-        output(('' if one else f"  {row['answer']}) ") + f"{row['title']} did not finish: {row['reason']}")
+        number = '' if one else f"  {row['answer']}) "
+        if row.get('card'):
+            # What failed, what still works, what to do and whether a retry is safe, each on
+            # a line; the whole reason and the log file under them.
+            for line in failure_card.lines(row['card'], first=number or None):
+                output(line)
+            continue
+        output(number + f"{row['title']} did not finish: {row['reason']}")
         for line in known_fixes.lines(row['fix']) if row.get('fix') else ():
             output(line)
 

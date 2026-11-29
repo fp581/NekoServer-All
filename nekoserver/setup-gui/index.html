@@ -42,6 +42,8 @@
         </button>
       </div>
     </header>
+    <!-- Where you are: the six stages of setup, on every page (setup_stages.py) -->
+    <ol class="stages" id="stages" aria-label="Where you are in setup" hidden></ol>
 
     <!-- While setup runs, one of these three shows, all in the same place and at the same
          height, so the page below never moves when a question comes or goes. -->
@@ -106,7 +108,12 @@
           <h1 id="now-title">Starting…</h1>
           <p id="now-text"></p>
           <div class="packages" id="now-packages"></div>
-          <ul class="notes" id="now-notes"></ul>
+          <!-- The step's own last log lines: folded away, so the card says in plain words what is happening -->
+          <details class="now-details" id="now-details" hidden>
+            <summary>Show details</summary>
+            <ul class="notes" id="now-notes"></ul>
+            <p class="muted small" id="now-log"></p>
+          </details>
         </div>
         <form class="now ask" id="ask" hidden>
           <div class="eyebrow" id="ask-label">A QUESTION</div>

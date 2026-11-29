@@ -39,6 +39,7 @@ from neko_common import (
     NO_SETTINGS,
     BUNDLE_MANIFEST,
     MEDIA_APPS,
+    OPTIONAL_STEPS,
     readable_output,
     stopping_on_hangup,
 )
@@ -708,10 +709,33 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
             # Avoid tracebacks from providers that may contain sensitive arguments.
             # With a person at the terminal: the reason, the fix when it is a known
             # one, and "Retry this step now?", up to MOST_RETRIES times.
-            if apply and retry_now(name, reason, tried, log):
+            card = step_card(name, states, modules, ctx, log, tried)
+            if apply and retry_now(name, reason, tried, log, card=card):
                 tried += 1
                 continue
             return None
+
+
+def step_card(name, states, modules, ctx, log, tried):
+    """The failed step's card (failure_card.py): what failed, what still works, what to
+    do, whether a retry is safe. `tried`: the retries so far; at MOST_RETRIES the card
+    says it is not offered again now."""
+    import failure_card
+    from wizard import title
+
+    plan = getattr(ctx, 'plan', None)
+    plan = list(plan) if isinstance(plan, (list, tuple)) else list(states)
+    return failure_card.card(
+        name,
+        states.get(name),
+        states,
+        title,
+        needs={step: modules[step].get('deps', []) for step in plan if step in modules},
+        plan=plan,
+        log_path=str(log.path),
+        tried_out=tried if tried >= MOST_RETRIES else 0,
+        optional=name in OPTIONAL_STEPS,
+    )
 
 
 class Tally:
@@ -863,6 +887,7 @@ class Run:
         setup_progress.step(name, self.states[name]['status'], self.states[name].get('reason', ''))
         if moves_to_the_ssd(self.args, name, self.states):
             self.states, self.state_path = state_to_the_ssd(self.config, self.states, plan, name, log, self.state_path)
+            setup_progress.event('log', path=str(log.path))
         atomic_json_write(self.state_path, self.states)
 
 
@@ -922,7 +947,9 @@ def _execute(args, root=ROOT):
     # The steps this run goes through (with the ones they need), for the setup window and
     # the finishing screen to count the same steps as the log.
     if not getattr(args, 'retry_step', None):
-        setup_progress.event('plan', steps=list(plan))
+        # With the steps each one needs: a failed step's card names the ones that wait for it.
+        setup_progress.event('plan', steps=list(plan), needs={name: list(modules[name]['deps']) for name in plan})
+    setup_progress.event('log', path=str(log.path))  # where the window's details say the full log is
     run = Run(args, config, modules, ctx, dict(previous) if args.apply else {}, state_path)
     for name in plan:
         run.step(name, plan, log)
@@ -982,7 +1009,7 @@ def keep_fewer_words(old, new, what):
 MOST_RETRIES = 3
 
 
-def retry_now(name, reason, tried, log, interactive=None, asked=None):
+def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None):
     """A step just failed: with a person at the terminal, the fix setup knows for that
     reason (known_fixes.py) and "Retry this step now?", in the setup window as a
     button. True when the step is to run again. After MOST_RETRIES tries it is no
@@ -994,10 +1021,14 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None):
             f'{name}: tried again {MOST_RETRIES} times and it still does not finish. Setup goes on with the '
             'steps that do not need it; run  sudo bash install.sh  again later for this one.'
         )
+        # The window says it too, on the step's card in the list (it is not asked again).
+        setup_progress.event('tried_out', name=name, times=MOST_RETRIES)
         return False
     from wizard import title
 
     row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason)}
+    if card is not None:
+        row['card'] = card
     return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
 
 

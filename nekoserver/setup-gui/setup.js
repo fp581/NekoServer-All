@@ -13,14 +13,24 @@
     blocked: '…',
     pending: '·'
   };
+  // The same words for a step and for a group of steps (setup_stages.WORDS).
   const WORDS = {
-    success: 'done',
+    success: 'completed',
     running: 'running',
     needs_setup: 'needs you',
     unavailable: 'not on this PC',
-    failed: 'did not finish',
+    failed: 'failed',
     blocked: 'waiting',
-    pending: ''
+    pending: 'waiting'
+  };
+  // A group's status as a class, for its mark and colour.
+  const GROUP_CLASS = {
+    completed: 'success',
+    running: 'running',
+    'needs you': 'needs_setup',
+    failed: 'failed',
+    waiting: 'pending',
+    'not on this PC': 'unavailable'
   };
   const HEADERS = { 'Content-Type': 'application/json' };
   const chosen = {}; // the switches pressed here that are not saved yet
@@ -1168,6 +1178,14 @@
         if (askedSeq != null) void answer(askedSeq, step.answer);
       });
       pickInputs.push(button); // off with the other controls while an answer is on its way
+      if (step.card)
+        return el(
+          'div',
+          { class: 'retry' },
+          el('div', { class: 'row-title', text: step.title + (step.card.optional ? ' (optional)' : '') }),
+          ...cardParts(step.card).filter(Boolean),
+          button
+        );
       const fix = step.fix
         ? el(
             'div',
@@ -1511,29 +1529,123 @@
 
   /* ---- while it runs */
 
-  function stepList(target, steps, current) {
-    target.replaceChildren();
-    for (const s of steps) {
-      const word = s.status in WORDS ? WORDS[s.status] : s.status;
-      const item = el(
-        'li',
-        { class: s.status },
-        el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[s.status] || '·' }),
-        el(
-          'div',
-          {},
-          s.title + (word ? ' — ' + word : ''),
-          s.reason && s.status !== 'success' ? el('small', { text: s.reason }) : null
-        )
-      );
-      if (s.status === 'running') item.setAttribute('aria-current', 'step');
-      target.append(item);
-      // Keep the step under way in view as the list moves on (not on every poll).
-      if (s.status === 'running' && current !== shownCurrent) {
-        item.scrollIntoView({ block: 'center' });
-        shownCurrent = current;
-      }
+  /* ---- where the person is: the six stages at the top, on every page */
+
+  function showStages(stages) {
+    const list = $('stages');
+    list.hidden = !stages;
+    if (!stages) return;
+    list.replaceChildren(
+      ...stages.map(stage => {
+        const item = el(
+          'li',
+          { class: 'stage ' + stage.state },
+          el('span', { class: 'stage-number', 'aria-hidden': 'true', text: String(stage.number) }),
+          el('span', { text: stage.title })
+        );
+        if (stage.state === 'now') item.setAttribute('aria-current', 'step');
+        return item;
+      })
+    );
+  }
+
+  /* ---- the steps, under a few headings */
+
+  /* What a step that did not finish says, each on its own line: what failed, what still
+     works, what you can do (with the known fix's steps), whether a retry is safe. The
+     step's own reason and the log file are under "Show details". `key`: a card in the
+     step list, made again on every poll, keeps its details open once opened. */
+  const cardsOpen = {};
+  function cardParts(card, key) {
+    const lines = card.lines.map(([label, text]) =>
+      el('div', { class: 'card-line' }, el('b', { text: label }), el('span', { text: text }))
+    );
+    const fix = card.fix
+      ? el('ol', { class: 'retry-fix' }, ...card.fix.steps.map(line => el('li', { text: line })))
+      : null;
+    const details = el(
+      'details',
+      { class: 'card-details' },
+      el('summary', { text: 'Show details' }),
+      el('p', { class: 'retry-why', text: card.reason }),
+      card.log ? el('p', { class: 'muted', text: 'The full log: ' + card.log }) : null
+    );
+    if (key) {
+      details.open = !!cardsOpen[key];
+      details.addEventListener('toggle', () => {
+        cardsOpen[key] = details.open;
+      });
     }
+    return [el('div', { class: 'card-lines' }, ...lines), fix, details];
+  }
+
+  function stepTitle(s) {
+    return s.title + (s.optional ? ' (optional)' : '');
+  }
+
+  /* One step's row: its mark, its title and status, and under it its reason, or the
+     whole card when it did not finish. */
+  function stepRow(s, current) {
+    const word = s.status in WORDS ? WORDS[s.status] : s.status;
+    const said = s.card
+      ? cardParts(s.card, s.id)
+      : [s.reason && s.status !== 'success' ? el('small', { text: s.reason }) : null];
+    const item = el(
+      'li',
+      { class: s.status + (s.optional ? ' optional' : '') },
+      el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[s.status] || '·' }),
+      el('div', {}, stepTitle(s) + (word ? ': ' + word : ''), ...said)
+    );
+    if (s.status === 'running') item.setAttribute('aria-current', 'step');
+    // Keep the step under way in view as the list moves on (not on every poll).
+    if (s.status === 'running' && current !== shownCurrent) {
+      queueMicrotask(() => item.scrollIntoView({ block: 'center' }));
+      shownCurrent = current;
+    }
+    return item;
+  }
+
+  const opened = {}; // the groups opened or closed here by the person, by title: kept over each poll
+
+  /* A heading with its status, folded open on its steps. It is open at first while one of
+     them runs or needs the person (setup says which); once the person opens or closes
+     it, it stays as they left it. */
+  function groupItem(group, rows) {
+    const open = group.title in opened ? opened[group.title] : group.open;
+    const kind = GROUP_CLASS[group.status] || 'pending';
+    const node = el(
+      'details',
+      { class: 'group ' + kind },
+      el(
+        'summary',
+        {},
+        el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[kind] || '·' }),
+        el('span', { class: 'group-title', text: group.title }),
+        el('span', { class: 'group-status', text: group.status })
+      ),
+      el('ol', { class: 'group-steps' }, ...rows)
+    );
+    node.open = open;
+    node.addEventListener('toggle', () => {
+      if (node.open !== open) opened[group.title] = node.open;
+    });
+    return el('li', { class: 'group-row' }, node);
+  }
+
+  function stepList(target, steps, current, groups) {
+    if (!groups || !groups.length) {
+      target.replaceChildren(...steps.map(s => stepRow(s, current)));
+      return;
+    }
+    const byId = Object.fromEntries(steps.map(s => [s.id, s]));
+    target.replaceChildren(
+      ...groups.map(group =>
+        groupItem(
+          group,
+          group.steps.filter(id => byId[id]).map(id => stepRow(byId[id], current))
+        )
+      )
+    );
   }
 
   function showCurrent(state, current) {
@@ -1546,11 +1658,34 @@
       box.append(el('div', { class: 'eyebrow', text: 'Installing' }));
       for (const p of current.packages)
         box.append(
-          el('span', { class: 'package' }, el('b', { text: p.name }), p.explanation ? ' — ' + p.explanation : '')
+          el('span', { class: 'package' }, el('b', { text: p.name }), p.explanation ? ' · ' + p.explanation : '')
         );
     }
-    $('now-notes').replaceChildren(...current.notes.map(n => el('li', { text: n })));
+    showDetails(current.notes, state.log);
   }
+
+  /* The step's own last log lines, folded under "Show details" so they never fill the
+     card: what is happening is said above them in plain words. */
+  function showDetails(notes, log) {
+    $('now-details').hidden = !notes.length && !log;
+    $('now-notes').replaceChildren(...notes.map(n => el('li', { text: n })));
+    $('now-log').textContent = log ? 'The full log is in ' + log : '';
+  }
+
+  // "Show details" stays open once the person opens it, also after a reload of the window.
+  const DETAILS_KEY = 'neko-setup-details';
+  try {
+    $('now-details').open = localStorage.getItem(DETAILS_KEY) === 'open';
+  } catch {
+    /* no storage here: it starts closed */
+  }
+  $('now-details').addEventListener('toggle', () => {
+    try {
+      localStorage.setItem(DETAILS_KEY, $('now-details').open ? 'open' : 'closed');
+    } catch {
+      /* no storage here: it is not remembered */
+    }
+  });
 
   /* A menu of its own: its name, and what the terminal said last (the same words). */
   function showSession(session) {
@@ -1558,7 +1693,7 @@
     $('now-title').textContent = session.title;
     $('now-text').textContent = session.lines.join('\n');
     $('now-packages').replaceChildren();
-    $('now-notes').replaceChildren();
+    showDetails([], '');
   }
 
   function showBetween(state) {
@@ -1567,7 +1702,7 @@
     $('now-title').textContent = 'Getting the next step ready…';
     $('now-text').textContent = waiting.length ? 'Still needs you: ' + waiting.map(s => s.title).join(', ') : '';
     $('now-packages').replaceChildren();
-    $('now-notes').replaceChildren();
+    showDetails([], state.log);
   }
 
   function progress(state) {
@@ -1612,7 +1747,7 @@
     else showBetween(state);
     $('running').className = state.session ? 'running alone' : 'running';
     $('steps').hidden = !!state.session;
-    stepList($('steps'), state.steps, state.current);
+    stepList($('steps'), state.steps, state.current, state.groups);
   }
 
   /* How one thing stands: its label, a mark for its state, and the words for it. */
@@ -1862,7 +1997,7 @@
       .join('\n')
       .trim();
     $('steps-final').hidden = !state.steps.length;
-    stepList($('steps-final'), state.steps, null);
+    stepList($('steps-final'), state.steps, null, state.groups);
     finishedShown = true;
   }
 
@@ -1871,6 +2006,7 @@
     const phase = state.phase;
     for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== phase;
     $('progress').hidden = phase === 'choose' || !state.total;
+    showStages(state.stages);
     if (phase === 'choose') renderChoose(state);
     if (phase === 'running') renderRunning(state);
     if (phase === 'finished') renderFinished(state);
@@ -1891,6 +2027,7 @@
       badge('Setup closed', 'off');
       return;
     }
+    $('stages').hidden = true;
     const shown = why === 'moved' ? 'moved' : 'gone';
     for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== shown;
     badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off');
