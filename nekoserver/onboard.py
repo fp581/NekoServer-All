@@ -255,6 +255,7 @@ def library_step(a, config, root, films, apps):
         more=existing_page.libraries(config, a.apply),
         search_and_request=config.get('onboarding', {}).get('search_and_request_in_jellyfin', True),
         streamyfin=config.get('onboarding', {}).get('streamyfin', True),
+        stremio=config.get('onboarding', {}).get('stremio', True),
     )
     # Navidrome's library for the person's own music folder is the Music step's
     # (modules/music.py): it must not wait for Jellyfin's libraries.

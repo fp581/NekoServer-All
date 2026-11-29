@@ -361,6 +361,10 @@ def run(ctx):
     import streamyfin_plugin
 
     streamyfin_plugin.give_address(ctx.config, ctx.log)
+    # Jellyfin has its HTTPS address now: Jellio's link for Stremio is made with it.
+    import jellio_plugin
+
+    jellio_plugin.give_link(ctx, ctx.log)
     confirmed = phone_confirmed(ctx, earlier, result)
     result['client_acceptance'] = 'user_confirmed' if confirmed else 'needs_setup'
     result['client_acceptance_evidence'] = 'Confirmed by you in the terminal; no independent phone probe'

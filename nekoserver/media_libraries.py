@@ -517,6 +517,19 @@ def streamyfin_rows(jellyfin, root, apply, wanted, with_seerr):
         return [row(streamyfin_plugin.CHECK, 'fail', f'The Streamyfin plugin could not be set up: {exc}')]
 
 
+def stremio_rows(jellyfin, root, apply, wanted):
+    """Jellio's rows (jellio_plugin.py: your films and shows in Stremio), said as Jellyfin
+    Enhanced's are."""
+    import jellio_plugin
+
+    try:
+        return jellio_plugin.connect(jellyfin, root, apply, wanted)
+    except SetupRequired as exc:
+        return [row(jellio_plugin.CHECK, 'needs_setup', str(exc))]
+    except (RuntimeError, ValueError, TypeError, KeyError) as exc:
+        return [row(jellio_plugin.CHECK, 'fail', f'Jellio, for Stremio, could not be set up: {exc}')]
+
+
 def configure(
     root,
     media,
@@ -528,11 +541,13 @@ def configure(
     more=None,
     search_and_request=True,
     streamyfin=True,
+    stremio=True,
 ):
     """`more`: called with Jellyfin's signed-in client for further libraries (the
     person's own folders, existing_page.libraries); its rows are added to the results.
     `search_and_request`: Jellyfin Enhanced set up and connected to Seerr once Seerr is
-    linked (jellyfin_requests.py; onboarding.search_and_request_in_jellyfin)."""
+    linked (jellyfin_requests.py; onboarding.search_and_request_in_jellyfin).
+    `stremio`: Jellio installed, for Stremio (jellio_plugin.py; onboarding.stremio)."""
     if 'jellyfin' not in apps:
         return [row('media_libraries', 'needs_setup', 'Jellyfin is required for this library workflow')]
     stored = account_store.get({'data_mount': str(root)}, 'jellyfin', verified=True)
@@ -567,6 +582,7 @@ def configure(
             results += search_and_request_rows(jf, root, apply, search_and_request)
         # Streamyfin's plugin (1.0.1) needs Jellyfin alone; Seerr's address only with Seerr.
         results += streamyfin_rows(jf, root, apply, streamyfin, 'seerr' in apps)
+        results += stremio_rows(jf, root, apply, stremio)
         return results
     finally:
         jf.close()

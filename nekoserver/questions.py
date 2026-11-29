@@ -228,6 +228,15 @@ Q = {
         'yes': 'Yes, both are on',
         'no': NOT_YET,
     },
+    'stremio_approved': {
+        'screen': 'Your films and shows in Stremio',
+        'title': 'Did you approve the code {code} in Stremio?',
+        'hint': 'Open the link (or scan the code) where you are signed in to Stremio, and press Approve there.',
+        'kind': 'yesno',
+        'yes': 'Yes, I approved it',
+        'no': NOT_YET,
+        'example': {'code': 'ABCD'},
+    },
     'phone_ready': {
         'screen': PHONE,
         'title': 'Is your phone set up?',

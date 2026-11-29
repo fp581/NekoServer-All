@@ -267,6 +267,7 @@ def remove_stale(ctx, release, config):
 EXTRAS = {
     'jellyfin:search_and_request': 'Searching in Jellyfin for films and shows you do not have',
     'jellyfin:streamyfin': 'Searching in Streamyfin (the phone app) for films and shows you do not have',
+    'jellyfin:stremio': 'Your films and shows in Stremio',
 }
 
 
@@ -280,7 +281,7 @@ def extras_reported(config):
 
 
 def extras_without_a_terminal(ctx, settings):
-    """The two plugins set up with Jellyfin's saved login, nobody asked anything. Their rows."""
+    """The plugins set up with Jellyfin's saved login, nobody asked anything. Their rows."""
     import media_libraries
 
     services = media_services(ctx.config)
@@ -299,9 +300,10 @@ def extras_without_a_terminal(ctx, settings):
             rows += media_libraries.search_and_request_rows(
                 client, root, True, settings.get('search_and_request_in_jellyfin', True)
             )
-        return rows + media_libraries.streamyfin_rows(
+        rows += media_libraries.streamyfin_rows(
             client, root, True, settings.get('streamyfin', True), 'seerr' in services
         )
+        return rows + media_libraries.stremio_rows(client, root, True, settings.get('stremio', True))
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
         return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS]
     finally:
