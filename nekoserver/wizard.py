@@ -964,15 +964,27 @@ def show_end(config, data, plan, states, page, output):
         output('Phone setup page:   ' + str(page) + '  (open it in a browser on this PC)')
     if not waiting('dashboard'):
         show_dashboard(config, output)
-    # Asked for only where there is a player (modules/onboarding.witness_playback).
+    # Only where there is a player (modules/onboarding.witness_playback), and never asked
+    # during the run: said here with how to try it, until someone says it played.
     if (
         'onboarding' in plan
         and states['onboarding'].get('status') == 'success'
         and 'jellyfin' in media_services(config)
-        and not (data / 'reports/onboarding/playback.json').exists()
+        and not played(data)
     ):
         output('\nPlayback verification pending: the apps are set up and their automatic checks')
-        output('passed, but no real playback was tested yet. Play something once to be sure.')
+        output('passed, but no real playback was tested yet. Play a film or show in Jellyfin once to be sure;')
+        output('in the setup window, answer "Play a video in Jellyfin" on the finishing page when it has played.')
+
+
+def played(data):
+    """Someone said a video played: in the run of an earlier release, or on the
+    finishing page ("It worked" for "Play a video in Jellyfin")."""
+    import finish_states
+
+    if (data / 'reports/onboarding/playback.json').exists():
+        return True
+    return finish_states.person_tests(data).get('play_video') == finish_states.SEEN
 
 
 # ---- NekoServer is already on this PC (0.50.0, the wizard: P00) --------------------------

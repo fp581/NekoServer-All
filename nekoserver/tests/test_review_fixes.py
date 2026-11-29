@@ -1628,20 +1628,27 @@ class OnboardingCompletionTests(unittest.TestCase):
                 module.main(['--config', str(config), '--root-folders'])
             self.assertEqual(chosen.call_args.args[3], ('lidarr',))
 
-    def test_a_confirmed_playback_is_recorded_and_a_skipped_one_is_only_noted(self):
+    def test_the_playback_test_is_not_asked_during_the_run_and_is_only_noted(self):
+        """1.1.0: "play something in Jellyfin" stopped the run before the server was
+        usable. It is not asked during the run: noted as not tried yet, as a skip was,
+        and the finishing screen says how to try it until someone says it played."""
+        import finish_states
         import wizard
         from modules import onboarding
 
         with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
             logs = []
             ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}}, log=logs.append)
-
-            def skip(*a, **k):
-                raise KeyboardInterrupt
-
-            onboarding.witness_playback(ctx, checkpoint=skip)
+            with (
+                mock.patch.object(onboarding.guided_setup, 'checkpoint', side_effect=AssertionError('asked')),
+                mock.patch('builtins.input', side_effect=AssertionError('asked')),
+            ):
+                onboarding.witness_playback(ctx)
             self.assertFalse(onboarding.playback_record(ctx.config).exists())
             self.assertIn('Playback verification pending', logs[-1])
+            self.assertIn('Play a video in Jellyfin', logs[-1])
+            self.assertEqual(neko_common.optional_answers(d), {'playback': 'skipped'})  # as a skip was
             out = []
             states = {'onboarding': {'status': 'success'}}
             config = {'data_mount': d, 'profiles': {'full': ['onboarding']}, 'media': {'services': ['jellyfin']}}
@@ -1649,8 +1656,9 @@ class OnboardingCompletionTests(unittest.TestCase):
             text = '\n'.join(out)
             self.assertIn('NekoServer is ready!', text)
             self.assertIn('Playback verification pending', text)
-            onboarding.witness_playback(ctx, checkpoint=lambda *a, **k: True)
-            self.assertTrue(onboarding.playback_record(ctx.config).exists())
+            self.assertIn('Play a film or show in Jellyfin once to be sure', text)
+            # "It worked" on the finishing page ends it, as a yes in the run of an earlier release did.
+            finish_states.record_test(config, 'play_video', finish_states.SEEN)
             out = []
             wizard.finishing_screen(config, states, output=out.append)
             self.assertNotIn('Playback verification pending', '\n'.join(out))

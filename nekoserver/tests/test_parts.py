@@ -217,8 +217,8 @@ class StepQuestionTests(unittest.TestCase):
                         if owner == 'guided_setup' or path.name == 'guided_setup.py':
                             missing.append(f'{path.name}:{node.lineno}')
         self.assertEqual(missing, [])
-        # The playback test is called through a stand-in (not seen above): it has its own too.
-        self.assertIn("ask='played'", (ROOT / 'modules/onboarding.py').read_text())
+        # The playback test is not asked during the run (it is on the finishing page's list).
+        self.assertNotIn('checkpoint', (ROOT / 'modules/onboarding.py').read_text())
         js = (ROOT / 'setup-gui/setup.js').read_text(encoding='utf-8')
         self.assertNotIn('Have you completed this step successfully', js)
 
