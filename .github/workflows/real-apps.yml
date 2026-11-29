@@ -151,7 +151,7 @@ jobs:
         run: |
           site="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
           sudo mkdir -p "$site"
-          echo 'import posixpath; posixpath.ismount = (lambda p, m=posixpath.ismount: m(p) or posixpath.realpath(p) in {line.split()[1] for line in open("/proc/self/mounts")})' \
+          echo 'import posixpath; posixpath.ismount = (lambda p, m=posixpath.ismount, real=posixpath.realpath: m(p) or real(p) in {line.split()[1] for line in open("/proc/self/mounts")})' \
             | sudo tee "$site/neko-bound-mounts.pth" >/dev/null
           echo "NEKO_BOUND_MOUNTS=$site/neko-bound-mounts.pth" >>"$GITHUB_ENV"
 
@@ -175,6 +175,7 @@ jobs:
           if ! mountpoint -q /mnt; then
             sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
             sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
           fi
 
       - name: Install (the earlier release, for an upgrade), up to the logins
