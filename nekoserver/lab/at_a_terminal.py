@@ -3,7 +3,8 @@
 answers it: Enter at each question (the recommended answer: strong passwords made, the
 times shown kept, no TMDB key typed in), and "no" to a yes or no that has no recommended
 answer: "no" (an extra left out, no folders of films to add), but "yes" to going on
-with a drive that meets the minimum (a GitHub runner's). A yes or no asked again (a step
+with a drive that meets the minimum (a GitHub runner's) and to adding the recommended
+download sources an upgrade offers (a "no" is kept, and they are not offered again). A yes or no asked again (a step
 that waits for something done by hand, such as a site Prowlarr could not add) is left
 with Ctrl+D, which leaves that step for later and lets setup go on.
 (.github/workflows/real-apps.yml, job real-setup.)
@@ -20,9 +21,9 @@ import sys
 import time
 
 # Setup's words when Enter is no answer (questions.py, yes_no): "no", but for the
-# questions that go on with what setup found (a drive that meets the minimum).
+# questions that go on with what setup found or recommends.
 YES_OR_NO = b'Type yes or no'
-GO_ON = (b'Continue with this drive?',)
+GO_ON = (b'Continue with this drive?', b'Add the new recommended download sources to Prowlarr?')
 LEAVE = b'\x04'  # Ctrl+D at the start of a line
 # A question waits: what was written last ends without a new line and nothing more came.
 QUIET = 2.0
