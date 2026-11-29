@@ -5,6 +5,8 @@ sites Cloudflare guards in Prowlarr. (.github/workflows/real-apps.yml, job real-
 
   python3 lab/real_setup.py config FILE   the settings a person with one disk answers:
                                           the media apps, both parts on the system disk
+  python3 lab/real_setup.py accounts FILE the logins a person at the terminal is asked for,
+                                          made for them (Enter: strong passwords made)
   python3 lab/real_setup.py check FILE    what must be true afterwards
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
@@ -48,6 +50,21 @@ def write_config(path):
     config['media']['uid'] = config['media']['gid'] = 1001  # the runner's account
     Path(path).write_text(json.dumps(config, indent=2) + '\n')
     print(f'Settings for one disk ({fstype} {uuid[:8]}...) written to {path}')
+
+
+def make_logins(path):
+    """The apps' logins, as a person at the terminal answers the accounts page with Enter
+    (strong passwords made for each). Setup asks for them only at a terminal, and the
+    runner has none; once saved, setup goes on by itself. Uses the account_store of the
+    release in that folder (the same page since 1.0.0), after storage mounted the SSD."""
+    folder = Path(path).resolve().parent
+    sys.path.insert(0, str(folder))
+    import account_store
+
+    config = json.loads(Path(path).read_text())
+    apps = account_store.selected(config, ('media',))
+    account_store.collect(config, apps, prompt=lambda *_: '', allow_corrections=False)
+    print('Logins made for:', ', '.join(apps))
 
 
 FAILED = []
@@ -132,10 +149,12 @@ def check_server(config_path):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3 or sys.argv[1] not in ('config', 'check'):
+    if len(sys.argv) != 3 or sys.argv[1] not in ('config', 'accounts', 'check'):
         print(__doc__)
         sys.exit(2)
     if sys.argv[1] == 'config':
         write_config(sys.argv[2])
+    elif sys.argv[1] == 'accounts':
+        make_logins(sys.argv[2])
     else:
         sys.exit(check_server(sys.argv[2]))
