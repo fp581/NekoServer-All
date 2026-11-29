@@ -910,6 +910,7 @@ fn control(
             "update-run" => "app_update_run",
             "update-check" => "app_update_check",
             "upgrade-nekoserver" => "app_upgrade_nekoserver",
+            "update-sources" => "app_recommended_sources",
             "desktop-close" => "desktop_close",
             "desktop-force" => "desktop_force",
             "ask" => "app_ask",

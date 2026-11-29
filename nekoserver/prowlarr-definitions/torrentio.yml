@@ -48,8 +48,10 @@ search:
   # finds nothing and Torrentio has no list of new releases.
   paths:
     # A film: /stream/movie/<imdb>.json. A TV search that names no category comes here
-    # too: its id gets "-none", which Torrentio answers with no streams.
-    - path: "stream/movie/{{ if .Query.Q }}none{{ else }}{{ end }}{{ if .Query.IMDBID }}{{ .Query.IMDBID }}{{ else }}{{ end }}{{ if or .Query.IMDBID .Query.Q }}{{ else }}tt0111161{{ end }}{{ if .Query.Season }}-none{{ else }}{{ end }}.json"
+    # too (Jellyfin's P2P Stream asks so, always with a season and an episode): it is
+    # asked as an episode, /stream/series/<imdb>:<season>:<episode>.json, as the second
+    # path asks Sonarr's.
+    - path: "stream/{{ if .Query.Season }}series{{ else }}movie{{ end }}/{{ if .Query.Q }}none{{ else }}{{ end }}{{ if .Query.IMDBID }}{{ .Query.IMDBID }}{{ else }}{{ end }}{{ if or .Query.IMDBID .Query.Q }}{{ else }}tt0111161{{ end }}{{ if .Query.Season }}:{{ .Query.Season }}{{ else }}{{ end }}{{ if and .Query.Season .Query.Ep }}:{{ .Query.Ep }}{{ else }}{{ end }}.json"
       categories: [movie]
       response:
         type: json

@@ -291,7 +291,8 @@ def library_folders(context, drives, uid, gid):
     # The music folders setup decided (neko_common, from shared.json's locations).
     for target in (music_library(context.config), music_downloads(context.config)):
         library_folder(safe_path(target), uid, gid, context.log)
-    for folder in ('movies', 'tv', 'downloads'):
+    # streaming: what Jellyfin streams and does not keep (p2p_stream.py).
+    for folder in ('movies', 'tv', 'downloads', 'streaming'):
         target = films / 'library' / folder
         safe_path(target)
         if target.is_symlink():

@@ -26,7 +26,7 @@ jobs:
           root=/srv/nekoserver
           sudo mkdir -p "$root"
           sudo chown "$(id -u):$(id -g)" "$root"
-          mkdir -p "$root"/appdata/{jellyfin,sonarr,seerr} "$root"/library/{movies,tv,existing}
+          mkdir -p "$root"/appdata/{jellyfin,sonarr,seerr} "$root"/library/{movies,tv,existing,streaming}
           # Setup mounts the person's own folders under library/existing (shared, so the
           # apps' rslave binds see them).
           sudo mount --bind "$root/library/existing" "$root/library/existing"
@@ -62,5 +62,57 @@ jobs:
           for app in jellyfin sonarr seerr; do
             echo "::group::$app"
             docker logs --tail 300 "neko-$app-$app-1" 2>&1 || true
+            echo "::endgroup::"
+          done
+
+  real-sources:
+    # nekoserver/lab/real_sources.py says what it checks: setup's download sources step
+    # against the real Prowlarr (with Byparr), Torrentio through it, and streaming in
+    # Jellyfin with P2P Stream.
+    name: Download sources, Torrentio and streaming in Jellyfin (real apps)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Folders and settings as setup makes them
+        run: |
+          root=/srv/nekoserver
+          sudo mkdir -p "$root"
+          sudo chown "$(id -u):$(id -g)" "$root"
+          mkdir -p "$root"/appdata/{jellyfin,prowlarr} "$root"/library/{movies,tv,existing,streaming}
+          sudo mount --bind "$root/library/existing" "$root/library/existing"
+          sudo mount --make-rshared "$root/library/existing"
+          {
+            echo "NEKO_ROOT=$root"
+            echo "NEKO_DATA=$root"
+            echo "NEKO_MEDIA=$root"
+            echo "NEKO_UID=$(id -u)"
+            echo "NEKO_GID=$(id -g)"
+            echo "NEKO_TZ=UTC"
+            echo "NEKO_BIND=127.0.0.1"
+          } >>"$GITHUB_ENV"
+
+      - name: NekoServer's own Prowlarr definitions (Torrentio), as the media step puts them
+        working-directory: nekoserver
+        run: python3 -c "import custom_indexers, sys; custom_indexers.install(sys.argv[1], $(id -u), $(id -g))" "$NEKO_ROOT"
+
+      - name: Start Prowlarr with Byparr, and Jellyfin, from NekoServer's Compose files
+        run: |
+          docker network create nekoserver-media
+          docker compose -p neko-prowlarr -f nekoserver/compose/prowlarr.yaml up -d
+          docker compose -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml up -d
+          docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+
+      - name: Run the three checks against them
+        working-directory: nekoserver
+        run: python3 lab/real_sources.py "$NEKO_ROOT"
+
+      - name: The apps' logs, when something failed
+        if: failure()
+        run: |
+          for name in neko-prowlarr-prowlarr-1 neko-prowlarr-byparr-1 neko-jellyfin-jellyfin-1; do
+            echo "::group::$name"
+            docker logs --tail 300 "$name" 2>&1 || true
             echo "::endgroup::"
           done

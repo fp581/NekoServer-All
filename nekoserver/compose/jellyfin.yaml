@@ -25,6 +25,13 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # What is being streamed and not kept (p2p_stream.py): the plugin's cache, written
+      # while it plays and emptied after, on the films' drive.
+      - type: bind
+        source: "${NEKO_MEDIA}/library/streaming"
+        target: /data/streaming
+        bind:
+          create_host_path: false
       # Media you already have, used where it is (existing_media.py): each folder is
       # mounted under library/existing by setup, and seen here as /data/existing/<kind>.
       # rslave: a share that comes back after this app started is seen without a restart.

@@ -1,0 +1,200 @@
+"""Streaming in Jellyfin what the server does not have: P2P Stream installed, and given
+Prowlarr's download sources (Torrentio among them), its cache folder and its libraries."""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+import urllib.parse
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import media_libraries
+import media_readiness
+import p2p_stream
+from modules import onboarding
+
+ID = p2p_stream.GUID.replace('-', '')
+# Prowlarr's sources that are switched on, as prowlarr_sources gives them.
+SOURCES = [{'id': 3, 'name': 'Torrentio'}, {'id': 7, 'name': 'YTS'}]
+# The plugin's settings as a new install has them (its PluginConfiguration).
+FRESH = {
+    'Indexers': [],
+    'TmdbApiKey': '',
+    'DownloadPath': '',
+    'CatalogPath': '',
+    'MaxDiskGb': 30,
+    'SearchMovieLibrary': 'P2P Movies',
+    'SearchShowLibrary': 'P2P Shows',
+    'TorrentNetwork': 'direct',
+}
+
+
+class Jellyfin:
+    """Jellyfin with its plugins, its libraries, and P2P Stream's settings once installed."""
+
+    def __init__(self, installed=True, status='Active', settings=None):
+        self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': status}] if installed else []
+        self.repositories = []
+        self.settings = json.loads(json.dumps(settings if settings is not None else FRESH))
+        self.libraries = [{'Name': 'Films', 'Locations': ['/data/movies'], 'ItemId': 'a'}]
+        self.calls = []
+
+    def call(self, endpoint, method='GET', payload=None):
+        self.calls.append((method, endpoint.split('?')[0]))
+        if endpoint == '/Plugins':
+            return self.plugins
+        if endpoint == '/Repositories':
+            if method == 'POST':
+                self.repositories = payload
+            return self.repositories
+        if endpoint.startswith('/Packages/Installed/P2P%20Stream?'):
+            self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': 'Restart'}]
+            return {}
+        if endpoint == '/System/Restart':
+            self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': 'Active'}]
+            return {}
+        if endpoint == p2p_stream.settings_endpoint():
+            if method == 'POST':
+                self.settings = payload
+                return None
+            return json.loads(json.dumps(self.settings))
+        if endpoint == '/Library/VirtualFolders' and method == 'GET':
+            return self.libraries
+        if endpoint.startswith('/Library/VirtualFolders?') and method == 'POST':
+            query = dict(urllib.parse.parse_qsl(endpoint.split('?', 1)[1]))
+            self.libraries.append({'Name': query['name'], 'Locations': [query['paths']], 'ItemId': query['name']})
+            return None
+        raise AssertionError(endpoint)
+
+    def close(self):
+        pass
+
+
+class StreamingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'appdata' / 'jellyfin').mkdir(parents=True)
+        (self.root / 'appdata' / 'prowlarr').mkdir(parents=True)
+        (self.root / 'appdata' / 'prowlarr' / 'config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
+        self.said = []
+
+    def connect(self, jellyfin, apply=True, sources=SOURCES, typed=None, **more):
+        ask = (lambda prompt: typed) if typed is not None else (lambda prompt: '')
+        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=sources) as listed:
+            rows = p2p_stream.connect(
+                jellyfin, self.root, apply, ask=ask, log=self.said.append, clock=lambda: 0, sleep=lambda s: None, **more
+            )
+        self.listed = listed
+        return rows
+
+    def test_it_is_installed_and_finds_releases_through_every_prowlarr_source(self):
+        jellyfin = Jellyfin(installed=False)
+        [row] = self.connect(jellyfin, typed='tmdb-key')
+        self.assertEqual((row['check'], row['status']), ('jellyfin:streaming', 'pass'))
+        self.assertEqual(jellyfin.repositories[0]['Url'], p2p_stream.REPOSITORY)
+        self.assertIn(('POST', '/System/Restart'), jellyfin.calls)
+        self.listed.assert_called_once_with('pk')
+        settings = jellyfin.settings
+        self.assertEqual(
+            settings['Indexers'],
+            [
+                {'Name': 'Prowlarr: Torrentio', 'Url': 'http://prowlarr:9696/3/api', 'ApiKey': 'pk', 'Enabled': True},
+                {'Name': 'Prowlarr: YTS', 'Url': 'http://prowlarr:9696/7/api', 'ApiKey': 'pk', 'Enabled': True},
+            ],
+        )
+        self.assertEqual((settings['DownloadPath'], settings['CatalogPath']), ('/data/streaming', '/config/p2pstream'))
+        self.assertEqual(settings['TmdbApiKey'], 'tmdb-key')
+        self.assertEqual(settings['TorrentNetwork'], 'direct')  # its own settings are kept
+        # Where its search results go: two folders on the SSD and a library for each.
+        for folder in ('P2P Movies', 'P2P Shows'):
+            self.assertTrue((self.root / 'appdata/jellyfin/p2pstream' / folder).is_dir())
+        names = {lib['Name']: lib['Locations'] for lib in jellyfin.libraries}
+        self.assertEqual(names['Streaming films'], ['/config/p2pstream/P2P Movies'])
+        self.assertEqual(names['Streaming shows'], ['/config/p2pstream/P2P Shows'])
+        self.assertFalse([line for line in self.said if 'tmdb-key' in line])  # the key is never said
+
+    def test_a_rerun_changes_nothing_and_keeps_the_persons_own_indexers(self):
+        mine = {'Name': 'My Jackett', 'Url': 'http://jackett:9117/api', 'ApiKey': 'x', 'Enabled': True}
+        old = {'Name': 'Prowlarr: Gone', 'Url': 'http://prowlarr:9696/1/api', 'ApiKey': 'pk', 'Enabled': True}
+        jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved', 'Indexers': [mine, old]})
+        self.connect(jellyfin)
+        self.assertEqual(
+            [i['Name'] for i in jellyfin.settings['Indexers']], ['My Jackett', 'Prowlarr: Torrentio', 'Prowlarr: YTS']
+        )
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], 'saved')  # not asked again
+        posts = len([c for c in jellyfin.calls if c[0] == 'POST'])
+        self.connect(jellyfin)
+        self.assertEqual(len([c for c in jellyfin.calls if c[0] == 'POST']), posts)
+
+    def test_without_a_tmdb_key_it_says_how_to_get_one(self):
+        [row] = self.connect(Jellyfin(), typed='')
+        self.assertEqual(row['status'], 'needs_setup')
+        self.assertIn('themoviedb.org', row['reason'])
+
+    def test_switched_off_nothing_is_installed_or_changed(self):
+        jellyfin = Jellyfin(installed=False)
+        [row] = self.connect(jellyfin, wanted=False)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(jellyfin.calls, [])
+
+    def test_a_preview_changes_nothing(self):
+        jellyfin = Jellyfin(installed=False)
+        [row] = self.connect(jellyfin, apply=False)
+        self.assertEqual(row['status'], 'needs_setup')
+        self.assertEqual([c for c in jellyfin.calls if c[0] == 'POST'], [])
+
+    def test_it_never_holds_setup_up(self):
+        self.assertIn('jellyfin:streaming', media_readiness.REPORTED_ONLY)
+        self.assertIn('jellyfin:streaming', onboarding.EXTRAS)
+        with mock.patch.object(p2p_stream, 'connect', side_effect=RuntimeError('jellyfin: HTTP 500')):
+            [row] = media_libraries.streaming_rows(Jellyfin(), self.root, True, True)
+        self.assertEqual(row['status'], 'fail')
+
+
+class ProwlarrSourcesTests(unittest.TestCase):
+    def test_only_the_switched_on_ones(self):
+        listed = [{'id': 1, 'name': 'A', 'enable': True}, {'id': 2, 'name': 'B', 'enable': False}, {'name': 'bad'}]
+
+        class Opener:
+            def open(self, request, timeout):
+                assert request.get_header('X-api-key') == 'pk'
+                return io.BytesIO(json.dumps(listed).encode())
+
+        self.assertEqual(p2p_stream.prowlarr_sources('pk', Opener()), [{'id': 1, 'name': 'A'}])
+
+    def test_an_unreadable_settings_file_is_no_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(p2p_stream.prowlarr_key(d))
+
+
+class RefreshTests(unittest.TestCase):
+    """After the indexers step: the plugin's list brought up to date with the saved login."""
+
+    def test_new_sources_reach_the_plugin_and_a_failure_is_only_said(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'appdata/prowlarr').mkdir(parents=True)
+            (Path(d) / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
+            jellyfin, said = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'k'}), []
+            with (
+                mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+                mock.patch.object(media_libraries, 'sign_in'),
+                mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+            ):
+                p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
+            self.assertEqual(len(jellyfin.settings['Indexers']), 2)
+            with (
+                mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+                mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
+            ):
+                p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
+            self.assertIn('could not be updated yet', said[-1])
+
+
+if __name__ == '__main__':
+    unittest.main()

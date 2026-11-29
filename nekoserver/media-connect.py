@@ -16,6 +16,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from neko_common import (
+    atomic_write,
     checked_run,
     compose_image_override,
     read_settings,
@@ -148,7 +149,7 @@ def request(app, key, endpoint, method='GET', payload=None, timeout=12):
         raise RuntimeError(f'{app} {endpoint}: unavailable on localhost') from None
     except TimeoutError:
         raise RuntimeError(
-            f'{app} {endpoint}: no whole answer within {REQUEST_TIME_LIMIT} seconds. Check that {app} runs '
+            f'{app} {endpoint}: no whole answer within {min(timeout, REQUEST_TIME_LIMIT)} seconds. Check that {app} runs '
             f'(sudo docker ps shows it "healthy"), then run setup again'
         ) from None
 
@@ -353,6 +354,11 @@ def asked_fields(entry):
     return rows
 
 
+def needs_login(entry):
+    """The source asks for an account of its own (a user name, a password, a key)."""
+    return any(row['key'].lower() in AUTH_FIELDS for row in asked_fields(entry))
+
+
 def fill_fields(entry):
     """Ask for the indexer's values, each kept only when something was typed. In the setup
     window they are one small form (hidden fields for the login); in the terminal they
@@ -378,7 +384,7 @@ def provider_account_ready(entry, config):
     import guided_setup
     from types import SimpleNamespace
 
-    if config is None or not any(row['key'].lower() in AUTH_FIELDS for row in asked_fields(entry)):
+    if config is None or not needs_login(entry):
         return True
     ctx = SimpleNamespace(config=config, apply=True)
     done = guided_setup.checkpoint(
@@ -472,12 +478,131 @@ def indexer_tried(entry, name, key, apply):
     if not apply:
         return 'skipped', 'preview only'
     try:
-        result = request('prowlarr', key, INDEXERS, 'POST', entry)
+        result = created_indexer(entry, name, key)
     except RuntimeError as exc:
         print('Rejected by Prowlarr:', str(exc))
         return None, str(exc)
     print('Created indexer:', result.get('name', '(unnamed)'))
     return 'added', str(result.get('name') or name)
+
+
+def created_indexer(entry, name, key):
+    """The indexer made in Prowlarr. A site Cloudflare guards ("blocked by CloudFlare
+    Protection") is tried once more through Byparr, and added through it even when
+    Cloudflare turns Byparr away this time. Prowlarr tests a new source by visiting
+    it (through Byparr, a browser's visit: half a minute or more), so the request may
+    take that long."""
+    try:
+        return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
+    except RuntimeError as exc:
+        tag = cloudflare_tag(key) if blocked_by_cloudflare(str(exc)) else None
+        if tag is None:
+            raise
+        reason = exc
+    if tag not in entry.get('tags', []):
+        print(f'{name}: Cloudflare guards this site; trying again through Byparr')
+        entry['tags'] = [*entry.get('tags', []), tag]
+        try:
+            return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
+        except RuntimeError as exc:
+            reason = exc
+    # Cloudflare turned Byparr away (it is stricter with some connections, and Byparr
+    # may still be starting); a site already opened through Byparr comes here at once.
+    # The source is added all the same, through Byparr: Prowlarr tries it again at
+    # every search, so it is not left to be added by hand (the user, 2026-11-29).
+    made = next((row for row in listed('prowlarr', key, INDEXERS) if already_there([row], entry)), None)
+    if made is not None:
+        return made  # Prowlarr finished saving it after all
+    print(f'{name}: not reached through Byparr yet ({reason}); added anyway, and Prowlarr tries it again by itself')
+    return request('prowlarr', key, INDEXERS + FORCE_SAVE, 'POST', entry, REQUEST_TIME_LIMIT)
+
+
+# ---- Sites behind Cloudflare --------------------------------------------------------------
+# Some download sites (EZTV, one of the recommended ones) answer only a real browser:
+# Cloudflare shows anything else a challenge page, and Prowlarr gives up on the site.
+# Byparr (compose/prowlarr.yaml, beside Prowlarr) opens such pages as a browser would.
+# Prowlarr uses it as its "FlareSolverr" proxy, for the sources that carry the proxy's
+# tag, so it is given only to the sites Cloudflare guards: every other site is reached
+# directly, as before. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
+# Seerr asks Sonarr and Radarr, so this is the one place it is needed.
+
+BYPARR_URL = 'http' + '://byparr:8191/'  # on the apps' own network, as in_docker says
+CLOUDFLARE_TAG = 'cloudflare'
+PROXIES = '/indexerproxy'
+PROXY_KIND = 'FlareSolverr'  # Prowlarr's name for a proxy that answers as FlareSolverr does
+
+
+# Saved even when Prowlarr's own test of it fails (its providers' API).
+FORCE_SAVE = '?forceSave=true'
+
+
+def blocked_by_cloudflare(reason):
+    """Prowlarr's words for a site Cloudflare guards: "blocked by CloudFlare Protection",
+    or, when Prowlarr already sent it to FlareSolverr (Byparr) by itself and Cloudflare
+    turned that away, "Empty cookies returned by FlareSolverr" (The Pirate Bay, real-apps
+    run of 2026-11-29)."""
+    reason = reason.lower()
+    return 'cloudflare' in reason or 'flaresolverr' in reason
+
+
+def cloudflare_tag(key):
+    """The tag that sends a source through Byparr, with Prowlarr's proxy for it made when
+    there is none. A FlareSolverr proxy of the person's own is used as it is (its first
+    tag). None when there is no proxy to send it to (Byparr not running: said why)."""
+    try:
+        proxies = [p for p in listed('prowlarr', key, PROXIES) if p.get('implementation') == PROXY_KIND]
+        if proxies:
+            tags = proxies[0].get('tags') or []
+            return tags[0] if tags else None  # an untagged proxy is used for every site already
+        tags = listed('prowlarr', key, '/tag')
+        tag = next((t for t in tags if t.get('label') == CLOUDFLARE_TAG), None)
+        if tag is None:
+            tag = request('prowlarr', key, '/tag', 'POST', {'label': CLOUDFLARE_TAG})
+        schema = next(s for s in listed('prowlarr', key, PROXIES + '/schema') if s.get('implementation') == PROXY_KIND)
+        proxy = copy.deepcopy(schema)
+        proxy['name'] = 'Byparr (sites behind Cloudflare)'
+        proxy['tags'] = [tag['id']]
+        if not field_set(proxy.get('fields', []), 'host', BYPARR_URL):
+            raise RuntimeError('Prowlarr\'s FlareSolverr proxy has no "host" setting')
+        # Saved without Prowlarr's test of it (forceSave): Byparr, started with Prowlarr,
+        # may still be starting its browser, and the test then waited past every limit.
+        request('prowlarr', key, PROXIES + FORCE_SAVE, 'POST', proxy, REQUEST_TIME_LIMIT)
+        print('Prowlarr: sites behind Cloudflare are opened through Byparr from now on')
+        return tag['id']
+    except (RuntimeError, StopIteration, KeyError, TypeError) as exc:
+        print(f'Prowlarr: Byparr could not be set up for sites behind Cloudflare ({exc}); they stay as they are')
+        return None
+
+
+def unblock_existing(key, existing):
+    """Sources added before (a rerun, an upgrade from 1.1.0) that Prowlarr marks as failing
+    because Cloudflare guards them: the Byparr tag added. Only the failing ones are tried,
+    so a run does not visit every site."""
+    try:
+        failing = {row.get('indexerId') for row in listed('prowlarr', key, '/indexerstatus')}
+    except RuntimeError:
+        return
+    for entry in existing:
+        if entry.get('id') not in failing:
+            continue
+        try:
+            request('prowlarr', key, INDEXERS + TEST, 'POST', entry)
+            continue  # it works now
+        except RuntimeError as exc:
+            if not blocked_by_cloudflare(str(exc)):
+                continue
+        tag = cloudflare_tag(key)
+        if tag is None:
+            return
+        if tag in entry.get('tags', []):
+            continue
+        try:
+            request(
+                'prowlarr', key, f'{INDEXERS}/{entry["id"]}', 'PUT', {**entry, 'tags': [*entry.get('tags', []), tag]}
+            )
+            print(f'{entry.get("name")}: Cloudflare guards this site; Prowlarr opens it through Byparr from now on')
+        except RuntimeError as exc:
+            print(f'{entry.get("name")}: could not be sent through Byparr ({exc}); it stays as it was')
 
 
 def already_there(existing, selected):
@@ -496,24 +621,35 @@ def sources_kept(existing):
     )
 
 
-def configure_indexers(root, apply, config=None):
+def configure_indexers(root, apply, config=None, picker=True, answer=None):
     """Prowlarr's download sources: chosen several at once from its own catalogue (no list
     of NekoServer's own, apart from the names marked recommended), then added one by one.
     The ones that need no login go in at once; each one that does gets its own small
     form and can be skipped; one Prowlarr refuses is said with its reason and can be
-    tried again, and the rest still go in."""
+    tried again, and the rest still go in. `picker` False: the person kept last time's
+    answer (setup run again), so the list is not shown; the recommended ones Prowlarr
+    lacks are still offered. `answer`: 'yes' or 'no' given already (the dashboard's
+    buttons), instead of the question."""
     key = app_key('prowlarr', root)
     schemas = listed('prowlarr', key, '/indexer/schema')
     existing = listed('prowlarr', key, INDEXERS)
     profiles = listed('prowlarr', key, '/appprofile')
     print(f'Prowlarr catalog: {len(schemas)} definitions; {len(existing)} configured indexers')
     added, rejected = [], []
-    if existing:
-        # Prowlarr has sources already (an update, a rerun): they stay, and the picker is
-        # not shown; it comes only while there are none (an update asks nothing after the
-        # approval, gate run D).
-        print(sources_kept(existing))
-        remember_answer(root, 'indexers', ', '.join(str(row.get('name')) for row in existing))
+    if existing or not picker:
+        # Prowlarr has sources already (an update, a rerun), or the answer was kept: they
+        # stay, and the picker is not shown; it comes only while there are none (an update
+        # asks nothing after the approval, gate run D). The recommended ones it lacks are
+        # added either way.
+        if existing:
+            print(sources_kept(existing))
+        if apply:
+            unblock_existing(key, existing)
+            ask = (lambda prompt: answer) if answer else None
+            for name in recommended_added(root, key, schemas, existing, profiles, ask):
+                existing.append({'name': name})
+        if existing:
+            remember_answer(root, 'indexers', ', '.join(str(row.get('name')) for row in existing))
         return
     for selected in chosen_indexers(schemas, recommended_names(), existing=existing):
         if already_there(existing, selected):
@@ -532,6 +668,83 @@ def configure_indexers(root, apply, config=None):
         print(f'Added {len(added)}: ' + ', '.join(added))
     if rejected:
         raise RuntimeError('Prowlarr refused ' + ', '.join(rejected) + '; the others were added')
+
+
+# The recommended sources setup offered to a Prowlarr that had sources already, so each
+# is offered once: one the person said no to, or took out of Prowlarr, stays out.
+RECOMMENDED_ADDED = ('appdata', 'prowlarr', 'nekoserver-recommended.json')
+# The ones waiting for an answer when nobody was there to give it (an update started from
+# the dashboard): the dashboard shows them with "Add them" and "No thanks", which run
+# this step with that answer (nekoserver-recommended-sources@yes / @no).
+RECOMMENDED_OFFER = ('reports', 'recommended-sources.json')
+
+
+def offer_waiting(root, names):
+    """The sources waiting for the dashboard's answer, or none (the file removed)."""
+    path = safe_path(Path(root).joinpath(*RECOMMENDED_OFFER))
+    if names:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, json.dumps({'sources': names}) + '\n', 0o644)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def said_together(names):
+    """'A', 'A and B', 'A, B and C'."""
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def recommended_added(root, key, schemas, existing, profiles, ask=None):
+    """An upgrade, or a rerun (Prowlarr has sources, or last time's answer was kept): the
+    recommended sources it lacks are offered with one question, the ones that need no
+    login only (RuTracker's is typed in Prowlarr, or in the picker of a first setup). Yes
+    adds them all (through Byparr where Cloudflare guards the site); no, or nobody there
+    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once.
+    Returns the names added."""
+    record = safe_path(Path(root).joinpath(*RECOMMENDED_ADDED))
+    try:
+        done = set(json.loads(record.read_text()))
+    except (OSError, ValueError, TypeError):
+        done = set()
+    offered = [
+        schemas[number - 1]
+        for number in recommended_among(schemas, recommended_names())
+        if indexer_name(schemas[number - 1]) not in done
+        and not already_there(existing, schemas[number - 1])
+        and not needs_login(schemas[number - 1])
+    ]
+    names = [indexer_name(schema) for schema in offered]
+    if ask is None and not sys.stdin.isatty():
+        offer_waiting(root, names)
+        if names:
+            print(
+                'New recommended download sources ('
+                + said_together(names)
+                + '): the dashboard asks whether to add them'
+            )
+        return []
+    offer_waiting(root, [])
+    if not offered:
+        return []
+    try:
+        wanted = questions.yes_no('new_recommended_sources', ask, sources=said_together(names))
+    except EOFError:
+        wanted = None
+    if wanted is None:
+        return []  # left for later: offered again next time
+    added = []
+    for schema, name in zip(offered, names) if wanted else ():
+        try:
+            created_indexer(prepared(schema, profiles), name, key)
+        except RuntimeError as exc:
+            print(f'{name}: not added ({exc}); add it in Prowlarr')
+            continue
+        print(f'{name}: added, a recommended download source')
+        added.append(name)
+    if not wanted:
+        print('Prowlarr is left as it is; the new recommended sources can be added in Prowlarr')
+    atomic_write(record, json.dumps(sorted(done | set(names))) + '\n', 0o640)
+    return added
 
 
 def fields_match(entry, expected):
@@ -1169,7 +1382,17 @@ def chosen_actions(args, root, config, apps, selected):
             )
         )
     if args.indexers:
-        actions.append(('indexers', lambda: configure_indexers(root, args.apply, config)))
+        actions.append(
+            (
+                'indexers',
+                lambda: configure_indexers(root, args.apply, config, not args.no_picker, args.answer_recommended),
+            )
+        )
+        if args.apply:
+            # Jellyfin's streaming finds what it plays through the same sources (p2p_stream.py).
+            import p2p_stream
+
+            actions.append(('indexers', lambda: p2p_stream.refresh_sources({**config, 'data_mount': str(root)})))
     if args.applications:
         actions.append(('applications', lambda: configure_applications(root, args.apply, apps)))
     if args.download_clients:
@@ -1187,6 +1410,16 @@ def arguments():
     parser.add_argument('--data-root', default=None, help='SSD mount with appdata')
     parser.add_argument('--apply', action='store_true', help='Write configurations through application APIs')
     parser.add_argument('--indexers', action='store_true', help='Choose from Prowlarr live catalog')
+    parser.add_argument(
+        '--no-picker',
+        action='store_true',
+        help='With --indexers: no list of sources (the answer was kept); the new recommended ones are still offered',
+    )
+    parser.add_argument(
+        '--answer-recommended',
+        choices=('yes', 'no'),
+        help='With --indexers: the answer to "add the new recommended sources?" (the dashboard\'s buttons)',
+    )
     parser.add_argument('--applications', action='store_true', help='Link Sonarr/Radarr/Lidarr to Prowlarr')
     parser.add_argument('--root-folders', action='store_true')
     parser.add_argument('--media-root')

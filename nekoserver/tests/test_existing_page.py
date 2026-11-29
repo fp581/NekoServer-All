@@ -659,9 +659,10 @@ class SetupTests(unittest.TestCase):
                 factory=lambda app: client,
                 more=lambda jf: ['MORE'],
                 streamyfin=False,  # its plugin's row is its own test's (test_streamyfin_plugin.py)
+                streaming=False,  # and P2P Stream's (test_p2p_stream.py)
             )
         self.assertEqual(rows[:2], [{'check': 'jellyfin', 'status': 'pass'}, 'MORE'])
-        self.assertEqual([row['check'] for row in rows[2:]], ['jellyfin:streamyfin'])
+        self.assertEqual([row['check'] for row in rows[2:]], ['jellyfin:streamyfin', 'jellyfin:streaming'])
 
 
 if __name__ == '__main__':

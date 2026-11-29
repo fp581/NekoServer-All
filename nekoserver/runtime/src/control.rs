@@ -1255,12 +1255,13 @@ fn restore_tool() -> PathBuf {
 }
 
 /// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 5] = [
+const CHANGES_APPS: [&str; 6] = [
     "app_restart",
     "app_update_now",
     "app_upgrade_nekoserver",
     "app_update_run",
     "app_media_change",
+    "app_recommended_sources",
 ];
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
@@ -1323,6 +1324,13 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             (None, _) => refuse("E42", "App controls are switched off on this server"),
             (Some(config), Some(tag)) => start_upgrade(config, tag),
             _ => refuse("E42", "Which release?"),
+        },
+        // "Add them" or "No thanks" for the recommended download sources an update found
+        // Prowlarr lacking (media-connect.py): a background service, as for the upgrade.
+        "app_recommended_sources" => match (&service.config, request["answer"].as_str()) {
+            (None, _) => refuse("E42", "App controls are switched off on this server"),
+            (Some(_), Some(answer @ ("yes" | "no"))) => start_recommended_sources(answer),
+            _ => refuse("E42", "Add them, or not?"),
         },
         "app_update_run" | "app_update_check" => match &service.config {
             None => refuse("E42", "App controls are switched off on this server"),
@@ -1567,6 +1575,22 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
 }
 /// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
 /// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
+/// The answer to the new recommended download sources, given to setup's own step.
+fn start_recommended_sources(answer: &str) -> Value {
+    let unit = format!("nekoserver-recommended-sources@{answer}.service");
+    let said = if answer == "yes" {
+        "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
+    } else {
+        "Prowlarr is left as it is. The new sources can still be added in Prowlarr itself."
+    };
+    match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+        (0, _) => json!({"ok": true, "message": said}),
+        _ => refuse(
+            "E47",
+            "That could not be started. Is setup or an update running? Try again when it has finished.",
+        ),
+    }
+}
 fn start_upgrade(config: &Path, tag: &str) -> Value {
     let cfg = common::json(config, 64000);
     let offered = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))

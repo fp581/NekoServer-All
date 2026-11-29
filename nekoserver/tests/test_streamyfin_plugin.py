@@ -204,11 +204,13 @@ class ExtrasSaidTests(unittest.TestCase):
             mock.patch.object(media_libraries, 'Client', return_value=client),
             mock.patch.object(media_libraries, 'sign_in'),
             mock.patch.object(media_libraries, 'search_and_request_rows', return_value=[{'check': 'a'}]) as search,
+            mock.patch.object(media_libraries, 'streaming_rows', return_value=[{'check': 'b'}]) as streaming,
             mock.patch.object(onboarding, 'media_services', return_value=['jellyfin', 'seerr']),
         ):
             rows = onboarding.extras_without_a_terminal(ctx, {})
         search.assert_called_once_with(client, '/nonexistent', True, True)
-        self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin'])
+        streaming.assert_called_once_with(client, '/nonexistent', True, True)  # P2P Stream too (1.2.0)
+        self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin', 'b'])
         self.assertTrue(client.closed)
 
 

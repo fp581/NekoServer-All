@@ -55,6 +55,8 @@ class ComposeBindTests(unittest.TestCase):
             'jellyfin': {
                 (f'{FILMS}/library/movies', '/data/movies', True),
                 (f'{FILMS}/library/tv', '/data/tv', True),
+                # P2P Stream's cache of what plays (1.2.0): written, so not read-only.
+                (f'{FILMS}/library/streaming', '/data/streaming', False),
                 (f'{FILMS}/library/existing', '/data/existing', True),
             },
             'navidrome': {

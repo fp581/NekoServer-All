@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Download sources and streaming in Jellyfin, tried against the real apps.
+
+The unit tests (tests/test_indexers.py, tests/test_cloudflare_sites.py,
+tests/test_p2p_stream.py) answer as the apps' source code says they do. This runs setup's
+own code against Prowlarr, Byparr and Jellyfin started from NekoServer's Compose files
+(.github/workflows/real-apps.yml starts them; it needs the internet):
+
+  python3 lab/real_sources.py ROOT
+
+ROOT is the data folder the apps were started with, with NekoServer's own Prowlarr
+definitions in it (custom_indexers.install, as the media step puts them there). Then:
+
+  1. Setup's download sources step (media-connect.py, configure_indexers) is run as a
+     person runs it who presses Continue on the list as it opens: every recommended
+     source is ticked. The one that needs a login (RuTracker) is left for later, as a
+     person without an account there would. Every other one must then be in Prowlarr,
+     and switched on.
+  2. Torrentio, through Prowlarr, finds releases of a film by its IMDb ID, and of an
+     episode by IMDb ID, season and number with no category, as Jellyfin's P2P Stream
+     asks: magnet links (or info hashes) must come back.
+  3. P2P Stream is installed in Jellyfin and set up by setup's own step (p2p_stream.py),
+     with Prowlarr's sources; then a public-domain film (Night of the Living Dead, 1968)
+     is played from its stream link: the first bytes of the video must arrive.
+
+Each part prints PASS or FAIL with what it saw; how every recommended source answered
+a test is printed too (a site may refuse GitHub's computers: that is said, and only
+Torrentio is required to answer). Exit 1 when a part failed."""
+
+import importlib.util
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import media_libraries  # noqa: E402
+import p2p_stream  # noqa: E402
+from real_apps import Failed, check, jellyfin_first_run, section, wait_for  # noqa: E402
+
+HERE = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('media_connect', HERE / 'media-connect.py')
+connect = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(connect)
+
+# A film in the public domain, so playing a little of it here is fine anywhere.
+FILM = 'tt0063350'  # Night of the Living Dead (1968)
+# An episode, searched for only (nothing of it is downloaded).
+EPISODE = ('tt0903747', 1, 1)
+PROWLARR = 'http://127.0.0.1:9696'
+JELLYFIN = 'http://127.0.0.1:8096'
+
+
+def prowlarr_get(key, path, seconds=120):
+    request = urllib.request.Request(PROWLARR + path, headers={'X-Api-Key': key})
+    with urllib.request.urlopen(request, timeout=seconds) as answer:
+        return answer.read()
+
+
+def prowlarr_ready(root):
+    section('Prowlarr: started, with NekoServer\'s own definitions')
+    key = wait_for('Prowlarr has its API key', lambda: p2p_stream.prowlarr_key(root))
+    wait_for('Prowlarr answers', lambda: json.loads(prowlarr_get(key, '/api/v1/system/status')).get('version'))
+    wait_for('Prowlarr has its app profile', lambda: json.loads(prowlarr_get(key, '/api/v1/appprofile')))
+    names = {s.get('name') for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
+    check('Torrentio' in names, "Torrentio is in Prowlarr's catalogue (NekoServer's own definition)")
+    return key
+
+
+def sources_step(root, key, have):
+    section('Setup\'s download sources step: Continue on the list as it opens')
+    wanted = connect.recommended_names()
+    # Enter alone (Continue in the window): the filter shows them all, and the ticked
+    # ones are taken. A source that needs a login is left for later (its account is not
+    # ready): that is the person's answer, not setup's.
+    with (
+        mock.patch('builtins.input', lambda prompt='': ''),
+        mock.patch.object(connect, 'provider_account_ready', lambda entry, config: not connect.needs_login(entry)),
+    ):
+        try:
+            connect.configure_indexers(root, True, None)
+        except RuntimeError as exc:
+            print('The step said:', exc)
+    configured = json.loads(prowlarr_get(key, '/api/v1/indexer'))
+    have.update({str(row.get('name')).casefold(): row for row in configured})
+    schemas = {str(s.get('name')).casefold(): s for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
+    expected = [n for n in wanted if n in schemas and not connect.needs_login(schemas[n])]
+    print('Recommended:', ', '.join(wanted))
+    print('In Prowlarr now:', ', '.join(sorted(row.get('name') for row in configured)))
+    missing = [n for n in expected if n not in have]
+    # How each answers from here: GitHub's computers are turned away by some sites
+    # (Cloudflare), which a home connection is not; said, not counted.
+    for name in [n for n in expected if n in have]:
+        try:
+            request = urllib.request.Request(
+                PROWLARR + '/api/v1/indexer/test',
+                data=json.dumps(have[name]).encode(),
+                headers={'X-Api-Key': key, 'Content-Type': 'application/json'},
+                method='POST',
+            )
+            urllib.request.urlopen(request, timeout=120).read()
+            print(f'   {have[name]["name"]}: answers')
+        except urllib.error.HTTPError as exc:
+            print(f'   {have[name]["name"]}: test refused here ({exc.read(300).decode(errors="replace")})')
+        except OSError as exc:
+            print(f'   {have[name]["name"]}: no answer here ({exc})')
+    check(not missing, 'every ticked source that needs no login is in Prowlarr', missing)
+    check(all(have[n].get('enable') for n in expected), 'and each is switched on')
+    return have
+
+
+def torznab(key, indexer_id, **query):
+    query = urllib.parse.urlencode({'apikey': key, **query})
+    body = prowlarr_get(key, f'/{indexer_id}/api?{query}', seconds=180)
+    items = ET.fromstring(body).iter('item')
+    found = []
+    for item in items:
+        attrs = {a.get('name'): a.get('value') for a in item.iter('{http://torznab.com/schemas/2015/feed}attr')}
+        found.append({'title': item.findtext('title'), 'magnet': attrs.get('magneturl'), 'hash': attrs.get('infohash')})
+    return found
+
+
+def torrentio_test(key, have):
+    section('Torrentio through Prowlarr, asked as P2P Stream asks')
+    torrentio = have.get('torrentio')
+    check(torrentio is not None, 'Torrentio was added by the sources step')
+    films = torznab(key, torrentio['id'], t='movie', imdbid=FILM[2:])
+    print('   e.g.', [f['title'] for f in films[:3]])
+    check(
+        any(f['magnet'] or f['hash'] for f in films), f'a film by IMDb ID ({FILM}): releases with magnets', len(films)
+    )
+    show, season, episode = EPISODE
+    episodes = torznab(key, torrentio['id'], t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    print('   e.g.', [f['title'] for f in episodes[:3]])
+    check(any(f['magnet'] or f['hash'] for f in episodes), 'an episode by IMDb ID, season and number, no category')
+
+
+def streaming_test(root):
+    section('P2P Stream in Jellyfin: installed by setup\'s step, a public-domain film played')
+    jellyfin, _user = jellyfin_first_run()
+    rows = p2p_stream.connect(jellyfin, root, True, ask=lambda prompt: '', log=print)
+    print('   setup said:', rows)
+    settings = jellyfin.call(p2p_stream.settings_endpoint())
+    names = [i['Name'] for i in settings.get('Indexers', [])]
+    check('Prowlarr: Torrentio' in names, 'P2P Stream has Prowlarr\'s sources, Torrentio among them', names)
+    check(settings.get('DownloadPath') == p2p_stream.CACHE, 'its cache is the streaming folder on the films\' drive')
+    libraries = [f['Name'] for f in media_libraries.folders(jellyfin)]
+    check({'Streaming films', 'Streaming shows'} <= set(libraries), 'its two libraries are made', libraries)
+    token = settings.get('StreamToken')
+    check(bool(token), 'it has a stream token')
+    url = f'{JELLYFIN}/P2PStream/play/{token}/imdb/{FILM}'
+    request = urllib.request.Request(url, headers={'Range': 'bytes=0-1048575'})
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=600) as answer:
+            first = answer.read(1_048_576)
+            kind = answer.headers.get('Content-Type')
+    except urllib.error.HTTPError as exc:
+        raise Failed(f'the film did not play: HTTP {exc.code} {exc.read(500).decode(errors="replace")}') from None
+    took = time.monotonic() - started
+    check(len(first) > 100_000, f'the film plays: {len(first)} bytes of {kind} in {took:.0f} seconds')
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__)
+        return 2
+    root = Path(argv[1])
+    failed = []
+    have = {}
+    try:
+        key = prowlarr_ready(root)
+    except Failed as exc:
+        print(f'FAIL: {exc}', flush=True)
+        return 1
+    for name, test in (
+        ('Download sources step', lambda: sources_step(root, key, have)),
+        ('Torrentio', lambda: torrentio_test(key, have)),
+        ('Streaming in Jellyfin', lambda: streaming_test(root)),
+    ):
+        try:
+            test()
+        except (Failed, OSError, ValueError, RuntimeError, KeyError) as exc:
+            print(f'FAIL: {exc}', flush=True)
+            failed.append(name)
+    print('\nAll passed.' if not failed else '\nFailed: ' + ', '.join(failed))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

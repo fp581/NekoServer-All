@@ -284,6 +284,27 @@ Q = {
         'kind': 'secret',
         'send': 'Connect',
     },
+    'new_recommended_sources': {
+        'screen': CONNECTING,
+        'title': 'Add the new recommended download sources to Prowlarr?',
+        'hint': 'This version of NekoServer recommends {sources}. Prowlarr does not have them yet. '
+        'The sites that Cloudflare guards are opened through Byparr. Your own sources stay as they are.',
+        'kind': 'yesno',
+        'yes': 'Add them',
+        'no': 'Leave Prowlarr as it is',
+        'example': {'sources': 'Torrentio, YTS and EZTV'},
+    },
+    'tmdb_key': {
+        'screen': CONNECTING,
+        'title': 'Paste your TMDB API key, to stream what the server does not have',
+        'hint': 'Jellyfin looks up films and shows you do not have at TMDB, a free film database. '
+        'Make an account at themoviedb.org, then open Settings, API, and copy the API key. '
+        'Jellyfin keeps it in its own settings.',
+        'kind': 'secret',
+        'send': 'Save',
+        'skip': '',
+        'skip_label': 'Later',
+    },
     # ---- alerts
     'alert_arrived': {
         'screen': ALERTS,

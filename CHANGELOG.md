@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.2.0 — (in progress)
+
+Stream what the server doesn't have, inside Jellyfin. Download sites that Cloudflare guards work. A longer list of recommended download sources, ticked and really added.
+
+### Added
+- **Stream what you don't have, in Jellyfin.** Setup installs the P2P Stream plugin (a community plugin with a torrent engine of its own) and gives it every download source Prowlarr has, Torrentio among them: Jellyfin's search also finds films and shows the server doesn't have, in every Jellyfin app, and they play in 10 to 60 seconds without being downloaded first. They appear in two new libraries, **Streaming films** and **Streaming shows**; what plays waits in `library/streaming` on the films' drive (at most 30 GB) and goes once nobody watches it. It needs a free TMDB API key, which setup asks for once. Upgrades install it too. `"streaming": false` under `"onboarding"` leaves it out.
+- **Download sites behind Cloudflare.** Byparr runs beside Prowlarr and opens the pages of sites that Cloudflare guards (1337x and EZTV among them) as a browser would. Only those sites go through it. On an upgrade, sources Prowlarr already has that fail because of Cloudflare are moved to it.
+- **More recommended download sources:** Torrentio, 1337x, YTS, EZTV, Nyaa, Knaben, RuTracker and The Pirate Bay, all ticked in the list. TorrentGalaxy is no longer in Prowlarr's list; its releases come through Torrentio. RuTracker needs a free account, so its login is asked for (and can be skipped).
+
+### Changed
+- **An update asks before it adds the new recommended sources.** When the list has sources Prowlarr doesn't have, setup asks once, naming them: **Add them** or **Leave Prowlarr as it is**. Either answer is kept. Your own sources stay as they are.
+- **Torrentio finds an episode when it is asked with no category**, as P2P Stream asks.
+
+### Fixed
+- **The download sources you chose are added.** Setup run again with last time's answers kept skipped the download sources step altogether, so nothing reached Prowlarr and the sources had to be added by hand. The step now always runs: with the answers kept it asks nothing, and offers the recommended sources Prowlarr lacks.
+
 ## v1.1.0 — (in progress)
 
 Storage from the dashboard: add a drive, move data to it, extra folders per app on more drives, and a button to rebuild a mirror. The Professional look is the one a new dashboard starts with; the cat (Moonlit Neko) is a choice in Settings. The apps open signed in on the server, and the phone step is one page. (What was being made as 1.0.1 is part of this release: 1.0.1 was never published.)

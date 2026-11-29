@@ -162,6 +162,13 @@ def definitions(config, binary, guard):
         + shared
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py run --tag %i --config {bundle}/config.json\n',
+        # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
+        # download sources an update found Prowlarr lacking (media-connect.py).
+        'nekoserver-recommended-sources@.service': '[Unit]\nDescription=NekoServer answer %i to the new recommended download sources\n'
+        + shared
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/media-connect.py --config {bundle}/config.json'
+        + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'

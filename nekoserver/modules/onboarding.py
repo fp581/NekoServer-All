@@ -76,7 +76,11 @@ def connected_with_you(ctx, settings, cmd):
     # The playback test is not one of them any more: it is never asked during the run
     # (witness_playback), so it is no reason to ask "ask them again?".
     ctx.optional_kept = guided_setup.optional_kept(ctx, optional)
-    cmd += ['--' + question for question in optional if question not in ctx.optional_kept]
+    # The download sources step runs either way: with last time's answer kept it asks
+    # nothing, and still adds the recommended sources Prowlarr lacks (an upgrade).
+    cmd += ['--' + question for question in optional]
+    if 'indexers' in ctx.optional_kept:
+        cmd.append('--no-picker')
     # With the lock backups and monthly updates take: a nightly backup stopping the apps
     # while they are being connected would fail them half-way.
     from recovery_tools import lock
@@ -267,6 +271,7 @@ def remove_stale(ctx, release, config):
 EXTRAS = {
     'jellyfin:search_and_request': 'Searching in Jellyfin for films and shows you do not have',
     'jellyfin:streamyfin': 'Searching in Streamyfin (the phone app) for films and shows you do not have',
+    'jellyfin:streaming': 'Streaming in Jellyfin the films and shows you do not have',
 }
 
 
@@ -280,7 +285,7 @@ def extras_reported(config):
 
 
 def extras_without_a_terminal(ctx, settings):
-    """The two plugins set up with Jellyfin's saved login, nobody asked anything. Their rows."""
+    """Jellyfin's plugins set up with its saved login, nobody asked anything. Their rows."""
     import media_libraries
 
     services = media_services(ctx.config)
@@ -299,9 +304,10 @@ def extras_without_a_terminal(ctx, settings):
             rows += media_libraries.search_and_request_rows(
                 client, root, True, settings.get('search_and_request_in_jellyfin', True)
             )
-        return rows + media_libraries.streamyfin_rows(
+        rows += media_libraries.streamyfin_rows(
             client, root, True, settings.get('streamyfin', True), 'seerr' in services
         )
+        return rows + media_libraries.streaming_rows(client, root, True, settings.get('streaming', True))
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
         return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS]
     finally:

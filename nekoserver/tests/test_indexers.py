@@ -63,7 +63,12 @@ class Prowlarr:
                 raise RuntimeError(f'HTTP 400: Unable to connect to indexer {name}, check the API key')
             self.configured.append({'name': name, 'implementation': payload['implementation']})
             return {'name': name}
-        return {'/indexer/schema': CATALOGUE, '/indexer': list(self.configured), '/appprofile': PROFILES}[endpoint]
+        return {
+            '/indexer/schema': CATALOGUE,
+            '/indexer': list(self.configured),
+            '/appprofile': PROFILES,
+            '/indexerstatus': [],  # no source failing: nothing for Byparr (test_cloudflare_sites.py)
+        }[endpoint]
 
 
 class ChoosingTests(unittest.TestCase):
@@ -438,3 +443,117 @@ class RefusalReasonTests(unittest.TestCase):
         for body in (b'', b'<html>Bad</html>', b'{"message": 1}', b'[1, 2]'):
             with self.subTest(body=body):
                 self.assertEqual(self.refused(body, None), 'prowlarr /indexer: HTTP 400')
+
+
+class UpgradeTests(unittest.TestCase):
+    """A Prowlarr with sources already (an upgrade, a rerun): the recommended sources it
+    lacks are offered with one question (the user, 2026-11-29), the ones that need no
+    login, each once."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.schemas = [
+            {'name': 'YTS', 'implementation': 'Cardigann', 'definitionName': 'yts', 'fields': []},
+            {'name': 'EZTV', 'implementation': 'Cardigann', 'definitionName': 'eztv', 'fields': []},
+            {'name': 'RuTracker.org', 'implementation': 'RuTracker', 'definitionName': 'rutracker',
+             'fields': [field('username'), field('password')]},
+            {'name': 'Alpha', 'implementation': 'Cardigann', 'definitionName': 'alpha', 'fields': []},
+        ]  # fmt: skip
+        self.existing = [{'name': 'Alpha', 'implementation': 'Cardigann'}]
+
+    def added(self, prowlarr, answers, tty=True):
+        asked, said = [], []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return answers.pop(0)
+
+        with (
+            mock.patch.object(connect, 'request', prowlarr),
+            mock.patch.object(connect, 'recommended_names', return_value=['yts', 'eztv', 'rutracker.org']),
+            mock.patch.object(connect.sys.stdin, 'isatty', return_value=tty),
+            mock.patch('builtins.input', ask),
+            mock.patch('builtins.print', side_effect=lambda *words: said.append(' '.join(map(str, words)))),
+        ):
+            names = connect.recommended_added(Path(self.tmp.name), 'k', self.schemas, self.existing, PROFILES)
+        return names, asked, said
+
+    def test_yes_adds_the_ones_without_a_login_and_they_are_offered_once(self):
+        prowlarr = Prowlarr()
+        names, asked, said = self.added(prowlarr, ['yes'])
+        self.assertEqual(names, ['YTS', 'EZTV'])
+        self.assertEqual([entry['name'] for entry in prowlarr.posted], ['YTS', 'EZTV'])
+        self.assertTrue(any('YTS and EZTV' in line for line in asked + said), (asked, said))  # named in the question
+        self.assertEqual(len(asked), 1)
+        # Taken out of Prowlarr afterwards: the next upgrade neither asks nor adds.
+        self.assertEqual(self.added(Prowlarr(), [])[:2], ([], []))
+
+    def test_no_leaves_prowlarr_as_it_is_and_is_not_asked_again(self):
+        prowlarr = Prowlarr()
+        self.assertEqual(self.added(prowlarr, ['no'])[0], [])
+        self.assertEqual(prowlarr.posted, [])
+        self.assertEqual(self.added(Prowlarr(), [])[:2], ([], []))
+
+    def test_with_nobody_to_answer_the_dashboard_asks(self):
+        # An update started from the dashboard: nothing is added, and the dashboard shows
+        # the sources with "Add them" and "No thanks" (the user, 2026-11-29).
+        prowlarr = Prowlarr()
+        names, asked, said = self.added(prowlarr, [], tty=False)
+        self.assertEqual((names, asked, prowlarr.posted), ([], [], []))
+        offer = Path(self.tmp.name) / 'reports' / 'recommended-sources.json'
+        self.assertEqual(json.loads(offer.read_text()), {'sources': ['YTS', 'EZTV']})
+        self.assertTrue(any('the dashboard asks' in line for line in said))
+        # Its "Add them": the same step, given the answer; the offer is then gone.
+        with (
+            mock.patch.object(connect, 'request', prowlarr),
+            mock.patch.object(connect, 'recommended_names', return_value=['yts', 'eztv']),
+            mock.patch.object(connect.sys.stdin, 'isatty', return_value=False),
+            mock.patch('builtins.print'),
+        ):
+            added = connect.recommended_added(
+                Path(self.tmp.name), 'k', self.schemas, self.existing, PROFILES, lambda prompt: 'yes'
+            )
+        self.assertEqual(added, ['YTS', 'EZTV'])
+        self.assertFalse(offer.exists())
+
+    def test_the_dashboards_no_thanks_adds_nothing_and_ends_the_offer(self):
+        self.added(Prowlarr(), [], tty=False)
+        prowlarr = Prowlarr()
+        with (
+            mock.patch.object(connect, 'request', prowlarr),
+            mock.patch.object(connect, 'recommended_names', return_value=['yts', 'eztv']),
+            mock.patch('builtins.print'),
+        ):
+            connect.recommended_added(Path(self.tmp.name), 'k', self.schemas, self.existing, PROFILES, lambda p: 'no')
+        self.assertEqual(prowlarr.posted, [])
+        self.assertFalse((Path(self.tmp.name) / 'reports' / 'recommended-sources.json').exists())
+        self.assertEqual(self.added(Prowlarr(), [], tty=False)[0], [])  # not offered again
+
+    def test_one_prowlarr_has_is_not_offered(self):
+        self.existing += [
+            {'name': 'YTS', 'implementation': 'Cardigann'},
+            {'name': 'EZTV', 'implementation': 'Cardigann'},
+        ]
+        self.assertEqual(self.added(Prowlarr(), [])[:2], ([], []))
+
+
+class KeptAnswerTests(unittest.TestCase):
+    """Setup run again with last time's answers kept (--no-picker): the picker is not
+    shown, and the recommended sources are still offered, also to a Prowlarr with none
+    yet. Before, the step did not run at all, so sources had to be added by hand."""
+
+    def test_an_empty_prowlarr_is_offered_the_recommended_ones(self):
+        prowlarr = Prowlarr()
+        with tempfile.TemporaryDirectory() as d:
+            with (
+                mock.patch.object(connect, 'app_key', return_value='k'),
+                mock.patch.object(connect, 'request', prowlarr),
+                mock.patch.object(connect, 'recommended_names', return_value=[CATALOGUE[0]['name'].casefold()]),
+                mock.patch.object(connect.sys.stdin, 'isatty', return_value=True),
+                mock.patch('builtins.input', return_value='yes'),
+                mock.patch('builtins.print'),
+            ):
+                connect.configure_indexers(Path(d), True, {'data_mount': d}, picker=False)
+        self.assertEqual([entry['name'] for entry in prowlarr.posted], [CATALOGUE[0]['name']])
+        self.assertTrue(prowlarr.posted[0]['enable'])

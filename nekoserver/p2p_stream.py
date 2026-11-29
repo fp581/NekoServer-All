@@ -1,0 +1,251 @@
+"""Stream films and shows you do not have, inside Jellyfin (README.md, "Stream what you don't have, in Jellyfin").
+
+P2P Stream (github.com/rejectedwaffle/jellyfin-plugin-p2pstream) is a plugin for Jellyfin
+with a torrent engine of its own. Jellyfin's search also finds films and shows the server
+does not have; pressing play on one finds a release, starts the torrent, and plays it while
+the rest comes in, in any Jellyfin app (the TV apps too). Nothing has to be downloaded
+first and nothing is kept after: what is being watched waits in a cache on the media drive
+(library/streaming, at most MAX_DISK_GB), and goes once nobody watches it. To keep a film,
+ask for it in Seerr as before: Radarr or Sonarr download it into the library.
+
+It finds releases through Prowlarr, as Sonarr and Radarr do: each of Prowlarr's download
+sources is one of its Torznab indexers (Prowlarr's own address for that source), Torrentio
+among them (prowlarr-definitions/torrentio.yml), and the sites behind Cloudflare through
+Byparr. Its own built-in sources are left as the plugin has them.
+
+What it needs that setup cannot make: a free TMDB API key (themoviedb.org, Settings, API),
+for looking titles up. Setup asks for it once, at a terminal; it is kept in the plugin's
+own settings in Jellyfin.
+
+The torrents go out from this server's home connection, as qBittorrent's do. The plugin
+can send them through a VPN only (its settings page, Network): setup leaves that as it is.
+
+Set up with Jellyfin's API the way Streamyfin's plugin is (streamyfin_plugin.py): its
+repository added, the plugin installed and Jellyfin restarted for it, then its settings
+read whole, NekoServer's values put in, and written back. Switched off
+(onboarding.streaming: false), the plugin is neither installed nor changed.
+"""
+
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import jellyfin_requests
+from media_libraries import SetupRequired, folders, row
+from neko_common import app_port, local_opener, safe_path
+
+NAME = 'P2P Stream'
+# The plugin's own ID and repository (its manifest.json; it needs Jellyfin 12.4 or later).
+GUID = 'fb38a8c4-7fa6-48e6-9c52-c093e7263aff'
+REPOSITORY = 'https://raw.githubusercontent.com/rejectedwaffle/jellyfin-plugin-p2pstream/main/manifest.json'
+CHECK = 'jellyfin:streaming'
+WAITS = 'streaming what the server does not have waits; your own films and shows play as before'
+
+# Where Jellyfin's container sees the cache of what is being watched (compose/jellyfin.yaml:
+# library/streaming on the films' drive) and how much of it may be used.
+CACHE = '/data/streaming'
+MAX_DISK_GB = 30
+# The .strm files of what search and catalogs add: small, with Jellyfin's settings
+# (appdata/jellyfin/p2pstream on the SSD).
+CATALOG = '/config/p2pstream'
+CATALOG_ON_SSD = ('appdata', 'jellyfin', 'p2pstream')
+# The two folders in CATALOG the plugin puts search results in (its own defaults), and the
+# Jellyfin library made for each, so what is found has somewhere to appear.
+LIBRARIES = (('P2P Movies', 'movies', 'Streaming films'), ('P2P Shows', 'tvshows', 'Streaming shows'))
+
+# Prowlarr as Jellyfin's container reaches it, on the apps' own network (compose/*.yaml),
+# and as this PC reaches it.
+PROWLARR = 'http' + '://prowlarr:9696'
+PROWLARR_HERE = f'http://127.0.0.1:{app_port("prowlarr")}'
+TMDB_QUESTION = 'tmdb_key'  # its words are in questions.py
+
+
+# ---- Prowlarr's download sources ------------------------------------------------------------
+
+
+def prowlarr_key(root):
+    """Prowlarr's API key, from its own settings file; None when there is none yet."""
+    path = safe_path(Path(root) / 'appdata' / 'prowlarr' / 'config.xml')
+    try:
+        return ET.parse(path).findtext('ApiKey') or None
+    except (OSError, ET.ParseError):
+        return None
+
+
+def prowlarr_sources(key, opener=None):
+    """Prowlarr's download sources that are switched on: [{id, name}]."""
+    request = urllib.request.Request(
+        PROWLARR_HERE + '/api/v1/indexer', headers={'X-Api-Key': key, 'Accept': 'application/json'}
+    )
+    try:
+        with (opener or local_opener()).open(request, timeout=30) as answer:
+            listed = json.loads(answer.read(64_000_000) or b'[]')
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        raise RuntimeError(f'Prowlarr did not list its download sources ({exc.__class__.__name__})') from None
+    if not isinstance(listed, list):
+        raise RuntimeError('Prowlarr gave a list of download sources setup does not understand')
+    return [
+        {'id': s['id'], 'name': str(s.get('name') or s['id'])}
+        for s in listed
+        if isinstance(s, dict) and isinstance(s.get('id'), int) and s.get('enable', True)
+    ]
+
+
+def ours(indexer):
+    return str((indexer or {}).get('Url', '')).startswith(PROWLARR + '/')
+
+
+def wanted_indexers(current, sources, key):
+    """The plugin's Torznab indexers: one for each of Prowlarr's sources, at Prowlarr's
+    own Torznab address for it; any of the person's own (another address) kept as it is."""
+    kept = [i for i in current or [] if isinstance(i, dict) and not ours(i)]
+    made = [
+        {'Name': f'Prowlarr: {s["name"]}', 'Url': f'{PROWLARR}/{s["id"]}/api', 'ApiKey': key, 'Enabled': True}
+        for s in sources
+    ]
+    return kept + made
+
+
+# ---- The plugin's settings ------------------------------------------------------------------
+
+
+def settings_endpoint():
+    return f'/Plugins/{GUID}/Configuration'
+
+
+def wanted_settings(current, sources, key, tmdb=None):
+    """The settings with NekoServer's values in, the rest as they were."""
+    wanted = {
+        **current,
+        'DownloadPath': CACHE,
+        'CatalogPath': CATALOG,
+        'Indexers': wanted_indexers(current.get('Indexers'), sources, key) if key else current.get('Indexers', []),
+    }
+    # The person's own limit is kept; a new plugin's is set (its own default is the same).
+    wanted.setdefault('MaxDiskGb', MAX_DISK_GB)
+    if tmdb:
+        wanted['TmdbApiKey'] = tmdb
+    return wanted
+
+
+def ask_tmdb_key(ask=None):
+    """The TMDB key, typed in once at a terminal; None when it was left for later."""
+    import getpass
+    import questions
+    import sys
+
+    if ask is None and not sys.stdin.isatty():
+        return None
+    try:
+        return (questions.ask(TMDB_QUESTION, ask or getpass.getpass) or '').strip() or None
+    except EOFError:
+        return None
+
+
+# ---- The libraries its search results go into ----------------------------------------------
+
+
+def catalog_folders(root):
+    """The plugin's two search folders on the SSD, made for Jellyfin's account (the owner of
+    Jellyfin's settings folder) when missing."""
+    top = safe_path(Path(root).joinpath(*CATALOG_ON_SSD))
+    owner = Path(root).joinpath('appdata', 'jellyfin').stat()
+    for folder in (top, *(top / name for name, _, _ in LIBRARIES)):
+        if not folder.exists():
+            folder.mkdir(mode=0o750)
+            os.chown(folder, owner.st_uid, owner.st_gid, follow_symlinks=False)
+
+
+def ensure_libraries(client, log):
+    """A Jellyfin library for each search folder, when no library has that folder yet."""
+    known = {str(path).rstrip('/') for f in folders(client) for path in f['Locations']}
+    for folder, kind, name in LIBRARIES:
+        path = f'{CATALOG}/{folder}'
+        if path in known:
+            continue
+        query = urllib.parse.urlencode({'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'false'})
+        client.call('/Library/VirtualFolders?' + query, 'POST', {'LibraryOptions': {'EnableRealtimeMonitor': True}})
+        log(f'jellyfin: made the library "{name}" for what you find and stream')
+
+
+# ---- Setting it up (the step that connects the apps) ----------------------------------------
+
+
+def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=print, clock=None, sleep=None):
+    """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
+    `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one)."""
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    if not wanted:
+        return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
+    plugin = jellyfin_requests.installed(client, GUID)
+    if plugin is None:
+        if not apply:
+            return [row(CHECK, 'needs_setup', 'Preview: P2P Stream would be installed in Jellyfin')]
+        plugin = jellyfin_requests.install(client, log, clock, sleep, NAME, GUID, REPOSITORY, WAITS)
+    if plugin.get('Status') != 'Active':
+        raise SetupRequired(
+            f'P2P Stream is {plugin.get("Status") or "not active"} in Jellyfin (Dashboard, Plugins): {WAITS}'
+        )
+    if not apply:
+        return [row(CHECK, 'pass')]
+    current = client.call(settings_endpoint())
+    if not isinstance(current, dict):
+        raise RuntimeError('jellyfin: unsupported P2P Stream settings')
+    key = prowlarr_key(root) if with_prowlarr else None
+    sources = prowlarr_sources(key) if key else []
+    tmdb = None if current.get('TmdbApiKey') else ask_tmdb_key(ask)
+    wanted_now = wanted_settings(current, sources, key, tmdb)
+    if wanted_now != current:
+        client.call(settings_endpoint(), 'POST', wanted_now)
+        log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
+    catalog_folders(root)
+    ensure_libraries(client, log)
+    if not wanted_now.get('TmdbApiKey'):
+        return [row(CHECK, 'needs_setup', NO_TMDB)]
+    if not sources:
+        return [row(CHECK, 'pass', 'Installed; it finds releases once Prowlarr has download sources')]
+    return [row(CHECK, 'pass')]
+
+
+NO_TMDB = (
+    'Streaming in Jellyfin needs a free TMDB API key (themoviedb.org: make an account, then Settings, API). '
+    'Run  sudo bash install.sh  in a terminal and paste it when asked'
+)
+
+
+def refresh_sources(config, log=print, factory=None):
+    """After download sources were added in Prowlarr (the indexers step): the plugin's
+    list brought up to date, signed in with Jellyfin's saved login. Never fails the step
+    that calls it: what could not be done is said, and done by the next run."""
+    import account_store
+    import media_libraries
+
+    if not config.get('onboarding', {}).get('streaming', True):
+        return
+    root = config['data_mount']
+    client = None
+    try:
+        login = account_store.get(config, 'jellyfin', verified=True)
+        key = prowlarr_key(root)
+        if not login or not key:
+            return
+        client = (factory or media_libraries.Client)('jellyfin')
+        media_libraries.sign_in(client, login['username'], login['password'])
+        if jellyfin_requests.installed(client, GUID) is None:
+            return  # installed by the step that connects Jellyfin, with the sources
+        current = client.call(settings_endpoint())
+        sources = prowlarr_sources(key)
+        wanted = wanted_settings(current, sources, key)
+        if wanted != current:
+            client.call(settings_endpoint(), 'POST', wanted)
+            log(f'Streaming in Jellyfin now finds releases through Prowlarr\'s {len(sources)} download sources')
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+        log(f'Streaming in Jellyfin: its list of download sources could not be updated yet ({exc})')
+    finally:
+        if client is not None:
+            client.close()
