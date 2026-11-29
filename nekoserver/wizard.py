@@ -865,6 +865,7 @@ APP_STATES = (('installed', 'Installed'), ('login', 'Login verified'), ('address
 REASONS = {
     'step_did_not_finish': 'its part of setup did not finish',
     'step_waits_for_you': 'waiting for something only you can do',
+    'step_waits_for_another': 'it runs by itself once the part before it is done',
     'container_missing': 'it was not installed',
     'container_not_running': 'it is installed but not running',
     'still_starting': 'it is still starting; look again in a minute',
@@ -1499,7 +1500,11 @@ def finish_once(code, path, default_state, output, window, ran):
     window.delivered.wait(3)
     import finish_page
 
-    again = keep_window_open(output, retries=finish_page.retries(shown_page))
+    # Only where a window is there to be done with: on a PC without one (a server reached
+    # over ssh) the line "The setup window stays open for its buttons" named a window that
+    # was never there, and setup waited for an Enter that meant nothing (1.1.0, a first
+    # install in a VM).
+    again = keep_window_open(output, retries=finish_page.retries(shown_page)) if setup_progress.has_window() else None
     return (0 if complete and finished_all else 1), again
 
 

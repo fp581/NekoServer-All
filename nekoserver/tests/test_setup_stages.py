@@ -203,7 +203,7 @@ class FailureCardTests(unittest.TestCase):
         self.assertEqual(said['What is left'], 'Setting up your phone is left for when you want it.')
         self.assertIn('The one part already set up is not affected', said['What still works'])
         self.assertIn('This part is optional', said['What still works'])
-        self.assertIn('Do it now with the button below. Or leave it', said['What you can do'])
+        self.assertIn('Do it now, here. Or leave it', said['What you can do'])
         self.assertTrue(card['optional'])
 
     def test_a_known_fix_is_what_you_can_do(self):

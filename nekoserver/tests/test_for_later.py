@@ -60,6 +60,27 @@ class ForLaterTests(unittest.TestCase):
         self.assertEqual([item.get('optional') for item in pending], [None])
 
 
+class WaitingForAnotherStepTests(unittest.TestCase):
+    def test_a_step_that_waits_for_one_left_for_later_did_not_fail(self):
+        """1.1.0, a first install in a VM: the Tailscale sign-in was left for later, so the
+        step after it waited, and the finishing screen said "Setup needs attention"."""
+        facts = {
+            'plan': ['tailscale', 'gateway_tailnet'],
+            'steps': {'tailscale': 'needs_setup', 'gateway_tailnet': 'blocked'},
+        }
+        attention, pending = finish_states.step_items(facts)
+        self.assertEqual(attention, [])
+        self.assertEqual(
+            [(item['id'], item['reason']) for item in pending],
+            [('step:tailscale', 'step_waits_for_you'), ('step:gateway_tailnet', 'step_waits_for_another')],
+        )
+        self.assertIn('step_waits_for_another', wizard.REASONS)
+        # After a step that failed, the server still needs attention.
+        facts['steps']['tailscale'] = 'failed'
+        attention, pending = finish_states.step_items(facts)
+        self.assertEqual(attention[0]['id'], 'step:tailscale')
+
+
 class FirstPageTests(unittest.TestCase):
     def test_the_extras_are_folded_under_more_options(self):
         """The brief for 1.1.0's install: "Keep advanced options collapsed". The first page

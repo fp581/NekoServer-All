@@ -95,8 +95,7 @@ def you_can_do(reason, fix, tried_out, waits=False):
     if waits and not tried_out and not fix:
         return [
             'What you can do',
-            f'Do it now with the button below. Or leave it: run  {RUN_AGAIN}  again whenever you like, and setup '
-            'comes back to it.',
+            f'Do it now, here. Or leave it: run  {RUN_AGAIN}  again whenever you like, and setup comes back to it.',
         ]
     if tried_out:
         return [
