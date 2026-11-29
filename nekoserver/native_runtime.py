@@ -524,10 +524,16 @@ def private_file_named(private, loaded):
 def maintenance_ok(good, job, loaded, config, health):
     unit, binary = job[0], job[1]
     try:
+        from modules import maintenance
+
         private = safe_path('/etc/nekoserver-backups/maintenance.json')
         good = (
             good
-            and health.read_json(private) == config
+            # What setup writes there: the settings with the monthly time resolved and the
+            # folders it decided (maintenance.guard_settings). Compared with the settings as
+            # they are, this check could not pass on any server since 0.47.1 (seen on a real
+            # one: "needs setup" for a job that was exactly as setup had left it).
+            and health.read_json(private) == maintenance.guard_settings(config)
             and private.stat().st_uid == 0
             and private.stat().st_mode & 0o077 == 0
             and CONFIG_FLAG + str(private) in loaded
