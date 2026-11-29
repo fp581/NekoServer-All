@@ -903,6 +903,8 @@ fn control(
         (p, true) => match p.trim_start_matches("/api/control/") {
             op @ ("unlock" | "fan" | "light" | "detect") => op,
             "detect-cancel" => "detect_cancel",
+            "fan-group" => "fan_group",
+            "fan-name" => "fan_name",
             "app-restart" => "app_restart",
             "update-now" => "app_update_now",
             "update-run" => "app_update_run",

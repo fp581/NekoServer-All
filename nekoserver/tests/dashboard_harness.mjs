@@ -72,7 +72,20 @@ const CALLS = new Set([
   'stuckNeeds',
   'stuckWords',
   'drivesReach',
-  'isOrAre'
+  'isOrAre',
+  // Fans & lights (1.1.0): curve points, several temperatures, groups, Copy to…, names.
+  'insertPoint',
+  'withoutPoint',
+  'curveTemperature',
+  'draftFrom',
+  'settingFrom',
+  'saveRequest',
+  'copyTargets',
+  'copyRequests',
+  'fanTargets',
+  'groupState',
+  'fanRows',
+  'groupableOutputs'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -226,6 +239,14 @@ const SPECIAL = {
     return app.drivesLookStale(answer);
   },
   drivesReach: ([signed, controlError, working]) => app.drivesReach(signed, controlError, working),
+  insertPoint: ([points, point]) => app.insertPoint(points, point),
+  withoutPoint: ([points, i]) => app.withoutPoint(points, i),
+  curveTemperature: ([sensors, temps]) => app.curveTemperature(sensors, temps),
+  draftFrom: ([setting, temps]) => app.draftFrom(setting, temps),
+  saveRequest: ([target, fans, draft]) => app.saveRequest(target, fans, draft),
+  copyTargets: ([fans, from]) => app.copyTargets(fans, from),
+  copyRequests: ([fans, setting, chosen]) => app.copyRequests(fans, setting, chosen),
+  groupableOutputs: ([fans, group]) => app.groupableOutputs(fans, group).map(o => o.id),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),
   companionWords: ([mood, s, issues]) => app.companionWords(mood, app.validStatus(s), issues),
