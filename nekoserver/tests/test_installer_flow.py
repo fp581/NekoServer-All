@@ -664,19 +664,17 @@ class CheckpointKeysTests(unittest.TestCase):
         )
         self.assertNotIn('profile', shown)
 
-    def test_the_playback_step_says_ctrl_c_skips_it_as_it_does(self):
+    def test_the_playback_test_stops_nothing_during_the_run(self):
+        # 1.1.0: it was a step of its own that waited for an answer; now it is only noted.
         from modules import onboarding
 
-        asked = {}
-
-        def step(*a, **k):
-            asked.update(k)
-            raise KeyboardInterrupt
-
-        with tempfile.TemporaryDirectory() as d:
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(onboarding.guided_setup, 'checkpoint', side_effect=AssertionError('asked')),
+        ):
             ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}})
-            onboarding.witness_playback(ctx, checkpoint=step)  # skipped, setup goes on
-        self.assertEqual(asked['keys'], 'Ctrl+C or Ctrl+D skips it and setup goes on.')
+            onboarding.witness_playback(ctx)
+        ctx.log.assert_called_once_with(onboarding.PLAYBACK_LATER)
 
 
 class SettingsFollowTheAppsTests(unittest.TestCase):

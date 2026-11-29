@@ -47,9 +47,21 @@ STATES = {'planned', 'started', 'verified', 'needs_setup'}
 SAMBA_LONGEST = 254
 OTHERS = {'dashboard_pin': 'Dashboard PIN', 'shared_folders': 'Shared folders password'}
 # The accounts page asked before the one approval (ask_ahead), for the steps of the same
-# run: {'mode', 'apps': {app: entry}, 'others': {key: value}}. Written to the store once
-# the app drive is mounted (collect), never before.
+# run: {'mode', 'apps': {app: entry}, 'others': {key: value}, and 'backup': the backup
+# password}. Written to the store once the app drive is mounted (collect), never before;
+# the backup password never: it is kept in memory for the monthly backups step only.
 AHEAD = {}
+# The backup password's row on the accounts page (0.53.x; it was asked at the very end
+# of the run). It is always chosen by the person, also with passwords made for you: it
+# is the one thing needed to open the saved app logins in a backup on a new or rebuilt
+# server, so one made for you, kept only on this server, would be lost with it.
+BACKUP_KEY = 'backup_password'
+BACKUP_NAME = 'Backup password'
+BACKUP_NOTE = (
+    'You choose this one yourself: you need it to open the saved app logins in your backups on a new or '
+    'rebuilt server, and it cannot be recovered or shown again, so write it down.'
+)
+BACKUP_LATER = 'not chosen yet; it is asked at the end of setup.'
 
 
 def enabled(config):
@@ -473,7 +485,7 @@ def password_lists(config):
         return False
 
 
-def accounts_page(config, apps, others=()):
+def accounts_page(config, apps, others=(), backup=False):
     """While this is active, the logins of these apps are one page in the setup window:
     the one choice (strong passwords made for you, or your own logins) and a row for
     each app, typed in only where the choice or the app needs it. The window sends them
@@ -488,6 +500,19 @@ def accounts_page(config, apps, others=()):
         # A secret of the server: a password (or a PIN) and nothing else to type.
         fields.update({NAME_KEY + key: '', TYPED_KEY + key: '', AGAIN_KEY + key: ''})
         rows.append({'id': key, 'name': OTHERS[key], 'secret_only': True, 'pin': key == 'dashboard_pin'})
+    if backup:
+        # Typed in with either choice (`always`): a backup password is never made for you.
+        fields.update({TYPED_KEY + BACKUP_KEY: '', AGAIN_KEY + BACKUP_KEY: ''})
+        rows.append(
+            {
+                'id': BACKUP_KEY,
+                'name': BACKUP_NAME,
+                'secret_only': True,
+                'always': True,
+                'least': backup_least(),
+                'note': BACKUP_NOTE,
+            }
+        )
     return setup_progress.page(
         'accounts',
         fields,
@@ -697,11 +722,12 @@ def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=prin
         return  # a store that cannot be read is said by the accounts step itself
     apps = [app for app in selected(config, ('media', 'photos', 'nextcloud')) if app not in stored['apps']]
     others = others_wanted(config)
-    if not apps and not others:
+    backup = backup_wanted()
+    if not apps and not others and not backup:
         return
     AHEAD.clear()
     AHEAD.update(mode=stored['mode'], apps={}, others={})
-    with accounts_page(config, apps, others):
+    with accounts_page(config, apps, others, backup):
         if not stored['apps']:
             AHEAD['mode'] = asked_mode(prompt, output)
         mode = 'generate' if AHEAD['mode'] == 'generate' else 'custom'
@@ -709,6 +735,52 @@ def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=prin
             AHEAD['apps'][app] = login_ahead(config, app, mode, stored, prompt, password_prompt, output)
         for key in others:
             AHEAD['others'][key] = asked_other(key, mode, password_prompt, output)
+        if backup:
+            chosen = asked_backup(password_prompt, output)
+            if chosen:
+                AHEAD['backup'] = chosen
+
+
+def backup_wanted():
+    """This server has no backup key yet, so its backup password is to be chosen (the
+    monthly backups step makes the key with it). One that cannot be told is left to that
+    step, which asks for it itself."""
+    import backup_secrets
+
+    try:
+        return not backup_secrets.configured()
+    except OSError:
+        return False
+
+
+def backup_least():
+    import backup_secrets
+
+    return backup_secrets.MIN_LENGTH
+
+
+def asked_backup(password_prompt, output):
+    """The backup password on the accounts page: typed twice, with either choice. None
+    after three tries that did not match (the backups step then asks for it)."""
+    least = backup_least()
+    output(f'{BACKUP_NAME}: {BACKUP_NOTE}')
+    for _ in range(3):
+        value = setup_progress.page_field(
+            TYPED_KEY + BACKUP_KEY,
+            password_prompt,
+            f'{BACKUP_NAME} (at least {least} characters; it is not shown while you type): ',
+        )
+        again = setup_progress.page_field(AGAIN_KEY + BACKUP_KEY, password_prompt, 'The same once more: ')
+        if len(value) < least or control(value):
+            problem = f'Use at least {least} characters, and no line breaks'
+        elif value != again:
+            problem = 'The two did not match; try again'
+        else:
+            return value
+        output(problem)
+        setup_progress.page_set('problem', f'{BACKUP_NAME}: {problem}')
+    output(f'  {BACKUP_NAME}: {BACKUP_LATER}')
+    return None
 
 
 def asked_mode(prompt, output):

@@ -193,7 +193,9 @@ class QuestionWordsSecondRoundTests(unittest.TestCase):
 class StepInstructionsTests(unittest.TestCase):
     def test_no_is_said_as_reopening_the_instructions_with_the_windows_label(self):
         said = []
-        guided_setup.show_step(said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('played'))
+        guided_setup.show_step(
+            said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('phone_ready')
+        )
         self.assertIn(
             'Return to the terminal afterward. Answer No (in the setup window: Not yet) to reopen the instructions '
             'and try again; Enter: done',

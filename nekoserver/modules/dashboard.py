@@ -546,6 +546,13 @@ def install_openrgb(log):
     return True
 
 
+# Said when the PIN was left empty on the accounts page before the approval.
+NO_PIN_AHEAD = (
+    'Dashboard: no PIN, as chosen on the accounts page, so fans and lights change on the server only and apps '
+    "can't be changed from it. To choose one later, run setup again"
+)
+
+
 def choose_pin(binary, log, ask=getpass.getpass):
     """Phones and tablets need a PIN to change fans and lights (the server itself
     doesn't), and app changes (restart or close, updates, Ask Neko, media folders, backup
@@ -555,10 +562,16 @@ def choose_pin(binary, log, ask=getpass.getpass):
         return False
     import account_store
 
-    chosen = account_store.AHEAD.get('others', {}).get('dashboard_pin')
+    ahead = account_store.AHEAD.get('others', {})
+    chosen = ahead.get('dashboard_pin')
     if chosen:
         # Chosen on the accounts page before the approval: set, nothing is asked.
         return save_pin(binary, log, chosen)
+    if 'dashboard_pin' in ahead:
+        # Left empty on the accounts page (no PIN is an answer there): not asked again in
+        # the same setup. The next setup run offers it again on that page.
+        log(NO_PIN_AHEAD)
+        return False
     if not sys.stdin.isatty():
         log(
             'Dashboard: no PIN chosen, so fans and lights change on the server only and apps can\'t be changed from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to choose one)'

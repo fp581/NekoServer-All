@@ -237,14 +237,6 @@ Q = {
         'no': NOT_YET,
     },
     # ---- connecting the media apps
-    'played': {
-        'screen': CONNECTING,
-        'title': 'Did a film or show play in Jellyfin?',
-        'hint': 'Add something you are allowed to watch, wait for it to arrive, and press play. You can also do this later.',
-        'kind': 'yesno',
-        'yes': 'Yes, it played',
-        'no': NOT_YET,
-    },
     'source_filter': {
         'screen': CONNECTING,
         'title': 'Looking for a download source by name?',

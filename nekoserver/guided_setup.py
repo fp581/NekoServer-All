@@ -246,7 +246,6 @@ def launch_quietly(config, argv):
 
 
 KEYS = 'Ctrl+D leaves it pending and setup goes on; Ctrl+C stops setup.'
-SKIPPABLE = 'Ctrl+C or Ctrl+D skips it and setup goes on.'  # a step that catches Ctrl+C itself (playback)
 
 
 def show_step(output, title, instructions, keys=KEYS, no='No'):

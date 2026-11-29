@@ -1848,6 +1848,7 @@ def drives_ahead(draft, chosen, log):
     import existing_page
 
     import setup_progress
+    from modules import capacity
 
     context = types.SimpleNamespace(config=draft, log=log, apply=True, config_path=None)
     inventory = inventory_now()
@@ -1875,6 +1876,10 @@ def drives_ahead(draft, chosen, log):
                     drive_table.TAKEN_AHEAD.clear()
                 existing_page.ask(context, output=log)
                 setup_progress.page_looked_at_again()  # the window's button, pressed at a question of no field
+            # Less room than recommended on a drive just chosen: asked now, not after the
+            # approval; "Stop, I will change the drive" shows the drives again.
+            if not capacity.ask_ahead(draft, output=log):
+                raise setup_progress.LookAgain
             break
         except setup_progress.LookAgain:
             draft.clear()

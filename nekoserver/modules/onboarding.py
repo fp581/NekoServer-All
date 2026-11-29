@@ -3,7 +3,6 @@
 import guided_setup
 import json
 import os
-import time
 import account_store
 import setup_progress
 import subprocess
@@ -12,9 +11,7 @@ from pathlib import Path
 from neko_common import (
     SYSTEMD_UNITS,
     VERSION,
-    app_port,
     check_units,
-    atomic_json,
     apps_to_connect,
     media_services,
     remember_answer,
@@ -76,10 +73,10 @@ def connected_with_you(ctx, settings, cmd):
     optional = []
     if settings.get('configure_indexers', True) and 'prowlarr' in services:
         optional.append('indexers')
-    if not playback_record(ctx.config).exists():
-        optional.append('playback')
+    # The playback test is not one of them any more: it is never asked during the run
+    # (witness_playback), so it is no reason to ask "ask them again?".
     ctx.optional_kept = guided_setup.optional_kept(ctx, optional)
-    cmd += ['--' + question for question in optional if question not in ctx.optional_kept + ['playback']]
+    cmd += ['--' + question for question in optional if question not in ctx.optional_kept]
     # With the lock backups and monthly updates take: a nightly backup stopping the apps
     # while they are being connected would fail them half-way.
     from recovery_tools import lock
@@ -362,40 +359,22 @@ def playback_record(config):
     return Path(config['data_mount']) / 'reports/onboarding/playback.json'
 
 
-def witness_playback(ctx, checkpoint=None):
-    """Ask once for a real playback test. It is evidence only a person can give, so it
-    never blocks setup: a yes is recorded, otherwise the finishing screen says it is
-    still to do."""
-    record = playback_record(ctx.config)
-    if record.exists():
+# Said at the end of the step: the playback test is the person's, after setup.
+PLAYBACK_LATER = (
+    'Playback verification pending (optional): nobody has played anything yet. Once setup has finished, play a '
+    'film or show in Jellyfin; the list of things to try at the end of setup has it ("Play a video in Jellyfin")'
+)
+
+
+def witness_playback(ctx):
+    """A real playback test is evidence only a person can give, and it never blocks
+    setup, so it is not asked during the run (1.1.0: "play something in Jellyfin" stopped
+    the run, whose server was not usable yet): it is noted as not tried yet, as a skip
+    was, and the finishing page offers it to try ("Try it") once the server is usable."""
+    if playback_record(ctx.config).exists():
         return
-    kept = getattr(ctx, 'optional_kept', None)
-    if isinstance(kept, list) and 'playback' in kept:  # a rerun that said no to asking again
-        ctx.log('Playback test: skipped last time and not asked again (optional)')
-        return
-    services = media_services(ctx.config)
-    if 'jellyfin' not in services:
+    if 'jellyfin' not in media_services(ctx.config):
         # No Jellyfin on this server (a music-only one): nothing to play a film in.
         return
-    try:
-        done = (checkpoint or guided_setup.checkpoint)(
-            ctx,
-            'Test playback (optional)',
-            [
-                'Using media you are allowed to use, request or add something, let it download and import, '
-                'and play it in Jellyfin' + (' (and a song in Navidrome)' if 'navidrome' in services else '') + '.',
-                'Answer yes only after it actually played. Press Ctrl+C to skip; setup still finishes '
-                'and reminds you that playback is untested.',
-            ],
-            [('url', f"http://127.0.0.1:{app_port('jellyfin')}/")],
-            keys=guided_setup.SKIPPABLE,
-            ask='played',
-        )
-    except KeyboardInterrupt:
-        done = False
-    if done:
-        atomic_json(record, {'confirmed_at': time.time(), 'evidence': 'user_reported'})
-        ctx.log('Playback test confirmed')
-    else:
-        remember_answer(ctx.config['data_mount'], 'playback', 'skipped')
-        ctx.log('Playback verification pending (optional): test a real playback when convenient')
+    remember_answer(ctx.config['data_mount'], 'playback', 'skipped')
+    ctx.log(PLAYBACK_LATER)

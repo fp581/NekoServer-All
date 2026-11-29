@@ -108,13 +108,13 @@ Without a desktop, the same pages are asked in the terminal:
 ## What setup asks, once
 
 1. **What this server should do** (the switches above).
-2. **Where things go**: a drive for each line, chosen from a list. Nothing is typed, and choosing changes nothing on a drive.
+2. **Where things go**: a drive for each line, chosen from a list. Nothing is typed, and choosing changes nothing on a drive. A drive with less free space than recommended is said right then, and you choose whether to go on with it.
 3. **Films, shows or music you already have** (optional): use a folder where it is, save new ones there too, or copy it into the library. A music folder on a network share can be backed up with the music.
 4. **Your backups**: when they run and how many are kept.
-5. **Your app accounts**: strong passwords made for you (Enter takes this), or your own logins, on one page, with the dashboard PIN and the shared folders' password. **Show login** shows any of them later, in the window and in the terminal.
+5. **Your app accounts**: strong passwords made for you (Enter takes this), or your own logins, on one page, with the dashboard PIN and the shared folders' password. **Show login** shows any of them later, in the window and in the terminal. On a first install the same page asks for a **backup password**, typed twice, with either choice: you choose it yourself because you need it to open the saved app logins in your backups on a new or rebuilt server. It cannot be recovered or shown again, so write it down.
 6. **Review and install**: one page lists everything that will happen, and one button starts it.
 
-Then setup works on its own. After the approval only these stop it: signing in to Tailscale, a drive that is short of room, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them; Torrentio is in the list too, not ticked, and finds only what Sonarr and Radarr search for), the phone page, Ask Neko's model if you switched it on, and, on a first install, choosing a password to encrypt your saved app logins (entered twice). The alerts and outage addresses, if you switched those on, are asked when setup reaches them. If a step does not finish it says why, what usually fixes it, and offers **Retry this step**.
+Then setup works on its own. After the approval only these stop it: signing in to Tailscale, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them; Torrentio is in the list too, not ticked, and finds only what Sonarr and Radarr search for), the phone page, and Ask Neko's model if you switched it on. A drive short of room that could not be measured before the approval is asked about when setup reaches it. Playing a film in Jellyfin is not asked during the run: the last page lists it under the things to try. The alerts and outage addresses, if you switched those on, are asked when setup reaches them. If a step does not finish it says why, what usually fixes it, and offers **Retry this step**.
 
 Afterwards one page helps you **connect your phone**, and the last page says what is ready, what a program checked, what you tried yourself and what is still waiting for you.
 

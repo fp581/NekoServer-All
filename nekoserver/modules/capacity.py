@@ -295,12 +295,23 @@ def gib(value):
 
 
 def assess(
-    config, free=free_bytes, used=used_bytes, usb_space=usb_room, dump=newest_dump_bytes, unarchived=awaiting_archive
+    config,
+    free=free_bytes,
+    used=used_bytes,
+    usb_space=usb_room,
+    dump=newest_dump_bytes,
+    unarchived=awaiting_archive,
+    same=None,
+    named=None,
 ):
     """Return (problems that stop the install, warnings worth confirming). The USB copies
     are compared by size and date, as the weekly copy does; reading every photo on both
-    drives is the monthly checksum check's job."""
+    drives is the monthly checksum check's job. `same`: whether two folders are on one
+    filesystem (same_filesystem). `named`: a list given to be filled with the drive each
+    warning is about, in the warnings' order: what the question asked before the approval
+    is compared by (the free space it says changes a little as files are written)."""
     data, media = Path(config['data_mount']), Path(config['media_mount'])
+    named = [] if named is None else named
     stop, warn = [], []
     from neko_common import drive_holds
 
@@ -309,7 +320,7 @@ def assess(
         ('apps drive', data, SSD, drive_holds(config, 'data_ssd')),
         ('media and backups drive', media, HDD, drive_holds(config, 'media_hdd')),
     )
-    if same_filesystem(data, media):
+    if (same or same_filesystem)(data, media):
         # Both kept on one filesystem (the disk Linux runs from, 0.50.0): its room is
         # counted once, against what both need together.
         both = (SSD[0] + HDD[0], SSD[1] + HDD[1])
@@ -336,6 +347,7 @@ def assess(
                 f'The {name} has {gib(space)} free. That meets the minimum of {minimum} GB free, but a drive of '
                 f'{recommended} GB or more is recommended for {purpose}; it will fill up sooner.'
             )
+            named.append(name)
     stop += installed_elsewhere(config, free)
     # The archive also keeps photos deleted from Immich and earlier versions.
     photos = max(used(photo_library(config)), used(archive_folder(config)))
@@ -358,6 +370,7 @@ def assess(
                 f'{gib(needed)} or more free is recommended so it fits and has room to grow. '
                 'Free up space on it or use a bigger one.'
             )
+            named.append('offline backup drive')
     return stop, warn
 
 
@@ -431,13 +444,133 @@ def said_measuring(ctx):
         pass  # nothing to add up that can be named: the check itself says what it finds
 
 
+# ---- asked before the approval (1.1.0) ----------------------------------------------
+# The question about a drive with less room than recommended stopped the run after the
+# approval. It is asked on the storage page instead, once the drives are chosen, from the
+# free space the chosen drives have before setup opens them. The step during the run goes
+# on without asking only for the same drives and warnings about the same drives; anything
+# else (a warning that could not be told before, other drives) is asked there as before.
+ACCEPTED = {}
+
+
+def chosen_drives(config):
+    """The drives the settings give each role, as the answer given before the approval is
+    kept for: {role: (UUID, folder)}."""
+    storage = config.get('storage') if isinstance(config.get('storage'), dict) else {}
+    found = {}
+    for key in ('data_ssd', 'media_hdd'):
+        record = storage.get(key) if isinstance(storage.get(key), dict) else {}
+        found[key] = (record.get('uuid'), record.get('folder'))
+    photos = config.get('photos') if isinstance(config.get('photos'), dict) else {}
+    found['usb'] = (photos.get('external_backup_uuid'), None)
+    return found
+
+
+def free_before_mount(uuid, run=subprocess.run):
+    """The free bytes of the filesystem with this UUID, before setup opens it: where it is
+    open already (the disk Linux runs from, say), else from an ext4 drive's own header
+    (dumpe2fs -h, which changes nothing), less what it keeps for root. None when that
+    cannot be told without opening the drive, which is not done before the approval."""
+    if not uuid:
+        return None
+    try:
+        found = run(
+            ['findmnt', '-n', '-o', 'TARGET', '--source', 'UUID=' + uuid],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        target = found.stdout.split('\n')[0].strip() if found.returncode == 0 else ''
+        if target:
+            return free_bytes(target)
+        header = run(
+            ['dumpe2fs', '-h', '/dev/disk/by-uuid/' + uuid], capture_output=True, text=True, timeout=20, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if header.returncode:
+        return None
+    fields = dict(
+        re.findall(r'^(Free blocks|Reserved block count|Block size):\s+(\d+)\s*$', header.stdout, re.MULTILINE)
+    )
+    if len(fields) != 3:
+        return None
+    return max(0, int(fields['Free blocks']) - int(fields['Reserved block count'])) * int(fields['Block size'])
+
+
+def warnings_ahead(config, named, free_of=free_before_mount):
+    """The warnings `assess` gives for the drives chosen on the storage page, before they
+    are opened. A drive whose free space cannot be told yet is not warned about here (the
+    step during the run measures it, and asks); the offline backup drive neither (what its
+    next copy needs is only known once the drives are open). Problems that stop the
+    install are the step's own, said during the run as before."""
+    paths = {}
+    for key, mount_key in (('data_ssd', 'data_mount'), ('media_hdd', 'media_mount')):
+        paths[str(Path(config[mount_key]))] = chosen_drives(config)[key][0]
+
+    def free(path):
+        uuid = paths.get(str(Path(path)))
+        space = free_of(uuid) if uuid else None
+        return float('inf') if space is None else space
+
+    def same(first, second):
+        return paths.get(str(first)) is not None and paths.get(str(first)) == paths.get(str(second))
+
+    try:
+        _, warn = assess(config, free=free, used=lambda path: 0, usb_space=lambda *a, **k: None, same=same, named=named)
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+        named.clear()
+        return []
+    return warn
+
+
+def ask_ahead(config, prompt=input, output=print, free_of=free_before_mount):
+    """The drive space question on the storage page, for the drives just chosen there:
+    True to go on (nothing to ask, or "Go on"), False to choose the drives again. Only a
+    first install asks it, as the step does."""
+    ACCEPTED.clear()
+    if installed(config):
+        return True
+    named = []
+    warn = warnings_ahead(config, named, free_of)
+    if not warn:
+        return True
+    if not asked_to_go_on(warn, prompt, output):
+        output('Choose another drive, or free up space on this one and look at the drives again.')
+        return False
+    ACCEPTED.update(drives=chosen_drives(config), warned=set(named))
+    return True
+
+
+def asked_to_go_on(warn, prompt, output):
+    """The warnings, numbered, and the question whether to go on with them."""
+    output('\n=== Drive space ===')
+    for number, line in enumerate(warn, 1):
+        output(f'{number}. {line}')
+    which = 'this drive' if len(warn) == 1 else 'these drives'
+    return bool(questions.yes_no('drive_space', prompt, output, which=which))
+
+
+def accepted_ahead(config, named):
+    """The person chose to go on with these warnings before the approval: the same drives,
+    and every warning about a drive they were warned about there."""
+    return (
+        bool(ACCEPTED)
+        and ACCEPTED.get('drives') == chosen_drives(config)
+        and bool(named)
+        and set(named) <= ACCEPTED.get('warned', set())
+    )
+
+
 def run(ctx, prompt=input, output=print):
     if not ctx.apply:
         ctx.log('Capacity check runs after the drives are chosen')
         return
     rerun = installed(ctx.config)
     said_measuring(ctx)
-    stop, warn = assess(ctx.config)
+    named = []
+    stop, warn = assess(ctx.config, named=named)
     if rerun:
         # The minimums are for a new install. Afterwards the drives fill with your own
         # photos and files; say so, but never block the rest of a re-run.
@@ -453,13 +586,12 @@ def run(ctx, prompt=input, output=print):
         return
     for line in warn:
         ctx.log('Drive space: ' + line)
+    if accepted_ahead(ctx.config, named):
+        ctx.log('Drive space: you chose to go on with this on the storage page, before the install started')
+        return
     if not guided_setup.interactive(ctx):
         return
-    output('\n=== Drive space ===')
-    for number, line in enumerate(warn, 1):
-        output(f'{number}. {line}')
-    which = 'this drive' if len(warn) == 1 else 'these drives'
-    if questions.yes_no('drive_space', prompt, output, which=which):
+    if asked_to_go_on(warn, prompt, output):
         return
     return {
         'status': 'needs_setup',

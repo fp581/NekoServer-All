@@ -156,6 +156,7 @@ What setup tells you as you choose:
 - **The disk Linux runs from can be chosen** (a PC with one drive). Setup then keeps that part in a folder of it and says what that means: if that disk fails, both go together, and a full disk stops Linux too.
 - **Photos or music kept on the backups' drive** are told that their backup copy is then on the same drive. That protects against a mistake, not against losing that drive.
 - **The apps themselves** (their settings and databases) are installed together, on the apps drive. A drive of their own for one group's apps is not offered yet.
+- **A drive with less free space than recommended** is said as soon as the drives are chosen, with the question `Continue with this drive?` ([step 5](#5-drive-space)).
 
 Then come the backup times and the app passwords ([step 6](#6-app-passwords)), then the review, and your `yes` (step 2). Everything from step 4 on happens once setup has started; the drives are mounted (connected to their folders) then too.
 
@@ -171,13 +172,15 @@ Answer `no` to see the step again. Setup opens each page once: `no`, a retry and
 
 ### 5. Drive space
 
-Setup checks that the drives have room. If a drive has less than the recommended space, it names the drive, its free space, the minimum and the recommended amount, and asks `Continue with this drive?`. Answer `yes` to go on; the drive will just fill up sooner.
+Setup checks that the drives have room, right after you choose them on the drives page, before anything is installed. If a drive has less than the recommended space, it names the drive, its free space, the minimum and the recommended amount, and asks `Continue with this drive?`. Answer `yes` to go on; the drive will just fill up sooner. Answer `no` (in the window: **Stop, I will change the drive**) to see the drives page again: choose another drive, or free up space on this one first.
+
+Once setup has started it measures the drives again. It goes on without asking when you already said `yes` for the same drives. It asks once more only when it finds something it could not see before (a drive whose free space could only be read once it was connected to its folder, or the removable backup drive, whose room depends on the photos and files to copy).
 
 If a drive is too small (less than 20 GB free on the SSD, or 50 GB on the HDD), setup stops. Free up space on that drive and run `sudo bash install.sh` again. To use a different drive instead: open `my-config.json` (in the same folder as `install.sh`), find the `"storage"` part, and delete the line `"uuid": "…",` under `"data_ssd"` (the SSD) or `"media_hdd"` (the HDD). Save the file and run `sudo bash install.sh` again: it asks for that drive anew.
 
 ### 6. App passwords
 
-This page comes before the review, right after the drives and the backup times. Every app gets its own administrator login, and the server gets a dashboard PIN and a password for the shared folders. Setup asks:
+This page comes before the review, right after the drives and the backup times. Every app gets its own administrator login, and the server gets a dashboard PIN, a password for the shared folders and, on a first install, a backup password. Setup asks:
 
 ```text
 How would you like to set up your app accounts?
@@ -190,6 +193,8 @@ Type 1 or 2, then press Enter. Enter alone takes the first.
 Type `1` and press Enter (recommended). Setup then makes a long random password for each app, an 8-digit dashboard PIN and the shared-folder password, and saves them on the server. Nothing more is asked. You never have to remember them: [Seeing an app's password](#seeing-an-apps-password) shows how to look one up.
 
 Choose `2` only if you want to type your own. Then you type a username and password for every new app (12 characters or more), the dashboard PIN (6 to 8 digits; Enter alone for no PIN) and the shared-folder password, each one twice; nothing appears while you type. These are saved on the server too, and "Show login" shows them.
+
+**The backup password** (first install only) is typed by you with either choice, twice, 8 characters or more. You choose it yourself because you need it to open the saved app logins in your backups on a new or rebuilt server, and it cannot be recovered or shown again: write it down. It is not saved anywhere readable, and "Show login" does not show it ([step 14](#14-the-backup-password)).
 
 ### 7. Installing the apps (no questions, 15 to 60 minutes)
 
@@ -218,13 +223,13 @@ The recommended sources are a short list NekoServer ships (`recommended-indexers
 - In the window: one page with two hidden fields, which must match before it can be sent.
 - A password typed here is handed straight to Samba and not kept. One from the accounts page is kept with the app logins, so "Show login" shows it.
 
-**A playback test** (optional). Setup may ask you to play something in Jellyfin. Answer `yes` once a video played. To skip it, press Ctrl+C in the terminal (at this one question Ctrl+C skips the test and setup goes on), or **Skip for now** in the window.
+**A playback test** is not asked here: the server is not ready to play anything yet. Once setup has finished, the finishing page lists **Play a video in Jellyfin** among the things to try; play a film or show and answer there. The terminal's finishing screen says so too.
 
 **Running setup again later.** Setup shows how you answered the optional questions last time (the media apps, the backup times, the download sources, the indexers, the playback test) and asks `Change any of these answers?` Answer `no` to keep them and move on; `yes` asks them again.
 
 ### 9. The dashboard PIN
 
-The dashboard is a page that shows how your server is doing. Its **PIN** (6 to 8 digits) lets you change fans and lights from your phone, and restart an app from the dashboard. It is made or chosen on the accounts page (step 6), and this step only sets it. Only when none was chosen there (left empty, or typed wrong three times) does this step ask for one, typed twice (nothing appears while you type). Press Enter instead to skip it; you can choose one later by running setup again.
+The dashboard is a page that shows how your server is doing. Its **PIN** (6 to 8 digits) lets you change fans and lights from your phone, and restart an app from the dashboard. It is made or chosen on the accounts page (step 6), and this step only sets it, asking nothing. Left empty there (or typed wrong three times), the dashboard has no PIN and this step does not ask again; you can choose one later by running setup again. Only a run that did not show the accounts page asks for one here, typed twice (nothing appears while you type), and Enter skips it.
 
 ### 10. The TV (optional)
 
@@ -271,7 +276,7 @@ Only the ones you switched on on the first page; nothing else depends on them. F
 
 ### 14. The backup password
 
-Monthly backups keep the list of app passwords locked with a **backup password**. Setup asks: "Choose a password to encrypt your saved app logins. Enter it twice." (8 characters or more; your login password is fine too). **Write it down somewhere safe**: getting the password list back from a backup needs it. You are asked only this once.
+Monthly backups keep the list of app passwords locked with a **backup password**. It is chosen on the accounts page before the review ([step 6](#6-app-passwords)), typed twice (8 characters or more; your login password is fine too), and this step makes the backup key with it, asking nothing. **Write it down somewhere safe**: getting the password list back from a backup needs it. You are asked only this once. Only when it was not chosen there (typed wrong three times, or a run that did not show the accounts page) does this step ask: "Choose a password to encrypt your saved app logins. Enter it twice."
 
 **Forgot it?** The password lists already in your backups cannot be opened without it; nobody can open them for you. While the server still works, nothing is lost: every app's login is still shown by `account-setup.py show` ([Seeing an app's password](#seeing-an-apps-password)). Choose a new backup password for the backups from now on, in a terminal in the NekoServer folder:
 
