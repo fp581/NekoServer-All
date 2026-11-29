@@ -69,8 +69,8 @@ class RunTests(unittest.TestCase):
 
         with (
             mock.patch('neko_common.read_settings', return_value=self.config),
-            mock.patch.object(network_access, 'still_here', lambda config: self.here),
-            mock.patch.object(network_access, 'candidates', lambda: self.rows),
+            mock.patch.object(network_access, 'still_here', side_effect=lambda config: self.here),
+            mock.patch.object(network_access, 'candidates', side_effect=lambda: self.rows),
         ):
             return home_address.run(
                 ['kept.json', 'own.json'],
