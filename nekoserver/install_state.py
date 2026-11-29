@@ -366,8 +366,10 @@ def cut_off(seen):
     # place ("stopped at Access from anywhere and phone setup", when it was the Tailscale
     # sign-in before it that had been left; 1.1.0, a first install in a VM).
     step = next(step for step in seen['plan'] if step in gone or step in broken or step in waiting)
-    before = seen['plan'][: seen['plan'].index(step)]
-    done = [s for s in before if seen['states'].get(s) == 'success']
+    # Every part that is done, not only the ones before it in the order: with the Tailscale
+    # sign-in (the second step) left for later, the page said "1 earlier part is done" on a
+    # server where 30 were (1.1.0, a first install in a VM).
+    done = [s for s in seen['plan'] if s != step and seen['states'].get(s) == 'success']
     return {
         'kind': SETUP,
         'step': step,

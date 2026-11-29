@@ -959,7 +959,9 @@ TEST_TITLES = {
 OUTCOMES = {
     'ready': 'Installation complete. Scheduled backups and updates are enabled.',
     'ready_unscheduled': 'NekoServer is ready.',
-    'pending': 'Setup is incomplete. Review the remaining steps below.',
+    # Neutral on purpose: the terminal's headline above it says "almost ready" or how many
+    # things stop setup, and this line said "incomplete" right under "almost ready".
+    'pending': 'Not finished yet. What is left is listed below.',
     'attention': 'Setup needs attention.',
 }
 READY_MORE = 'Review the checks below to see what has been verified and what you can still try.'
@@ -1244,7 +1246,7 @@ def done_said(job):
     done, checked = job.get('done') or 0, job.get('checked') or 0
     if not done:
         return ''
-    parts = '1 earlier part is done' if done == 1 else f'{done} earlier parts are done'
+    parts = '1 other part is done' if done == 1 else f'{done} other parts are done'
     if checked == done:
         return f'; {parts} and {"was" if done == 1 else "were"} checked just now.'
     if checked:
@@ -1712,11 +1714,16 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         ):
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
-            output(
-                # Only Arch updates the whole system first (install.sh); the others only install packages.
-                'No apps were set up. Only the packages NekoServer needs were installed (on Arch the whole '
-                'system was updated first). Run  sudo bash install.sh  when you are ready.'
-            )
+            if neko_common.server_exists(read_json(path) or {}):
+                # A server set up before: its apps were not touched (1.1.0, a "no" at the review
+                # of a running server was told "No apps were set up").
+                output('Nothing was changed. Your apps keep running as they are.')
+            else:
+                output(
+                    # Only Arch updates the whole system first (install.sh); the others only install packages.
+                    'No apps were set up. Only the packages NekoServer needs were installed (on Arch the whole '
+                    'system was updated first). Run  sudo bash install.sh  when you are ready.'
+                )
             exit_code = 0
     finally:
         if window is not None:
