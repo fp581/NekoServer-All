@@ -1199,22 +1199,32 @@
      above (the apps drive, say): it is said so, and cannot be chosen (1.1.0 review: it read
      as a third drive beside the two already chosen). */
   function offTaken(page) {
+    const taken = takenDrives(page);
+    for (const place of page.places) {
+      const select = pageInputs[place.key];
+      for (const option of select?.children ?? []) markTaken(option, taken);
+      if (select?.selectedOptions?.[0]?.disabled) select.value = place.recommended || '';
+    }
+  }
+
+  // Each drive chosen for a role, by its number: the role's name ("the apps drive").
+  function takenDrives(page) {
     const taken = {};
     for (const role of page.roles) {
       const value = pageInputs[role.key]?.value;
       if (value && !taken[value]) taken[value] = role.title.toLowerCase();
     }
-    for (const place of page.places) {
-      const select = pageInputs[place.key];
-      for (const option of select?.children ?? []) {
-        const number = String(option.value ?? '').startsWith('drive:') ? option.value.slice(6) : null;
-        if (number === null) continue;
-        option.base ??= option.textContent;
-        option.disabled = !!taken[number];
-        option.textContent = taken[number] ? option.base + ' (already the ' + taken[number] + ')' : option.base;
-      }
-      if (select?.selectedOptions?.[0]?.disabled) select.value = place.recommended || '';
-    }
+    return taken;
+  }
+
+  // An option "drive:N" is turned off, and says why, while drive N has a role.
+  function markTaken(option, taken) {
+    const value = String(option.value ?? '');
+    if (!value.startsWith('drive:')) return;
+    const role = taken[value.slice('drive:'.length)];
+    option.base ??= option.textContent;
+    option.disabled = !!role;
+    option.textContent = role ? option.base + ' (already the ' + role + ')' : option.base;
   }
 
   /* A role without a drive is said before anything is sent, and so is the offline backup on
@@ -1557,41 +1567,43 @@
      window's answers, its numbered lists and Linux's device details. The window has its own
      buttons and lists for all of these, so they are taken out of everything it shows from
      the terminal: a question's words, the lines above it, and the reply to an answer. */
-  // A part of a sentence that only says how to answer in the terminal.
+  // The parts of a question that only say how to answer in the terminal.
+  const ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
+  const BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
+  const KEYS = /\b(?:Enter|press|type)\b/i;
   const HOW_TO_TYPE = [
-    /\s*\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g, // [yes/no], [yes/no, Enter = no], [1/2]
-    /\s*\((?=[^()]*\b(?:Enter|press|type)\b)[^()]*\)/gi, // (Enter for 04:15), (Enter alone skips), (type stop to end setup)
-    /,?\s*or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
-    /\s*Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*(?:then press Enter)?[.:]?/gi
+    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
+    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
   ];
   // A whole line that is about the terminal alone.
   const TERMINAL_LINE = [
     ECHO,
-    /^\s*(?:={3,}|-{3,}|─{3,})/, // a heading or a ruled line
+    /^(?:={3}|-{3}|─{3})/, // a heading or a ruled line
     /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i,
-    /^\s*Details: /, // Linux's own names for a drive (the window's lists have Details)
-    /^\s*Tip: .*\btype r\b/i,
-    /^\s*\[?\d{1,3}\s?[\]).:=]\s+\S/ // a numbered line of a list: the window shows its own buttons
+    /^Details: /, // Linux's own names for a drive (the window's lists have Details)
+    /^Tip: .*\btype r\b/i,
+    /^\[?\d{1,3} ?[\]).:=] / // a numbered line of a list: the window shows its own buttons
   ];
 
-  function plainPrompt(text, rules = HOW_TO_TYPE) {
-    let plain = String(text || '');
-    for (const pattern of rules) plain = plain.replace(pattern, '');
+  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
+  // whole question, less its keys.
+  function plainPrompt(text, whole = true) {
+    let plain = String(text || '')
+      .replace(ANSWER_KEYS, '')
+      .replace(BRACKET, words => (KEYS.test(words) ? '' : words));
+    if (whole) for (const pattern of HOW_TO_TYPE) plain = plain.replace(pattern, '');
     // "Press Enter when the drive is ready…": the window's button is Send.
-    plain = plain.replace(/\bpress Enter\b/gi, m => (m[0] === 'P' ? 'Press Send' : 'press Send'));
-    plain = plain
-      .replace(/\s+/g, ' ')
-      .replace(/[\s:,;]+$/, '')
-      .trim();
-    // A prompt that is all "Type …" keeps its words, less the keys.
-    if (!plain && rules === HOW_TO_TYPE) return plainPrompt(text, HOW_TO_TYPE.slice(0, 2));
+    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
+    plain = plain.replace(/\s+/g, ' ').trim();
+    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
+    if (!plain && whole) return plainPrompt(text, false);
     return plain || 'Your answer';
   }
 
   // `buttons`: the numbered lines are the window's buttons, so not said again as lines.
   function plainLines(lines, buttons = false) {
     const rules = buttons ? TERMINAL_LINE : TERMINAL_LINE.slice(0, -1);
-    return lines.filter(line => line.trim() && !rules.some(pattern => pattern.test(line))).map(line => line.trim());
+    return lines.map(line => line.trim()).filter(line => line && !rules.some(pattern => pattern.test(line)));
   }
   const SAID_LINES = 3; // more than this since the last answer is a listing, not a reply to it
 
@@ -1607,7 +1619,7 @@
       said = plainLines(context.slice(echoed + 1));
       if (said.length > SAID_LINES) said = [];
     }
-    $('ask-said').textContent = said.map(line => line.trim()).join(' ');
+    $('ask-said').textContent = said.join(' ');
     $('ask-said').hidden = !said.length;
   }
 
@@ -1624,35 +1636,11 @@
     if (q.seq === askedSeq) return; // already on screen; keep what is being typed
     askedSeq = q.seq;
     askedQuestion = q;
-    const context = $('ask-context');
-    // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
-    // the terminal's record, not news: a page answered all at once left a block of them above
-    // the next question (1.1.0 review: the accounts page under the backup times' echo).
     const page = pageOf(q);
-    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
-    const lines = plainLines(q.context, buttons);
-    context.textContent = lines.join('\n');
-    // The storage page is a page of choices, not a question with the terminal's text above
-    // it (1.1.0: it stood under "A QUESTION" with the whole of the terminal's drive list,
-    // which the page's own lists already say; the person asked what the question was).
+    showContext(q, page);
     const label = page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION';
     $('ask-label').textContent = current ? label + ' · ' + current.title : label;
-    // A list to pick from shows every row itself (the terminal's last lines are its tail),
-    // and the retry cards say what the terminal said.
-    // A question in its own words shows what came before it only when it is about that.
-    // The backup times and the accounts are pages that say everything themselves.
-    const alone =
-      ['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form) ||
-      (page?.form === 'ask' && !page.above);
-    context.hidden = !lines.length || alone;
-    showSaid(page, q.context);
-    context.scrollTop = context.scrollHeight; // the last lines matter most
-    let prompt = q.text;
-    if (page) prompt = PAGES[page.form].prompt(page);
-    else if (q.secret) prompt = plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
-    // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
-    else prompt = plainPrompt(q.text);
-    $('ask-prompt').textContent = prompt;
+    $('ask-prompt').textContent = promptOf(q, page);
     const yesno = q.kind === 'yesno' && !page; // a page has its own buttons
     $('ask-answer').hidden = yesno || !!page;
     $('ask-yesno').hidden = !yesno;
@@ -1670,6 +1658,35 @@
     $('ask-note').className = 'muted small';
     if (page) Object.values(pageInputs)[0]?.focus();
     else if (!yesno) input.focus();
+  }
+
+  // What the terminal said before the question, in plain words, where it is about the question.
+  function showContext(q, page) {
+    const context = $('ask-context');
+    // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
+    // the terminal's record, not news: a page answered all at once left a block of them above
+    // the next question (1.1.0 review: the accounts page under the backup times' echo).
+    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
+    const lines = plainLines(q.context, buttons);
+    context.textContent = lines.join('\n');
+    // A list to pick from shows every row itself (the terminal's last lines are its tail),
+    // and the retry cards say what the terminal said.
+    // A question in its own words shows what came before it only when it is about that.
+    // The backup times and the accounts are pages that say everything themselves.
+    const alone =
+      ['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form) ||
+      (page?.form === 'ask' && !page.above);
+    context.hidden = !lines.length || alone;
+    showSaid(page, q.context);
+    context.scrollTop = context.scrollHeight; // the last lines matter most
+  }
+
+  // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
+  // The storage page is a page of choices, so its label says so (1.1.0 review).
+  function promptOf(q, page) {
+    if (page) return PAGES[page.form].prompt(page);
+    if (q.secret) return plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
+    return plainPrompt(q.text);
   }
 
   /* ---- while it runs */
