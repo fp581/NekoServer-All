@@ -135,7 +135,7 @@ jobs:
           fetch-depth: 0
 
       - name: The checks of this release, kept aside
-        run: cp nekoserver/lab/real_setup.py nekoserver/lab/at_a_terminal.py nekoserver/lab/lsblk_overlay.py "$RUNNER_TEMP/"
+        run: cp nekoserver/lab/real_setup.py nekoserver/lab/at_a_terminal.py nekoserver/lab/lsblk-overlay.sh "$RUNNER_TEMP/"
 
       - name: The earlier release, for an upgrade
         if: matrix.from != ''
@@ -158,12 +158,12 @@ jobs:
       - name: An earlier release sees the runner's disk once, as 1.2.1 does
         # Some runners run Linux from a copy-on-write overlay over the disk's partition
         # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.1 took
-        # the partition for a copy of the drive and stopped (lab/lsblk_overlay.py).
+        # the partition for a copy of the drive and stopped (lab/lsblk-overlay.sh).
         if: matrix.from != ''
         run: |
           findmnt -no SOURCE /
           if [ "$(lsblk -no TYPE "$(findmnt -no SOURCE /)")" = dm ]; then
-            sudo install -m 0755 "$RUNNER_TEMP/lsblk_overlay.py" /usr/local/sbin/lsblk
+            sudo install -m 0755 "$RUNNER_TEMP/lsblk-overlay.sh" /usr/local/sbin/lsblk
             echo "NEKO_LSBLK=/usr/local/sbin/lsblk" >>"$GITHUB_ENV"
           fi
 
