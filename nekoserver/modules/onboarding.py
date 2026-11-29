@@ -128,6 +128,7 @@ def run(ctx):
     else:
         cmd.append('--report-only')
         result = subprocess.run(cmd, check=False).returncode
+        sources_without_a_terminal(ctx, settings, release / 'media-connect.py', config)
         # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:
         # they are set up without a terminal too (1.0.1; an upgrade or a run from the
         # weekly update never did, and a server set up before them never got them).
@@ -265,6 +266,28 @@ def remove_stale(ctx, release, config):
 
 
 # Said for the connector's row, which has no reason of its own: its messages are above.
+def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run):
+    """The download sources step, which asks nothing once Prowlarr has sources or the
+    answer was kept: Byparr set up as Prowlarr's proxy, a site Cloudflare turned away tried
+    once more through it, the recommended sources Prowlarr lacks left for the dashboard's
+    question, and Jellyfin's streaming given the list. An upgrade started from the
+    dashboard, or on the update night, runs setup without a terminal; it never ran there,
+    so a server upgraded to 1.2 that way had Byparr running and Prowlarr never using it
+    (the user, upgraded from 1.0.0)."""
+    if not settings.get('configure_indexers', True) or 'prowlarr' not in media_services(ctx.config):
+        return
+    from recovery_tools import lock
+
+    cmd = [sys.executable, str(script), '--config', str(config), '--indexers', '--no-picker', '--apply']
+    with lock(ctx.config):
+        done = run(cmd, check=False, stdin=subprocess.DEVNULL).returncode == 0
+    if not done:
+        ctx.log(
+            'The download sources could not all be set up (the lines above say which); '
+            'run  sudo bash install.sh  again to have setup try once more'
+        )
+
+
 # Extras that never hold setup up (media_readiness.REPORTED_ONLY), and what each is to the
 # person: one that is not on is said with its reason (1.0.1: it was a line of a report
 # nobody was shown, so "search in Jellyfin finds nothing new" came with no word of why).

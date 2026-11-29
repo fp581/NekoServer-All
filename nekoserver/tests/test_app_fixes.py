@@ -492,6 +492,30 @@ class OnboardingReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(self.run_onboarding(d, 0, checks, {'onboarding': {'status': 'success'}}))
 
+    def test_without_a_terminal_the_download_sources_are_set_up_too(self):
+        """The user, upgraded from 1.0.0 without a terminal: Byparr ran, and Prowlarr never
+        sent it anything, as the sources step was left for a terminal."""
+        from modules import onboarding
+
+        ran, logs = [], []
+        ctx = mock.Mock(log=logs.append, config={'media': {'services': ['prowlarr', 'sonarr']}})
+
+        def run(cmd, **kwargs):
+            ran.append((cmd, kwargs.get('stdin')))
+            return mock.Mock(returncode=1)
+
+        with mock.patch('recovery_tools.lock', return_value=mock.MagicMock()):
+            onboarding.sources_without_a_terminal(ctx, {}, Path('/r/media-connect.py'), Path('/r/config.json'), run)
+            onboarding.sources_without_a_terminal(
+                ctx, {'configure_indexers': False}, Path('/r/media-connect.py'), Path('/r/config.json'), run
+            )
+        [(cmd, stdin)] = ran
+        self.assertEqual(
+            cmd[1:], ['/r/media-connect.py', '--config', '/r/config.json', '--indexers', '--no-picker', '--apply']
+        )
+        self.assertEqual(stdin, onboarding.subprocess.DEVNULL)
+        self.assertIn('run  sudo bash install.sh  again', logs[0])
+
     def test_a_step_still_to_set_up_names_its_reason(self):
         with tempfile.TemporaryDirectory() as d:
             result = self.run_onboarding(

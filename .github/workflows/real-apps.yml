@@ -178,20 +178,15 @@ jobs:
             sudo systemctl reset-failed mnt.mount || true
           fi
 
-      - name: Install (the earlier release, for an upgrade), up to the logins
-        # Setup asks for the apps' logins at a terminal only, and stops there without one.
+      - name: Install (the earlier release, for an upgrade), at a terminal
+        # As a person runs it: at a terminal, Enter at every question (the recommended
+        # answer: strong passwords made, no TMDB key typed in). The folder is the release
+        # wanted, so the offer of a newer one (release_folder.py) is left out.
         working-directory: nekoserver
-        run: sudo SUDO_USER="$(id -un)" bash install.sh --profile media --apply </dev/null || true
+        run: |
+          yes '' | sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" script -qefc 'bash install.sh --profile media --apply' /dev/null
 
-      - name: The logins, as Enter at the accounts page answers (strong passwords made)
-        working-directory: nekoserver
-        run: sudo python3 "$RUNNER_TEMP/real_setup.py" accounts
-
-      - name: Install, the rest
-        working-directory: nekoserver
-        run: sudo SUDO_USER="$(id -un)" bash install.sh --profile media --apply </dev/null
-
-      - name: Upgrade to this release
+      - name: Upgrade to this release, without a terminal (as from the dashboard)
         if: matrix.from != ''
         working-directory: nekoserver
         run: |

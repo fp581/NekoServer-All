@@ -7,8 +7,6 @@ Run in a NekoServer folder (the release being installed); my-config.json is the 
 
   python3 lab/real_setup.py config     the settings a person with one disk answers: the
                                        media apps, both parts on the system disk
-  python3 lab/real_setup.py accounts   the logins a person at the terminal is asked for,
-                                       made for them (Enter: strong passwords made)
   python3 lab/real_setup.py check      what must be true afterwards
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
@@ -54,20 +52,6 @@ def write_config():
     config['media']['uid'] = config['media']['gid'] = 1001  # the runner's account
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
     print(f'Settings for one disk ({fstype} {uuid[:8]}...) written to {SETTINGS}')
-
-
-def make_logins():
-    """The apps' logins, as a person at the terminal answers the accounts page with Enter
-    (strong passwords made for each). Setup asks for them only at a terminal, and the
-    runner has none; once saved, setup goes on by itself. Uses the account_store of the
-    release in this folder (the same page since 1.0.0), after storage mounted the SSD."""
-    sys.path.insert(0, str(HERE))
-    import account_store
-
-    config = json.loads(SETTINGS.read_text())
-    apps = account_store.selected(config, ('media',))
-    account_store.collect(config, apps, prompt=lambda *_: '', allow_corrections=False)
-    print('Logins made for:', ', '.join(apps))
 
 
 FAILED = []
@@ -165,7 +149,7 @@ def check_server():
 
 
 if __name__ == '__main__':
-    commands = {'config': write_config, 'accounts': make_logins, 'check': check_server}
+    commands = {'config': write_config, 'check': check_server}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)

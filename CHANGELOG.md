@@ -5,6 +5,7 @@
 A clear way to update a server that runs an older release.
 
 ### Fixed
+- **An upgrade from the dashboard or the update night sets up the download sources.** Without a terminal, setup only checked the apps and left the download sources step for a terminal, so Byparr ran and Prowlarr never sent it anything: the sites Cloudflare guards stayed turned away, and the new recommended sources were never offered. The step now runs without a terminal too, as it asks nothing then: Byparr becomes Prowlarr's proxy, each site Cloudflare turns away is tried through it, Jellyfin's streaming gets the list, and the new recommended sources wait for the dashboard's **Add them** card.
 - **Sites behind Cloudflare work after an upgrade.** An upgrade sent a source through Byparr only when Prowlarr had already marked it as failing, so a site added by hand on 1.1.0 that had not failed a search yet stayed as it was and Cloudflare kept turning it away. Each source is now tried once on the upgrade, and the ones Cloudflare turns away get Byparr's tag (saved even when Cloudflare turns Byparr away too, so Prowlarr tries again at each search).
 
 ### Added
