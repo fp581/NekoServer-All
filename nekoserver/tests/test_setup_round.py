@@ -436,6 +436,8 @@ class WindowPageTests(unittest.TestCase):
         self.assertEqual((seen['label'], seen['badge']), ('STOPPED', 'Stopped'))  # stopped, not "finished"
         self.assertEqual(seen['title'], setup_gui.STOPPED_TITLE)
         seen = self.page([self.state('finished', **self.FINISHED)])
+        self.assertEqual(seen['label'], 'NOT FINISHED YET')  # a step failed: never "finished"
+        seen = self.page([self.state('finished', **{**self.FINISHED, 'complete': True})])
         self.assertEqual(seen['label'], 'FINISHED')
 
     def test_every_switch_says_yes_or_no_and_a_press_is_saved_at_once(self):
@@ -505,7 +507,7 @@ class FinishingScreenTests(unittest.TestCase):
         # The installer ran music_backup too (the music step needs it): the screen counts it.
         _, text = self.screen(self.STATES, ran=['music_backup', *self.STATES])
         self.assertIn('Done: 4 of 8 steps.', text)
-        self.assertIn('NekoServer is almost ready', text)  # half done, one thing left
+        self.assertIn('Setup needs attention', text)  # half done, one needed step failed
 
     def test_the_window_gets_the_same_title_and_count(self):
         setup_progress.enable()
@@ -544,7 +546,9 @@ class FinishingScreenTests(unittest.TestCase):
             state = window.state()
         self.assertEqual((state['done'], state['total']), (2, 3))
         self.assertIn('\nDone: 2 of 3 steps.', state['finish'])
-        self.assertEqual(state['title'], 'NekoServer is almost ready')
+        self.assertEqual(state['title'], 'Setup needs attention')
+        # The badge and the label say the same outcome as the title.
+        self.assertEqual((state['outcome']['outcome'], state['outcome']['badge']), ('attention', 'Needs fixing'))
 
 
 class LoginCommandTests(unittest.TestCase):

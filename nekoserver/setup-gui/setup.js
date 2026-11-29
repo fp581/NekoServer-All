@@ -36,7 +36,8 @@
   let pageInputs = {}; // the fields of the page shown, by key
   let pickInputs = []; // the tick boxes of a list to pick from (the "pick" page)
   let finishedShown = false; // the finishing screen is up: it stays, also once setup has closed
-  let finishBuilt = false; // the finishing page's cards are made (once: a login shown stays shown)
+  let finishBuilt = null; // the finishing page its cards were made from (once each: a login shown stays shown)
+  let finishQuestion = null; // the question setup waits on while the finishing page is open
 
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -1584,49 +1585,125 @@
     );
   }
 
-  /* The finishing page: a card for each app, the backups, what still waits, the dashboard. */
-  function buildFinish(page) {
-    const cards = page.apps.map(app => {
-      const parts = [
-        el('div', { class: 'row-title', text: app.name }),
-        el('div', { class: 'finish-states' }, ...app.states.map(stateChip))
-      ];
-      const buttons = [];
-      if (app.url) {
-        parts.push(el('code', { text: app.url }));
-        buttons.push(
-          el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
-        );
+  /* One address of an app: where it is, how it stands (checked from here or not), and Open. */
+  function addressRow(address) {
+    const parts = [el('b', { text: address.label + ': ' })];
+    if (address.url) {
+      parts.push(
+        el('code', { text: address.url }),
+        el('a', { class: 'secondary button', href: address.url, target: '_blank', rel: 'noopener', text: 'Open' })
+      );
+    }
+    parts.push(el('small', { class: 'muted', text: address.words }));
+    return el('div', { class: 'finish-address ' + (address.state || 'not_tested') }, ...parts);
+  }
+
+  /* How signing in to an app stands: its account, its saved login, this PC's Firefox, phones and TVs. */
+  function signinPart(signin) {
+    if (!signin?.states?.length) return null;
+    const parts = [el('div', { class: 'finish-states' }, ...signin.states.map(stateChip))];
+    if (signin.devices) parts.push(el('small', { class: 'muted', text: signin.devices }));
+    return el('div', { class: 'finish-signin' }, ...parts);
+  }
+
+  /* An app's card: its states, its addresses, how signing in stands, its buttons and its test. */
+  function appCard(app) {
+    const parts = [
+      el('div', { class: 'row-title', text: app.name }),
+      el('div', { class: 'finish-states' }, ...app.states.map(stateChip))
+    ];
+    const addresses = app.addresses || [];
+    parts.push(...addresses.map(addressRow));
+    const buttons = [];
+    // An app with neither address set up opens on this PC only.
+    if (app.url && !addresses.some(address => address.url)) {
+      parts.push(el('code', { text: app.url }));
+      buttons.push(
+        el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
+      );
+    }
+    const signin = signinPart(app.signin);
+    if (signin) parts.push(signin);
+    let shown = null;
+    if (app.login) {
+      const login = loginParts(app.login);
+      buttons.push(login.button, login.note);
+      shown = login.shown;
+    }
+    if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
+    if (shown) parts.push(shown);
+    if (app.test) parts.push(testRow(app.test));
+    return el('div', { class: 'retry finish-app' }, ...parts);
+  }
+
+  /* "Try this step again" on the finishing page: setup is waiting on its last question
+     (press Enter in the terminal), and this button answers it with the step to run. */
+  function retryButton(step) {
+    const button = el('button', { type: 'button', class: 'primary', text: 'Try this step again' });
+    const note = el('small', { class: 'muted' });
+    button.addEventListener('click', async () => {
+      const seq = finishQuestion?.seq;
+      if (seq == null) {
+        note.textContent = 'Setup is not waiting for this window any more. Run setup again to try this step.';
+        return;
       }
-      let shown = null;
-      if (app.login) {
-        const login = loginParts(app.login);
-        buttons.push(login.button, login.note);
-        shown = login.shown;
+      button.disabled = true;
+      let sent = null;
+      try {
+        sent = await post('api/answer', { seq, text: step });
+      } catch {
+        /* said below */
       }
-      if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
-      if (shown) parts.push(shown);
-      if (app.test) parts.push(testRow(app.test));
-      return el('div', { class: 'retry finish-app' }, ...parts);
+      if (!sent?.ok) {
+        button.disabled = false;
+        note.textContent = 'That did not reach setup. Try again, or run setup again later.';
+      }
     });
-    const list = (title, lines) =>
-      lines.length
+    return [button, note];
+  }
+
+  /* Something left to do: how it stands, what is left in plain words, and its button. */
+  function itemRow(item) {
+    const parts = [el('span', { text: item.text })];
+    if (item.todo) parts.push(el('small', { class: 'muted', text: item.todo }));
+    if (item.retry) parts.push(el('div', { class: 'row-inputs' }, ...retryButton(item.retry)));
+    return el('li', {}, ...parts);
+  }
+
+  /* The finishing page: a card for each app, what is left, the backups, the dashboard,
+     and how to come back later. */
+  function buildFinish(page) {
+    const cards = page.apps.map(appCard);
+    const list = (title, items, under) =>
+      items?.length
         ? el(
             'div',
             { class: 'retry' },
             el('div', { class: 'row-title', text: title }),
-            el('ul', {}, ...lines.map(line => el('li', { text: line })))
+            ...(under ? [el('small', { class: 'muted', text: under })] : []),
+            el('ul', {}, ...items.map(itemRow))
           )
         : null;
+    const portal = page.portal
+      ? el(
+          'div',
+          { class: 'retry' },
+          el('div', { class: 'row-title', text: 'Your apps at home (the app menu)' }),
+          addressRow({ label: 'At home', ...page.portal })
+        )
+      : null;
+    const note = page.reach_note && cards.length ? el('small', { class: 'muted', text: page.reach_note }) : null;
     const more = [
       list('Needs fixing', page.attention),
       list('Still waiting for you', page.waiting),
+      portal,
       el(
         'div',
         { class: 'retry' },
         el('div', { class: 'row-title', text: 'Backups' }),
         el('div', { class: 'finish-states' }, ...page.backups.map(stateChip))
       ),
+      list('Optional', page.optional, 'Nothing else waits for these.'),
       page.tests.length
         ? el(
             'div',
@@ -1662,34 +1739,50 @@
         )
       );
     }
+    if ((page.later || []).length) {
+      more.push(
+        el(
+          'div',
+          { class: 'retry finish-later' },
+          el('div', { class: 'row-title', text: 'Coming back later' }),
+          ...page.later.map(line => el('small', { text: line }))
+        )
+      );
+    }
     const intro = page.subheading ? el('p', { class: 'muted', text: page.subheading }) : null;
-    $('finish-page').replaceChildren(...[intro].filter(Boolean), ...cards, ...more.filter(Boolean));
+    $('finish-page').replaceChildren(...[intro].filter(Boolean), ...cards, ...[note, ...more].filter(Boolean));
   }
 
   function renderFinished(state) {
     progress(state);
-    // Setup's own verdict (the first checkup included), as the terminal shows it.
-    const ready = state.complete === true;
+    // The run's one outcome (wizard.judge): the terminal's headline, this heading, the
+    // badge and the label all say it. Without it, setup's own verdict as before.
+    const outcome = state.outcome;
+    const ready = outcome ? outcome.outcome === 'ready' : state.complete === true;
     const title = state.title || (ready ? 'NekoServer is ready' : 'NekoServer is almost ready');
     // The finishing page's own heading (finish_page: what was checked) when setup made one,
     // on every render: the terminal's title is only for a setup without that page.
     $('finish-title').textContent = state.finish_page ? state.finish_page.heading : title;
     // Stopped before the steps began (a site that could not be reached, say): not "finished".
-    $('finish-label').textContent = state.stopped ? 'STOPPED' : 'FINISHED';
-    let word = 'Needs you';
-    if (ready) {
-      word = 'Ready';
-    } else if (state.stopped) {
+    let label = outcome?.label || (ready ? 'FINISHED' : 'NOT FINISHED YET');
+    let word = outcome?.badge || (ready ? 'Ready' : 'Needs you');
+    if (state.stopped) {
+      label = 'STOPPED';
       word = 'Stopped';
     }
-    badge(word, ready ? 'done' : 'waiting');
-    // The finishing page, when setup made one: cards and buttons, no command lines.
+    $('finish-label').textContent = label;
+    badge(word, ready && !state.stopped ? 'done' : 'waiting');
+    // The question setup waits on while the page is open ("Try this step again" answers it).
+    finishQuestion = state.question;
+    // The finishing page, when setup made one: cards and buttons, no command lines. Made
+    // again only when it is a new one (after a step tried again), so a login shown stays.
     const page = state.finish_page;
     $('finish-page').hidden = !page;
     $('finish-lines').hidden = !!page;
-    if (page && !finishBuilt) {
+    const built = page ? JSON.stringify(page) : null;
+    if (page && finishBuilt !== built) {
       buildFinish(page);
-      finishBuilt = true;
+      finishBuilt = built;
     }
     // The terminal's ruled lines and its own title are the card's title here.
     $('finish-lines').textContent = state.finish

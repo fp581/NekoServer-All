@@ -864,6 +864,33 @@ main > section {
   gap: 4px;
   font-size: 13.5px;
 }
+/* an app's address at home and away, each with what was checked from here; an address
+   wraps rather than pushing the card past the window's edge */
+.finish-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13.5px;
+  min-width: 0;
+}
+.finish-address code {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.finish-address.done b {
+  color: var(--mint);
+}
+.finish-address.failed b {
+  color: var(--red);
+}
+.finish-signin,
+.finish-later,
+.finish-page li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
 a.button {
   display: inline-block;
   text-decoration: none;

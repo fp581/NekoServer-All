@@ -539,8 +539,8 @@ class FirstCheckupTests(unittest.TestCase):
         config = {'data_mount': self.tmp.name}
         self.assertFalse(wizard.finishing_screen(config, states, None, out.append, checkup=False))
         text = '\n'.join(out)
-        self.assertIn('almost ready', text)
-        self.assertNotIn('NekoServer is ready!', text)
+        self.assertIn('Setup needs attention', text)  # a failed checkup is the run's one outcome too
+        self.assertNotIn('NekoServer is ready', text)
         self.assertIn('First checkup and backup: something needs a look', text)
         self.assertTrue(wizard.finishing_screen(config, states, None, lambda s: None, checkup=True))
 

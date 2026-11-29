@@ -126,6 +126,13 @@ class PreflightTests(unittest.TestCase):
         self.assertLess(second, script.index('exec python3 "$ROOT/installer.py"'))
 
 
+def wizard_badge(outcome):
+    """(the badge, the label) setup sends with an outcome (wizard.OUTCOME_BADGE)."""
+    import wizard
+
+    return wizard.OUTCOME_BADGE[outcome]
+
+
 class SetupWindowTests(unittest.TestCase):
     """setup.js run in Node against a stand-in page (skipped without Node)."""
 
@@ -1240,6 +1247,64 @@ class SetupWindowTests(unittest.TestCase):
             'finish_page': page,
         }
         self.assertEqual(self.page([done, done])['title'], 'Setup is incomplete. Review the remaining steps below.')
+
+    def test_the_badge_and_the_label_say_the_runs_one_outcome(self):
+        """The badge came from the terminal's verdict and the heading from the finishing
+        page's: "Ready" stood beside "Setup is incomplete", and the label said FINISHED
+        whatever happened."""
+        done = {**self.choose(), 'phase': 'finished', 'steps': [], 'finish': ['x'], 'title': 'x', 'complete': True}
+        for outcome, badge, label in (
+            ('ready', 'Ready', 'FINISHED'),
+            ('pending', 'Needs you', 'NOT FINISHED YET'),
+            ('attention', 'Needs fixing', 'NEEDS ATTENTION'),
+        ):
+            with self.subTest(outcome):
+                said = dict(zip(('badge', 'label'), wizard_badge(outcome)))
+                seen = self.page([{**done, 'outcome': {'outcome': outcome, 'optional': 0, **said}}])
+                self.assertEqual((seen['badge'], seen['label']), (badge, label))
+        # A window of an older setup, without the outcome: the verdict, and never FINISHED unless ready.
+        seen = self.page([{**done, 'complete': False}])
+        self.assertEqual((seen['badge'], seen['label']), ('Needs you', 'NOT FINISHED YET'))
+        seen = self.page([{**done, 'stopped': True, 'complete': False}])
+        self.assertEqual((seen['badge'], seen['label']), ('Stopped', 'STOPPED'))
+
+    def test_the_finishing_page_says_what_is_left_and_tries_a_step_again(self):
+        import finish_page
+        import wizard
+        from test_finish_window import FULL, JUDGED
+
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            page = finish_page.page({'dashboard': {'port': 8787}, 'data_mount': '/srv'}, FULL, True, JUDGED, ['docker'])
+        waiting = {'seq': 41, 'text': '', 'secret': False, 'kind': 'text', 'context': [], 'page': None}
+        done = {
+            **self.choose(),
+            'phase': 'finished',
+            'steps': [],
+            'finish': ['x'],
+            'title': 'x',
+            'finish_page': page,
+            'question': waiting,
+            'outcome': {'outcome': 'attention', 'optional': 1, 'badge': 'Needs fixing', 'label': 'NEEDS ATTENTION'},
+        }
+        seen = self.page([done, {**done, 'finishRetry': True}])
+        self.assertIn(['api/answer', {'seq': 41, 'text': 'docker'}], seen['posts'])
+        text = seen['finishText']
+        for words in (
+            'Needs fixing',
+            finish_page.TODO_SAID['retry_step'],
+            finish_page.TODO_SAID['enter_login'],
+            'Optional',
+            'At home: ',
+            'https://192.168.1.20:8096/',
+            'not checked from here',
+            'Your apps at home (the app menu)',
+            'Coming back later',
+            finish_page.DEVICES_SAID,
+        ):
+            self.assertTrue([t for t in text if words in t], words)
+        # What is needed comes before the optional extras.
+        first = next(i for i, t in enumerate(text) if t == 'Still waiting for you')
+        self.assertLess(first, next(i for i, t in enumerate(text) if t == 'Optional'))
 
 
 class SavedSettingsTests(unittest.TestCase):
