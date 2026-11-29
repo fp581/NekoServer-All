@@ -21,6 +21,7 @@ import guided_setup
 import neko_common
 import setup_gui
 import setup_progress
+import setup_stages
 from neko_common import (
     ASSISTANT,
     VERSION,
@@ -72,6 +73,48 @@ STEPS = {
     'maintenance': 'Weekly app updates and a monthly backup check',
     'backup_cards': 'Backup cards',
 }
+
+# The headings the steps are shown under while setup runs (setup_stages.grouped), in
+# this order. Every step belongs to exactly one (tests/test_setup_stages.py checks it):
+# a step added to STEPS or to a profile needs its line here too.
+STEP_GROUPS = (
+    ('Getting this PC ready', ('system', 'server_os', 'docker', 'recovery', 'recovery_checkpoint')),
+    ('Drives and storage', ('network_storage', 'storage', 'capacity')),
+    (
+        'Your apps',
+        (
+            'account_credentials',
+            'media',
+            'photos',
+            'nextcloud',
+            'accounts',
+            'hardware_video',
+            'onboarding',
+            'music',
+            'assistant',
+            'tv',
+            'desktop',
+            'dashboard',
+        ),
+    ),
+    # (A step's place in its group's tuple does not matter: the steps are shown in the
+    # run's order. Tailscale is last: tests/test_spec_t25_tailscale.py reads a list with
+    # 'tailscale' among its first two words as one of its commands.)
+    ('Access from your devices', ('gateway_lan', 'gateway_tailnet', 'samba', 'tailscale')),
+    (
+        'Backups and upkeep',
+        (
+            'photo_preservation',
+            'photo_backup',
+            'app_backup',
+            'music_backup',
+            'host_backup',
+            'maintenance',
+            'backup_cards',
+        ),
+    ),
+    ('Checks', ('media_monitor', 'heartbeat', 'notifications')),
+)
 
 WELCOME = [
     f'Welcome to NekoServer {VERSION}.',
@@ -220,7 +263,7 @@ def setup_window(path, output):
     if not config:
         return None
     try:
-        window = setup_gui.Window(path, config, STEPS, config.get('profiles', {}).get('full', []))
+        window = setup_gui.Window(path, config, STEPS, config.get('profiles', {}).get('full', []), groups=STEP_GROUPS)
     except (OSError, RuntimeError, ValueError):
         return None
     if setup_gui.open_window(config, window.url):
@@ -418,7 +461,7 @@ def first_page(path, asking):
     )
     while True:
         config = read_json(path) or {}
-        show_stage(window, 'apps')
+        show_stage(window, 'apps', output=output)
         extras = show_first_page(config, output)
         answer = None
         while answer is None:
@@ -461,8 +504,8 @@ def review_page(path, chosen, asking):
     setup window. APPROVED, STOPPED or BACK (to the first page)."""
     _, output, window, _ = asking
     config = read_json(path) or {}
+    show_stage(window, 'review', chosen['lines'], output)
     show_review(config, chosen['lines'], output)
-    show_stage(window, 'review', chosen['lines'])
     install = explanations.APPLY if neko_common.server_exists(config) else explanations.INSTALL
     question = (
         f'\n{install}? Type yes to go on, back to change your choices, or no to stop'
@@ -475,7 +518,11 @@ def review_page(path, chosen, asking):
     return answer
 
 
-def show_stage(window, stage, storage_lines=()):
+def show_stage(window, stage, storage_lines=(), output=None):
+    """A page before the approval: shown in the window, and its stage's heading said in
+    the terminal (again each time the page is shown anew, as the page itself is)."""
+    if output is not None:
+        setup_stages.announce(setup_stages.PAGE_STAGES[stage], output, again=True)
     if window is not None:
         window.show(stage, storage_lines)
 
@@ -531,7 +578,7 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     while True:
         if not first_page(path, asking):
             return False
-        show_stage(window, 'storage')
+        show_stage(window, 'storage', output=output if storage else None)
         chosen = storage(path, output) if storage else NOTHING_AHEAD
         if chosen is None:
             return False
@@ -1165,6 +1212,25 @@ def settled(states, plan):
     return all((states.get(name) or {}).get('status') in ('success', 'unavailable') for name in plan)
 
 
+def failure_card_of(name, states, ran, plan, tried_out=0):
+    """The step's failure card (failure_card.py), from the run's own plan: what each step
+    needs, and where the log is now."""
+    import failure_card
+
+    logged = setup_progress.last('log')
+    return failure_card.card(
+        name,
+        states.get(name),
+        states,
+        title,
+        needs=(ran or {}).get('needs') or {},
+        plan=plan,
+        log_path=(logged or {}).get('path', ''),
+        tried_out=tried_out,
+        optional=name in neko_common.OPTIONAL_STEPS,
+    )
+
+
 def retry_unfinished(execute, args, code, default_state, asked=None, output=print, most=3):
     """After the run, while setup still holds its lock: every step that did not finish,
     with its reason, the fix setup knows (known_fixes.py) and "Retry this step". A retry
@@ -1190,6 +1256,7 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
                 'title': title(name),
                 'reason': states[name].get('reason', 'no reason recorded'),
                 'fix': known_fixes.fix_for(states[name].get('reason')),
+                'card': failure_card_of(name, states, ran, plan),
             }
             for number, name in enumerate(names, 1)
         ]
@@ -1202,6 +1269,8 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         code = execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': name})) or 1
         after = read_json(state_file(read_json(args.config), default_state))
         if tried[name] >= most and (after.get(name) or {}).get('status') != 'success':
+            # The window says it on the step's card too, not only the terminal.
+            setup_progress.event('tried_out', name=name, times=most)
             output(
                 f'\n{title(name)} was tried {most} times and still does not finish. Run  sudo bash install.sh  '
                 'again later for it; everything that is done stays done.'
@@ -1212,6 +1281,7 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
 def after_setup(code, path, default_state, output, window):
     """The first checkup when everything finished, then the finishing screen (in the
     window too). The exit code: 0 only when every step is done."""
+    setup_stages.announce('ready', output)
     config = read_json(path)
     states = read_json(state_file(config, default_state))
     ran = setup_progress.last('plan')
@@ -1313,6 +1383,7 @@ def run_steps(execute, path, default_state, straight, asking):
     prompt, output, window = asking
     if window is not None:
         window.freeze()
+    setup_stages.announce('install', output)
     default_state = checked_path(default_state)
     args = argparse.Namespace(
         all=False,
@@ -1356,6 +1427,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         + (' (just created for you; you do not need to edit it).' if created else '.')
     )
     setup_progress.enable()
+    setup_stages.begin()
     window = setup_window(path, output) if prompt is builtins.input else None
     # "Continue unfinished setup" goes straight to the steps left (gate runs B7 and J03:
     # the first page, the drive questions and "Change any of these answers?" came first).
@@ -1382,4 +1454,5 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
                 window.delivered.wait(WINDOW_FETCHES_END)
             window.stop()
         setup_progress.disable()
+        setup_stages.end()
     return exit_code

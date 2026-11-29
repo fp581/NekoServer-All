@@ -1222,10 +1222,140 @@ a.button {
   }
 }
 
+/* Where you are: the six stages in a row under the top bar. The stage shown has the
+   purple ring, a stage gone through its mint number; the words never change weight, so
+   nothing moves when the stage does. */
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 8px 18px;
+  list-style: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.stage-number {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.stage.now {
+  color: var(--text);
+}
+.stage.now .stage-number {
+  background: var(--purple);
+  color: var(--bg);
+}
+.stage.active .stage-number {
+  box-shadow: inset 0 0 0 2px var(--purple);
+}
+.stage.done .stage-number {
+  background: color-mix(in srgb, var(--mint) 22%, transparent);
+  color: var(--mint);
+}
+/* the steps under their headings: a heading with its status, folded open on its steps */
+.steps li.group-row {
+  display: block;
+  padding: 0;
+}
+.group summary {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 620;
+  list-style: none;
+}
+.group summary::-webkit-details-marker {
+  display: none;
+}
+.group-status {
+  color: var(--muted);
+  font-weight: 400;
+}
+.group.running > summary {
+  background: var(--purple-soft);
+  box-shadow: inset 3px 0 0 var(--purple);
+}
+.group.success > summary .mark {
+  color: var(--mint);
+}
+.group.needs_setup > summary .mark,
+.group.needs_setup .group-status {
+  color: var(--amber);
+}
+.group.failed > summary .mark,
+.group.failed .group-status {
+  color: var(--red);
+}
+.group-steps {
+  margin: 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+/* an optional step: its failure is not one of a required step */
+.steps li.optional.failed .mark {
+  color: var(--amber);
+}
+/* a step that did not finish: its four lines, then its details */
+.card-lines {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.card-line b {
+  display: block;
+  font-weight: 650;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.card-line span {
+  overflow-wrap: anywhere;
+}
+.card-details,
+.now-details {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.card-details summary,
+.now-details summary {
+  cursor: pointer;
+  width: max-content;
+}
+.card-details p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
 /* Hidden means hidden, whatever display a class gave the element: last, so it wins at
    equal specificity. */
 [hidden],
 #choose[hidden],
+.stages[hidden],
 .notice[hidden],
 .notices[hidden],
 .running[hidden],

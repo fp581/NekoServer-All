@@ -22,6 +22,8 @@ import termios
 import threading
 import time
 
+import setup_stages
+
 _events = []
 _lock = threading.Lock()
 _path = None
@@ -276,6 +278,9 @@ def page(form, fields, **options):
     Before each prompt, page_asks names the field; page_answer gives what the window
     sent for a field, so that prompt is not asked."""
     global _page
+    # A password or the backup times begin the access stage: its heading, in the terminal
+    # alone (in no question's context in the window, which shows the stage at its top).
+    setup_stages.page_opened(form, lambda line: screen_only(line + '\n'))
     with _lock:
         _page = {
             'form': form,

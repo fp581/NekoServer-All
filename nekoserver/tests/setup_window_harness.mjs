@@ -15,6 +15,7 @@ function element(id) {
     hidden: false,
     disabled: false,
     checked: false,
+    open: false,
     value: '',
     textContent: '',
     className: '',
@@ -358,9 +359,60 @@ const accounts = (elements['ask-page-accounts']?.children ?? []).map(row => [
   !row.children[1].hidden,
   !row.children[2].hidden
 ]);
+// A failed step's card: [label, text] for each of its lines, the fix's steps, the details.
+const cardOf = parts => {
+  const lines = parts.find(part => part.className === 'card-lines');
+  if (!lines) return null;
+  const fix = parts.find(part => part.className === 'retry-fix');
+  const details = parts.find(part => part.className === 'card-details');
+  return {
+    lines: lines.children.map(line => line.children.map(part => part.textContent)),
+    fix: fix ? fix.children.map(li => li.textContent) : null,
+    details: details.children.filter(Boolean).map(part => part.textContent)
+  };
+};
+// The steps under their headings: [its class, its title, its status, open, its steps' lines, their cards].
+const groupsOf = list =>
+  (list?.children ?? [])
+    .filter(row => row.className === 'group-row')
+    .map(row => {
+      const group = row.children[0];
+      const summary = group.children[0];
+      const steps = group.children[1].children;
+      return [
+        group.className,
+        summary.children[1].textContent,
+        summary.children[2].textContent,
+        group.open,
+        steps.map(li => li.children[1].children[0]),
+        steps.map(li => cardOf(li.children[1].children.slice(1))).filter(Boolean)
+      ];
+    });
 console.log(
   JSON.stringify({
     posts,
+    stages: elements.stages?.hidden
+      ? null
+      : (elements.stages?.children ?? []).map(li => [li.className, li.children[1].textContent]),
+    groups: groupsOf(elements.steps),
+    groupsFinal: groupsOf(elements['steps-final']),
+    flatCards: (elements.steps?.children ?? [])
+      .filter(li => li.className !== 'group-row')
+      .map(li => cardOf(li.children[1].children.slice(1)))
+      .filter(Boolean),
+    nowDetails: [
+      elements['now-details']?.hidden ?? null,
+      elements['now-details']?.open ?? null,
+      (elements['now-notes']?.children ?? []).map(li => li.textContent),
+      elements['now-log']?.textContent ?? ''
+    ],
+    retryCards: (elements['ask-page']?.children ?? [])
+      .filter(card => card.className === 'retry')
+      .map(card => ({
+        title: card.children[0].textContent,
+        card: cardOf(card.children),
+        button: card.children[card.children.length - 1].textContent
+      })),
     savesAtOnce,
     parts,
     subs,
