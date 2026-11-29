@@ -692,8 +692,9 @@ class OptionalAnswersTests(unittest.TestCase):
         onboard.refuse_option_mixes(p, a)
         cmd, _ = onboard.connector_command(a, ['prowlarr', 'sonarr'], Path('/srv/x'), Path('/mnt/y'))
         self.assertEqual(cmd[cmd.index('--indexers') + 1], '--no-picker')
+        alone = p.parse_args(['--config', 'my-config.json', '--configure', '--no-picker'])
         with mock.patch('sys.stderr'), self.assertRaises(SystemExit):
-            onboard.refuse_option_mixes(p, p.parse_args(['--config', 'my-config.json', '--configure', '--no-picker']))
+            onboard.refuse_option_mixes(p, alone)
 
 
 def onboarding_words():
