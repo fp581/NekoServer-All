@@ -283,7 +283,8 @@ class DesktopStepTests(unittest.TestCase):
             f'ExecStart=/usr/bin/python3 -Es {release}/browser_signin.py run --config {release}/config.json', service
         )
         self.assertIn('OnBootSec=3min', (folder / desktop.SIGNIN_TIMER).read_text())
-        self.assertEqual(ran[-1], ['systemctl', 'enable', '--now', 'nekoserver-browser-signin.timer'])
+        self.assertIn(['systemctl', 'enable', '--now', 'nekoserver-browser-signin.timer'], ran)
+        self.assertEqual(ran[-1], ['systemctl', 'reset-failed', desktop.SIGNIN_SERVICE])  # stopped at work: no failure
         # Every app signed in: the job is taken away.
         done = {'apps': {'jellyfin': 'signed_in'}, 'tries': 1}
         self.assertFalse(desktop.finish_later(self.config, done, self.log.append, run))
@@ -370,6 +371,58 @@ class DesktopStepTests(unittest.TestCase):
         self.assertEqual(len(said), 1)
         self.assertIn('OnUnitInactiveSec=30s', desktop.signin_units(self.data, self.data)[desktop.SIGNIN_TIMER])
 
+    def test_the_job_takes_itself_away_without_stopping_itself(self):
+        """Seen on a real PC: finishing, the job stopped its own service, which ended it
+        before its files were removed and before it had said that Firefox can be opened
+        again; it showed as failed each time."""
+        folder = self.data / 'units'
+        folder.mkdir(parents=True)
+        ran = []
+        run = lambda argv, **how: ran.append(argv) or mock.Mock(returncode=0)
+        waiting = {'user': USER.pw_name, 'apps': {'jellyfin': 'not_signed_in'}, 'tries': 1}
+        done = {'user': USER.pw_name, 'apps': {'jellyfin': 'signed_in'}, 'tries': 2}
+        stamp = self.data / browser_signin.ASKED_STAMP
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text('')
+        with (
+            mock.patch.object(desktop, 'SYSTEMD_UNITS', folder),
+            mock.patch.object(desktop, 'check_units'),
+            mock.patch.object(
+                desktop, 'write_units', lambda units: [(folder / n).write_text(t) for n, t in units.items()]
+            ),
+            mock.patch.object(browser_signin, 'tell', return_value=True) as told,
+        ):
+            desktop.finish_later(self.config, waiting, self.log.append, run)
+            self.assertEqual(len(list(folder.iterdir())), 2)
+            ran.clear()
+            self.assertFalse(desktop.finish_later(self.config, done, self.log.append, run, own_job=True))
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertNotIn(['systemctl', 'stop', desktop.SIGNIN_SERVICE], ran)
+        self.assertEqual(ran[0], ['systemctl', 'disable', '--now', desktop.SIGNIN_TIMER])
+        told.assert_called_once()  # said before anything is taken away
+        self.assertEqual(told.call_args.args[1:], browser_signin.DONE_SAID)
+
+    def test_setup_run_with_firefox_open_keeps_what_was_signed_in_before(self):
+        """1.1.0, a real PC: every app was signed in; setup ran again while Firefox was
+        open, wrote "not signed in" for all of them, and the job asked the person to close
+        Firefox once more for nothing."""
+
+        def signed(logins, user, home, output):
+            return {app: 'signed_in' for app, *_ in logins}
+
+        def firefox_open(logins, user, home, output):
+            raise browser_signin.Refused('Firefox is open')
+
+        first = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=signed)
+        self.assertNotIn('not_signed_in', first['apps'].values())
+        again = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=firefox_open)
+        self.assertEqual(again['apps'], first['apps'])
+        self.assertEqual((again['reasons'], again['tries']), ({}, 0))
+        # Another person's report says nothing about this one's browser.
+        other = mock.Mock(pw_name='someone-else', pw_dir=USER.pw_dir, pw_uid=USER.pw_uid)
+        theirs = desktop.sign_browser_in(self.ctx, other, Path(USER.pw_dir), sign_in_all=firefox_open)
+        self.assertEqual(set(theirs['apps'].values()), {'not_signed_in'})
+
     def test_tries_that_start_firefox_stay_five_minutes_apart(self):
         """The job runs every half minute to notice Firefox being closed; an app that is
         down for a while must not use up its twelve tries in ten minutes."""
@@ -382,6 +435,9 @@ class DesktopStepTests(unittest.TestCase):
         self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + browser_signin.TRY_EVERY))
         # Waiting for Firefox to be closed is no try: the sign-in follows at once.
         report.write_text(json.dumps({'apps': {'jellyfin': 'not_signed_in'}, 'tries': 0}))
+        self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + 1))
+        # Every app signed in meanwhile (setup did it): nothing to wait for, the job ends itself.
+        report.write_text(json.dumps({'apps': {'jellyfin': 'signed_in'}, 'tries': 1}))
         self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + 1))
         report.write_text('not json')
         self.assertFalse(browser_signin.tried_lately(report, now=lambda: at + 1))

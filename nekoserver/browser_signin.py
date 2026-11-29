@@ -337,8 +337,11 @@ def tried_lately(report, now=time.time):
     use up the job's tries in ten minutes."""
     try:
         saved = json.loads(Path(report).read_text())
-        tried = isinstance(saved, dict) and saved.get('tries', 0) > 0
-        return bool(tried) and now() - Path(report).stat().st_mtime < TRY_EVERY
+        apps = saved.get('apps') if isinstance(saved, dict) else None
+        # Only while an app is still to sign in: with all of them signed in (setup did it
+        # meanwhile) the job has nothing to wait for, and takes itself away.
+        waiting = isinstance(apps, dict) and 'not_signed_in' in apps.values()
+        return waiting and saved.get('tries', 0) > 0 and now() - Path(report).stat().st_mtime < TRY_EVERY
     except (OSError, ValueError, TypeError):
         return False
 
@@ -454,7 +457,7 @@ def main(argv=None):
         user, home = tv.desktop_user(config)
     except (KeyError, RuntimeError) as exc:
         print(f'Browser sign-in: no desktop user on this server ({exc})')
-        desktop.finish_later(config, None, print)
+        desktop.finish_later(config, None, print, own_job=True)
         return 0
     if in_use(user):
         # Asked once a day, then watched for: closed for a minute is enough (1.1.0; before,
@@ -469,7 +472,7 @@ def main(argv=None):
     if tried_lately(Path(config['data_mount']) / desktop.SIGNIN_REPORT):
         return 0
     report = desktop.sign_browser_in(ctx, user, home, from_setup=False)
-    desktop.finish_later(config, report, print)  # says on the desktop when every app is signed in
+    desktop.finish_later(config, report, print, own_job=True)  # says on the desktop when every app is signed in
     return 0
 
 

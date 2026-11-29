@@ -16,6 +16,7 @@ import browser_signin
 from modules import tv
 from modules.dashboard import LAUNCHER
 from neko_common import (
+    MANAGED_UNIT,
     APPS,
     MEDIA_APPS,
     SYSTEMD_UNITS,
@@ -149,7 +150,7 @@ def signin_units(data, release):
     }
 
 
-def finish_later(config, report, log, run=subprocess.run):
+def finish_later(config, report, log, run=subprocess.run, own_job=False):
     """The job switched on while an app is still not signed in, and taken away once all
     are (or nothing is to sign in). Returns whether it is on."""
     units = [SYSTEMD_UNITS / name for name in (SIGNIN_TIMER, SIGNIN_SERVICE)]
@@ -161,13 +162,33 @@ def finish_later(config, report, log, run=subprocess.run):
         )
         pending = False
     if not pending:
+        # Said first: taking the job away may end the program that says it (below).
+        told_done(config, report)
+        if own_job:
+            # The job taking itself away (`own_job`) must not stop its own service: that
+            # ended it on the spot, before its files were removed (seen on a real PC: the
+            # job "failed" each time it finished, its units stayed, and the person was
+            # never told that Firefox could be opened again). The timer goes, the files
+            # go, and the service ends by itself as this program does.
+            there = [path for path in units if own_unit_file(path)]
+            if there:
+                run(
+                    ['systemctl', 'disable', '--now', SIGNIN_TIMER],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                for path in there:
+                    path.unlink()
+                run(['systemctl', 'daemon-reload'], check=False, capture_output=True, text=True, timeout=60)
+            return False
         from modules._schedules import remove
 
         remove(units, run, lambda line: None)
         # Taken away while it was at work (setup ran meanwhile), the job ends "failed" in
         # systemd's list though nothing is wrong (seen on a real server): forgotten there.
         run(['systemctl', 'reset-failed', SIGNIN_SERVICE], check=False, capture_output=True, text=True, timeout=60)
-        told_done(config, report)
         return False
     data = safe_path(config['data_mount'])
     definitions = signin_units(data, data / 'installer' / 'releases' / ('v' + VERSION))
@@ -175,6 +196,8 @@ def finish_later(config, report, log, run=subprocess.run):
     write_units(definitions)
     for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', SIGNIN_TIMER]):
         run(command, check=True, capture_output=True, text=True, timeout=60)
+    # The job stopped while at work (its unit written again) is no failure to show.
+    run(['systemctl', 'reset-failed', SIGNIN_SERVICE], check=False, capture_output=True, text=True, timeout=60)
     return True
 
 
@@ -195,6 +218,29 @@ def told_done(config, report, tell=None):
     (tell or browser_signin.tell)(user, *browser_signin.DONE_SAID)
     stamp.unlink(missing_ok=True)
     return True
+
+
+def signed_in_before(config, user):
+    """The apps the last report says this person's browser is signed in to."""
+    try:
+        earlier = json.loads(safe_path(Path(config['data_mount']) / SIGNIN_REPORT).read_text())
+    except (OSError, ValueError):
+        return set()
+    if (
+        not isinstance(earlier, dict)
+        or earlier.get('user') != user.pw_name
+        or not isinstance(earlier.get('apps'), dict)
+    ):
+        return set()
+    return {app for app, state in earlier['apps'].items() if state == 'signed_in'}
+
+
+def own_unit_file(path):
+    """A unit file that is there and NekoServer's own (never one someone else wrote)."""
+    try:
+        return path.is_file() and path.read_text().startswith(MANAGED_UNIT)
+    except OSError:
+        return False
 
 
 def tries_before(config):
@@ -248,8 +294,14 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     except (OSError, ValueError) as exc:
         ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
         results = {app: 'the browser could not be started' for app, *_ in logins}
-    done = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
     waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
+    if waited:
+        # Nothing was looked at, so what an earlier run found still stands (1.1.0, seen on a
+        # real PC: setup run with Firefox open marked every app "not signed in" though all
+        # were, and the person was asked to close Firefox once more for nothing).
+        earlier = signed_in_before(ctx.config, user)
+        results = {app: ('already' if app in earlier else result) for app, result in results.items()}
+    done = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
     report = {
         'user': user.pw_name,
         'browser': 'firefox',
@@ -258,7 +310,7 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
         'tries': (0 if from_setup else tries_before(ctx.config)) + (0 if waited else 1),
     }
     atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
-    if done:
+    if done and not waited:
         ctx.log('Browser sign-in: signed in on this PC to ' + ', '.join(APPS[app][0] for app in done))
     return report
 
