@@ -184,7 +184,11 @@ jobs:
         # wanted, so the offer of a newer one (release_folder.py) is left out.
         working-directory: nekoserver
         run: |
-          yes '' | sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" script -qefc 'bash install.sh --profile media --apply' /dev/null
+          # One Enter every 3 seconds (for 40 minutes at most): typed ahead all at once, they
+          # are thrown away by a password question (getpass empties what was typed ahead),
+          # and an endless stream floods the log until the runner stops.
+          for _ in $(seq 800); do echo; sleep 3; done \
+            | sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" script -qefc 'bash install.sh --profile media --apply' /dev/null
 
       - name: Upgrade to this release, without a terminal (as from the dashboard)
         if: matrix.from != ''
