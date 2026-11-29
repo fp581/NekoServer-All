@@ -935,7 +935,11 @@
     user.value = page.fields['user:' + app.id] || '';
     const password = hiddenInput('pass:' + app.id, 'Password for ' + app.name);
     const again = hiddenInput('again:' + app.id, 'The same password again for ' + app.name);
-    password.placeholder = app.pin ? 'PIN (6 to 8 digits)' : 'Password';
+    password.placeholder = app.pin
+      ? 'PIN (6 to 8 digits)'
+      : app.least
+        ? 'Password (at least ' + app.least + ' characters)'
+        : 'Password';
     again.placeholder = 'The same again';
     // A secret of the server itself (the dashboard PIN, the shared folders' password): no user name.
     if (app.secret_only) user.hidden = true;
@@ -950,7 +954,9 @@
       el('span', { class: 'row-title', text: app.name }),
       typed,
       made,
-      app.existing ? el('small', { text: page.existing }) : null
+      app.existing ? el('small', { text: page.existing }) : null,
+      // Why a row is typed in with either choice (the backup password: never made for you).
+      app.note ? el('small', { text: app.note }) : null
     );
     accountRows.push({ app, user, password, again, typed, made });
     // Off with the other controls while the answer is on its way.
@@ -962,10 +968,11 @@
     return pickInputs.find(input => input.checked)?.value || '';
   }
 
-  /* A row is typed in with your own logins, and always for an app that has data already. */
+  /* A row is typed in with your own logins, and always for an app that has data already
+     and for the backup password. */
   function showAccountRows() {
     for (const row of accountRows) {
-      const typed = accountsMode() === '2' || row.app.existing;
+      const typed = accountsMode() === '2' || row.app.existing || row.app.always;
       row.typed.hidden = !typed;
       row.made.hidden = typed;
     }
@@ -1000,6 +1007,7 @@
     // No PIN is a choice: phones can then only look at the dashboard.
     if (app.pin && !password && !again) return '';
     if (!password) return app.name + ': fill in a ' + (app.pin ? 'PIN' : 'password') + '.';
+    if (app.least && password.length < app.least) return app.name + ': use at least ' + app.least + ' characters.';
     if (password !== again) return app.name + ': the two passwords are not the same.';
     return '';
   }

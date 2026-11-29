@@ -226,26 +226,7 @@ def run(ctx):
     # Installed native worker has no dependency on the original working directory.
     units = definitions(config, binary, guard)
     check_units(units, 'maintenance')
-    import backup_secrets
-
-    if backup_secrets.configured():
-        # Kept from before (also after new drives): which backup password is in force.
-        ctx.log(backup_secrets.kept_key())
-    elif sys.stdin.isatty():
-        # No key chosen (three mismatches, or Ctrl+D): the monthly update is still
-        # installed; its snapshots keep the password files unencrypted until a key exists.
-        try:
-            backup_secrets.setup(out=ctx.log)
-        except (RuntimeError, EOFError) as exc:
-            ctx.log(
-                f'Backup key not set up ({exc or "stopped at the prompt"}): run  sudo python3 backup_secrets.py --setup  '
-                'later; until then monthly snapshots keep the app password files UNENCRYPTED inside data.tar (readable by root only)'
-            )
-    else:
-        ctx.log(
-            'Backup key not set up: until you run  sudo python3 backup_secrets.py --setup  in a terminal, monthly snapshots keep the app password files '
-            'UNENCRYPTED inside data.tar on the HDD (readable by root only), so a restore still has them'
-        )
+    backup_key(ctx)
     atomic_json(guard, guard_settings(config))
     write_units(units)
     for args in (
@@ -270,6 +251,34 @@ def run(ctx):
         + str(opts.get('keep_snapshots', 3) or 'all')
         + ' complete monthly snapshots are kept.'
     )
+
+
+def backup_key(ctx):
+    """The backup key, made once with the backup password (backup_secrets.setup)."""
+    import account_store
+    import backup_secrets
+
+    # Chosen on the accounts page before the approval (account_store.ask_ahead): the key
+    # is made with it and nothing is asked here. Only in memory, never in a file or log.
+    chosen = account_store.AHEAD.pop('backup', None)
+    if backup_secrets.configured():
+        # Kept from before (also after new drives): which backup password is in force.
+        ctx.log(backup_secrets.kept_key())
+    elif chosen or sys.stdin.isatty():
+        # No key chosen (three mismatches, or Ctrl+D): the monthly update is still
+        # installed; its snapshots keep the password files unencrypted until a key exists.
+        try:
+            backup_secrets.setup(out=ctx.log, chosen=chosen)
+        except (RuntimeError, EOFError) as exc:
+            ctx.log(
+                f'Backup key not set up ({exc or "stopped at the prompt"}): run  sudo python3 backup_secrets.py --setup  '
+                'later; until then monthly snapshots keep the app password files UNENCRYPTED inside data.tar (readable by root only)'
+            )
+    else:
+        ctx.log(
+            'Backup key not set up: until you run  sudo python3 backup_secrets.py --setup  in a terminal, monthly snapshots keep the app password files '
+            'UNENCRYPTED inside data.tar on the HDD (readable by root only), so a restore still has them'
+        )
 
 
 FINISHING = (RESUME_SERVICE, RETRY_SERVICE, RETRY_TIMER)
