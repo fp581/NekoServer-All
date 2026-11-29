@@ -299,7 +299,7 @@ def give_key(config, log=print, factory=None):
         if client is None:
             raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
         rows = connect(client, root, True, ask=lambda *_: key, log=log)
-    except (SetupRequired, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
         log(f'Streaming in Jellyfin could not take the key yet ({exc})')
         return 1
     finally:
