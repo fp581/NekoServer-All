@@ -682,6 +682,19 @@ class OptionalAnswersTests(unittest.TestCase):
             self.assertIn('--indexers', cmd)
             self.assertFalse([line for line in printed if 'Playback test' in line])
 
+    def test_the_connecting_program_takes_the_kept_sources_answer_and_hands_it_on(self):
+        # Seen on an upgrade from 1.1.0, answers kept: onboard.py refused --no-picker and
+        # connecting the apps ended unfinished.
+        onboard = load('onboard_no_picker', 'onboard.py')
+        with mock.patch.object(onboard, 'checked_settings', str):  # no settings file read
+            p = onboard.arguments()
+        a = p.parse_args(['--config', 'my-config.json', '--configure', '--apply', '--indexers', '--no-picker'])
+        onboard.refuse_option_mixes(p, a)
+        cmd, _ = onboard.connector_command(a, ['prowlarr', 'sonarr'], Path('/srv/x'), Path('/mnt/y'))
+        self.assertEqual(cmd[cmd.index('--indexers') + 1], '--no-picker')
+        with mock.patch('sys.stderr'), self.assertRaises(SystemExit):
+            onboard.refuse_option_mixes(p, p.parse_args(['--config', 'my-config.json', '--configure', '--no-picker']))
+
 
 def onboarding_words():
     from modules import onboarding
