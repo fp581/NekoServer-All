@@ -103,6 +103,23 @@ class NewSourceTests(unittest.TestCase):
         # The proxy itself is saved without Prowlarr's test (Byparr may still be starting).
         self.assertIn(('POST', '/indexerproxy?forceSave=true'), prowlarr.calls)
 
+    def test_a_site_prowlarr_sent_to_byparr_by_itself_is_added_all_the_same(self):
+        # The Pirate Bay in the real-apps run of 2026-11-29: refused at once with
+        # "Empty cookies returned by FlareSolverr", and left to be added by hand.
+        prowlarr = Prowlarr(stubborn={'The Pirate Bay'})
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            made = connect.created_indexer({'name': 'The Pirate Bay', 'tags': []}, 'The Pirate Bay', 'k')
+        self.assertEqual(made['tags'], [7])
+        self.assertIn(('POST', '/indexer?forceSave=true'), prowlarr.calls)
+
+    def test_a_site_already_sent_through_byparr_is_added_without_a_second_try(self):
+        prowlarr = Prowlarr(stubborn={'EZTV'})
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            connect.cloudflare_tag('k')
+            made = connect.created_indexer({'name': 'EZTV', 'tags': [7]}, 'EZTV', 'k')
+        self.assertEqual(made['tags'], [7])
+        self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer')]), 1)
+
     def test_other_sites_are_reached_directly(self):
         prowlarr = Prowlarr(guarded={'EZTV'})
         with mock.patch.object(connect, 'request', prowlarr), quiet():
