@@ -163,13 +163,24 @@ class WizardFlowTests(unittest.TestCase):
     def test_saying_no_changes_nothing(self):
         execute = mock.Mock()
         out = []
-        code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        # A PC with no server yet (this test ran on a real server and was told "Nothing was changed").
+        with mock.patch.object(wizard.neko_common, 'server_exists', return_value=False):
+            code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
         execute.assert_not_called()
         said = next(line for line in out if 'No apps were set up' in line)
         # Only Arch updates the whole system before setup (said on Ubuntu, where it never ran).
         self.assertNotIn('The system update and', said)
         self.assertIn('on Arch the whole system was updated first', said)
+
+    def test_saying_no_on_a_server_that_has_its_apps_says_nothing_was_changed(self):
+        # 1.1.0, a first install in a VM: "no" at the review of a running server was told
+        # "No apps were set up. Only the packages NekoServer needs were installed".
+        out = []
+        with mock.patch.object(wizard.neko_common, 'server_exists', return_value=True):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
+        self.assertFalse(any('No apps were set up' in line for line in out))
 
     def test_yes_runs_the_full_install_with_the_settings_file(self):
         execute = mock.Mock(return_value=0)

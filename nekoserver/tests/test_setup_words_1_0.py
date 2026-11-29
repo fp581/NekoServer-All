@@ -291,7 +291,7 @@ class FinishHeadlineTests(unittest.TestCase):
 
     def test_something_waiting_is_setup_is_incomplete(self):
         heading, more, _ = self.heading(a_summary('pending', [], {}))
-        self.assertEqual((heading, more), ('Setup is incomplete. Review the remaining steps below.', ''))
+        self.assertEqual((heading, more), ('Not finished yet. What is left is listed below.', ''))
         self.assertNotIn('Your apps are installed', json.dumps(wizard.OUTCOMES))
 
     def test_something_failed_is_setup_needs_attention(self):

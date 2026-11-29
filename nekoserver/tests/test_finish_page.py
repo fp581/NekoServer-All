@@ -56,7 +56,7 @@ SUMMARY = {
 class FinishPageTests(unittest.TestCase):
     def test_each_apps_states_are_said_apart(self):
         lines = wizard.states_lines(SUMMARY)
-        self.assertIn('How things stand: Setup is incomplete. Review the remaining steps below.', lines)
+        self.assertIn('How things stand: Not finished yet. What is left is listed below.', lines)
         self.assertIn(
             '  Jellyfin. Installed: done. Login verified: done. Opens: done. Tried by you: not tried yet (your library is '
             'empty: add a video or a song you own, or leave this test for later).',

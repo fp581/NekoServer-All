@@ -1247,7 +1247,7 @@ class SetupWindowTests(unittest.TestCase):
             'title': 'NekoServer is almost ready',
             'finish_page': page,
         }
-        self.assertEqual(self.page([done, done])['title'], 'Setup is incomplete. Review the remaining steps below.')
+        self.assertEqual(self.page([done, done])['title'], 'Not finished yet. What is left is listed below.')
 
     def test_the_badge_and_the_label_say_the_runs_one_outcome(self):
         """The badge came from the terminal's verdict and the heading from the finishing
