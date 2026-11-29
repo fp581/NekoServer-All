@@ -1,0 +1,156 @@
+"""Download sites behind Cloudflare are reached through Byparr, beside Prowlarr.
+
+Prowlarr refuses a site Cloudflare guards ("blocked by CloudFlare Protection"). Setup then
+makes Prowlarr's FlareSolverr proxy point at Byparr, with a tag of its own, and gives that
+tag to the site alone: every other site is still reached directly. A source added before
+(an upgrade) that Prowlarr marks as failing for the same reason gets the tag too.
+"""
+
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+spec = importlib.util.spec_from_file_location('media_connect_cloudflare', ROOT / 'media-connect.py')
+connect = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(connect)
+
+BLOCKED = 'prowlarr /indexer: HTTP 400: Unable to access eztvx.to, blocked by CloudFlare Protection.'
+PROXY_SCHEMA = {
+    'implementation': 'FlareSolverr',
+    'name': '',
+    'tags': [],
+    'fields': [{'name': 'host', 'value': 'http://localhost:8191/'}, {'name': 'requestTimeout', 'value': 60}],
+}
+
+
+class Prowlarr:
+    """Prowlarr's API as far as this needs it. `guarded`: the sites Cloudflare guards,
+    which go in only with the proxy's tag."""
+
+    def __init__(self, guarded=(), proxies=(), sources=(), failing=()):
+        self.guarded, self.proxies, self.sources = set(guarded), list(proxies), [dict(s) for s in sources]
+        self.failing, self.tags, self.calls = set(failing), [], []
+
+    def through_byparr(self, entry):
+        ours = [t['id'] for t in self.tags if t['label'] == 'cloudflare']
+        return bool(set(entry.get('tags', [])) & set(ours))
+
+    def __call__(self, app, key, endpoint, method='GET', payload=None, timeout=12):
+        self.calls.append((method, endpoint))
+        if (method, endpoint) == ('GET', '/indexerproxy'):
+            return self.proxies
+        if (method, endpoint) == ('GET', '/indexerproxy/schema'):
+            return [PROXY_SCHEMA]
+        if (method, endpoint) == ('POST', '/indexerproxy'):
+            self.proxies.append(payload)
+            return payload
+        if (method, endpoint) == ('GET', '/tag'):
+            return self.tags
+        if (method, endpoint) == ('POST', '/tag'):
+            self.tags.append({'id': 7, 'label': payload['label']})
+            return self.tags[-1]
+        if (method, endpoint) == ('GET', '/indexerstatus'):
+            return [{'indexerId': i} for i in self.failing]
+        if endpoint in ('/indexer', '/indexer/test') and method == 'POST':
+            if payload['name'] in self.guarded and not self.through_byparr(payload):
+                raise RuntimeError(BLOCKED)
+            if endpoint == '/indexer':
+                self.sources.append(payload)
+            return payload
+        if method == 'PUT' and endpoint.startswith('/indexer/'):
+            self.sources = [payload if s['id'] == payload['id'] else s for s in self.sources]
+            return payload
+        raise AssertionError((method, endpoint))
+
+
+def quiet():
+    return mock.patch('builtins.print')
+
+
+class NewSourceTests(unittest.TestCase):
+    def test_a_site_behind_cloudflare_goes_in_through_byparr(self):
+        prowlarr = Prowlarr(guarded={'EZTV'})
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            made = connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
+        self.assertEqual(made['tags'], [7])
+        [proxy] = prowlarr.proxies
+        self.assertEqual(proxy['name'], 'Byparr (sites behind Cloudflare)')
+        self.assertEqual(proxy['tags'], [7])
+        self.assertIn({'name': 'host', 'value': 'http://byparr:8191/'}, proxy['fields'])
+
+    def test_other_sites_are_reached_directly(self):
+        prowlarr = Prowlarr(guarded={'EZTV'})
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            made = connect.created_indexer({'name': 'YTS', 'tags': []}, 'YTS', 'k')
+        self.assertEqual(made['tags'], [])
+        self.assertEqual(prowlarr.proxies, [])
+
+    def test_another_refusal_is_not_retried(self):
+        prowlarr = Prowlarr()
+
+        def refusing(app, key, endpoint, method='GET', payload=None, timeout=12):
+            if endpoint == '/indexer':
+                raise RuntimeError('prowlarr /indexer: HTTP 400: check the API key')
+            return prowlarr(app, key, endpoint, method, payload)
+
+        with mock.patch.object(connect, 'request', refusing), quiet():
+            with self.assertRaisesRegex(RuntimeError, 'API key'):
+                connect.created_indexer({'name': 'Beta', 'tags': []}, 'Beta', 'k')
+        self.assertEqual(prowlarr.proxies, [])
+
+    def test_a_flaresolverr_proxy_of_your_own_is_used_as_it_is(self):
+        mine = {'implementation': 'FlareSolverr', 'name': 'Mine', 'tags': [3], 'fields': []}
+        prowlarr = Prowlarr(guarded={'EZTV'}, proxies=[mine])
+        prowlarr.tags = [{'id': 3, 'label': 'cloudflare'}]
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            made = connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
+        self.assertEqual(made['tags'], [3])
+        self.assertEqual(prowlarr.proxies, [mine])
+
+    def test_without_byparr_the_refusal_is_said_as_before(self):
+        prowlarr = Prowlarr(guarded={'EZTV'})
+
+        def no_byparr(app, key, endpoint, method='GET', payload=None, timeout=12):
+            if (method, endpoint) == ('POST', '/indexerproxy'):
+                raise RuntimeError('prowlarr /indexerproxy: HTTP 400: Unable to reach byparr')
+            return prowlarr(app, key, endpoint, method, payload)
+
+        with mock.patch.object(connect, 'request', no_byparr), quiet():
+            with self.assertRaisesRegex(RuntimeError, 'CloudFlare'):
+                connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
+
+
+class EarlierSourceTests(unittest.TestCase):
+    def test_a_failing_source_behind_cloudflare_gets_the_tag(self):
+        sources = [{'id': 1, 'name': 'EZTV', 'tags': []}, {'id': 2, 'name': 'YTS', 'tags': []}]
+        prowlarr = Prowlarr(guarded={'EZTV'}, sources=sources, failing={1})
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            connect.unblock_existing('k', prowlarr.sources)
+        self.assertEqual([s['tags'] for s in prowlarr.sources], [[7], []])
+
+    def test_sources_that_work_are_not_visited(self):
+        sources = [{'id': 1, 'name': 'EZTV', 'tags': []}]
+        prowlarr = Prowlarr(guarded={'EZTV'}, sources=sources, failing=())
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            connect.unblock_existing('k', prowlarr.sources)
+        self.assertNotIn(('POST', '/indexer/test'), prowlarr.calls)
+        self.assertEqual(prowlarr.proxies, [])
+
+
+class ComposeTests(unittest.TestCase):
+    def test_byparr_runs_beside_prowlarr_and_publishes_nothing(self):
+        text = (ROOT / 'compose' / 'prowlarr.yaml').read_text()
+        byparr = text[text.index('  byparr:') : text.index('\nnetworks:')]
+        self.assertIn('image: ghcr.io/thephaseless/byparr:latest', byparr)
+        self.assertNotIn('ports:', byparr)
+        self.assertIn('no-new-privileges:true', byparr)
+        self.assertIn('- neko-media', byparr)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -472,12 +472,103 @@ def indexer_tried(entry, name, key, apply):
     if not apply:
         return 'skipped', 'preview only'
     try:
-        result = request('prowlarr', key, INDEXERS, 'POST', entry)
+        result = created_indexer(entry, name, key)
     except RuntimeError as exc:
         print('Rejected by Prowlarr:', str(exc))
         return None, str(exc)
     print('Created indexer:', result.get('name', '(unnamed)'))
     return 'added', str(result.get('name') or name)
+
+
+def created_indexer(entry, name, key):
+    """The indexer made in Prowlarr. A site Cloudflare guards ("blocked by CloudFlare
+    Protection") is tried once more through Byparr."""
+    try:
+        return request('prowlarr', key, INDEXERS, 'POST', entry)
+    except RuntimeError as exc:
+        tag = cloudflare_tag(key) if blocked_by_cloudflare(str(exc)) else None
+        if tag is None or tag in entry.get('tags', []):
+            raise
+    print(f'{name}: Cloudflare guards this site; trying again through Byparr')
+    entry['tags'] = [*entry.get('tags', []), tag]
+    return request('prowlarr', key, INDEXERS, 'POST', entry)
+
+
+# ---- Sites behind Cloudflare --------------------------------------------------------------
+# Some download sites (EZTV, one of the recommended ones) answer only a real browser:
+# Cloudflare shows anything else a challenge page, and Prowlarr gives up on the site.
+# Byparr (compose/prowlarr.yaml, beside Prowlarr) opens such pages as a browser would.
+# Prowlarr uses it as its "FlareSolverr" proxy, for the sources that carry the proxy's
+# tag, so it is given only to the sites Cloudflare guards: every other site is reached
+# directly, as before. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
+# Seerr asks Sonarr and Radarr, so this is the one place it is needed.
+
+BYPARR_URL = 'http' + '://byparr:8191/'  # on the apps' own network, as in_docker says
+CLOUDFLARE_TAG = 'cloudflare'
+PROXIES = '/indexerproxy'
+PROXY_KIND = 'FlareSolverr'  # Prowlarr's name for a proxy that answers as FlareSolverr does
+
+
+def blocked_by_cloudflare(reason):
+    return 'cloudflare' in reason.lower()
+
+
+def cloudflare_tag(key):
+    """The tag that sends a source through Byparr, with Prowlarr's proxy for it made when
+    there is none. A FlareSolverr proxy of the person's own is used as it is (its first
+    tag). None when there is no proxy to send it to (Byparr not running: said why)."""
+    try:
+        proxies = [p for p in listed('prowlarr', key, PROXIES) if p.get('implementation') == PROXY_KIND]
+        if proxies:
+            tags = proxies[0].get('tags') or []
+            return tags[0] if tags else None  # an untagged proxy is used for every site already
+        tags = listed('prowlarr', key, '/tag')
+        tag = next((t for t in tags if t.get('label') == CLOUDFLARE_TAG), None)
+        if tag is None:
+            tag = request('prowlarr', key, '/tag', 'POST', {'label': CLOUDFLARE_TAG})
+        schema = next(s for s in listed('prowlarr', key, PROXIES + '/schema') if s.get('implementation') == PROXY_KIND)
+        proxy = copy.deepcopy(schema)
+        proxy['name'] = 'Byparr (sites behind Cloudflare)'
+        proxy['tags'] = [tag['id']]
+        if not field_set(proxy.get('fields', []), 'host', BYPARR_URL):
+            raise RuntimeError('Prowlarr\'s FlareSolverr proxy has no "host" setting')
+        request('prowlarr', key, PROXIES, 'POST', proxy)
+        print('Prowlarr: sites behind Cloudflare are opened through Byparr from now on')
+        return tag['id']
+    except (RuntimeError, StopIteration, KeyError, TypeError) as exc:
+        print(f'Prowlarr: Byparr could not be set up for sites behind Cloudflare ({exc}); they stay as they are')
+        return None
+
+
+def unblock_existing(key, existing):
+    """Sources added before (a rerun, an upgrade from 1.1.0) that Prowlarr marks as failing
+    because Cloudflare guards them: the Byparr tag added. Only the failing ones are tried,
+    so a run does not visit every site."""
+    try:
+        failing = {row.get('indexerId') for row in listed('prowlarr', key, '/indexerstatus')}
+    except RuntimeError:
+        return
+    for entry in existing:
+        if entry.get('id') not in failing:
+            continue
+        try:
+            request('prowlarr', key, INDEXERS + TEST, 'POST', entry)
+            continue  # it works now
+        except RuntimeError as exc:
+            if not blocked_by_cloudflare(str(exc)):
+                continue
+        tag = cloudflare_tag(key)
+        if tag is None:
+            return
+        if tag in entry.get('tags', []):
+            continue
+        try:
+            request(
+                'prowlarr', key, f'{INDEXERS}/{entry["id"]}', 'PUT', {**entry, 'tags': [*entry.get('tags', []), tag]}
+            )
+            print(f'{entry.get("name")}: Cloudflare guards this site; Prowlarr opens it through Byparr from now on')
+        except RuntimeError as exc:
+            print(f'{entry.get("name")}: could not be sent through Byparr ({exc}); it stays as it was')
 
 
 def already_there(existing, selected):
@@ -513,6 +604,8 @@ def configure_indexers(root, apply, config=None):
         # not shown; it comes only while there are none (an update asks nothing after the
         # approval, gate run D).
         print(sources_kept(existing))
+        if apply:
+            unblock_existing(key, existing)
         remember_answer(root, 'indexers', ', '.join(str(row.get('name')) for row in existing))
         return
     for selected in chosen_indexers(schemas, recommended_names(), existing=existing):

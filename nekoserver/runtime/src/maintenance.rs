@@ -308,6 +308,8 @@ fn expected_service(name: &str, service: &str) -> bool {
         ]
         .contains(&service),
         "nextcloud" => ["nextcloud", "cron", "database", "redis"].contains(&service),
+        // Byparr opens Cloudflare-guarded pages for Prowlarr, beside it (compose/prowlarr.yaml).
+        "prowlarr" => ["prowlarr", "byparr"].contains(&service),
         _ => service == name && MEDIA.contains(&name),
     }
 }
@@ -494,10 +496,10 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
             return Err(Error::new("Uncovered persistent volume"));
         }
     }
-    let expected = if ["immich", "nextcloud"].contains(&name) {
-        4
-    } else {
-        1
+    let expected = match name {
+        "immich" | "nextcloud" => 4,
+        "prowlarr" => 2,
+        _ => 1,
     };
     if services.len() != expected {
         return Err(Error::new(
@@ -5987,6 +5989,26 @@ pub(crate) mod tests {
         let m = json!({"services": {"seerr": {"image": "sha256:1", "ports": port, "volumes": [
             {"type": "bind", "source": "/srv/neko/appdata/seerr", "target": "/c", "bind": {"propagation": "rshared"}}]}}});
         assert!(valid_model(&m, "seerr", data, media, &Value::Null).is_err());
+    }
+    #[test]
+    fn byparr_may_run_beside_prowlarr_and_nowhere_else() {
+        let (data, media) = (Path::new("/srv/neko"), Path::new("/mnt/neko"));
+        let port = json!([{"host_ip": "127.0.0.1", "published": "9696", "target": 9696}]);
+        let shared = json!({"neko-media": {"external": true, "name": "nekoserver-media"}});
+        let model = |name: &str, byparr: Value| {
+            json!({"networks": shared, "services": {
+                name: {"image": "sha256:1", "ports": port, "networks": ["neko-media"]},
+                "byparr": byparr}})
+        };
+        let plain = json!({"image": "sha256:2", "shm_size": "1gb", "tmpfs": ["/tmp:exec,mode=1777,size=1G"],
+            "security_opt": ["no-new-privileges:true"], "networks": ["neko-media"]});
+        let ok = |m: &Value, name: &str| valid_model(m, name, data, media, &Value::Null).is_ok();
+        assert!(ok(&model("prowlarr", plain.clone()), "prowlarr"));
+        // Nothing of Byparr's is published, and no other app gets it.
+        let mut published = plain.clone();
+        published["ports"] = json!([{"host_ip": "127.0.0.1", "published": "8191", "target": 8191}]);
+        assert!(!ok(&model("prowlarr", published), "prowlarr"));
+        assert!(!ok(&model("sonarr", plain), "sonarr"));
     }
     #[test]
     fn only_the_volume_compose_made_for_the_app_is_used() {

@@ -63,7 +63,12 @@ class Prowlarr:
                 raise RuntimeError(f'HTTP 400: Unable to connect to indexer {name}, check the API key')
             self.configured.append({'name': name, 'implementation': payload['implementation']})
             return {'name': name}
-        return {'/indexer/schema': CATALOGUE, '/indexer': list(self.configured), '/appprofile': PROFILES}[endpoint]
+        return {
+            '/indexer/schema': CATALOGUE,
+            '/indexer': list(self.configured),
+            '/appprofile': PROFILES,
+            '/indexerstatus': [],  # no source failing: nothing for Byparr (test_cloudflare_sites.py)
+        }[endpoint]
 
 
 class ChoosingTests(unittest.TestCase):
