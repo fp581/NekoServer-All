@@ -167,6 +167,16 @@ jobs:
           sudo rm -rf /var/lib/docker
           sudo systemctl start docker.service
 
+      - name: No fstab line for a disk this runner does not have
+        # Azure's runners list a temporary disk at /mnt in fstab, and some have none: the
+        # apps' mounts below /mnt then wait for a mount that fails, as no PC's do.
+        run: |
+          cat /etc/fstab
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+          fi
+
       - name: Install (the earlier release, for an upgrade), up to the logins
         # Setup asks for the apps' logins at a terminal only, and stops there without one.
         working-directory: nekoserver
@@ -201,6 +211,9 @@ jobs:
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
           sudo journalctl -u nekoserver-hdd-policy.service -n 40 --no-pager || true
+          systemctl --failed --no-pager || true
+          systemctl status --no-pager srv-nekoserver.mount 'mnt-nekoserver\x2dmedia.mount' mnt.mount || true
+          sudo journalctl -u docker.service -n 40 --no-pager || true
           docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
           for name in neko-prowlarr-prowlarr-1 neko-prowlarr-byparr-1; do
             echo "::group::$name"
