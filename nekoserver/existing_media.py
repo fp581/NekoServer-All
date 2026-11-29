@@ -1319,6 +1319,13 @@ def jellyfin_left_over(client, config, apply=False):
     return rows
 
 
+def made_on_a_drive(kind, name):
+    """Whether `name` is what library_name calls a folder of this kind that NekoServer
+    made on an Extra drive, whichever drive: "Movies (Extra drive d4)"."""
+    pattern = category_of(kind)[1].replace('(your folder)', ON_A_DRIVE)
+    return bool(re.fullmatch(re.escape(pattern).replace(r'\{drive\}', r'd\d+'), name))
+
+
 def empty_library_removed(client, library, place, slot_name):
     """True when a library left over was removed from Jellyfin: one NekoServer made for
     that place (its name, and no other folder in it) in which Jellyfin lists nothing, so
@@ -1329,10 +1336,9 @@ def empty_library_removed(client, library, place, slot_name):
     and the library is said as before."""
     kind = next((kind for kind in CATEGORIES if is_slot(kind, slot_name)), None)
     name, ident = str(library.get('Name', '')), library.get('ItemId')
-    made_on_a_drive = kind is not None and re.fullmatch(
-        re.escape(category_of(kind)[1].replace('(your folder)', ON_A_DRIVE)).replace(r'\{drive\}', r'd\d+'), name
+    ours = kind is not None and (
+        name == library_name({'holds': kind, 'slot': slot_name}) or made_on_a_drive(kind, name)
     )
-    ours = kind is not None and (name == library_name({'holds': kind, 'slot': slot_name}) or made_on_a_drive)
     if not ours or not ident or [str(x).rstrip('/') for x in library['Locations']] != [place]:
         return False
     asked = urllib.parse.urlencode({'ParentId': ident, 'Recursive': 'true', 'Limit': 0})

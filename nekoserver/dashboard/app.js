@@ -5709,12 +5709,16 @@ async function askPreferences(body) {
     return {};
   }
 }
-/* What the server keeps for this person, taken over what this browser had (they chose
- * it on another device since). A theme this release does not have is left alone. */
-function takePreferences(answer) {
+/* Who the server says is asking, and whether it keeps choices for them. */
+function whoIsAsking(answer) {
   PREFS.asked = true;
   PREFS.who = typeof answer.who === 'string' ? answer.who : null;
   PREFS.kept = answer.kept === true;
+}
+/* What the server keeps for this person, taken over what this browser had (they chose
+ * it on another device since). A theme this release does not have is left alone. */
+function takePreferences(answer) {
+  whoIsAsking(answer);
   const theirs = object(answer.preferences);
   let changed = false;
   for (const key of KEPT) {
@@ -5734,7 +5738,7 @@ async function loadPreferences() {
   if (answer.ok !== true) {
     return;
   }
-  const had = object(answer.preferences);
+  const onServer = object(answer.preferences);
   const unsent = words(readStore('unsent', []));
   if (edits !== PREFS.edits || !browserKeeps()) {
     // A choice made here while the server was being asked is the newer one (and is on its
@@ -5743,8 +5747,8 @@ async function loadPreferences() {
   } else if (unsent.length) {
     // Chosen here while the server could not be reached: sent now, and never undone by
     // what the server still has. The rest is taken from the server as always.
-    const theirs = Object.fromEntries(Object.entries(had).filter(([key]) => !unsent.includes(key)));
-    if (takePreferences({ ...answer, preferences: theirs })) {
+    const notChosenHere = Object.fromEntries(Object.entries(onServer).filter(([key]) => !unsent.includes(key)));
+    if (takePreferences({ ...answer, preferences: notChosenHere })) {
       themeChoice = null;
       applyPreferences();
     }
@@ -5752,7 +5756,7 @@ async function loadPreferences() {
   } else if (takePreferences(answer)) {
     themeChoice = null;
     applyPreferences();
-  } else if (PREFS.kept && !KEPT.some(key => typeof had[key] === 'string')) {
+  } else if (PREFS.kept && !KEPT.some(key => typeof onServer[key] === 'string')) {
     void keepPreferences(KEPT); // nothing kept for them yet: what this browser has is the start
   }
   if (state.route === 'themes') {
@@ -5767,21 +5771,20 @@ async function keepPreferences(keys) {
   if (!browserKeeps()) {
     return;
   }
-  const changed = [...new Set([...words(readStore('unsent', [])), ...keys])].filter(key => KEPT.includes(key));
-  saveStore('unsent', changed);
+  const waiting = words(readStore('unsent', []));
+  const sending = [...new Set([...waiting, ...keys])].filter(key => KEPT.includes(key));
+  saveStore('unsent', sending);
   const now = preferencesNow();
-  const answer = await askPreferences(Object.fromEntries(changed.map(key => [key, now[key]])));
+  const answer = await askPreferences(Object.fromEntries(sending.map(key => [key, now[key]])));
   if (answer.ok === true) {
-    PREFS.asked = true;
-    PREFS.who = typeof answer.who === 'string' ? answer.who : null;
-    PREFS.kept = answer.kept === true;
+    whoIsAsking(answer);
   }
   if (typeof answer.ok === 'boolean') {
     // Answered, kept or refused: these are no longer waiting (one the server refuses is not
     // sent for ever). What another save added meanwhile stays on the list.
     saveStore(
       'unsent',
-      words(readStore('unsent', [])).filter(key => !changed.includes(key))
+      words(readStore('unsent', [])).filter(key => !sending.includes(key))
     );
   }
 }
@@ -5824,15 +5827,16 @@ function chooseTheme(key, scheme, from) {
  * heading, a line of text, the three statuses and a button, all in the theme's own
  * colours (theme.css gives them to [data-neko-preview]). Pressing it chooses that. */
 function themePicture(key, scheme, chosen) {
-  const l = LOOKS[key];
+  const names = LOOKS[key];
+  const schemeName = scheme === 'dark' ? names.dark : names.light;
   const picture = el('button', 'theme-picture' + (chosen ? ' chosen' : ''));
   picture.type = 'button';
-  picture.dataset.nekoPreview = l.colours || l.base;
+  picture.dataset.nekoPreview = names.colours || names.base;
   picture.style.colorScheme = scheme;
   picture.id = 'theme-' + key + '-' + scheme;
   // Chosen or not is said by aria-pressed alone (in the name too, it was read out twice).
   picture.setAttribute('aria-pressed', chosen ? 'true' : 'false');
-  picture.setAttribute('aria-label', l.short + ', ' + (scheme === 'dark' ? l.dark : l.light));
+  picture.setAttribute('aria-label', names.short + ', ' + schemeName);
   const side = el('span', 'theme-picture-side');
   side.append(el('i'), el('i'), el('i'));
   const panel = el('span', 'theme-picture-panel');
@@ -5841,7 +5845,7 @@ function themePicture(key, scheme, chosen) {
     statuses.append(el('i', status));
   }
   panel.append(el('b', '', 'Aa'), el('span', 'theme-picture-line'), statuses, el('span', 'theme-picture-button'));
-  picture.append(side, panel, el('span', 'theme-picture-name', scheme === 'dark' ? l.dark : l.light));
+  picture.append(side, panel, el('span', 'theme-picture-name', schemeName));
   picture.addEventListener('click', () => chooseTheme(key, scheme, picture.id));
   return picture;
 }
@@ -5871,9 +5875,9 @@ function renderThemes() {
   const now = look(),
     setting = text(themeChoice ?? readStore('theme', 'dark'), 'dark'),
     shown = shownTheme();
-  const cards = Object.entries(LOOKS).map(([key, l]) => {
+  const cards = Object.entries(LOOKS).map(([key, names]) => {
     const card = el('article', 'card theme-card' + (key === now ? ' chosen' : ''));
-    card.append(cardHeading(l.short, key === now ? badge('pass', 'Chosen') : el('span')), el('p', '', l.words));
+    card.append(cardHeading(names.short, key === now ? badge('pass', 'Chosen') : el('span')), el('p', '', names.words));
     const pictures = el('div', 'theme-pictures');
     for (const scheme of ['dark', 'light']) {
       pictures.append(themePicture(key, scheme, key === now && shown === scheme));
@@ -7019,18 +7023,19 @@ function drivesLookStale(answer) {
   if (typeof answer.looked_at !== 'number') {
     return '';
   }
-  const sign = rows =>
-    list(rows)
-      .map(d => [text(d.by_id), text(d.serial), Number(d.size_bytes) || 0].join('|'))
+  // The disks in one line: the same disks give the same line, in whatever order.
+  const disksLine = disks =>
+    list(disks)
+      .map(disk => [text(disk.by_id), text(disk.serial), Number(disk.size_bytes) || 0].join('|'))
       .sort()
       .join(',');
-  const now = list(state.status?.disks);
-  const shown = sign(now);
-  if (now.length && shown !== sign(object(answer.look).disks)) {
-    return 'disks:' + shown;
+  const connected = list(state.status?.disks);
+  const connectedLine = disksLine(connected);
+  if (connected.length && connectedLine !== disksLine(object(answer.look).disks)) {
+    return 'disks:' + connectedLine;
   }
-  const started = Number(state.status?.generated_at) - Number(object(state.status?.metrics).uptime_seconds);
-  return answer.looked_at < started ? 'start:' + answer.looked_at : '';
+  const serverStarted = Number(state.status?.generated_at) - Number(object(state.status?.metrics).uptime_seconds);
+  return answer.looked_at < serverStarted ? 'start:' + answer.looked_at : '';
 }
 async function drivesLookNow() {
   DRIVES.lookTried = true;

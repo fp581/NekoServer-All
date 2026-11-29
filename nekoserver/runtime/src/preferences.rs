@@ -17,17 +17,23 @@ use std::path::Path;
 /// People remembered at most; past it nobody new is added (a tailnet has few).
 pub const MOST: usize = 500;
 const FORMAT: &str = "neko-preferences-v1";
-/// The choices kept, each with what it may be. A theme is named by letters, digits and
-/// "-" (the page knows which exist; one this release no longer has falls back there).
+/// The choices that are one of a few words, each with what it may be. ("look", the theme
+/// itself, is checked by theme_name.)
 const CHOICES: [(&str, &[&str]); 3] = [
     ("theme", &["light", "dark", "system"]),
     ("size", &["normal", "large", "tv"]),
     ("motion", &["system", "on", "off"]),
 ];
 
-fn theme_name(v: &str) -> bool {
-    (1..=32).contains(&v.len())
-        && v.bytes()
+/// A theme's name is no longer than this.
+const NAME_MOST: usize = 32;
+
+/// A theme ("look") is named by letters, digits and "-" (the page knows which exist; one
+/// this release no longer has falls back there).
+fn theme_name(name: &str) -> bool {
+    (1..=NAME_MOST).contains(&name.len())
+        && name
+            .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 

@@ -284,9 +284,9 @@ def tell(user, title, words, run=subprocess.run, which=shutil.which):
     env = ['env', f'DBUS_SESSION_BUS_ADDRESS=unix:path={bus}', f'XDG_RUNTIME_DIR={bus.parent}']
     as_them = [] if os.geteuid() == user.pw_uid else ['runuser', '-u', user.pw_name, '--']
     if which('notify-send'):
-        said = ['notify-send', '--app-name=NekoServer', '--icon=dialog-information', title, words]
+        notify = ['notify-send', '--app-name=NekoServer', '--icon=dialog-information', title, words]
     elif which('gdbus'):
-        said = [
+        notify = [
             'gdbus', 'call', '--session', '--dest', 'org.freedesktop.Notifications',
             '--object-path', '/org/freedesktop/Notifications', '--method', 'org.freedesktop.Notifications.Notify',
             'NekoServer', '0', 'dialog-information', title, words, '[]', '{}', '-1',
@@ -294,7 +294,7 @@ def tell(user, title, words, run=subprocess.run, which=shutil.which):
     else:
         return False
     try:
-        return run([*as_them, *env, *said], capture_output=True, timeout=20, check=False).returncode == 0
+        return run([*as_them, *env, *notify], capture_output=True, timeout=20, check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -316,11 +316,11 @@ def ask_to_close(user, stamp, now=time.time):
     return True
 
 
-def closed_within(user, seconds, in_use=None, clock=time.monotonic, sleep=time.sleep):
+def closed_within(user, seconds, open_now=None, clock=time.monotonic, sleep=time.sleep):
     """Whether the person's Firefox is closed, looked at every two seconds for `seconds`."""
-    in_use = in_use or globals()['in_use']
+    open_now = open_now or in_use
     end = clock() + seconds
-    while in_use(user):
+    while open_now(user):
         if clock() >= end:
             return False
         sleep(LOOK_EVERY)

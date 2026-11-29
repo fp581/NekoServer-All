@@ -33,8 +33,6 @@ LOOKS = {
     'list-unit-files',
     'list-dependencies',
     'show-environment',
-    '--version',
-    '--help',
 }
 REFUSED = []  # what a test would have changed, for whoever wonders
 
@@ -71,7 +69,8 @@ def guarded(real):
     def start(self, args=None, *more, **how):
         if changes(args) and the_real_one(args, how.get('env')):
             REFUSED.append([str(word) for word in args])
-            args = ['true' if 'daemon-reload' in args and '--user' not in args else 'false']
+            reload_only = 'daemon-reload' in args and '--user' not in args
+            args = ['true' if reload_only else 'false']  # answered as done, or as refused
             how.pop('executable', None)
             how['shell'] = False
         return real(self, args, *more, **how)

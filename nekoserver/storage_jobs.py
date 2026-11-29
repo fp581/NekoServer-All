@@ -1322,6 +1322,21 @@ def add_settings(job, name, uuid, fstype):
     job.commit('mount', [['storage', name, {'uuid': uuid, 'fstype': fstype, 'added': True}]], drive=name)
 
 
+def mount_folder_gone(folder):
+    """The empty mount folder of a drive given up goes too, so the name is free for the
+    next drive (1.1.0: each drive given up left its folder, and a server's second Extra
+    drive ever was "d10"). Only an empty folder with nothing mounted on it can be removed
+    this way. Setup closed the folder (chattr +i) so nothing is written in it while its
+    drive is away: opened first, or it can not be removed."""
+    if not folder.is_dir() or folder.is_symlink() or os.path.ismount(folder):
+        return
+    if shutil_which('chattr'):
+        with contextlib.suppress(RuntimeError, OSError):
+            run(['chattr', '-i', str(folder)])
+    with contextlib.suppress(OSError):
+        os.rmdir(folder)
+
+
 def release(job):
     """Job A "release": an extra drive that holds nothing of NekoServer's is given up: its
     line taken out of /etc/fstab, unmounted, and taken out of the settings."""
@@ -1334,22 +1349,12 @@ def release(job):
     if problem:
         raise Stop(problem + ' Nothing was changed.')
     job.commit('release', [['storage', name, None]], drive=name)
-    drop_fstab_line(extra_mount_root() / name)
-    connected = os.path.ismount(extra_mount_root() / name)
+    folder = extra_mount_root() / name
+    drop_fstab_line(folder)
+    connected = os.path.ismount(folder)
     if connected:
-        run(['umount', str(extra_mount_root() / name)])
-    # Its empty mount folder goes too, so the name is free for the next drive (1.1.0: each
-    # drive given up left its folder, and a server's second Extra drive ever was "d10").
-    # Only an empty folder with nothing mounted on it can be removed this way.
-    # Setup closed the folder (chattr +i) so nothing is written in it while its drive is
-    # away: opened first, or it can not be removed.
-    left = extra_mount_root() / name
-    if left.is_dir() and not left.is_symlink() and not os.path.ismount(left):
-        if shutil_which('chattr'):
-            with contextlib.suppress(RuntimeError, OSError):
-                run(['chattr', '-i', str(left)])
-        with contextlib.suppress(OSError):
-            os.rmdir(left)
+        run(['umount', str(folder)])
+    mount_folder_gone(folder)
     # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
     done = f'{place_words(name)} is no longer used. ' + (
         'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'

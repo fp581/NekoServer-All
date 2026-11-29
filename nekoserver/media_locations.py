@@ -899,15 +899,15 @@ def answering_again(out, apps, wait=None):
     Jellyfin was asked for its libraries while it was still starting, and the change ended
     "Partly done: Jellyfin's library was not updated", though nothing was wrong). One
     that still does not answer is left to the step itself, which says so."""
-    late = [app for app in apps if app in (out.get('restarted') or [])]
-    if not late:
+    restarted = [app for app in apps if app in (out.get('restarted') or [])]
+    if not restarted:
         return
     if wait is None:
         import onboard
 
-        late = [app for app in late if app in onboard.PORTS]
-        wait = lambda apps, seconds: onboard.wait_ready(apps, seconds, probe=really_answers)
-    wait(late, ANSWER_WAIT)
+        restarted = [app for app in restarted if app in onboard.PORTS]
+        wait = lambda waited_for, seconds: onboard.wait_ready(waited_for, seconds, probe=really_answers)
+    wait(restarted, ANSWER_WAIT)
 
 
 # A page that answers only once the app itself has started. Jellyfin's own first page
@@ -924,10 +924,9 @@ def really_answers(app, opener=None):
 
     import onboard
 
+    page = f'http://127.0.0.1:{onboard.PORTS[app]}{STARTED.get(app, "/")}'
     try:
-        with (opener or onboard.OPENER).open(
-            f'http://127.0.0.1:{onboard.PORTS[app]}{STARTED.get(app, "/")}', timeout=3
-        ) as response:
+        with (opener or onboard.OPENER).open(page, timeout=3) as response:
             return response.status == 200 if app in STARTED else response.status < 500
     except urllib.error.HTTPError as exc:
         code = exc.code

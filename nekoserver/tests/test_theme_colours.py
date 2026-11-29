@@ -148,8 +148,8 @@ class RememberedTests(unittest.TestCase):
         self.assertIn("void keepPreferences(['theme']);", source)  # the switch at the top
         self.assertIn('void keepPreferences([key]);', source)  # a choice in Settings
         self.assertIn("void keepPreferences(scheme ? ['look', 'theme'] : ['look']);", source)
-        self.assertIn("saveStore('unsent', changed);", source)
-        self.assertIn("words(readStore('unsent', [])).filter(key => !changed.includes(key))", source)
+        self.assertIn("saveStore('unsent', sending);", source)
+        self.assertIn("words(readStore('unsent', [])).filter(key => !sending.includes(key))", source)
         self.assertIn("void keepPreferences(unsent);", source)
         # The server changes only what was sent (preferences.rs).
         rust = (ROOT / 'runtime/src/preferences.rs').read_text()

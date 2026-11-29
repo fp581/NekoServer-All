@@ -109,7 +109,8 @@ def gateway_started(run=None):
 
     run = run or subprocess.run
 
-    def says(*argv):
+    def systemctl(*argv):
+        """What systemctl prints when asked this of the gateway ('' when it could not be asked)."""
         try:
             return run(
                 ['systemctl', *argv, GATEWAY], capture_output=True, text=True, timeout=30, check=False
@@ -119,9 +120,9 @@ def gateway_started(run=None):
 
     # Only one that failed: a gateway stopped on purpose (a NAS away, a drive under repair,
     # setup's own stop) is "inactive", and is never started from here.
-    if says('is-enabled') != 'enabled' or says('is-active') != 'failed':
+    if systemctl('is-enabled') != 'enabled' or systemctl('is-active') != 'failed':
         return False
-    says('reset-failed')
+    systemctl('reset-failed')
     try:
         run(['systemctl', 'start', '--no-block', GATEWAY], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -135,21 +136,25 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
     from neko_common import read_settings
 
     config = read_settings(settings_files[0])
+
+    def look(seen):
+        return due(config, seen, now(), network_access.still_here, network_access.candidates, network_access.chosen)
+
     seen = read_seen(seen_path)
-    what, new = due(config, seen, now(), network_access.still_here, network_access.candidates, network_access.chosen)
-    if what in ('same', 'none', 'offline'):
-        if what == 'offline':
-            if not seen.get('offline'):
-                write_seen({'offline': True}, seen_path)
-                out('Home address: this server has no home-network address now; waiting for the network')
-            return 0
+    to_do, new = look(seen)
+    if to_do == 'offline':
+        if not seen.get('offline'):
+            write_seen({'offline': True}, seen_path)
+            out('Home address: this server has no home-network address now; waiting for the network')
+        return 0
+    if to_do in ('same', 'none'):
         if seen:
             write_seen({}, seen_path)
-        if what == 'same' and seen.get('offline') and (gateway or gateway_started)():
+        if to_do == 'same' and seen.get('offline') and (gateway or gateway_started)():
             out('Home address: the home gateway had given up waiting for the network; started again')
         return 0
     old = config['gateway']['lan_ip']
-    if what == 'wait':
+    if to_do == 'wait':
         if seen.get('address') == new:
             return 0  # tried not long ago for this address: an hour between tries
         write_seen({'address': new, 'at': now()}, seen_path)
@@ -157,12 +162,9 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
         # The second look, a minute later, in this same run: the home addresses are back
         # some minutes sooner than with the next run of the timer.
         (sleep or time.sleep)(SECOND_LOOK)
-        seen = read_seen(seen_path)
-        what, new = due(
-            config, seen, now(), network_access.still_here, network_access.candidates, network_access.chosen
-        )
-        if what != 'move':
-            if what in ('same', 'none', 'offline'):
+        to_do, new = look(read_seen(seen_path))
+        if to_do != 'move':
+            if to_do in ('same', 'none', 'offline'):
                 write_seen({}, seen_path)
             return 0
     out(f'Home address: this server moved from {old} to {new}; running setup again so the apps follow')
