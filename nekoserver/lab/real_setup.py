@@ -3,11 +3,13 @@
 earlier releases, each ending with the apps connected, Byparr running and the download
 sites Cloudflare guards in Prowlarr. (.github/workflows/real-apps.yml, job real-setup.)
 
-  python3 lab/real_setup.py config FILE   the settings a person with one disk answers:
-                                          the media apps, both parts on the system disk
-  python3 lab/real_setup.py accounts FILE the logins a person at the terminal is asked for,
-                                          made for them (Enter: strong passwords made)
-  python3 lab/real_setup.py check FILE    what must be true afterwards
+Run in a NekoServer folder (the release being installed); my-config.json is the one there:
+
+  python3 lab/real_setup.py config     the settings a person with one disk answers: the
+                                       media apps, both parts on the system disk
+  python3 lab/real_setup.py accounts   the logins a person at the terminal is asked for,
+                                       made for them (Enter: strong passwords made)
+  python3 lab/real_setup.py check      what must be true afterwards
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
 runs install.sh as a person does, so what happens between the steps (the Compose files
@@ -24,7 +26,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parents[1]
+# The NekoServer folder it runs in, and the settings there. Never one named on the
+# command line: the checks of this release run against an older release's folder too.
+HERE = Path.cwd()
+SETTINGS = HERE / 'my-config.json'
 PROWLARR = 'http://127.0.0.1:9696'
 # The parts a PC with one disk keeps on it (modules/storage.py SYSTEM_FOLDERS).
 FOLDERS = {'data_ssd': '/var/lib/nekoserver/apps', 'media_hdd': '/var/lib/nekoserver/media'}
@@ -39,29 +44,28 @@ def system_filesystem():
     return uuid, fstype
 
 
-def write_config(path):
+def write_config():
     """The settings of a person who chose the media apps and the one disk: what the
     wizard writes for that (the rest as the template has it)."""
-    # The template of the release in that folder (an older one, for an upgrade).
-    config = json.loads((Path(path).resolve().parent / 'config.json').read_text())
+    # The template of the release in this folder (an older one, for an upgrade).
+    config = json.loads((HERE / 'config.json').read_text())
     uuid, fstype = system_filesystem()
     config['storage'] = {key: {'uuid': uuid, 'fstype': fstype, 'folder': folder} for key, folder in FOLDERS.items()}
     config['timezone'] = 'UTC'
     config['media']['uid'] = config['media']['gid'] = 1001  # the runner's account
-    Path(path).write_text(json.dumps(config, indent=2) + '\n')
-    print(f'Settings for one disk ({fstype} {uuid[:8]}...) written to {path}')
+    SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
+    print(f'Settings for one disk ({fstype} {uuid[:8]}...) written to {SETTINGS}')
 
 
-def make_logins(path):
+def make_logins():
     """The apps' logins, as a person at the terminal answers the accounts page with Enter
     (strong passwords made for each). Setup asks for them only at a terminal, and the
     runner has none; once saved, setup goes on by itself. Uses the account_store of the
-    release in that folder (the same page since 1.0.0), after storage mounted the SSD."""
-    folder = Path(path).resolve().parent
-    sys.path.insert(0, str(folder))
+    release in this folder (the same page since 1.0.0), after storage mounted the SSD."""
+    sys.path.insert(0, str(HERE))
     import account_store
 
-    config = json.loads(Path(path).read_text())
+    config = json.loads(SETTINGS.read_text())
     apps = account_store.selected(config, ('media',))
     account_store.collect(config, apps, prompt=lambda *_: '', allow_corrections=False)
     print('Logins made for:', ', '.join(apps))
@@ -91,11 +95,11 @@ def running_containers():
     return set(names.split())
 
 
-def check_server(config_path):
+def check_server():
     sys.path.insert(0, str(HERE))
     import neko_common
 
-    config = json.loads(Path(config_path).read_text())
+    config = json.loads(SETTINGS.read_text())
     data = Path(config['data_mount'])
     print(f'This folder holds NekoServer {neko_common.VERSION}')
     # Setup's own record of its steps: each done (one that waits for the person, such as
@@ -149,12 +153,8 @@ def check_server(config_path):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3 or sys.argv[1] not in ('config', 'accounts', 'check'):
+    commands = {'config': write_config, 'accounts': make_logins, 'check': check_server}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)
-    if sys.argv[1] == 'config':
-        write_config(sys.argv[2])
-    elif sys.argv[1] == 'accounts':
-        make_logins(sys.argv[2])
-    else:
-        sys.exit(check_server(sys.argv[2]))
+    sys.exit(commands[sys.argv[1]]())
