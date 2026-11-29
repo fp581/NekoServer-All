@@ -1249,6 +1249,36 @@ class DriveFolderTests(unittest.TestCase):
                          {'change': 'target', 'kind': 'tv', 'target': 'tv', 'full': True})  # fmt: skip
         self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
 
+    def test_a_folder_on_a_drive_that_is_gone_can_still_be_taken_away(self):
+        """1.1.0, on a real server: with the drive dead, "Take away" was refused by the drive
+        check ("nothing is mounted there"), and the drive could not be given up while the
+        folder was on it: no way out. The check is now made with the settings as they
+        will be without the folder; every other change checks the drive as before."""
+        from neko_common import drives_watched
+
+        self.make()
+        config = self.pc.settings()
+        self.assertIn('d4', drives_watched(config))
+        made = str(self.d4 / 'media' / 'movies')
+        asked = {'change': 'remove', 'kind': 'movies', 'slot': 'movies', 'path': made}
+        after = media_locations.leaving(config, asked)
+        self.assertNotIn('d4', drives_watched(after))
+        self.assertIn('d4', after['storage'])  # the drive itself is still one of the server's
+        self.assertIn('d4', drives_watched(config))  # the settings themselves are not changed here
+        for other in (
+            {'change': 'target', 'kind': 'movies', 'target': 'movies'},
+            {'change': 'remove', 'kind': 'movies', 'slot': 'movies-2'},
+            {'change': 'make', 'kind': 'tv', 'drive': 'd4'},
+        ):
+            self.assertIs(media_locations.leaving(config, other), config, other)
+        checked = []
+        with mock.patch.object(
+            media_locations, 'verify_storage', lambda config: checked.append(drives_watched(config))
+        ):
+            removed = self.pc.ask(**asked)
+        self.assertEqual(removed['state'], 'done', removed)
+        self.assertNotIn('d4', checked[0])
+
     def test_a_folder_taken_away_and_made_again_is_used_as_it_is(self):
         self.make(downloads=False)
         made = self.d4 / 'media' / 'movies'

@@ -1253,13 +1253,25 @@ def put_back(before):
     return changed
 
 
+def leaving(config, asked):
+    """The settings the drives are checked with before a change. For "Take away": as they
+    will be without that folder, so the drive it is on need not be there. Until 1.1.0 a
+    folder on an Extra drive that died could not be taken away ("Drive check failed:
+    … nothing is mounted there"), and so the drive could never be given up either: the
+    way out was shut by the very thing it was the way out of (found by taking a drive out
+    of a real server). Every other drive is checked as always."""
+    if asked.get('change') != 'remove' or asked.get('slot') not in entries_of(config, asked.get('kind')):
+        return config
+    return {**config, **existing_media.without_choice(config, asked['kind'], asked['slot'])}
+
+
 def change(settings, asked, folder, out, steps=None, lock=apps_lock):
     """One change, made and told to the apps. `out`: the answer, filled in."""
     config = settings.config
     if asked['change'] == 'look':
         out['message'] = 'Your folders as they are now.'
         return
-    verify_storage(config)
+    verify_storage(leaving(config, asked))
     before = copy.deepcopy(config)
     with lock(config):
         kinds = DO[asked['change']](config, asked, out)
