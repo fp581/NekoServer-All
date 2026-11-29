@@ -12,7 +12,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import storage_jobs  # noqa: E402
+import storage_jobs
+
+ROOT = Path(__file__).resolve().parent.parent  # noqa: E402
 from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 GB = 10**9
@@ -123,6 +125,22 @@ class LookTests(unittest.TestCase):
         self.assertEqual([(c['kind'], c['place']) for c in copies], [('photos', 'ssd'), ('movies', 'd3')])
         self.assertEqual(copies[1]['delete_words'], 'delete films and shows')
         self.assertEqual(copies[1]['place_words'], 'Extra drive d3')
+
+    def test_an_extra_drive_that_is_not_connected_is_shown_and_can_be_given_up(self):
+        """1.1.0, on a real server: an Extra drive taken out for good was shown nowhere on
+        the Drives page, so its name, its fstab line and its folder could never be removed."""
+        d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])
+        self.assertEqual(self.look(d3)['away'], [])  # connected: a disk's own card
+        self.assertEqual(
+            self.look()['away'],
+            [{'drive': 'd3', 'drive_words': 'Extra drive d3', 'can_release': True, 'why_not': None}],
+        )
+        self.config['locations']['photos'] = 'd3'
+        away = self.look()['away'][0]
+        self.assertEqual((away['can_release'], away['why_not']), (False, 'Your photos are on it. Move them first.'))
+        page = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn("nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));", page)
+        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name })", page)
 
     def test_an_extra_drive_may_be_given_up_only_when_nothing_is_on_it(self):
         d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])

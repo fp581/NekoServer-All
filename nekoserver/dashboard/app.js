@@ -7219,6 +7219,32 @@ function extraDriveActions(d, row, busy, actions, nodes) {
     nodes.push(hint(text(row.why_not)));
   }
 }
+/* An Extra drive of the settings that is not connected (the last look found no disk that is
+ * it): said, with the way to plug it back in or to stop using it. Until 1.1.0 the page showed
+ * nothing of it, and a drive that died could never be taken out of the settings. */
+function awayDriveCard(row, busy) {
+  const card = el('article', 'card drive-disk'),
+    name = text(row.drive_words, 'Extra drive');
+  card.append(cardHeading(name, badge('warning', 'Not connected')));
+  card.append(
+    el(
+      'p',
+      '',
+      'This drive is not connected. Plug it in and press Look again, and it is used as before. If you no longer have it, stop using it here: NekoServer then forgets it, and nothing on the drive is changed.'
+    )
+  );
+  if (row.can_release) {
+    const stop = button('Stop using this drive', () => releaseDisk({ drive: row.drive, drive_words: name }));
+    stop.setAttribute('aria-label', 'Stop using ' + name);
+    stop.disabled = busy;
+    const actions = el('div', 'update-actions');
+    actions.append(stop);
+    card.append(actions);
+  } else if (row.why_not) {
+    card.append(hint(text(row.why_not)));
+  }
+  return card;
+}
 /* What can be done with a disk, from the root tool's last look (never worked out here). */
 function diskActions(d, row, busy) {
   const nodes = [],
@@ -7748,6 +7774,10 @@ function renderDrives() {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));
   }
   nodes.push(drivesGrid(list(s.disks), d => driveDiskCard(d, look, busy, signed), 'Disks', 'No disks reported yet.'));
+  const away = list(look?.away).filter(row => typeof object(row).drive === 'string');
+  if (away.length) {
+    nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));
+  }
   // The last job's end is said on its kind's card too.
   const outcome = job.working ? null : driveOutcome(job),
     lastKind = text(object(job.result).kind);

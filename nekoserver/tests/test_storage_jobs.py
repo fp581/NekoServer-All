@@ -357,6 +357,8 @@ class DriveTests(Jobs):
             mock.patch('modules.storage.FSTAB', fstab),
             mock.patch('modules.storage.own_line', lambda f: 'd3' in f[1]),
             mock.patch.object(storage_jobs, 'run', mock.Mock()),
+            # Connected when the job looks, unmounted by it (the stand-in `run`) afterwards.
+            mock.patch.object(storage_jobs.os.path, 'ismount', mock.Mock(side_effect=[True] + [False] * 20)),
         ):
             mount = self.root / 'drives' / 'd3'
             mount.mkdir(parents=True, exist_ok=True)
@@ -380,7 +382,10 @@ class DriveTests(Jobs):
             with mock.patch.object(storage_jobs, 'setup_again', no_setup):
                 self.assertEqual(self.run_job('release', drive='d3'), 0)
             said = last_result(self.root)['message']
-            self.assertIn('is no longer used. You can unplug it. Setup could not be run again', said)
+            self.assertIn(
+                'is no longer used. NekoServer has forgotten it; nothing on the drive was changed. Setup could not be run again',
+                said,
+            )  # not connected here
             self.assertIn('sudo bash install.sh', said)
             self.assertNotIn('d3', self.saved()['storage'])
 

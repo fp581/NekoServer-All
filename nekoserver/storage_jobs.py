@@ -949,6 +949,25 @@ def disk_entry(config, disk, minimum, copies):
     }
 
 
+def drives_away(config, disks, copies):
+    """The Extra drives of the settings that no disk here is: unplugged, or gone for good.
+    Until 1.1.0 the page showed nothing of them, so a drive that died, or was given away
+    before "Stop using this drive" was pressed, could never be taken out of the settings
+    (seen on a real server: its name, its line in /etc/fstab and its folder stayed)."""
+    from neko_common import extra_drives
+
+    here = {f.get('uuid') for d in disks for f in d['filesystems']}
+    away = []
+    for name, record in sorted(extra_drives(config).items()):
+        if record.get('uuid') in here:
+            continue
+        problem = release_problem(config, name, copies)
+        away.append(
+            {'drive': name, 'drive_words': place_words(name), 'can_release': problem is None, 'why_not': problem}
+        )
+    return away
+
+
 def degraded_arrays(sys_block=SYS_BLOCK):
     """{"md-<name>": the size each member needs, in bytes} of every md array that lost a
     drive and is not rebuilding."""
@@ -996,6 +1015,7 @@ def look(config, world=None, measure=du, arrays=None):
     return {
         'at': time.time(),
         'disks': [disk_entry(config, d, minimum, copies) for d in disks],
+        'away': drives_away(config, disks, copies),
         'mirror_offers': mirrors,
         'sizes': sizes,
         'targets': kinds_targets,
@@ -1315,7 +1335,8 @@ def release(job):
         raise Stop(problem + ' Nothing was changed.')
     job.commit('release', [['storage', name, None]], drive=name)
     drop_fstab_line(extra_mount_root() / name)
-    if os.path.ismount(extra_mount_root() / name):
+    connected = os.path.ismount(extra_mount_root() / name)
+    if connected:
         run(['umount', str(extra_mount_root() / name)])
     # Its empty mount folder goes too, so the name is free for the next drive (1.1.0: each
     # drive given up left its folder, and a server's second Extra drive ever was "d10").
@@ -1329,7 +1350,10 @@ def release(job):
                 run(['chattr', '-i', str(left)])
         with contextlib.suppress(OSError):
             os.rmdir(left)
-    done = f'{place_words(name)} is no longer used. You can unplug it.'
+    # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
+    done = f'{place_words(name)} is no longer used. ' + (
+        'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
+    )
     # The dashboard, the backups and the checks each keep their own copy of the drives, and
     # setup writes them (as it does when a drive is added). Without it they kept the drive
     # until setup next ran (1.1.0, seen on a real server: the Drives page went on showing
