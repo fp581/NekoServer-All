@@ -258,6 +258,19 @@ class DesktopStepTests(unittest.TestCase):
         self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
         self.assertEqual(report['tries'], 0)  # nothing was tried
 
+    def test_the_report_says_which_apps_were_seen_signed_in_now_and_which_earlier(self):
+        """An app carried over from an earlier run while Firefox was open was reported as
+        signed in, as if seen now; the finishing page needs to tell the two apart."""
+        report = self.step(lambda logins, user, home, output: {'jellyfin': 'already', 'navidrome': 'no page'})
+        self.assertEqual((report['checked'], type(report['at'])), (['jellyfin'], float))
+
+        def firefox_open(logins, user, home, output):
+            raise browser_signin.Refused('Firefox is open')
+
+        carried = self.step(firefox_open)
+        self.assertEqual(carried['apps']['jellyfin'], 'signed_in')  # what the earlier run saw still stands
+        self.assertEqual(carried['checked'], [])  # but nothing was looked at now
+
     def units(self):
         folder = self.data / 'units'
         folder.mkdir(parents=True, exist_ok=True)

@@ -61,7 +61,8 @@ class OptionalAssistantTests(unittest.TestCase):
         code, text, checkups = self.after(self.NEEDS_A_LOOK)
         self.assertEqual(checkups, 1, 'the first checkup and backup run')
         self.assertEqual(code, 0)
-        self.assertIn('NekoServer is ready!', text)
+        # Ready, and the optional extra left is counted in the same headline.
+        self.assertIn('NekoServer is ready, with 1 optional thing left', text)
         # Still listed, with its reason, under a heading of its own.
         self.assertIn('Needs a look (optional: everything else works without it):', text)
         self.assertIn('The model download was cut off; run setup again to finish it.', text)

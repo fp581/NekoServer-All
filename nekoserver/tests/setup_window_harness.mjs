@@ -264,7 +264,17 @@ const BEFORE_LOGIN = [
   pressChoice,
   pressHandoff
 ];
-const AFTER_LOGIN = [retryCard, leaveCards, chooseOption];
+// Every element under `node`, itself first (a string child is text, not an element).
+const under = node =>
+  node ? [node, ...(node.children ?? []).filter(c => c && typeof c === 'object').flatMap(under)] : [];
+// The finishing page: {"finishRetry": true} presses its first "Try this step again".
+function finishRetry(state) {
+  if (!state.finishRetry) return;
+  under(elements['finish-page'])
+    .find(node => node.textContent === 'Try this step again')
+    ?.fire('click');
+}
+const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry];
 
 // One poll after another, in order: each step waits for the page to settle, does what the
 // state asks (the plain actions at once, as a person's clicks come; the two that wait for
@@ -386,6 +396,10 @@ console.log(
     shown,
     badge: elements['phase-badge']?.textContent ?? '',
     label: elements['finish-label']?.textContent ?? '',
+    // Every text on the finishing page, in order (its strings too), for what it says.
+    finishText: under(elements['finish-page'])
+      .flatMap(node => [node.textContent, ...(node.children ?? []).filter(c => typeof c === 'string')])
+      .filter(Boolean),
     lines: elements['finish-lines']?.textContent ?? '',
     marks: marks(elements['steps-final']),
     progressHidden: elements.progress?.hidden ?? null,

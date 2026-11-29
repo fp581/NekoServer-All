@@ -626,14 +626,56 @@ def show_waiting(names, states, output):
         output('  - After ' + ' and '.join(title(n) for n in waited) + ': ' + ', '.join(titles))
 
 
-def headline(complete, done, total, problems):
-    """The finishing screen's title: ready, almost ready, or (fewer than half the steps
-    done) how many things stop it, so the screen does not call 1 of 30 "almost ready"."""
-    if complete:
-        return 'NekoServer is ready!'
+def headline(judged, done, total, problems):
+    """The finishing screen's title, from the one outcome (judge): ready (with the optional
+    extras left counted), needs attention, almost ready, or (fewer than half the steps done)
+    how many things stop it, so the screen does not call 1 of 30 "almost ready"."""
+    if judged['outcome'] == 'ready':
+        return ready_said(judged['optional']) + ('' if judged['optional'] else '!')
     if problems and done * 2 < total:
         return f'Setup stopped: {problems} ' + ('thing needs you' if problems == 1 else 'things need you')
-    return 'NekoServer is almost ready'
+    return 'Setup needs attention' if judged['outcome'] == 'attention' else 'NekoServer is almost ready'
+
+
+def ready_said(optional):
+    """Ready, and the optional extras that did not finish, counted (they stop nothing)."""
+    if not optional:
+        return 'NekoServer is ready'
+    return f'NekoServer is ready, with {optional} optional ' + ('thing' if optional == 1 else 'things') + ' left'
+
+
+# The window's badge and the small word over its heading, for each outcome: the same
+# outcome as the headline, so the two never say different things.
+OUTCOME_BADGE = {
+    'ready': ('Ready', 'FINISHED'),
+    'pending': ('Needs you', 'NOT FINISHED YET'),
+    'attention': ('Needs fixing', 'NEEDS ATTENTION'),
+}
+
+
+def judge(left, checkup, summary):
+    """The one outcome of a run, which the terminal's headline, the window's heading, its
+    badge and its label all say: {'outcome': ready | pending | attention, 'optional': how
+    many optional extras did not finish}. `left`: the steps by how they ended
+    (step_groups); `checkup`: the first checkup's verdict (None: it did not run);
+    `summary`: what finish_states found, or None.
+
+    Ready only when every step that is needed finished, the first checkup found nothing
+    and what finish_states checked passed. A needed step that failed, or a failed
+    checkup, needs attention; one that waits for the person, or a check still to come,
+    is pending. An optional extra left over is counted, and changes none of it."""
+    judged = (summary or {}).get('outcome')
+    if not left['plan'] or left['broken'] or checkup is False or judged == 'attention':
+        outcome = 'attention'
+    elif left['waiting'] or left['blocked'] or judged == 'pending':
+        outcome = 'pending'
+    else:
+        outcome = 'ready'
+    optional = set(left['optional'])
+    optional |= {
+        str(item.get('id', '')).partition(':')[2] for item in (summary or {}).get('pending', []) if item.get('optional')
+    }
+    return {'outcome': outcome, 'optional': len(optional)}
 
 
 # Where the dashboard's PIN is kept (modules/dashboard.py CONTROL_CONFIG).
@@ -688,6 +730,12 @@ SCHEDULES = 'maintenance'
 NEXT_PENDING = [
     '  1. Fix the first item under "What needs you" (its line says how).',
     '  2. Then run  sudo bash install.sh  again: it continues where it stopped and keeps everything done.',
+]
+# Every step done and the checkup passed, but a check of the finished server did not (a
+# saved login an app refused, a backup that has not run yet): "How things stand" says which.
+NEXT_REVIEW = [
+    '  1. Look at "How things stand" above: each line that is not done says what is left.',
+    '  2. Run  sudo bash install.sh  again any time: it checks again and keeps everything done.',
 ]
 # Every step done, but the first checkup and backup found something: there is no "What
 # needs you" list to point at (the 0.47.10 round: the screen said to fix its first item).
@@ -790,6 +838,19 @@ REASONS = {
     'no_backup_set_up': 'no backup is set up',
     'no_backup_to_restore_from': 'there is no backup to restore from yet',
     'running_now': 'it is running now',
+    # The home and remote addresses, opened from this server only (finish_states.reached).
+    'address_not_set_up': 'not set up',
+    'answered_here': 'it answered when this server opened it',
+    'no_answer_here': 'it did not answer when this server opened it',
+    'not_checked_from_here': 'not checked from here',
+    # The account and this PC's browser (finish_states.account, finish_states.browser).
+    'account_made': 'its account is made',
+    'account_not_confirmed': 'the app did not take the saved login, so its account is not confirmed',
+    'browser_signed_in_now': "this PC's Firefox is signed in (seen during this setup)",
+    'browser_signed_in_earlier': "this PC's Firefox was signed in by an earlier setup; not checked now",
+    'browser_waits_for_firefox_closed': 'Firefox was open; NekoServer signs it in once you close it for a minute',
+    'browser_not_signed_in': "this PC's Firefox is not signed in; the app asks for its login when opened",
+    'browser_not_tried_here': "this PC's Firefox was not signed in by setup",
 }
 TEST_TITLES = {
     'play_video': 'Play a video in Jellyfin',
@@ -815,9 +876,14 @@ READY_MORE = 'Review the checks below to see what has been verified and what you
 BACKUPS_DONE = 'Initial backups completed'
 
 
-def finish_heading(summary):
-    """(the finishing page's heading, the line under it ('' for none)) for a summary."""
-    outcome = summary.get('outcome')
+def finish_heading(summary, judged=None):
+    """(the finishing page's heading, the line under it ('' for none)) for a summary.
+    `judged`: the run's one outcome (judge), which the heading then says; without it, the
+    summary's own."""
+    judged = judged or {'outcome': summary.get('outcome'), 'optional': summary.get('optional_left', 0)}
+    outcome = judged['outcome']
+    if outcome == 'ready' and judged.get('optional'):
+        return ready_said(judged['optional']) + '.', READY_MORE
     if outcome == 'ready':
         if summary.get('scheduled'):
             return OUTCOMES['ready'], READY_MORE
@@ -836,6 +902,15 @@ def backup_states(summary):
     return [('Backup made', summary.get('server', {}).get('backup', {}))]
 
 
+# A backup's state in the window's words: one that has not run is not verified.
+BACKUP_WORDS = {'done': 'its last run passed', 'not_tested': 'not run yet, so nothing is verified yet'}
+
+
+def backup_said(found):
+    """A backup's state in words: its last run, or that it has not run yet."""
+    return BACKUP_WORDS.get(found.get('state')) or state_said(found)
+
+
 def state_said(found):
     """One state in words, with its reason when it has one."""
     word = STATE_WORDS.get(found.get('state'), 'not known')
@@ -843,10 +918,11 @@ def state_said(found):
     return f'{word} ({reason})' if reason else word
 
 
-def states_lines(summary):
+def states_lines(summary, judged=None):
     """The finishing page's states as lines: each app, the server's backups and
-    restores, and the tests a person can still try (which never hold anything up)."""
-    heading, more = finish_heading(summary)
+    restores, and the tests a person can still try (which never hold anything up).
+    `judged`: the run's one outcome, which the first line then says."""
+    heading, more = finish_heading(summary, judged)
     lines = ['', 'How things stand: ' + heading] + ([more] if more else [])
     for app in summary.get('apps', []):
         said = [f'{label}: {state_said(app["states"][key])}' for key, label in APP_STATES if key in app['states']]
@@ -864,9 +940,9 @@ def states_lines(summary):
     return lines
 
 
-def read_states(config, plan):
+def read_states(config, plan, since=None):
     """What finish_states finds on this server, or None when it cannot be read (the page
-    then says nothing rather than guess)."""
+    then says nothing rather than guess). `since`: when this run began."""
     import finish_states
 
     try:
@@ -874,7 +950,7 @@ def read_states(config, plan):
         # drive): the checks would only wait for programs that are not there.
         if not (data_folder(config) / 'docker-engine').is_dir():
             return None
-        return finish_states.summary(finish_states.collect(config, plan))
+        return finish_states.summary(finish_states.collect(config, plan, since=since))
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         return None
 
@@ -885,21 +961,15 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     count is the one the log and the window give. `summary`: what finish_states found
     (read_states), shown as each app's states; left out when it could not be read."""
     data = data_folder(config)
-    plan, states = planned(config, states, ran)
-    by_status = sorted_steps(plan, states)
-    by_status['waiting'] += [n for n in by_status['blocked'] if causes(n, states) == [n]]  # waits for nothing known
-    # An optional step that did not finish is listed on its own and stops nothing.
-    optional = [n for n in by_status['broken'] + by_status['waiting'] if n in OPTIONAL]
-    for group in ('broken', 'waiting'):
-        by_status[group] = [n for n in by_status[group] if n not in OPTIONAL]
-    blocked = [n for n in by_status['blocked'] if n not in by_status['waiting']]
+    left = step_groups(config, states, ran)
+    plan, states, by_status = left['plan'], left['states'], left['by_status']
+    optional, blocked = left['optional'], left['blocked']
     complete = finished(plan, {'waiting': by_status['waiting'], 'broken': by_status['broken'] + blocked}, checkup)
+    judged = judge(left, checkup, summary)
     total = len(plan) - len(by_status['unavailable'])
     line = '=' * 64
     output('\n' + line)
-    output(
-        '  ' + headline(complete, len(by_status['done']), total, len(by_status['broken']) + len(by_status['waiting']))
-    )
+    output('  ' + headline(judged, len(by_status['done']), total, len(by_status['broken']) + len(by_status['waiting'])))
     output(line)
     output(f'\nDone: {len(by_status["done"])} of {total} steps.')
     show_steps(
@@ -916,15 +986,18 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     for said in started_empty_lines():
         output('\n' + said)
     if summary:
-        for text in states_lines(summary):
+        for text in states_lines(summary, judged):
             output(text)
     show_end(config, data, plan, states, page, output)
     output('\nWhat next:')
     steps_done = not (by_status['broken'] or by_status['waiting'] or blocked)
-    if complete and scheduled(plan, states):
+    ready = judged['outcome'] == 'ready'
+    if complete and ready and scheduled(plan, states):
         what_next = NEXT_DONE
-    elif complete:
+    elif complete and ready:
         what_next = NEXT_DONE_UNSCHEDULED
+    elif complete:
+        what_next = NEXT_REVIEW  # every step done; a check of "How things stand" is not
     elif steps_done:
         what_next = NEXT_CHECKUP
     else:
@@ -934,6 +1007,29 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     output('  If something goes wrong later:  sudo bash install.sh --recover')
     output(line + '\n')
     return complete
+
+
+def step_groups(config, states, ran=()):
+    """The run's steps by how they ended, as the finishing screen sorts them: {'plan',
+    'states', 'by_status', 'optional': the optional ones that did not finish, 'blocked':
+    the ones that wait for another step}. A step blocked by nothing known waits for you;
+    an optional one stops nothing."""
+    plan, states = planned(config, states, ran)
+    by_status = sorted_steps(plan, states)
+    by_status['waiting'] += [n for n in by_status['blocked'] if causes(n, states) == [n]]  # waits for nothing known
+    optional = [n for n in by_status['broken'] + by_status['waiting'] if n in OPTIONAL]
+    for group in ('broken', 'waiting'):
+        by_status[group] = [n for n in by_status[group] if n not in OPTIONAL]
+    blocked = [n for n in by_status['blocked'] if n not in by_status['waiting']]
+    return {
+        'plan': plan,
+        'states': states,
+        'by_status': by_status,
+        'optional': optional,
+        'blocked': blocked,
+        'broken': by_status['broken'],
+        'waiting': by_status['waiting'],
+    }
 
 
 def scheduled(plan, states):
@@ -1259,28 +1355,37 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
     return code
 
 
-def after_setup(code, path, default_state, output, window):
+def after_setup(code, path, default_state, output, window, retry=None):
     """The first checkup when everything finished, then the finishing screen (in the
-    window too). The exit code: 0 only when every step is done."""
-    config = read_json(path)
-    states = read_json(state_file(config, default_state))
+    window too). The exit code: 0 only when every step is done. `retry`: runs one step
+    again and returns the run's code; with it, a step the window's finishing page offers
+    to try again is run, and the finishing screen comes again after it."""
     ran = setup_progress.last('plan')
     steps = ran['steps'] if ran else ()
+    since = ran['at'] if ran else None
+    while True:
+        result, again = finish_once(code, path, default_state, output, window, (steps, since))
+        if not (again and retry):
+            return result
+        # The window goes back to the steps while that one runs (setup_gui.state).
+        setup_progress.event('again', step=again)
+        window.delivered.clear()
+        retry(again)
+        # The retry's own code says only how that step went: the run's is every step's.
+        states = read_json(state_file(read_json(path), default_state))
+        code = 0 if settled(states, steps or list(states)) else 1
+
+
+def finish_once(code, path, default_state, output, window, ran):
+    """The first checkup (when every step finished), the finishing screen and the window's
+    finishing page. Returns (the exit code, the step the window asked to try again or None).
+    `ran`: (the run's steps, when it began)."""
+    steps, since = ran
+    config = read_json(path)
+    states = read_json(state_file(config, default_state))
     # The optional assistant needing a look is not "a step did not finish".
     finished_all = code == 0 or (bool(config) and only_optional_left(config, states, steps))
-    checkup = None
-    if finished_all and config:
-        # Every step finished: back up and check now rather than waiting for the night.
-        import first_checkup
-
-        try:
-            checkup = first_checkup.run(config, output)
-        except KeyboardInterrupt:
-            # Ctrl+C, as the checkup says it may be stopped: the finishing screen still comes.
-            output(
-                '\nFirst checkup stopped. The backups run at their usual times; to run the checkup now, '
-                'run  sudo bash install.sh  again.'
-            )
+    checkup = first_checkup_now(config, output) if finished_all and config else None
     try:
         import phone_guide
 
@@ -1293,43 +1398,88 @@ def after_setup(code, path, default_state, output, window):
         lines.append(str(line))
         output(line)
 
-    summary = read_states(config, planned(config, states, steps)[0])
+    summary = read_states(config, planned(config, states, steps)[0], since)
     complete = finishing_screen(config, states, page, shown, checkup, steps, summary)
-    if window is not None:
-        # The window shows the same summary; give it a moment to fetch it.
-        heading = next((text.strip() for text in lines[1:2]), '')  # under the first ruled line
-        setup_progress.event(
-            'finished', lines=lines, complete=complete, title=heading, page=window_finish_page(config, summary)
+    if window is None:
+        return (0 if complete and finished_all else 1), None
+    judged = judge(step_groups(config, states, steps), checkup, summary)
+    # The window shows the same summary; give it a moment to fetch it.
+    heading = next((text.strip() for text in lines[1:2]), '')  # under the first ruled line
+    shown_page = window_finish_page(config, summary, judged, (states, steps))
+    badge, label = OUTCOME_BADGE[judged['outcome']]
+    setup_progress.event(
+        'finished',
+        lines=lines,
+        complete=complete,
+        title=heading,
+        page=shown_page,
+        outcome={**judged, 'badge': badge, 'label': label},
+    )
+    window.delivered.wait(3)
+    import finish_page
+
+    again = keep_window_open(output, retries=finish_page.retries(shown_page))
+    return (0 if complete and finished_all else 1), again
+
+
+def first_checkup_now(config, output):
+    """Every step finished: back up and check now rather than waiting for the night. The
+    checkup's verdict, or None when it was stopped."""
+    import first_checkup
+
+    try:
+        return first_checkup.run(config, output)
+    except KeyboardInterrupt:
+        # Ctrl+C, as the checkup says it may be stopped: the finishing screen still comes.
+        output(
+            '\nFirst checkup stopped. The backups run at their usual times; to run the checkup now, '
+            'run  sudo bash install.sh  again.'
         )
-        window.delivered.wait(3)
-        keep_window_open(output)
-    return 0 if complete and finished_all else 1
+        return None
 
 
-def window_finish_page(config, summary):
+def window_finish_page(config, summary, judged=None, run=None):
     """The finishing page for the setup window (finish_page.py); None when it cannot be
-    made, and the window shows the terminal's summary instead."""
+    made, and the window shows the terminal's summary instead. `run`: (the step records,
+    the run's steps), for the steps its page can offer to try again."""
     try:
         import finish_page
 
-        return finish_page.page(config, summary, PIN_FILE.exists())
+        retryable = unfinished(run[0], planned(config, run[0], run[1])[0]) if run else ()
+        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, ValueError):
         return None
 
 
-def keep_window_open(output, stdin=None):
-    """The setup window's buttons (Show login, the answers to a test) are answered by
-    setup itself, so setup stays until the person is done with the page: Enter in the
-    terminal ends it. With nobody at the terminal it ends at once, as before."""
+# Said under the finishing screen while the window is open for its buttons.
+STAY_SAID = 'The setup window stays open for its buttons. Press Enter here when you are done with it.'
+
+
+def keep_window_open(output, stdin=None, retries=(), ask=None):
+    """The setup window's buttons (Show login, the answers to a test, Try again) are
+    answered by setup itself, so setup stays until the person is done with the page:
+    Enter in the terminal ends it. With nobody at the terminal it ends at once, as before.
+    `retries`: the steps the page offers to try again; returns the one its button chose
+    (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
     try:
         if not stdin.isatty():
-            return
+            return None
         output('')
-        output('The setup window stays open for its buttons. Press Enter here when you are done with it.')
-        stdin.readline()
-    except (OSError, ValueError, KeyboardInterrupt):
-        return
+        output(STAY_SAID)
+        if not retries:
+            stdin.readline()
+            return None
+        answer = (ask or asked_in_window)('')
+    except (OSError, ValueError, KeyboardInterrupt, EOFError):
+        return None
+    return answer if answer in retries else None
+
+
+def asked_in_window(prompt):
+    """A line from the terminal or the window's answer, whichever comes first."""
+    with setup_progress.watching_prompts():
+        return setup_progress.asking_input(prompt)
 
 
 def chosen_here(found, prompt, output):
@@ -1379,7 +1529,13 @@ def run_steps(execute, path, default_state, straight, asking):
         code = execute(args)
         if prompt is builtins.input:
             code = retry_unfinished(execute, args, code, default_state, output=output)
-    return after_setup(code, path, default_state, output, window)
+
+    def retry(step):
+        # A step the finishing page's "Try this step again" chose, and the steps that waited for it.
+        with setup_progress.watching_prompts():
+            return execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': step}))
+
+    return after_setup(code, path, default_state, output, window, retry if window is not None else None)
 
 
 def run(execute, default_state, prompt=input, output=print, root=ROOT, config=None):

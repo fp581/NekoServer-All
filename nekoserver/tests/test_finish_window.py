@@ -74,20 +74,23 @@ class PageTests(unittest.TestCase):
         self.assertEqual(jellyfin['url'], 'https://neko.example.ts.net:8442')
         self.assertEqual(
             [(s['label'], s['state'], s['words']) for s in jellyfin['states']],
-            [('Installed', 'done', 'done'), ('Login verified', 'done', 'done'), ('Opens', 'done', 'done')],
+            [('Installed', 'done', 'done'), ('Opens', 'done', 'done')],
         )
+        # The saved login is with the rest of signing in, apart from what the app itself does.
+        self.assertEqual([s['label'] for s in jellyfin['signin']['states']], ['Saved login'])
         self.assertEqual(jellyfin['login'], 'jellyfin')  # what Show login fetches
         self.assertEqual(jellyfin['test']['title'], 'Play a video in Jellyfin')
         self.assertEqual(jellyfin['test']['words'], 'not tried yet (nobody has tried this yet)')
         # An app without a saved login or a test has no such button; its address at home is shown.
         self.assertEqual((prowlarr['url'], prowlarr['login'], prowlarr['test']), ('http://127.0.0.1:9696', '', None))
         self.assertEqual(
-            prowlarr['states'][1]['words'], "needs fixing (NekoServer couldn't sign in with the saved credentials)"
+            prowlarr['signin']['states'][0]['words'],
+            "needs fixing (NekoServer couldn't sign in with the saved credentials)",
         )
 
     def test_what_waits_is_named_and_the_rest_is_in_plain_words(self):
         self.assertEqual(
-            self.page['waiting'],
+            [item['text'] for item in self.page['waiting']],
             [
                 wizard.title('gateway_tailnet') + ': waiting (waiting for something only you can do)',
                 "Prowlarr: needs fixing (NekoServer couldn't sign in with the saved credentials)",
@@ -98,13 +101,21 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self.page['dashboard']['url'], 'http://127.0.0.1:8787')
         self.assertIn('A dashboard PIN is set', self.page['dashboard']['pin'])
 
-    def test_no_command_is_on_the_page(self):
+    def test_no_command_is_on_the_page_but_the_two_for_coming_back_later(self):
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
             both = [self.page, finish_page.page(CONFIG, SUMMARY, pin_set=False)]
-        text = json.dumps(both)
+        # Where the terminal types a command the page has a button; the two commands for
+        # another day (setup again, a password seen) are at the bottom, and only there.
+        text = json.dumps([{key: value for key, value in page.items() if key != 'later'} for page in both])
         for command in ('sudo ', 'account-setup', 'install.sh', '/tmp/', '--recover'):
             self.assertNotIn(command, text, command)
         self.assertIn('Run setup again to choose one', text)
+        later = ' '.join(self.page['later'])
+        self.assertIn('sudo bash install.sh', later)
+        self.assertIn('keeps everything that is done', later)
+        self.assertIn('Show login on this page', later)
+        self.assertIn('account-setup.py show <app>', later)
+        self.assertIn('/srv/nekoserver/installer/releases/', later)
 
     def test_the_buttons_it_has_are_the_only_ones_answered(self):
         self.assertEqual(finish_page.offered(self.page), ({'jellyfin'}, {'play_video', 'tv_picture'}))
@@ -163,6 +174,179 @@ class StayOpenTests(unittest.TestCase):
         nobody = io.StringIO('')
         wizard.keep_window_open(said.append, nobody)  # not a terminal: returns at once
         self.assertEqual(len(said), 2)
+
+
+def state(word, reason=None, **action):
+    return {'state': word, 'reason': reason, 'action': action or None}
+
+
+# A server with its home and remote addresses, sign-in states and what is left to do.
+FULL = {
+    **SUMMARY,
+    'outcome': 'attention',
+    'portal': {'url': 'https://192.168.1.20:8442/', **state('done', 'answered_here')},
+    'apps': [
+        {
+            'id': 'jellyfin', 'name': 'Jellyfin', 'url': 'https://neko.example.ts.net:8442',
+            'local_url': 'http://127.0.0.1:8096/', 'home_url': 'https://192.168.1.20:8096/',
+            'remote_url': 'https://neko.example.ts.net:8442', 'test': None,
+            'states': {
+                'installed': DONE, 'login': state('done', 'saved_login_worked'), 'address': DONE,
+                'home': state('done', 'answered_here'), 'remote': state('not_tested', 'not_checked_from_here'),
+                'account': state('done', 'account_made'), 'browser': state('not_tested', 'browser_signed_in_earlier'),
+            },
+        },
+        {
+            'id': 'sonarr', 'name': 'Sonarr', 'url': 'http://127.0.0.1:8989/', 'local_url': 'http://127.0.0.1:8989/',
+            'home_url': None, 'remote_url': None, 'test': None,
+            'states': {
+                'installed': DONE, 'login': state('not_tested', 'no_login_kept'), 'address': DONE,
+                'home': state('not_tested', 'address_not_set_up'), 'remote': state('not_tested', 'address_not_set_up'),
+                'account': state('not_tested', 'no_login_kept'), 'browser': state('not_tested', 'browser_not_tried_here'),
+            },
+        },
+    ],
+    'backups': [
+        {'id': 'applications', 'step': 'app_backup', **state('done')},
+        {'id': 'music', 'step': 'music_backup', **state('not_tested', 'has_not_run_yet', do='run_backup')},
+    ],
+    'attention': [{'id': 'step:docker', **state('failed', 'step_did_not_finish', do='retry_step', step='docker')}],
+    'pending': [
+        {'id': 'step:tailscale', **state('waiting', 'step_waits_for_you', do='finish_step', step='tailscale')},
+        {'id': 'login:prowlarr', **state('failed', 'saved_login_refused', do='enter_login', app='prowlarr')},
+        {'id': 'step:assistant', 'optional': True, **state('failed', 'step_did_not_finish', do='retry_step', step='assistant')},
+    ],
+}  # fmt: skip
+JUDGED = {'outcome': 'attention', 'optional': 1}
+
+
+class FinishItemsTests(unittest.TestCase):
+    """What is left is said with what to do about it, and a "Try this step again" where
+    setup can run the step; the optional extras come apart, below; each app has its home
+    and remote addresses, and signing in to it, each as far as it was checked."""
+
+    def setUp(self):
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            self.page = finish_page.page(CONFIG, FULL, True, JUDGED, ['docker', 'tailscale', 'assistant'])
+
+    def test_each_unfinished_item_says_what_is_left_and_has_its_button(self):
+        (docker,) = self.page['attention']
+        self.assertEqual(docker['retry'], 'docker')
+        self.assertIn('Try this step again', docker['todo'])
+        tailscale, prowlarr = self.page['waiting']
+        self.assertEqual(tailscale['retry'], 'tailscale')
+        self.assertIn('only you can do', tailscale['todo'])
+        # A login to enter again is not a step setup can run from here: words, no button.
+        self.assertEqual((prowlarr['retry'], prowlarr['todo']), (None, finish_page.TODO_SAID['enter_login']))
+        # The optional extra is listed on its own, never with what is needed.
+        self.assertEqual([item['retry'] for item in self.page['optional']], ['assistant'])
+        self.assertEqual(finish_page.retries(self.page), {'docker', 'tailscale', 'assistant'})
+        # A step setup cannot run now has no button.
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            none = finish_page.page(CONFIG, FULL, True, JUDGED, [])
+        self.assertEqual(finish_page.retries(none), set())
+        self.assertEqual(finish_page.retries(None), set())
+
+    def test_the_heading_says_the_runs_one_outcome(self):
+        self.assertEqual((self.page['heading'], self.page['outcome']), ('Setup needs attention.', 'attention'))
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            # The summary alone was ready; the run's outcome (a failed checkup, say) is not.
+            ready = {**FULL, 'outcome': 'ready', 'attention': [], 'pending': []}
+            self.assertEqual(finish_page.page(CONFIG, ready, True, {'outcome': 'pending', 'optional': 0})['heading'],
+                             wizard.OUTCOMES['pending'])  # fmt: skip
+
+    def test_each_address_is_shown_apart_with_what_was_checked(self):
+        jellyfin, sonarr = self.page['apps']
+        self.assertEqual(
+            [(a['label'], a['url'], a['state'], a['words']) for a in jellyfin['addresses']],
+            [
+                ('At home', 'https://192.168.1.20:8096/', 'done', 'it answered when this server opened it'),
+                ('Away, with Tailscale', 'https://neko.example.ts.net:8442', 'not_tested', 'not checked from here'),
+            ],
+        )
+        self.assertEqual([a['words'] for a in sonarr['addresses']], ['not set up', 'not set up'])
+        self.assertIn('not checked from here', self.page['reach_note'])
+        self.assertEqual(
+            self.page['portal'],
+            {'url': 'https://192.168.1.20:8442/', 'state': 'done', 'words': 'it answered when this server opened it'},
+        )
+
+    def test_signing_in_is_said_as_far_as_it_was_checked(self):
+        jellyfin, sonarr = self.page['apps']
+        self.assertEqual(
+            [(s['label'], s['words']) for s in jellyfin['signin']['states']],
+            [
+                ('Account', 'its account is made'),
+                ('Saved login', 'done (NekoServer used the saved login successfully)'),
+                ('Firefox on this PC', "this PC's Firefox was signed in by an earlier setup; not checked now"),
+            ],
+        )  # fmt: skip
+        self.assertIn('Phones and TVs: you sign in there yourself', jellyfin['signin']['devices'])
+        self.assertEqual(sonarr['signin']['devices'], '')  # no login kept: nothing to show
+        self.assertNotIn('p' * 12, json.dumps(self.page))
+
+    def test_backups_say_whether_they_ran(self):
+        self.assertEqual(
+            [(b['label'], b['words']) for b in self.page['backups']],
+            [
+                (wizard.title('app_backup'), 'its last run passed'),
+                (wizard.title('music_backup'), 'not run yet, so nothing is verified yet'),
+                ('Restore tried', 'not tried yet (nobody has tried this yet)'),
+            ],
+        )
+
+
+class TryAgainTests(unittest.TestCase):
+    """ "Try this step again" on the finishing page runs that step while setup waits for
+    Enter, and the finishing page comes again after it."""
+
+    def test_the_windows_answer_names_a_step_of_the_page_or_nothing(self):
+        terminal = mock.Mock(isatty=lambda: True, readline=mock.Mock(return_value='\n'))
+        said = []
+        chosen = wizard.keep_window_open(said.append, terminal, {'docker'}, ask=lambda prompt: 'docker')
+        self.assertEqual(chosen, 'docker')
+        terminal.readline.assert_not_called()  # the window and the terminal answer one question
+        self.assertIsNone(wizard.keep_window_open(said.append, terminal, {'docker'}, ask=lambda prompt: ''))
+        self.assertIsNone(wizard.keep_window_open(said.append, terminal, {'docker'}, ask=lambda prompt: 'storage'))
+        nobody = io.StringIO('')
+        self.assertIsNone(wizard.keep_window_open(said.append, nobody, {'docker'}, ask=lambda prompt: 'docker'))
+
+    def test_the_step_runs_and_the_finishing_page_comes_again(self):
+        window = mock.Mock()
+        tried = []
+        rounds = iter([(1, 'docker'), (0, None)])
+        with (
+            mock.patch.object(wizard, 'finish_once', side_effect=lambda *args: next(rounds)) as once,
+            mock.patch.object(setup_progress, 'last', return_value={'steps': ['docker'], 'at': 5.0}),
+            mock.patch.object(setup_progress, 'event') as event,
+            mock.patch.object(wizard, 'read_json', return_value={'docker': {'status': 'success'}}),
+            mock.patch.object(wizard, 'state_file', return_value=Path('/nonexistent/state.json')),
+        ):
+            code = wizard.after_setup(1, Path('/x/my-config.json'), Path('/x'), lambda *a: None, window, tried.append)
+        self.assertEqual((code, tried), (0, ['docker']))
+        event.assert_called_once_with('again', step='docker')
+        window.delivered.clear.assert_called_once()
+        self.assertEqual(once.call_count, 2)
+        self.assertEqual(once.call_args.args[0], 0, 'every step settled after the retry')
+
+    def test_the_window_goes_back_to_the_steps_while_it_runs(self):
+        setup_progress.enable()
+        self.addCleanup(setup_progress.disable)
+        setup_progress.event('plan', steps=['docker'])
+        outcome = {'outcome': 'attention', 'optional': 0, 'badge': 'Needs fixing', 'label': 'NEEDS ATTENTION'}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'my-config.json'
+            path.write_text(json.dumps({'data_mount': folder}))
+            window = setup_gui.Window(path, {}, wizard.STEPS, ['docker'])
+            self.addCleanup(window.stop)
+            window.freeze()  # setup has started
+            setup_progress.event('finished', lines=[], complete=False, title='x', page=None, outcome=outcome)
+            state = window.state()
+            self.assertEqual((state['phase'], state['outcome']), ('finished', outcome))
+            setup_progress.event('again', step='docker')
+            self.assertEqual(window.state()['phase'], 'running')
+            setup_progress.event('finished', lines=[], complete=True, title='y', page=None, outcome=None)
+            self.assertEqual(window.state()['phase'], 'finished')
 
 
 class PhoneStepTests(unittest.TestCase):

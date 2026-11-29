@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import account_store
@@ -295,6 +296,9 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
         ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
         results = {app: 'the browser could not be started' for app, *_ in logins}
     waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
+    # The apps the browser was seen signed in to now. One carried over from an earlier run
+    # below is not among them: the finishing page says "signed in earlier, not checked now".
+    checked = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
     if waited:
         # Nothing was looked at, so what an earlier run found still stands (1.1.0, seen on a
         # real PC: setup run with Firefox open marked every app "not signed in" though all
@@ -308,6 +312,8 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
         'apps': {app: ('signed_in' if app in done else 'not_signed_in') for app in results},
         'reasons': {app: result for app, result in results.items() if app not in done},
         'tries': (0 if from_setup else tries_before(ctx.config)) + (0 if waited else 1),
+        'checked': checked,
+        'at': time.time(),
     }
     atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
     if done and not waited:

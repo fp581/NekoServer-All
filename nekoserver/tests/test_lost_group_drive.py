@@ -121,7 +121,7 @@ class LostGroupDriveTests(unittest.TestCase):
             mock.patch.object(finish_page, 'dashboard_shown', return_value=None),
             mock.patch.object(finish_page, 'secrets_shown', return_value=[]),
         ):
-            self.assertEqual(finish_page.page(self.config, summary)['waiting'], lines)
+            self.assertEqual([item['text'] for item in finish_page.page(self.config, summary)['waiting']], lines)
 
     def test_the_finishing_screen_still_ends_with_its_rule_after_the_started_empty_line(self):
         drive_table.STARTED_EMPTY['d3'] = {'what': 'Music (Navidrome)'}

@@ -6,7 +6,8 @@ was opened there. This step opens the desktop user's own Firefox without a windo
 to each app at the address its shortcut and the dashboard open (http://127.0.0.1:<port>/),
 types the saved login into the app's own sign-in page and checks, from that page, that the
 app now answers as signed in. The browser keeps what the app gave it (its "remember me"
-cookie, or its saved sign-in), so the shortcut opens the app signed in.
+cookie, or its saved sign-in), so the shortcut opens the app signed in in this PC's Firefox,
+until the app ends that sign-in. Other browsers, phones and TVs sign in by themselves.
 
 Firefox is driven over Marionette, its own remote-control connection (what Selenium
 uses), on this computer only and only while this step runs. Nothing is installed for it.
@@ -262,14 +263,17 @@ LOOK_EVERY = 2
 CLOSING_SECONDS = 4  # Firefox writes its settings as it closes
 ASKED_STAMP = 'reports/browser-signin-asked'
 ASK_EVERY = 24 * 3600  # the person is asked to close Firefox once a day at most
+# What is true afterwards: Firefox on this PC is signed in to these apps. Another browser,
+# a phone or a TV signs in by itself, and an app may ask again later (its sign-in ends).
 WAITING_SAID = (
     'Close Firefox for a minute',
-    'Then your NekoServer apps open signed in on this PC. NekoServer notices when Firefox is closed, signs in, '
+    'Then NekoServer signs Firefox on this PC in to your apps. It notices when Firefox is closed, signs in, '
     'and tells you when you can open it again.',
 )
 DONE_SAID = (
-    'Your apps now open signed in',
-    'NekoServer signed Firefox on this PC in to them. You can open Firefox again.',
+    'Firefox is signed in to your apps',
+    'NekoServer signed Firefox on this PC in to your apps. You can open Firefox again. An app may ask for its '
+    'login again later; phones and TVs sign in by themselves.',
 )
 
 

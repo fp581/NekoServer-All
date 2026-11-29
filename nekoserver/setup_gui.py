@@ -428,6 +428,9 @@ class Window:
     def state(self):
         steps = self._steps()
         finished = setup_progress.last('finished')
+        again = setup_progress.last('again')
+        if finished and again and again['seq'] > finished['seq']:
+            finished = None  # a step the finishing page chose to try again runs now
         phase = self._phase(finished, steps)
         current = next((s for s in steps if s['status'] == 'running'), None)
         question = question_shown(setup_progress.pending_question())
@@ -461,6 +464,8 @@ class Window:
             'title': (finished.get('title') or '') if finished else '',
             'stopped': bool(finished and finished.get('stopped') is True),
             'complete': bool(finished and finished.get('complete') is True),
+            # The run's one outcome (wizard.judge): the badge and the label say it.
+            'outcome': (finished.get('outcome') or None) if finished else None,
         }
 
     def show(self, stage, storage_lines=()):

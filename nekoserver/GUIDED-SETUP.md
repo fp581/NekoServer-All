@@ -291,7 +291,9 @@ The first line asks for the new password twice. With a USB backup drive, the sec
 
 Setup checks every app, runs each backup once straight away, and checks the whole server. This takes a few minutes to an hour. Then it shows the **finishing screen**: what is done, anything that still needs you, and your app addresses.
 
-If something still needs you, the finishing screen says what. Fix it, then run `sudo bash install.sh` again. It only redoes what is not finished.
+If something still needs you, the finishing screen says what. Fix it, then run `sudo bash install.sh` again. It only redoes what is not finished. In the setup window, a step setup can run again has a **Try this step again** button on that page.
+
+The screen says "ready" only when every needed step finished and its checks passed. An optional extra that did not finish (the AI assistant) is counted ("ready, with 1 optional thing left") and stops nothing. For each app the window shows its address at home and its Tailscale address apart, each as "it answered when this server opened it", "not checked from here" or "not set up": setup cannot see whether your phone reaches it. It also shows how signing in stands: the account, the saved login checked against the app, and whether this PC's Firefox was seen signed in during this setup or only by an earlier one. On phones and TVs you sign in yourself; **Show login** gives you the login.
 
 ## If something goes wrong
 

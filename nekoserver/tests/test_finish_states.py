@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,12 +45,18 @@ def facts(**changes):
         'person': {},
     }
     for key, value in changes.items():
-        found[key] = {**found[key], **value} if isinstance(value, dict) and isinstance(found[key], dict) else value
+        found[key] = {**found[key], **value} if isinstance(value, dict) and isinstance(found.get(key), dict) else value
     return found
 
 
-def states_of(result, app):
-    return {name: s['state'] for name, s in next(a for a in result['apps'] if a['id'] == app)['states'].items()}
+# The states that decide the outcome, and the person's try; the addresses at home and
+# away, the account and the browser are told apart further down (ReachTests, SigninTests).
+CORE = ('installed', 'login', 'address', 'tried')
+
+
+def states_of(result, app, keys=CORE):
+    found = next(a for a in result['apps'] if a['id'] == app)['states']
+    return {name: s['state'] for name, s in found.items() if name in keys}
 
 
 class SummaryTests(unittest.TestCase):
@@ -360,6 +367,145 @@ class CollectTests(unittest.TestCase):
 
         account_store.load = refused
         self.assertEqual(finish_states.login_states(self.config), {})
+
+
+class OptionalOutcomeTests(unittest.TestCase):
+    """One outcome: an optional extra that did not finish is counted and listed, and a
+    usable server stays ready; a needed step that waits is never ready."""
+
+    def test_the_outcome_for_each_kind_of_leftover(self):
+        cases = (
+            ('every check passed', {}, READY, 0),
+            ('an optional extra failed', {'steps': {'assistant': 'failed'}}, READY, 1),
+            ('an optional extra waits', {'steps': {'assistant': 'needs_setup'}}, READY, 1),
+            ('a needed step failed', {'steps': {'media': 'failed'}}, ATTENTION, 0),
+            ('a needed step waits for you', {'steps': {'notifications': 'needs_setup'}}, PENDING, 0),
+            ('a backup has not run yet', {'jobs': {'music': None}}, PENDING, 0),
+        )
+        for name, changes, expected, optional in cases:
+            with self.subTest(name):
+                result = finish_states.summary(facts(**changes))
+                self.assertEqual((result['outcome'], result['optional_left']), (expected, optional))
+        self.assertIn('assistant', PLAN)
+        left = finish_states.summary(facts(steps={'assistant': 'failed'}))
+        self.assertEqual([item.get('optional') for item in left['pending']], [True])
+
+
+class ReachTests(unittest.TestCase):
+    """Each app's home-network and Tailscale addresses, apart: answered when this server
+    opened it, did not answer, not checked from here, or not set up."""
+
+    APP = {'id': 'jellyfin', 'home_url': 'https://192.168.1.20:8096/', 'remote_url': None}
+
+    def test_set_up_checked_and_not_checked_are_told_apart(self):
+        cases = (
+            ({'home': {'jellyfin': True}}, DONE, 'answered_here'),
+            ({'home': {'jellyfin': False}}, FAILED, 'no_answer_here'),
+            ({}, NOT_TESTED, 'not_checked_from_here'),
+        )
+        for reach, state, reason in cases:
+            found = finish_states.reached({'reach': reach}, 'home', self.APP, True)
+            self.assertEqual((found['state'], found['reason']), (state, reason), reach)
+        away = finish_states.reached({'reach': {}}, 'remote', self.APP, True)
+        self.assertEqual((away['state'], away['reason']), (NOT_TESTED, 'address_not_set_up'))
+        waits = finish_states.reached({'reach': {'home': {'jellyfin': True}}}, 'home', self.APP, False)
+        self.assertEqual(waits['state'], WAITING)
+
+    def test_the_summary_has_both_addresses_and_the_app_menu(self):
+        apps = [{**a, 'home_url': f'https://192.168.1.20/{a["id"]}', 'remote_url': a['url']} for a in facts()['apps']]
+        result = finish_states.summary(
+            facts(apps=apps, portal='https://192.168.1.20:8442/', reach={'home': {'portal': True, 'jellyfin': True}})
+        )
+        jellyfin = next(a for a in result['apps'] if a['id'] == 'jellyfin')['states']
+        self.assertEqual((jellyfin['home']['state'], jellyfin['remote']['state']), (DONE, NOT_TESTED))
+        self.assertEqual(jellyfin['remote']['reason'], 'not_checked_from_here')
+        self.assertEqual((result['portal']['url'], result['portal']['state']), ('https://192.168.1.20:8442/', DONE))
+        # An address answering here is not a phone reaching it: the outcome does not count them.
+        self.assertEqual(result['outcome'], READY)
+        self.assertIsNone(finish_states.summary(facts())['portal'])
+
+    def test_home_addresses_come_from_the_gateways_own_report(self):
+        config = {'data_mount': '/srv/nekoserver', 'media': {'services': ['jellyfin']}}
+        report = {'status': 'configured', 'portal': 'https://192.168.1.20:8442/', 'services': ['jellyfin']}
+        with mock.patch('gateway_tools.lan_ports', return_value={'portal': 8442, 'jellyfin': 8096}):
+            self.assertEqual(
+                finish_states.home_links(config, report),
+                {'jellyfin': 'https://192.168.1.20:8096/', 'portal': 'https://192.168.1.20:8442/'},
+            )
+            # Not set up (yet), or at an address that is not on a home network: none.
+            self.assertEqual(finish_states.home_links(config, {**report, 'status': 'needs_setup'}), {})
+            self.assertEqual(finish_states.home_links(config, {**report, 'portal': 'https://8.8.8.8:8442/'}), {})
+            self.assertEqual(finish_states.home_links(config, {}), {})
+
+    def test_only_this_servers_own_addresses_are_opened(self):
+        # Without this server's Tailscale address nothing is opened, so nothing is "checked".
+        with (
+            mock.patch('gateway_tools.tailscale_status', return_value={}),
+            mock.patch('gateway_tools.https_answers', side_effect=AssertionError('opened')),
+        ):
+            self.assertEqual(finish_states.remote_answers({'jellyfin': 'https://neko.example.ts.net:8443/'}), {})
+        with (
+            mock.patch('gateway_tools.tailscale_status', return_value={}),
+            mock.patch('gateway_tools.tailscale_address', return_value='100.64.0.7'),
+            mock.patch('gateway_tools.https_answers', return_value=True) as opened,
+        ):
+            found = finish_states.remote_answers({'jellyfin': 'https://neko.example.ts.net:8443/'})
+        self.assertEqual(found, {'jellyfin': True})
+        opened.assert_called_once_with('neko.example.ts.net', 8443, '100.64.0.7', timeout=finish_states.REACH_SECONDS)
+        # Without the home gateway's certificate the home addresses are not opened either.
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(finish_states.home_answers({'data_mount': folder}, {'jellyfin': 'https://x/'}), {})
+
+
+class SigninTests(unittest.TestCase):
+    """Signing in, each part as far as it was checked: the account, the saved login tried
+    against the app, and this PC's Firefox in this run or only in an earlier one."""
+
+    def test_the_account_is_what_the_accounts_step_recorded(self):
+        cases = {
+            'verified': (DONE, 'account_made'),
+            'needs_setup': (NOT_TESTED, 'account_not_confirmed'),
+            'started': (WAITING, 'account_step_not_finished'),
+            None: (NOT_TESTED, 'no_login_kept'),
+        }
+        for state, expected in cases.items():
+            found = finish_states.account({'logins': {'jellyfin': state}}, 'jellyfin')
+            self.assertEqual((found['state'], found['reason']), expected, state)
+
+    def test_the_browser_is_signed_in_now_only_when_this_run_saw_it(self):
+        report = {
+            'apps': {
+                'jellyfin': 'signed_in',
+                'navidrome': 'signed_in',
+                'sonarr': 'not_signed_in',
+                'seerr': 'not_signed_in',
+            },
+            'reasons': {'sonarr': 'Firefox is open', 'seerr': 'no page'},
+            'checked_now': ['jellyfin'],
+        }
+        expected = {
+            'jellyfin': (DONE, 'browser_signed_in_now'),
+            'navidrome': (NOT_TESTED, 'browser_signed_in_earlier'),
+            'sonarr': (WAITING, 'browser_waits_for_firefox_closed'),
+            'seerr': (NOT_TESTED, 'browser_not_signed_in'),
+            'immich': (NOT_TESTED, 'browser_not_tried_here'),
+        }
+        for app, states in expected.items():
+            found = finish_states.browser({'browser': report}, app)
+            self.assertEqual((found['state'], found['reason']), states, app)
+
+    def test_a_report_from_before_this_run_says_nothing_was_seen_now(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / 'reports').mkdir()
+            saved = {'apps': {'jellyfin': 'signed_in'}, 'checked': ['jellyfin'], 'at': 1000.0}
+            (data / 'reports/browser-signin.json').write_text(json.dumps(saved))
+            self.assertEqual(finish_states.browser_report(data, since=900.0)['checked_now'], ['jellyfin'])
+            self.assertEqual(finish_states.browser_report(data, since=1100.0)['checked_now'], [])
+            self.assertEqual(finish_states.browser_report(data)['checked_now'], [])  # when the run began is not known
+            # A report written before 1.1.0 says nothing of what it checked.
+            (data / 'reports/browser-signin.json').write_text(json.dumps({'apps': {'jellyfin': 'signed_in'}}))
+            self.assertEqual(finish_states.browser_report(data, since=0)['checked_now'], [])
 
 
 class OneListOfOptionalStepsTests(unittest.TestCase):
