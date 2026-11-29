@@ -239,7 +239,8 @@
       ...review.sections.map(section =>
         el(
           'div',
-          { class: 'review-part' },
+          // Where the files go (first) spans the page instead of a narrow column.
+          { class: section.wide ? 'review-part wide' : 'review-part' },
           el('h2', { text: section.title }),
           el('ul', {}, ...section.lines.map(line => el('li', { text: line })))
         )
@@ -370,8 +371,8 @@
       problem: backupTimesProblem,
       send: () => 'Save these times',
       skip: true,
-      note: () =>
-        'Save sends all three at once; in the terminal they are asked one at a time. Skip for now keeps the times shown.'
+      // Most people keep the times shown: said first (1.1.0 review: the note was about the terminal).
+      note: () => 'The times shown are good for most homes: Skip for now keeps them. Change a time, then Save.'
     },
     // A password or PIN chosen now: two hidden fields that must match.
     new_password: {
@@ -756,7 +757,9 @@
     page.choices.forEach((choice, index) => {
       const button = el('button', {
         type: 'button',
-        class: page.kind === 'yesno' && index === 0 ? 'primary' : 'secondary',
+        // The first stands out where Enter alone takes it in the terminal (a yes or no, and
+        // a choice of two whose first is the default): the window says the same default.
+        class: (page.kind === 'yesno' || page.first) && index === 0 ? 'primary' : 'secondary',
         text: choice.label
       });
       button.addEventListener('click', () => {
@@ -942,10 +945,16 @@
       pickInputs.push(input);
       choice.append(el('label', { class: 'pick-row' }, input, el('span', { class: 'pick-name', text: label })));
     }
+    // The rows to fill in first (the backup password, an app with data already): with
+    // strong passwords made for you, the rest are one line under them, not a row each
+    // (1.1.0 review: the one box to fill came after thirteen rows that said the same).
+    const typedFirst = app => (app.always || app.existing ? 0 : 1);
+    const apps = [...page.apps].sort((a, b) => typedFirst(a) - typedFirst(b));
     const rows = el('div', { class: 'storage accounts', id: 'ask-page-accounts' });
-    for (const app of page.apps) rows.append(accountRow(page, app));
+    for (const app of apps) rows.append(accountRow(page, app));
+    const made = el('p', { class: 'drives-needs accounts-made', id: 'ask-page-made' });
     const problem = el('p', { class: 'drives-needs account-problem', text: page.fields.problem || '' });
-    $('ask-page').replaceChildren(el('p', { class: 'drives-needs', text: page.hint }), choice, rows, problem);
+    $('ask-page').replaceChildren(el('p', { class: 'drives-needs', text: page.hint }), choice, rows, made, problem);
     showAccountRows();
   }
 
@@ -986,7 +995,7 @@
       // Why a row is typed in with either choice (the backup password: never made for you).
       app.note ? el('small', { text: app.note }) : null
     );
-    accountRows.push({ app, user, password, again, typed, made });
+    accountRows.push({ app, user, password, again, typed, made, node });
     // Off with the other controls while the answer is on its way.
     Object.assign(pageInputs, { ['user:' + app.id]: user, ['pass:' + app.id]: password, ['again:' + app.id]: again });
     return node;
@@ -999,11 +1008,21 @@
   /* A row is typed in with your own logins, and always for an app that has data already
      and for the backup password. */
   function showAccountRows() {
+    const madeFor = [];
     for (const row of accountRows) {
       const typed = accountsMode() === '2' || row.app.existing || row.app.always;
       row.typed.hidden = !typed;
       row.made.hidden = typed;
+      row.node.hidden = !typed;
+      if (!typed) madeFor.push(row.app.name);
     }
+    const made = $('ask-page-made');
+    made.hidden = !madeFor.length;
+    made.textContent = madeFor.length
+      ? 'Made and saved for you: ' +
+        madeFor.join(', ') +
+        '. Nothing to type for these; Show login shows each one when you need it.'
+      : '';
   }
 
   function accountsValues() {
@@ -1121,11 +1140,24 @@
       const facts = el('small', { class: 'drive-facts', id: 'ask-page-' + role.key + '-facts' });
       select.addEventListener('change', () => driveFacts(role, select, facts));
       driveFacts(role, select, facts);
-      rows.push(row(role.title, [select], 'For ' + role.holds + '. ' + role.needs), facts);
+      // How the drive stands, inside its line (1.1.0 review: "ready to use" and Details
+      // stood under the line's box, apart from it).
+      const line = row(role.title, [select], 'For ' + role.holds + '. ' + role.needs);
+      line.append(facts);
+      rows.push(line);
+      select.addEventListener('change', () => offTaken(page));
     }
+    if (page.places.length)
+      rows.push(
+        el('p', {
+          class: 'drives-needs',
+          text: 'Where each app keeps its files. The recommended place is chosen already; change it only if you want to.'
+        })
+      );
     for (const place of page.places) {
       const options = place.options.map(([value, text]) => ({ value, text }));
       const select = chooser(place.key, place.title, options, page.fields[place.key] || place.recommended || '');
+      select.addEventListener('change', () => offTaken(page));
       // Files kept on the backups' drive: what that means for their backup, said while it is chosen.
       const beside = el('small', { class: 'drive-facts', id: 'ask-page-' + place.key + '-facts' });
       const say = () => {
@@ -1160,6 +1192,39 @@
     rows.push(...unusableDrives(page));
     rows.push(el('p', { class: 'drives-needs', text: page.network }));
     $('ask-page').replaceChildren(el('div', { class: 'storage' }, ...rows));
+    offTaken(page);
+  }
+
+  /* "On a drive of their own: 2 · ..." is not on offer while drive 2 has a line of its own
+     above (the apps drive, say): it is said so, and cannot be chosen (1.1.0 review: it read
+     as a third drive beside the two already chosen). */
+  function offTaken(page) {
+    const taken = takenDrives(page);
+    for (const place of page.places) {
+      const select = pageInputs[place.key];
+      for (const option of select?.children ?? []) markTaken(option, taken);
+      if (select?.selectedOptions?.[0]?.disabled) select.value = place.recommended || '';
+    }
+  }
+
+  // Each drive chosen for a role, by its number: the role's name ("the apps drive").
+  function takenDrives(page) {
+    const taken = {};
+    for (const role of page.roles) {
+      const value = pageInputs[role.key]?.value;
+      if (value && !taken[value]) taken[value] = role.title.toLowerCase();
+    }
+    return taken;
+  }
+
+  // An option "drive:N" is turned off, and says why, while drive N has a role.
+  function markTaken(option, taken) {
+    const value = String(option.value ?? '');
+    if (!value.startsWith('drive:')) return;
+    const role = taken[value.slice('drive:'.length)];
+    option.base ??= option.textContent;
+    option.disabled = !!role;
+    option.textContent = role ? option.base + ' (already the ' + role + ')' : option.base;
   }
 
   /* A role without a drive is said before anything is sent, and so is the offline backup on
@@ -1401,6 +1466,7 @@
     const problem = kind.problem(page, values);
     if (problem) {
       $('ask-note').textContent = problem;
+      $('ask-note').className = 'muted small problem';
       return;
     }
     // The terminal's prompt stands for one field: its answer is that value, the rest ride along.
@@ -1493,6 +1559,70 @@
     $('ask-page-again').hidden = page.again !== true;
   }
 
+  const ECHO = /\(from the setup window\)\s*$/;
+
+  /* ---- no terminal text in the window (1.1.0, from the person: "no spillage of CLI text").
+     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
+     skips", "Type 1 or 2, then press Enter"), its headings ("=== ... ==="), its echo of the
+     window's answers, its numbered lists and Linux's device details. The window has its own
+     buttons and lists for all of these, so they are taken out of everything it shows from
+     the terminal: a question's words, the lines above it, and the reply to an answer. */
+  // The parts of a question that only say how to answer in the terminal.
+  const ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
+  const BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
+  const KEYS = /\b(?:Enter|press|type)\b/i;
+  const HOW_TO_TYPE = [
+    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
+    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
+  ];
+  // A whole line that is about the terminal alone.
+  const TERMINAL_LINE = [
+    ECHO,
+    /^(?:={3}|-{3}|─{3})/, // a heading or a ruled line
+    /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i,
+    /^Details: /, // Linux's own names for a drive (the window's lists have Details)
+    /^Tip: .*\btype r\b/i,
+    /^\[?\d{1,3} ?[\]).:=] / // a numbered line of a list: the window shows its own buttons
+  ];
+
+  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
+  // whole question, less its keys.
+  function plainPrompt(text, whole = true) {
+    let plain = String(text || '')
+      .replace(ANSWER_KEYS, '')
+      .replace(BRACKET, words => (KEYS.test(words) ? '' : words));
+    if (whole) for (const pattern of HOW_TO_TYPE) plain = plain.replace(pattern, '');
+    // "Press Enter when the drive is ready…": the window's button is Send.
+    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
+    plain = plain.replace(/\s+/g, ' ').trim();
+    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
+    if (!plain && whole) return plainPrompt(text, false);
+    return plain || 'Your answer';
+  }
+
+  // `buttons`: the numbered lines are the window's buttons, so not said again as lines.
+  function plainLines(lines, buttons = false) {
+    const rules = buttons ? TERMINAL_LINE : TERMINAL_LINE.slice(0, -1);
+    return lines.map(line => line.trim()).filter(line => line && !rules.some(pattern => pattern.test(line)));
+  }
+  const SAID_LINES = 3; // more than this since the last answer is a listing, not a reply to it
+
+  /* A question in its own words (an 'ask' page) hides the terminal's text above it. What the
+     terminal said back to the last answer is shown, though: why it was not taken ("D:/Movies
+     is not a folder on this PC"), or why the next question comes ("... may read /srv/films
+     but not write there"). Before 1.1.0's review the window only emptied the box. Only the
+     lines after the window's last answer, and only a few: a list is not a reply. */
+  function showSaid(page, context) {
+    let said = [];
+    if (page?.form === 'ask' && !page.above) {
+      const echoed = context.map(line => ECHO.test(line)).lastIndexOf(true);
+      said = plainLines(context.slice(echoed + 1));
+      if (said.length > SAID_LINES) said = [];
+    }
+    $('ask-said').textContent = said.join(' ');
+    $('ask-said').hidden = !said.length;
+  }
+
   function showQuestion(q, current) {
     const form = $('ask');
     if (!q) {
@@ -1506,26 +1636,11 @@
     if (q.seq === askedSeq) return; // already on screen; keep what is being typed
     askedSeq = q.seq;
     askedQuestion = q;
-    const context = $('ask-context');
-    context.textContent = q.context.join('\n');
     const page = pageOf(q);
-    // The storage page is a page of choices, not a question with the terminal's text above
-    // it (1.1.0: it stood under "A QUESTION" with the whole of the terminal's drive list,
-    // which the page's own lists already say; the person asked what the question was).
+    showContext(q, page);
     const label = page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION';
     $('ask-label').textContent = current ? label + ' · ' + current.title : label;
-    // A list to pick from shows every row itself (the terminal's last lines are its tail),
-    // and the retry cards say what the terminal said.
-    // A question in its own words shows what came before it only when it is about that.
-    const alone =
-      ['pick', 'retry', 'logins', 'drives', 'part', 'storage'].includes(page?.form) ||
-      (page?.form === 'ask' && !page.above);
-    context.hidden = !q.context.length || alone;
-    context.scrollTop = context.scrollHeight; // the last lines matter most
-    let prompt = q.text;
-    if (page) prompt = PAGES[page.form].prompt(page);
-    else if (q.secret) prompt = q.text + ' (hidden while you fill it in, here or in the terminal)';
-    $('ask-prompt').textContent = prompt;
+    $('ask-prompt').textContent = promptOf(q, page);
     const yesno = q.kind === 'yesno' && !page; // a page has its own buttons
     $('ask-answer').hidden = yesno || !!page;
     $('ask-yesno').hidden = !yesno;
@@ -1540,8 +1655,38 @@
     input.disabled = false;
     askControls(true);
     $('ask-note').textContent = page ? PAGES[page.form].note(page) : askNote(q, yesno);
+    $('ask-note').className = 'muted small';
     if (page) Object.values(pageInputs)[0]?.focus();
     else if (!yesno) input.focus();
+  }
+
+  // What the terminal said before the question, in plain words, where it is about the question.
+  function showContext(q, page) {
+    const context = $('ask-context');
+    // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
+    // the terminal's record, not news: a page answered all at once left a block of them above
+    // the next question (1.1.0 review: the accounts page under the backup times' echo).
+    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
+    const lines = plainLines(q.context, buttons);
+    context.textContent = lines.join('\n');
+    // A list to pick from shows every row itself (the terminal's last lines are its tail),
+    // and the retry cards say what the terminal said.
+    // A question in its own words shows what came before it only when it is about that.
+    // The backup times and the accounts are pages that say everything themselves.
+    const alone =
+      ['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form) ||
+      (page?.form === 'ask' && !page.above);
+    context.hidden = !lines.length || alone;
+    showSaid(page, q.context);
+    context.scrollTop = context.scrollHeight; // the last lines matter most
+  }
+
+  // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
+  // The storage page is a page of choices, so its label says so (1.1.0 review).
+  function promptOf(q, page) {
+    if (page) return PAGES[page.form].prompt(page);
+    if (q.secret) return plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
+    return plainPrompt(q.text);
   }
 
   /* ---- while it runs */
@@ -1919,9 +2064,10 @@
         )
       : null;
     const note = page.reach_note && cards.length ? el('small', { class: 'muted', text: page.reach_note }) : null;
+    // What needs fixing or waits for you comes first, above the apps' cards (1.1.0 review:
+    // "Setup needs attention" was followed by every app before the thing to fix).
+    const first = [list('Needs fixing', page.attention), list('Still waiting for you', page.waiting)];
     const more = [
-      list('Needs fixing', page.attention),
-      list('Still waiting for you', page.waiting),
       portal,
       el(
         'div',
@@ -1976,7 +2122,11 @@
       );
     }
     const intro = page.subheading ? el('p', { class: 'muted', text: page.subheading }) : null;
-    $('finish-page').replaceChildren(...[intro].filter(Boolean), ...cards, ...[note, ...more].filter(Boolean));
+    $('finish-page').replaceChildren(
+      ...[intro, ...first].filter(Boolean),
+      ...cards,
+      ...[note, ...more].filter(Boolean)
+    );
   }
 
   function renderFinished(state) {
@@ -2013,6 +2163,7 @@
     // The terminal's ruled lines and its own title are the card's title here.
     $('finish-lines').textContent = state.finish
       .filter(l => !/^=+$/.test(l.trim()) && l.trim().replace(/!$/, '') !== title.replace(/!$/, ''))
+      .filter(l => !l.trim() || plainLines([l]).length)
       .join('\n')
       .trim();
     $('steps-final').hidden = !state.steps.length;

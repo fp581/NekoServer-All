@@ -126,9 +126,9 @@ def later_shown(config):
             f'To run setup again later, in the NekoServer folder ({wizard.ROOT}) type: sudo bash install.sh. '
             'It keeps everything that is done and goes on with what is left.'
         ),
-        'To see a password: Show login on this page, or in a terminal on this PC: '
-        + guided_setup.login_command(data)
-        + ' (an app name in place of <app>).',
+        # Show login first: the command is for when this window is closed (1.1.0 review).
+        'To see a password: press Show login on this page. Once this window is closed, type this in a '
+        'terminal on this PC, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
     ]
 
 

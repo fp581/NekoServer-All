@@ -717,7 +717,8 @@ main > section {
   gap: 8px;
   align-items: center;
 }
-.answer input {
+.answer input,
+#ask-page-answer {
   flex: 1;
   min-width: 0;
   padding: 9px 12px;
@@ -727,7 +728,8 @@ main > section {
   color: var(--text);
   font-size: 15px;
 }
-.answer input:focus {
+.answer input:focus,
+#ask-page-answer:focus {
   border-color: var(--purple);
   outline: none;
   box-shadow: 0 0 0 3px var(--purple-soft);
@@ -1406,6 +1408,7 @@ a.button {
    equal specificity. */
 [hidden],
 #choose[hidden],
+.setup-reply[hidden],
 .stages[hidden],
 .notice[hidden],
 .notices[hidden],
@@ -1425,4 +1428,39 @@ a.button {
 .notices > .notice[hidden] {
   display: flex;
   visibility: hidden;
+}
+
+/* What setup said back to the last answer, in the window too (1.1.0 review: "D:/Movies is
+   not a folder on this PC" was in the terminal alone, and the box was simply emptied). */
+.setup-reply {
+  display: block;
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--amber, var(--purple));
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 14px;
+  line-height: 1.45;
+}
+/* A note that says why an answer was not taken: in the warning colour, not the muted grey. */
+#ask-note.problem {
+  color: var(--amber, var(--text));
+  font-weight: 600;
+}
+
+/* A drive's state and details inside its line on the storage page. */
+.storage .row .drive-facts {
+  margin: 0;
+  grid-column: 1 / -1;
+}
+
+/* The review's first card when it is a long list (where your files are kept): the page's width. */
+.review-part.wide {
+  grid-column: 1 / -1;
+}
+
+/* What the terminal said, shown in the window as words, not as a terminal (1.1.0). */
+.context,
+pre.finish {
+  font-family: inherit;
 }

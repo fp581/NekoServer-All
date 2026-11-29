@@ -825,16 +825,17 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, page)])
         self.assertEqual((seen['prompt'], seen['send'], seen['skipHidden']), (page['title'], 'Save these logins', True))
         # Strong passwords made for you is chosen to begin with: Jellyfin's row only says so;
-        # Immich has data already, so its current login is typed in whatever the choice.
+        # Immich has data already, so its current login is typed in whatever the choice, and
+        # its row comes first (1.1.0 review: the rows to fill in stood below the others).
         self.assertEqual(
-            seen['accounts'], [['Jellyfin administrator', False, True], ['Immich administrator', True, False]]
+            seen['accounts'], [['Immich administrator', True, False], ['Jellyfin administrator', False, True]]
         )
         seen = self.page([self.asked(question, page, leave=True)])
         self.assertEqual((seen['posts'], seen['note']), ([], 'Immich administrator: fill in the email.'))
         # Your own logins: every row is typed in, and two passwords that differ are said.
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'])])
         self.assertEqual(
-            seen['accounts'], [['Jellyfin administrator', True, False], ['Immich administrator', True, False]]
+            seen['accounts'], [['Immich administrator', True, False], ['Jellyfin administrator', True, False]]
         )
         entries = {
             'ask-page-user:jellyfin': 'dana', 'ask-page-pass:jellyfin': typed, 'ask-page-again:jellyfin': typed + '!',
