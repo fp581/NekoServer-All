@@ -3,6 +3,13 @@
    status, {"fail": "gone"} as a server that is no longer there); argv[3] "start"
    presses Start setup on the choose screen. What the page did is printed as JSON. */
 import { setImmediate as settle } from 'node:timers/promises';
+// The first page's cards and part titles, the ones folded under "More options" too (1.1.0:
+// the optional and storage extras are in a closed <details> after the apps).
+function firstPageCards() {
+  return (elements.extras?.children ?? []).flatMap(node =>
+    node.className === 'more-options' ? node.children[1].children : [node]
+  );
+}
 
 const states = JSON.parse(process.argv[2]);
 const pressStart = process.argv[3] === 'start';
@@ -129,7 +136,7 @@ function pressTheStart(state) {
 // {"press": "a card's title"}: that card's own switch.
 function pressCard(state) {
   if (state.phase !== 'choose' || !state.press) return;
-  for (const card of elements.extras.children) {
+  for (const card of firstPageCards()) {
     if (card.children[0]?.textContent !== state.press) continue;
     const input = card.children[1].children[1].children[0];
     input.checked = !input.checked;
@@ -144,7 +151,7 @@ function pressCard(state) {
 // {"pressInside": "a card's title"}: the switch inside that card.
 function pressInsideCard(state) {
   if (state.phase !== 'choose' || !state.pressInside) return;
-  for (const card of elements.extras.children) {
+  for (const card of firstPageCards()) {
     if (card.children[0]?.textContent !== state.pressInside) continue;
     const sub = card.children.find(child => (child.className ?? '').startsWith('sub-switch'));
     const input = sub.children[2].children[0];
@@ -300,7 +307,7 @@ const shown = ['choose', 'running', 'finished', 'gone', 'moved', 'finish-closed'
 );
 const marks = list =>
   (list?.children ?? []).map(li => [li.className, li.children[0].textContent, li.children[1].children[0]]);
-const cards = (elements.extras?.children ?? [])
+const cards = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
     card.className,
@@ -308,7 +315,7 @@ const cards = (elements.extras?.children ?? [])
     card.children[1].children[1].children[0].disabled
   ]);
 // The switches inside a card (finding and downloading): [the card's title, its class, yes or no, off].
-const subs = (elements.extras?.children ?? [])
+const subs = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .flatMap(card =>
     card.children
@@ -321,7 +328,7 @@ const subs = (elements.extras?.children ?? [])
       ])
   );
 // The small print each card shows now: [the card's title, its lines] (a greyed card says why).
-const smallPrint = (elements.extras?.children ?? [])
+const smallPrint = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
     card.children[0].textContent,
@@ -329,7 +336,7 @@ const smallPrint = (elements.extras?.children ?? [])
       .filter(child => (child.className ?? '').split(' ').includes('card-small') && !child.hidden)
       .map(child => child.textContent)
   ]);
-const parts = (elements.extras?.children ?? [])
+const parts = firstPageCards()
   .filter(card => card.className === 'part-title')
   .map(title => title.textContent);
 const review = {

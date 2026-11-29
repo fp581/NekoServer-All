@@ -405,6 +405,22 @@ main > section {
   text-transform: uppercase;
   color: var(--muted);
 }
+/* the first page's "More options": closed until the person opens it */
+.more-options {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.more-summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 620;
+  padding: 6px 2px;
+}
+.more-cards {
+  overflow: visible;
+  padding-top: 8px;
+}
 .part-title:first-child {
   margin-top: 0;
 }
@@ -1326,19 +1342,19 @@ a.button {
   color: var(--muted);
   font-weight: 400;
 }
-.group.running > summary {
+.group.group-running > summary {
   background: var(--purple-soft);
   box-shadow: inset 3px 0 0 var(--purple);
 }
-.group.success > summary .mark {
+.group.group-success > summary .mark {
   color: var(--mint);
 }
-.group.needs_setup > summary .mark,
-.group.needs_setup .group-status {
+.group.group-needs_setup > summary .mark,
+.group.group-needs_setup .group-status {
   color: var(--amber);
 }
-.group.failed > summary .mark,
-.group.failed .group-status {
+.group.group-failed > summary .mark,
+.group.group-failed .group-status {
   color: var(--red);
 }
 .group-steps {

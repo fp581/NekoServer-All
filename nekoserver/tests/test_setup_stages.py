@@ -183,6 +183,29 @@ class FailureCardTests(unittest.TestCase):
     def lines(self, card):
         return dict(card['lines'])
 
+    def test_a_step_that_waits_for_the_person_is_not_said_to_have_failed(self):
+        """1.1.0, seen on a real server: the phone step left for later and the offline drive
+        not chosen stood under "These steps did not finish", each with "waits for you:" and
+        a list of finished steps by name ("System check, Tailscale, Drives on the NAS and
+        29 more", on a server with no NAS)."""
+        import failure_card
+
+        states = {
+            'system': {'status': 'success'},
+            'phone': {
+                'status': 'needs_setup',
+                'later': True,
+                'reason': 'Setting up your phone is left for when you want it',
+            },
+        }
+        card = failure_card.card('phone', states['phone'], states, str, plan=['system', 'phone'])
+        said = dict(card['lines'])
+        self.assertEqual(said['What is left'], 'Setting up your phone is left for when you want it.')
+        self.assertIn('The one part already set up is not affected', said['What still works'])
+        self.assertIn('This part is optional', said['What still works'])
+        self.assertIn('Do it now with the button below. Or leave it', said['What you can do'])
+        self.assertTrue(card['optional'])
+
     def test_a_known_fix_is_what_you_can_do(self):
         card = self.card('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is it running?')
         lines = self.lines(card)
@@ -216,7 +239,7 @@ class FailureCardTests(unittest.TestCase):
         works = self.lines(self.card('x', states))['What still works']
         self.assertEqual(
             works,
-            'Done and not affected: System check. Setup goes on with the one step that does not need it. '
+            'The one part already set up is not affected. Setup goes on with the one step that does not need it. '
             'Waiting for this one: Movie apps and App accounts.',
         )
         # At the end of the run: the steps that waited are recorded as waiting for it.
@@ -228,7 +251,7 @@ class FailureCardTests(unittest.TestCase):
         card = failure_card.card('docker', states['docker'], states, title, plan=self.PLAN)
         works = self.lines(card)['What still works']
         self.assertEqual(
-            works, 'Done and not affected: System check and Samba. Waiting for this one: Movie apps and App accounts.'
+            works, 'The 2 parts already set up are not affected. Waiting for this one: Movie apps and App accounts.'
         )
         self.assertEqual(card['waiting'], ['Movie apps', 'App accounts'])
         # Nothing waits, nothing done.
@@ -375,7 +398,7 @@ class WindowStateTests(unittest.TestCase):
         )
         steps = {s['id']: s for s in state['steps']}
         card = dict(steps['docker']['card']['lines'])
-        self.assertIn('Done and not affected: System check', card['What still works'])
+        self.assertIn('The one part already set up is not affected', card['What still works'])
         self.assertIn('Waiting for this one: Movie, TV and music apps and AI assistant', card['What still works'])
         self.assertEqual(steps['docker']['card']['log'], '/srv/neko/installer/state/install.log')
         self.assertEqual(state['log'], '/srv/neko/installer/state/install.log')
@@ -429,7 +452,7 @@ class WindowPageTests(unittest.TestCase):
     CARD = {
         'lines': [
             ['What failed', 'Docker did not finish: Docker is not running.'],
-            ['What still works', 'Done and not affected: System check.'],
+            ['What still works', 'The one part already set up is not affected.'],
             ['What you can do', 'What usually fixes it: Docker is not running. Do the steps below, then retry.'],
             ['Is it safe to retry', 'Yes. A retry runs only this step; what is done stays done.'],
         ],
@@ -489,14 +512,14 @@ class WindowPageTests(unittest.TestCase):
             [group[:5] for group in seen['groups']],
             [
                 [
-                    'group failed',
+                    'group group-failed',
                     'Getting this PC ready',
                     'failed',
                     True,
                     ['System check: completed', 'Docker: failed'],
                 ],
                 [
-                    'group running',
+                    'group group-running',
                     'Your apps',
                     'running',
                     True,

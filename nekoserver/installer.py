@@ -1078,7 +1078,11 @@ def outcome(result, complete_status):
     result (an optional extra this Linux can't have yet: neither done nor waiting), else
     done."""
     if isinstance(result, dict) and result.get('status') == 'needs_setup':
-        return {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
+        waiting = {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
+        # `later`: the step did everything a program can, and what is left is for the
+        # person whenever they like (their phone, a USB drive for the offline copy). The
+        # finishing screen lists it as something for later, not as an unfinished server.
+        return {**waiting, 'later': True} if result.get('later') is True else waiting
     if isinstance(result, dict) and result.get('status') == UNAVAILABLE:
         return {'status': UNAVAILABLE, 'reason': result.get('reason', 'Not available on this system')}
     return {'status': complete_status, 'timestamp': dt.datetime.now(dt.timezone.utc).isoformat()}

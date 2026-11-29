@@ -625,7 +625,7 @@ class SetupWindowTests(unittest.TestCase):
         page = self.retry_page(steps, '')
         question = 'Retry one now? Type its number (Enter alone: finish): '
         seen = self.page([self.asked(question, page)])
-        self.assertEqual(seen['prompt'], 'These steps did not finish. Each can be tried again now.')
+        self.assertEqual(seen['prompt'], 'These steps are not finished. Each can be tried now.')
         self.assertEqual([card[0] for card in seen['retry']], ['Docker', 'Tailscale'])
         self.assertEqual(seen['retry'][1], ['Tailscale', 'Sign in to Tailscale', 'Retry this step'])  # no fix known
         self.assertEqual(seen['send'], 'Finish')

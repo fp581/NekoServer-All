@@ -124,6 +124,7 @@
   /* Every card as it stands now. One that needs another (the downloads: films and
      shows, or music) is off and cannot be pressed while none of those is on. The
      caption always says yes or no, in a fixed width, so nothing moves. */
+  let moreSummary = null; // the heading of the first page's folded "More options"
   function showCards() {
     for (const card of cards) {
       const needs = card.extra.needs || [];
@@ -133,6 +134,12 @@
       card.input.disabled = !offered;
       card.node.className = cardClass(card.extra, on, offered);
       card.caption.textContent = on ? 'yes' : 'no';
+    }
+    if (moreSummary) {
+      const on = cards.filter(card => card.more && card.input.checked).length;
+      moreSummary.textContent =
+        'More options: a TV, phone alerts, an AI assistant, a NAS, backup cards' +
+        (on ? ' (' + on + ' switched on)' : ' (none switched on)');
     }
   }
 
@@ -179,10 +186,18 @@
     box.replaceChildren();
     cards = [];
     let part = '';
+    // The apps are the page; everything after them (the optional extras, the storage
+    // extras) is under "More options", closed: a person who wants photos and films reads
+    // four cards, not twelve. What is switched on in there is counted on its heading.
+    const first = (extras.find(extra => extra.part) || {}).part || '';
+    const more = el('div', { class: 'extras more-cards' });
+    moreSummary = el('summary', { class: 'more-summary' });
+    const folded = el('details', { class: 'more-options', id: 'more-options' }, moreSummary, more);
     for (const extra of extras) {
+      const target = extra.part && extra.part !== first ? more : box;
       if (extra.part && extra.part !== part) {
         part = extra.part;
-        box.append(el('h2', { class: 'part-title', text: part }));
+        target.append(el('h2', { class: 'part-title', text: part }));
       }
       const input = el('input', { type: 'checkbox', 'aria-label': extra.title });
       const caption = el('span', { class: 'caption' });
@@ -204,10 +219,12 @@
         node.append(el('small', { class: 'card-small card-needs', text: needsSaid(extra, extras) }));
       if (extra.installs.length) node.append(...installsOf(extra));
       if (parent) parent.node.append(node);
-      else box.append(node);
-      cards.push({ extra, input, caption, node });
+      else target.append(node);
+      cards.push({ extra, input, caption, node, more: target === more });
     }
+    if (more.children.length) box.append(folded);
     built = true;
+    showCards();
   }
 
   /* The review: what Install will do, as setup's server says it from the settings. */
@@ -388,7 +405,7 @@
     prompt: page =>
       page.steps.length === 1
         ? page.steps[0].title + ' did not finish.'
-        : 'These steps did not finish. Each can be tried again now.',
+        : 'These steps are not finished. Each can be tried now.',
     build: buildRetry,
     values: page => ({ answer: page.leave }),
     problem: () => '',
@@ -1615,7 +1632,9 @@
     const kind = GROUP_CLASS[group.status] || 'pending';
     const node = el(
       'details',
-      { class: 'group ' + kind },
+      // Its own name for the status: "running" alone is the class of the window's two-column
+      // layout, and gave an open group that layout (its steps squeezed beside its heading).
+      { class: 'group group-' + kind },
       el(
         'summary',
         {},

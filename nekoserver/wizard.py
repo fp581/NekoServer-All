@@ -834,7 +834,8 @@ def only_optional_left(config, states, ran=()):
     exit code says "not everything finished", yet nothing that matters is left."""
     plan, records = planned(config, states, ran)
     left = {n for n in plan if records[n].get('status') not in ('success', 'unavailable')}
-    return bool(plan) and bool(left) and left <= OPTIONAL
+    can_wait = OPTIONAL | {n for n in left if records[n].get('later') is True}
+    return bool(plan) and bool(left) and left <= can_wait
 
 
 def sorted_steps(plan, states):
@@ -1064,9 +1065,13 @@ def step_groups(config, states, ran=()):
     plan, states = planned(config, states, ran)
     by_status = sorted_steps(plan, states)
     by_status['waiting'] += [n for n in by_status['blocked'] if causes(n, states) == [n]]  # waits for nothing known
-    optional = [n for n in by_status['broken'] + by_status['waiting'] if n in OPTIONAL]
+    # What can wait: an optional extra, and a step whose own work is done and whose rest
+    # is for the person whenever they like (`later`: the phone, the offline drive). Until
+    # 1.1.0 those two made a server with every app working read "Setup is incomplete".
+    later = {n for n in by_status['waiting'] if states[n].get('later') is True}
+    optional = [n for n in by_status['broken'] + by_status['waiting'] if n in OPTIONAL or n in later]
     for group in ('broken', 'waiting'):
-        by_status[group] = [n for n in by_status[group] if n not in OPTIONAL]
+        by_status[group] = [n for n in by_status[group] if n not in OPTIONAL and n not in later]
     blocked = [n for n in by_status['blocked'] if n not in by_status['waiting']]
     return {
         'plan': plan,
@@ -1392,10 +1397,16 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         plan = ran['steps'] if ran else list(states)
         if settled(states, plan):
             return 0
-        names = [name for name in unfinished(states, plan) if tried.get(name, 0) < most]
+        # A step left for later (the phone, the offline drive) was just left on purpose: it
+        # is on the finishing page with its own button, and is not asked about again here.
+        names = [
+            name
+            for name in unfinished(states, plan)
+            if tried.get(name, 0) < most and states[name].get('later') is not True
+        ]
         if not names:
             break
-        output('\nThese steps did not finish. Each can be tried again now:')
+        output('\nThese steps are not finished. Each can be tried now:')
         rows = [
             {
                 'answer': str(number),

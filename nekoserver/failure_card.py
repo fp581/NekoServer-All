@@ -61,7 +61,8 @@ def short(reason):
 
 def what_failed(name, status, reason, title):
     if status == 'needs_setup':
-        return ['What it needs', f'{title(name)} waits for you: {short(reason)}.']
+        # Nothing failed: the step waits for the person, and its reason says for what.
+        return ['What is left', f'{short(reason)}.']
     return ['What failed', f'{title(name)} did not finish: {short(reason)}.']
 
 
@@ -75,7 +76,14 @@ def still_works(name, states, waiting, plan, title, optional):
         if step != name and step not in waiting and (states.get(step) or {}).get('status') in (None, 'pending')
     ]
     parts = ['This part is optional: the rest of the server does not need it.'] if optional else []
-    parts.append(f'Done and not affected: {said(done, title)}.' if done else 'No other step has finished yet.')
+    # A count, not their names: "System check, Tailscale, Drives on the NAS and 29 more"
+    # told a person nothing (and named a part their server does not have).
+    if len(done) == 1:
+        parts.append('The one part already set up is not affected.')
+    else:
+        parts.append(
+            f'The {len(done)} parts already set up are not affected.' if done else 'No other step has finished yet.'
+        )
     if ahead:
         steps = 'the one step that does' if len(ahead) == 1 else f'the {len(ahead)} steps that do'
         parts.append(f'Setup goes on with {steps} not need it.')
@@ -83,7 +91,13 @@ def still_works(name, states, waiting, plan, title, optional):
     return ['What still works', ' '.join(parts)]
 
 
-def you_can_do(reason, fix, tried_out):
+def you_can_do(reason, fix, tried_out, waits=False):
+    if waits and not tried_out and not fix:
+        return [
+            'What you can do',
+            f'Do it now with the button below. Or leave it: run  {RUN_AGAIN}  again whenever you like, and setup '
+            'comes back to it.',
+        ]
     if tried_out:
         return [
             'What you can do',
@@ -132,13 +146,15 @@ def card(name, record, states, title, needs=None, plan=(), log_path='', tried_ou
     order; `tried_out`: how many times it was retried before setup stopped offering it."""
     reason = (record or {}).get('reason') or 'no reason recorded'
     status = (record or {}).get('status', 'failed')
+    # For later (installer.outcome): the server does not need it, as an optional extra.
+    optional = bool(optional) or (record or {}).get('later') is True
     fix = known_fixes.fix_for(reason)
     waiting = waits_for(name, states, needs, plan)
     return {
         'lines': [
             what_failed(name, status, reason, title),
             still_works(name, states, waiting, list(plan), title, optional),
-            you_can_do(reason, fix, tried_out),
+            you_can_do(reason, fix, tried_out, waits=status == 'needs_setup'),
             safe_to_retry(reason, fix, waiting, tried_out),
         ],
         'fix': fix,

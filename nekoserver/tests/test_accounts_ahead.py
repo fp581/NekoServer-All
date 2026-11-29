@@ -34,6 +34,16 @@ def settings(folder, **more):
     }
 
 
+def setUpModule():
+    """These tests are about the logins, the PIN and the shared folders' password. Whether
+    the backup password is asked too depends on a key file of the machine they run on (a
+    set-up server has one, a build machine has none: they passed here and failed there);
+    it has its own tests (test_asked_before_approval)."""
+    patch = mock.patch.object(account_store, 'backup_wanted', return_value=False)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class AheadTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

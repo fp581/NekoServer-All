@@ -274,6 +274,7 @@ def left_out_by_choice(ctx):
 
 NO_DRIVE_YET = {
     'status': 'needs_setup',
+    'later': True,  # optional, and nothing else waits for it (installer.outcome)
     'reason': 'No USB backup drive is chosen yet, so the weekly copy of your photos and Nextcloud files waits for one. '
     'Connect it and run  sudo bash install.sh  again to choose it',
 }

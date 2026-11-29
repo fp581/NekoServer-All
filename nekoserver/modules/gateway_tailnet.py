@@ -368,6 +368,9 @@ def run(ctx):
     if not confirmed:
         return {
             'status': 'needs_setup',
-            'reason': 'Private routes configured; actual phone setup/mobile-data test remains pending',
+            # The server's side is done: this is for the person, when they like (installer.outcome).
+            'later': True,
+            'reason': 'The addresses for using your apps away from home are set up. Setting up your phone is '
+            'left for when you want it',
         }
     return result

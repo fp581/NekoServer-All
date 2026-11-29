@@ -338,7 +338,7 @@ def step_items(facts):
     for step in facts['plan']:
         state = step_state(facts, step)
         # An optional extra is marked as one: it is listed, and stops nothing (outcome).
-        optional = {'optional': True} if step in OPTIONAL_STEPS else {}
+        optional = {'optional': True} if step in OPTIONAL_STEPS or step in facts.get('later', ()) else {}
         if state == 'needs_setup':
             item = {'id': 'step:' + step, **optional, **row(WAITING, 'step_waits_for_you', do='finish_step', step=step)}
             pending.append(item)
@@ -559,6 +559,13 @@ def step_statuses(data):
     }
 
 
+def steps_for_later(data):
+    """The steps whose own work is done and whose rest is for the person, whenever they
+    like (installer.outcome's `later`: the phone, the drive for the offline copy)."""
+    states = read_object(below(data, ('installer', 'state', 'state.json')))
+    return sorted(str(name) for name, state in states.items() if isinstance(state, dict) and state.get('later') is True)
+
+
 def job_statuses(data):
     """How each backup's last run ended, from its own report (reports/jobs)."""
     found = {}
@@ -760,6 +767,7 @@ def collect(config, plan, read=None, since=None):
         'apps': apps,
         'plan': list(plan),
         'steps': step_statuses(data),
+        'later': steps_for_later(data),
         'off': switched_off(config),
         'tv': tv_set_up(config, data),
         'containers': asked('containers', lambda: container_states(config)),
