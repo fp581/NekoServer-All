@@ -4745,11 +4745,13 @@ pub fn check_updates(a: &Args) -> Result<()> {
     let _lock = job_lock(&data)?;
     backup::execute_with(Some(&data), "update_check", &cfgpath, || {
         no_upgrade()?;
+        let release = look_for_release(&cfg, &data)?;
         if Path::new(*JOURNAL).exists() {
             return Err(Error::new(UNFINISHED_UPDATE));
         }
         mounts(&cfgpath, &cfg, false)?;
-        let notes = look_for_updates(&cfg, &data, &media)?;
+        let mut notes = look_for_updates(&cfg, &data, &media)?;
+        notes.extend(release);
         Ok(backup::Outcome {
             partial: (!notes.is_empty()).then(|| json!(notes)),
         })
@@ -4861,22 +4863,31 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             removed.len()
         );
     }
-    // NekoServer's own releases: noted for the NekoServer tab, never installed by
-    // themselves (an upgrade is yours to start).
+    Ok(said)
+}
+/// NekoServer's own releases: the newest one on the server's channel, noted for the
+/// NekoServer tab. Looked up before the apps, so an app that fails its check, or the
+/// downloads of a slow one, never keep a new release from being offered (1.2.0 was not
+/// offered on a server whose check did not get that far). Returns what to say when
+/// GitHub could not be asked.
+fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
     let channel = crate::updates::channel(cfg);
     match release_fetch(crate::updates::RELEASES)
         .and_then(|text| Ok(serde_json::from_str::<Value>(&text)?))
     {
         Ok(list) => {
             let found = crate::updates::newest_release(&list, channel, VERSION);
-            if let Some(tag) = found.as_ref().and_then(|r| r["tag"].as_str()) {
-                println!("NekoServer: {tag} is available (this server runs {VERSION}); upgrade from the dashboard's Updates page when you are ready");
+            match found.as_ref().and_then(|r| r["tag"].as_str()) {
+                Some(tag) => println!("NekoServer: {tag} is available (this server runs {VERSION}); upgrade from the dashboard's Updates page when you are ready"),
+                None => println!("NekoServer: {VERSION} is the newest release on the {channel} channel"),
             }
             crate::updates::save_release(data, VERSION, channel, found, common::now())?;
+            Ok(None)
         }
-        Err(e) => said.push(format!("NekoServer releases: could not be looked up ({e})")),
+        Err(e) => Ok(Some(format!(
+            "NekoServer releases: could not be looked up ({e})"
+        ))),
     }
-    Ok(said)
 }
 /// Why the daily check must not download `app`'s new images now, or None: the SSD
 /// (Docker's data folder) would keep less than the update's reserve
@@ -5139,6 +5150,21 @@ pub fn update_apps(a: &Args) -> Result<()> {
     });
     if result.is_err() && undone.get() {
         let _ = backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true));
+    }
+    // NekoServer's own new release, once it has waited the settle days: started after
+    // the apps' night went well, and after this run lets go of its locks (the upgrade
+    // takes them itself). It checks the result and puts the previous release back when
+    // it fails, as Upgrade NekoServer on the dashboard does.
+    let release = (only.is_none() && result.is_ok())
+        .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+        .flatten();
+    drop((_usb, _lock));
+    if let Some(tag) = release {
+        let unit = format!("nekoserver-upgrade@{tag}.service");
+        match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+            (0, _) => println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(&cfg), "day", "days")),
+            _ => println!("NekoServer: the upgrade to {tag} could not be started; the next update night tries again, or press Upgrade NekoServer on the dashboard"),
+        }
     }
     result
 }

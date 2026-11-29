@@ -175,7 +175,7 @@ An optional AI assistant on the dashboard. It explains what the dashboard shows 
 
 ## Updating, and taking it off
 
-- **Update**: press **Upgrade NekoServer** on the dashboard's Updates page when it offers a new release, or `git pull`, then `sudo bash install.sh` in the same folder. Your settings, accounts and files stay. A server keeps exactly the apps it has, and nothing is removed from its backups until you choose a number.
+- **Update**: on the dashboard's Updates page, **NekoServer** tab, press **Check for updates**, then **Upgrade NekoServer**. Or run `sudo bash install.sh` in your NekoServer folder: when GitHub has a newer release than the folder, it offers to get it (`git pull`) and then updates the server. Your settings, accounts and files stay. A server keeps exactly the apps it has, and nothing is removed from its backups until you choose a number.
 - **Linux's own updates** are never installed by NekoServer: the Updates page shows what is waiting and whether the PC needs a restart, and you install them yourself.
 - **Cloned before 0.40.0?** `git pull` does not work once: clone it again and copy your `my-config.json` into the new folder; [Updating from a clone made before 0.40.0](nekoserver/README.md#install) shows the commands.
 - **Uninstall**: `sudo bash uninstall.sh`. It lists what it would remove, you choose, and it asks twice.

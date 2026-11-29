@@ -1,4 +1,4 @@
-# NekoServer v1.2.0
+# NekoServer v1.2.1
 
 NekoServer turns a PC running **Arch Linux**, **Nyarch**, **Debian**, **Ubuntu**, **Fedora**, **RHEL** (and Rocky Linux, AlmaLinux) or **openSUSE** into a home media server: your own Netflix-style video library, photo backup from your phone, music streaming, and a private cloud drive. One command sets up the apps, creates their accounts, connects them together, sets up your phone, makes them reachable from anywhere through **Tailscale** (privately, only for your own devices) and schedules backups.
 
@@ -159,9 +159,10 @@ Your settings are saved in `my-config.json` next to the installer. The wizard cr
 **Updating to a newer release.** In the `NekoServer-All/nekoserver` folder:
 
 ```bash
-git pull
 sudo bash install.sh
 ```
+
+When GitHub has a newer release than the folder holds (on your release channel), it says so first and asks whether to get it (`git pull` in this folder). Enter takes it: the folder is brought up to date (fast-forward only, so a change of your own in it is never overwritten) and setup starts again with the new files, offering **Review this update**. Without the internet, or for a folder not made with `git clone`, it says so and goes on with the files it has. Running `git pull` yourself first does the same. From the dashboard: **Updates** page, **NekoServer** tab, **Check for updates**, then **Upgrade NekoServer**.
 
 Your `my-config.json` stays where it is (git does not touch it); setup updates what changed, builds the runtime for the new version and keeps everything else. Steps the new release added are added to your settings' profiles (the log names them); a step you took out yourself stays out. Read the new version's *Upgrade notes* in [CHANGELOG.md](../CHANGELOG.md) first.
 
@@ -296,6 +297,7 @@ Everything works without editing anything. If you want to change something, edit
 | `"update_day"` under `"maintenance"` | The night of the week app updates are installed: `Mon` to `Sun`. | `"Wed"` |
 | `"daily"`, `"weekly_day"`, `"weekly"` and `"monthly"` under `"backup_times"` | When the backups run, as setup asked at the drives step: the nightly jobs (the music copy 30 minutes before the daily time, the apps' snapshot at it, this PC's own settings an hour after it), the weekly USB copy (with Immich's database copy 45 minutes before it) and the monthly check (at night, before `night_end_hour`). Times as `HH:MM` on this PC's clock. A time the clocks skip when they go forward (02:00 to 02:59 in most of Europe and the US, 01:00 to 01:59 in London) would make that night's backup wait for its next run: setup says so and offers another time, and Enter keeps yours. Run `sudo bash install.sh` again and say yes to asking the optional questions again to change them. A server set up before 0.48.0 keeps the times its settings had until setup asks. | asked at setup: `04:15`, `Sun` `03:00`, `02:30` |
 | `"nekoserver_channel"` under `"maintenance"` | Which NekoServer releases the Updates page offers: `"stable"` (stable only) or `"beta"` (stable and beta). See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#upgrading-nekoserver-itself). | `"stable"` |
+| `"nekoserver_auto_upgrade"` under `"maintenance"` | Whether the weekly update night upgrades NekoServer itself to a new release once it has waited the settle days (`settle_days`), as app updates do. `false`: only **Upgrade NekoServer** on the dashboard does. See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#upgrading-nekoserver-itself). | `true` |
 | `"wanted"` under `"tv"`, `"notifications"` or `"heartbeat"` | Your answer to the optional extras (TV, phone alerts, outage alerts). Change `false` to `true` to set one up later. | asked once |
 | `"data_mount"`, `"media_mount"`, `"external_backup_mount"` | Where the SSD, HDD and USB drive are mounted. Anywhere under `/srv` or `/mnt`; not under `/home`, `/root` or `/run/user`, which NekoServer's services can't see. | `/srv/nekoserver`, `/mnt/nekoserver-media`, `/mnt/nekoserver-photos` |
 | `"enabled"` under `"nextcloud"` | Set to `false` if you don't want Nextcloud | on |

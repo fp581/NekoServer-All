@@ -387,10 +387,41 @@ pub(crate) fn save_release(
     now: f64,
 ) -> Result<()> {
     common::directory(&folder(data), 0o700)?;
+    // When the check first found the release offered: the update night installs it once
+    // it has waited the settle days from then, as an app's new version does.
+    let before = common::json(&folder(data).join(RELEASE_FILE), 64_000);
+    let available = available.map(|mut found| {
+        let seen = before["available"]["first_seen"]
+            .as_f64()
+            .filter(|_| before["available"]["tag"] == found["tag"]);
+        found["first_seen"] = json!(seen.unwrap_or(now));
+        found
+    });
     common::atomic_json(
         &folder(data).join(RELEASE_FILE),
         &json!({"format": "neko-release-check-v1", "installed": installed, "channel": channel, "available": available, "checked_at": now}),
     )
+}
+/// Whether the update night installs NekoServer's new releases by itself
+/// (maintenance.nekoserver_auto_upgrade; on unless it is false).
+pub(crate) fn auto_upgrade(cfg: &Value) -> bool {
+    cfg["maintenance"]["nekoserver_auto_upgrade"] != false
+}
+/// The release the update night upgrades to, or None: the one offered, once it has
+/// waited the settle days since the check first found it. Pressing Upgrade NekoServer on
+/// the dashboard does not wait.
+pub(crate) fn release_due(cfg: &Value, data: &Path, now: f64) -> Option<String> {
+    release_due_for(cfg, data, now, crate::VERSION)
+}
+fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<String> {
+    if !auto_upgrade(cfg) {
+        return None;
+    }
+    let shown = release_shown(data, current);
+    let tag = shown["available"]["tag"].as_str()?;
+    let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
+    let first_seen = saved["available"]["first_seen"].as_f64()?;
+    (now - first_seen >= settle_days(cfg) as f64 * DAY).then(|| tag.to_string())
 }
 /// What the NekoServer tab shows: names, dates and a link only.
 pub(crate) fn release_for_dashboard(data: &Path) -> Value {
@@ -416,6 +447,7 @@ fn release_shown(data: &Path, current: &str) -> Value {
             "tag": tag,
             "name": saved["available"]["name"],
             "published_at": saved["available"]["published_at"],
+            "first_seen": saved["available"]["first_seen"],
             "notes": notes,
         })),
     })
@@ -445,6 +477,35 @@ mod tests {
         p
     }
     const NOW: f64 = 1_800_000_000.0;
+    #[test]
+    fn the_update_night_upgrades_to_a_release_once_it_has_waited() {
+        let data = scratch("release-due");
+        let found = || Some(json!({"tag": "v1.3.0", "name": "", "published_at": "", "notes": ""}));
+        let cfg = json!({"maintenance": {}});
+        save_release(&data, "1.2.1", "stable", found(), NOW).unwrap();
+        assert_eq!(release_due_for(&cfg, &data, NOW + 6.0 * DAY, "1.2.1"), None);
+        // A later check keeps when the release was first found.
+        save_release(&data, "1.2.1", "stable", found(), NOW + 3.0 * DAY).unwrap();
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
+            Some("v1.3.0")
+        );
+        // Switched off, or already running it: never.
+        let off = json!({"maintenance": {"nekoserver_auto_upgrade": false}});
+        assert_eq!(
+            release_due_for(&off, &data, NOW + 30.0 * DAY, "1.2.1"),
+            None
+        );
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 30.0 * DAY, "1.3.0"),
+            None
+        );
+        // A newer release found waits again from when it was found.
+        let newer = Some(json!({"tag": "v1.4.0", "name": "", "published_at": "", "notes": ""}));
+        save_release(&data, "1.2.1", "stable", newer, NOW + 8.0 * DAY).unwrap();
+        assert_eq!(release_due_for(&cfg, &data, NOW + 9.0 * DAY, "1.2.1"), None);
+        let _ = fs::remove_dir_all(&data);
+    }
     #[test]
     fn update_now_installs_the_version_shown_not_one_chosen_earlier() {
         let found = json!({"apps": {"jellyfin": [

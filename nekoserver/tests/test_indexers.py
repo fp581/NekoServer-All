@@ -55,6 +55,8 @@ class Prowlarr:
         self.posted = []
 
     def __call__(self, app, key, endpoint, method='GET', payload=None, timeout=12):
+        if (method, endpoint) == ('POST', '/indexer/test'):
+            return {}  # each source answers its test (Cloudflare: test_cloudflare_sites.py)
         if method == 'POST':
             self.posted.append(payload)
             name = payload['name']
@@ -67,7 +69,7 @@ class Prowlarr:
             '/indexer/schema': CATALOGUE,
             '/indexer': list(self.configured),
             '/appprofile': PROFILES,
-            '/indexerstatus': [],  # no source failing: nothing for Byparr (test_cloudflare_sites.py)
+            '/indexerstatus': [],  # no source failing
         }[endpoint]
 
 

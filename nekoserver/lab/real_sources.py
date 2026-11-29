@@ -22,6 +22,10 @@ definitions in it (custom_indexers.install, as the media step puts them there). 
   3. P2P Stream is installed in Jellyfin and set up by setup's own step (p2p_stream.py),
      with Prowlarr's sources; then a public-domain film (Night of the Living Dead, 1968)
      is played from its stream link: the first bytes of the video must arrive.
+  4. An upgrade from 1.1.0: Prowlarr as 1.1.0 left it (sites added by hand, no Byparr,
+     no tag), then the step as an update runs it, with "Add them" pressed on the
+     dashboard. Every site Cloudflare turns away from here must be sent through Byparr,
+     and every recommended source that needs no login must be there.
 
 Each part prints PASS or FAIL with what it saw; how every recommended source answered
 a test is printed too (a site may refuse GitHub's computers: that is said, and only
@@ -168,6 +172,85 @@ def streaming_test(root):
     check(len(first) > 100_000, f'the film plays: {len(first)} bytes of {kind} in {took:.0f} seconds')
 
 
+def prowlarr_call(key, path, method='GET', payload=None, seconds=180):
+    request = urllib.request.Request(
+        PROWLARR + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={'X-Api-Key': key, 'Content-Type': 'application/json'},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=seconds) as answer:
+            body = answer.read()
+    except urllib.error.HTTPError as exc:
+        raise Failed(
+            f'Prowlarr refused {method} {path}: HTTP {exc.code} {exc.read(400).decode(errors="replace")}'
+        ) from None
+    return json.loads(body) if body.strip() else None
+
+
+def answers_directly(key, entry):
+    """Whether Prowlarr's test of the source passes without Byparr's tag."""
+    try:
+        prowlarr_call(key, '/api/v1/indexer/test', 'POST', {**entry, 'tags': []})
+        return True
+    except urllib.error.HTTPError:
+        return False
+
+
+def upgrade_test(root, key):
+    section('An upgrade from 1.1.0: sites added by hand, no Byparr; then the update\'s step')
+    # Prowlarr as 1.1.0 left it: what the sources step made is taken out, with Byparr's
+    # proxy and setup's records (an unused tag is left: 1.1.0 made none, and setup reuses it), and three sites are added by hand (saved as
+    # Prowlarr's own Add Indexer does when its test fails: forceSave).
+    for row in json.loads(prowlarr_get(key, '/api/v1/indexer')):
+        prowlarr_call(key, f'/api/v1/indexer/{row["id"]}', 'DELETE')
+    for row in json.loads(prowlarr_get(key, '/api/v1/indexerproxy')):
+        prowlarr_call(key, f'/api/v1/indexerproxy/{row["id"]}', 'DELETE')
+    for record in (connect.RECOMMENDED_ADDED, connect.CLOUDFLARE_CHECKED, connect.RECOMMENDED_OFFER):
+        root.joinpath(*record).unlink(missing_ok=True)
+    schemas = {str(s.get('name')): s for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
+    profiles = connect.listed('prowlarr', key, '/appprofile')
+    by_hand = ['1337x', 'EZTV', 'The Pirate Bay']
+    for name in by_hand:
+        entry = connect.prepared(schemas[name], profiles)
+        entry['tags'] = []
+        try:
+            prowlarr_call(key, '/api/v1/indexer?forceSave=true', 'POST', entry)
+            print(f'   {name}: added by hand')
+        except Failed as exc:
+            # As on 1.1.0: Prowlarr refuses a site Cloudflare turns away, even saved
+            # without its test; the update's "Add them" must add it.
+            print(f'   {name}: Prowlarr refused it by hand, as on 1.1.0 ({str(exc)[:200]})')
+    by_hand = [row['name'] for row in json.loads(prowlarr_get(key, '/api/v1/indexer'))]
+    # The update runs the step with nobody at the terminal; then "Add them" on the
+    # dashboard runs it again with that answer (nekoserver-recommended-sources@yes).
+    with mock.patch.object(connect, 'provider_account_ready', lambda entry, config: not connect.needs_login(entry)):
+        for answer in (None, 'yes'):
+            try:
+                connect.configure_indexers(root, True, None, picker=False, answer=answer)
+            except RuntimeError as exc:
+                print('The step said:', exc)
+    configured = {row['name']: row for row in json.loads(prowlarr_get(key, '/api/v1/indexer'))}
+    proxies = json.loads(prowlarr_get(key, '/api/v1/indexerproxy'))
+    tags = {t['label']: t['id'] for t in json.loads(prowlarr_get(key, '/api/v1/tag'))}
+    tag = tags.get(connect.CLOUDFLARE_TAG)
+    print('In Prowlarr now:', ', '.join(sorted(configured)))
+    blocked = [name for name in by_hand if not answers_directly(key, configured[name])]
+    print('   turned away without Byparr here:', blocked or 'none')
+    untagged = [name for name in blocked if tag not in configured[name].get('tags', [])]
+    check(not untagged, 'every site Cloudflare turns away is sent through Byparr', untagged)
+    if blocked:
+        check(any(p.get('implementation') == connect.PROXY_KIND for p in proxies), "and Prowlarr has Byparr's proxy")
+    expected = [
+        connect.indexer_name(schemas[n])
+        for n in schemas
+        if str(n).casefold() in connect.recommended_names() and not connect.needs_login(schemas[n])
+    ]
+    missing = [n for n in expected if n not in configured]
+    check(not missing, 'every recommended source that needs no login is there after "Add them"', missing)
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -184,6 +267,7 @@ def main(argv):
         ('Download sources step', lambda: sources_step(root, key, have)),
         ('Torrentio', lambda: torrentio_test(key, have)),
         ('Streaming in Jellyfin', lambda: streaming_test(root)),
+        ('Upgrade from 1.1.0', lambda: upgrade_test(root, key)),
     ):
         try:
             test()

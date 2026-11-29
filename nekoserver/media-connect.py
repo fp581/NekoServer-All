@@ -574,35 +574,66 @@ def cloudflare_tag(key):
         return None
 
 
-def unblock_existing(key, existing):
-    """Sources added before (a rerun, an upgrade from 1.1.0) that Prowlarr marks as failing
-    because Cloudflare guards them: the Byparr tag added. Only the failing ones are tried,
-    so a run does not visit every site."""
+# The sources an upgrade has tried once for Cloudflare (by name), so each is visited once.
+CLOUDFLARE_CHECKED = ('appdata', 'prowlarr', 'nekoserver-cloudflare-checked.json')
+
+
+def unblock_existing(key, existing, root=None):
+    """Sources added before (a rerun, an upgrade from 1.1.0) that Cloudflare turns away:
+    the Byparr tag added. Tried: the ones Prowlarr marks as failing, and, once each, every
+    one not tried yet (`root`'s record). Only the failing ones were tried before, and a site
+    added by hand on 1.1.0 that had not failed a search yet stayed as it was, so Cloudflare
+    still turned it away after the upgrade (the user, 2026-11-29)."""
     try:
         failing = {row.get('indexerId') for row in listed('prowlarr', key, '/indexerstatus')}
     except RuntimeError:
         return
+    record = safe_path(Path(root).joinpath(*CLOUDFLARE_CHECKED)) if root is not None else None
+    try:
+        checked = set(json.loads(record.read_text())) if record is not None else set()
+    except (OSError, ValueError, TypeError):
+        checked = set()
+    tried = set()
     for entry in existing:
-        if entry.get('id') not in failing:
+        name = str(entry.get('name'))
+        if entry.get('id') not in failing and (record is None or name in checked):
             continue
-        try:
-            request('prowlarr', key, INDEXERS + TEST, 'POST', entry)
-            continue  # it works now
-        except RuntimeError as exc:
-            if not blocked_by_cloudflare(str(exc)):
-                continue
-        tag = cloudflare_tag(key)
-        if tag is None:
-            return
-        if tag in entry.get('tags', []):
-            continue
-        try:
-            request(
-                'prowlarr', key, f'{INDEXERS}/{entry["id"]}', 'PUT', {**entry, 'tags': [*entry.get('tags', []), tag]}
-            )
-            print(f'{entry.get("name")}: Cloudflare guards this site; Prowlarr opens it through Byparr from now on')
-        except RuntimeError as exc:
-            print(f'{entry.get("name")}: could not be sent through Byparr ({exc}); it stays as it was')
+        tag = sent_through_byparr(key, entry)
+        if tag is False:
+            break  # no Byparr to send it to: tried again on the next run
+        tried.add(name)
+    if record is not None and tried - checked:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(record, json.dumps(sorted(checked | tried)) + '\n', 0o600)
+
+
+def sent_through_byparr(key, entry):
+    """One source tried (Prowlarr's own test of it); when Cloudflare turns it away, the
+    Byparr tag added. False when there is no Byparr to send it to."""
+    try:
+        request('prowlarr', key, INDEXERS + TEST, 'POST', entry, REQUEST_TIME_LIMIT)
+        return None  # it works as it is
+    except RuntimeError as exc:
+        if not blocked_by_cloudflare(str(exc)):
+            return None
+    tag = cloudflare_tag(key)
+    if tag is None:
+        return False
+    if tag in entry.get('tags', []):
+        return tag
+    try:
+        request(
+            'prowlarr',
+            key,
+            f'{INDEXERS}/{entry["id"]}' + FORCE_SAVE,
+            'PUT',
+            {**entry, 'tags': [*entry.get('tags', []), tag]},
+            REQUEST_TIME_LIMIT,
+        )
+        print(f'{entry.get("name")}: Cloudflare guards this site; Prowlarr opens it through Byparr from now on')
+    except RuntimeError as exc:
+        print(f'{entry.get("name")}: could not be sent through Byparr ({exc}); it stays as it was')
+    return tag
 
 
 def already_there(existing, selected):
@@ -644,7 +675,7 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
         if existing:
             print(sources_kept(existing))
         if apply:
-            unblock_existing(key, existing)
+            unblock_existing(key, existing, root)
             ask = (lambda prompt: answer) if answer else None
             for name in recommended_added(root, key, schemas, existing, profiles, ask):
                 existing.append({'name': name})

@@ -3872,6 +3872,9 @@ pub fn run(a: &Args) -> Result<()> {
     result["nekoserver_release"] = if ok {
         let mut shown = crate::updates::release_for_dashboard(data);
         shown["upgrading"] = json!(Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists());
+        // The update night upgrades to it by itself once it has waited this long.
+        shown["auto_upgrade"] = json!(crate::updates::auto_upgrade(&cfg));
+        shown["settle_days"] = json!(crate::updates::settle_days(&cfg));
         shown
     } else {
         json!({})
