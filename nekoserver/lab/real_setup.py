@@ -123,7 +123,8 @@ def sources_added(key):
     check(any(p.get('implementation') == connect.PROXY_KIND for p in proxies), "Prowlarr has Byparr's proxy", proxies)
     through = sorted(n for n, row in indexers.items() if connect.CLOUDFLARE_TAG in {tags.get(t) for t in row['tags']})
     print('   through Byparr:', ', '.join(through) or 'none')
-    linked = {row.get('name') for row in prowlarr(key, '/applications')}
+    # By kind (setup names them neko-sonarr and so on).
+    linked = {row.get('implementation') for row in prowlarr(key, '/applications')}
     missing_links = [app for app in LINKED if app not in linked]
     check(not missing_links, 'Prowlarr hands its sources to Sonarr, Radarr and Lidarr', sorted(linked))
     return indexers
