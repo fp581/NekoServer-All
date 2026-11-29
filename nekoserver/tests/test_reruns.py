@@ -220,7 +220,7 @@ class CapacityRerunTests(unittest.TestCase):
             library.mkdir(parents=True)
             before = []  # what had been said each time the adding up started
             with mock.patch.object(
-                capacity, 'assess', side_effect=lambda config: before.append(list(ctx.logs)) or ([], [])
+                capacity, 'assess', side_effect=lambda config, **how: before.append(list(ctx.logs)) or ([], [])
             ):
                 capacity.run(ctx, prompt=answers())
                 (library / 'photo.jpg').write_text('x')
