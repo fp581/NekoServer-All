@@ -215,8 +215,14 @@ def upgrade_test(root, key):
     for name in by_hand:
         entry = connect.prepared(schemas[name], profiles)
         entry['tags'] = []
-        prowlarr_call(key, '/api/v1/indexer?forceSave=true', 'POST', entry)
-    print('   by hand:', ', '.join(by_hand))
+        try:
+            prowlarr_call(key, '/api/v1/indexer?forceSave=true', 'POST', entry)
+            print(f'   {name}: added by hand')
+        except Failed as exc:
+            # As on 1.1.0: Prowlarr refuses a site Cloudflare turns away, even saved
+            # without its test; the update's "Add them" must add it.
+            print(f'   {name}: Prowlarr refused it by hand, as on 1.1.0 ({str(exc)[:200]})')
+    by_hand = [row['name'] for row in json.loads(prowlarr_get(key, '/api/v1/indexer'))]
     # The update runs the step with nobody at the terminal; then "Add them" on the
     # dashboard runs it again with that answer (nekoserver-recommended-sources@yes).
     with mock.patch.object(connect, 'provider_account_ready', lambda entry, config: not connect.needs_login(entry)):
