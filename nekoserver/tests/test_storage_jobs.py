@@ -314,6 +314,9 @@ class DriveTests(Jobs):
         self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 0)
         self.assertEqual(self.saved()['storage']['d4'], {'uuid': 'u-new', 'fstype': 'ext4', 'added': True})
         self.assertEqual(len(self.setups), 1)
+        # Nothing is mounted in this test: as with a disk unplugged while setup ran, the
+        # job says so, not "ready to use" (1.1.0, tried on a real server).
+        self.assertIn('was set up, but it is not connected now', last_result(self.root)['message'])
 
     def test_an_erase_needs_the_words_of_the_disk(self):
         with mock.patch.object(storage_jobs, 'erase') as erase:

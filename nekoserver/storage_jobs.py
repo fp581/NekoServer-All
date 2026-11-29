@@ -1313,6 +1313,13 @@ def use(job):
         erase(disk['by_id'], disk['serial'], disk['size_bytes'], label=f'neko-{name}', config=job.config, journal=tell)
         uuid, fstype = job.undo()['erased']['uuid'], 'ext4'
     add_drive(job, name, uuid, fstype)
+    if not os.path.ismount(extra_mount_root() / name):
+        # Unplugged while setup ran (1.1.0, tried on a real server: the job still said
+        # "ready to use" for a disk that was no longer there).
+        return (
+            f'{place_words(name)} was set up, but it is not connected now. Plug it in again and it is '
+            'used; if you no longer have it, press Stop using this drive.'
+        )
     return f'{place_words(name)} is ready to use: {row["model"] or "the disk"}, {size_words(row["size_bytes"])}.'
 
 
