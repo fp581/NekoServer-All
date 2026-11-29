@@ -119,7 +119,7 @@ One page on the server and on your phone shows how everything is: the apps, the 
 
 ## Two looks
 
-The dashboard has two looks, each light or dark: a quiet **Professional** one with no cat, where only the status has colour, which is the one it starts with, and **Moonlit Neko**, with its cat (dark: Neko night, light: Lamplight). Choose in **Settings → Theme** (in Moonlit Neko the Settings window is called *Make yourself at home*); each browser remembers its own choice. The setup window starts in Professional as well, with a button for the cat's colours beside its light and dark switch.
+The dashboard has two looks, each light or dark: a quiet **Professional** one with no cat, where only the status has colour, which is the one it starts with, and **Moonlit Neko**, with its cat (dark: Neko night, light: Lamplight). Professional's layout also comes in three more sets of colours: **High contrast**, **Ocean** and **Rose**. Choose on the **Themes** page, which shows a small picture of each, or in **Settings → Theme** (in Moonlit Neko the Settings window is called *Make yourself at home*). Your choice follows you: the server keeps it for who Tailscale says you are, on every device, and for the browser on the server itself; on the home network, where it does not know who you are, each browser remembers its own. The setup window starts in Professional as well, with a button for the cat's colours beside its light and dark switch.
 
 <p align="center">
   <img src="docs/media/looks-side-by-side.gif" alt="The two looks side by side, Moonlit Neko on the left and Professional on the right, walking the same pages together: Home, Your apps, Backups, Hardware, Ask Neko and Settings, first dark, then light." width="100%">
