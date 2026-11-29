@@ -94,9 +94,11 @@ jobs:
       - name: Playwright and its Chromium, pinned
         # The install fetches from apt and Playwright's download host. On 2026-11-23 apt-get
         # update stalled on archive.ubuntu.com for 18 minutes: apt now gives up on a silent
-        # server after 30 s, and an install that still stalls is stopped after 3 minutes and
-        # tried once more.
-        timeout-minutes: 8
+        # server after 30 s, and an install that still stalls is stopped and tried again.
+        # On 2026-11-29 the runner's own Ubuntu mirror (us-east-1.ec2.archive.ubuntu.com)
+        # answered nothing for both tries and the job failed with no test run: from the
+        # second try on, apt asks Ubuntu's main archive instead, and there are three tries.
+        timeout-minutes: 10
         run: |
           printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n' |
             sudo tee /etc/apt/apt.conf.d/99neko-timeouts > /dev/null
@@ -104,11 +106,16 @@ jobs:
           npm ci --prefix "$RUNNER_TEMP" --no-audit --no-fund --ignore-scripts
           echo "NODE_PATH=$RUNNER_TEMP/node_modules" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/pw-browsers" >> "$GITHUB_ENV"
-          for try in 1 2; do
-            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" timeout 180 "$RUNNER_TEMP/node_modules/.bin/playwright" install --with-deps chromium && exit 0
+          for try in 1 2 3; do
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" timeout 150 "$RUNNER_TEMP/node_modules/.bin/playwright" install --with-deps chromium && exit 0
             echo "::warning title=Playwright::install try $try stopped or failed"
             sudo pkill -x apt-get || true  # a stalled apt-get would hold apt's lock
             sudo dpkg --configure -a || true  # an install stopped halfway is finished first
+            # The runner's list of mirrors, when it has one: the main archive alone from now on.
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              printf 'http://archive.ubuntu.com/ubuntu/\tpriority:1\n' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+              sudo apt-get update -qq || true
+            fi
           done
           exit 1
       - name: Browser tests
