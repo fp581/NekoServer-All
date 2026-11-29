@@ -653,7 +653,7 @@ def make_refusal(config, asked):
     kind, words, drive = asked['kind'], WORDS[asked['kind']], asked['drive']
     if not media_group(config, GROUP[kind]):
         raise Refusal(NOT_ON.format(words=words))
-    if asked['downloads'] and not existing_page.downloads(config, kind):
+    if (asked['downloads'] or asked.get('when_full')) and not existing_page.downloads(config, kind):
         raise Refusal(NO_DOWNLOADS.format(words=words))
     if drive not in extra_drives(config):
         raise Refusal(NOT_EXTRA.format(drive=drive))
@@ -677,19 +677,22 @@ def make(config, asked, out):
     One made before (then taken away) is used as it is."""
     kind, words, drive = asked['kind'], WORDS[asked['kind']], asked['drive']
     path = make_refusal(config, asked)
-    if path.is_dir() and any(path.iterdir()):
-        kinds = add(config, {**asked, 'path': str(path), 'how': 'in_place'}, out)
+    theirs = path.is_dir() and any(path.iterdir())
+    if not theirs:
+        uid, gid = existing_media.app_user(config)
+        ensure_directory(path.parent, 0o755)
+        ensure_directory(path, 0o2775, uid, gid)
+    kinds = add(config, {**asked, 'path': str(path), 'how': 'in_place'}, out, made=None if theirs else drive)
+    if theirs:
         out['notes'].insert(0, THEIRS.format(path=path))
-        return kinds
-    uid, gid = existing_media.app_user(config)
-    ensure_directory(path.parent, 0o755)
-    ensure_directory(path, 0o2775, uid, gid)
-    kinds = add(config, {**asked, 'path': str(path), 'how': 'in_place'}, out, made=drive)
-    saved = entries_of(config, kind)
-    out['message'] = MADE.format(words=words, drive=drive, path=path)
-    if any(e['new_files'] and e['path'] == str(path) for e in saved.values()):
-        out['message'] += f' New {words} {are(kind)} saved there from now on.'
-    elif asked.get('when_full'):
+    else:
+        out['message'] = MADE.format(words=words, drive=drive, path=path)
+        if any(e['new_files'] and e['path'] == str(path) for e in entries_of(config, kind).values()):
+            out['message'] += f' New {words} {are(kind)} saved there from now on.'
+    # "Add as extra room" holds for a folder that had files in it too: until 1.1.0's
+    # review it was connected as theirs and the choice was dropped, so the drive was
+    # never switched to once the other one was full, and nothing said so.
+    if asked.get('when_full'):
         mark(config, kind, str(path), True)
         out['message'] += EXTRA_ROOM.format(words=words, now=new_files_place(config, kind))
     return kinds
@@ -758,7 +761,7 @@ def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_chan
         asked = {'change': 'target', 'id': os.urandom(8).hex(), 'kind': kind, 'target': slot, 'full': True}
         Path(folder).mkdir(mode=0o700, parents=True, exist_ok=True)
         atomic_json(request, asked)
-        (run_change or run)(settings_path, str(request), also)
+        (run_change or run)(settings_path, str(request), also, quiet=True)
     return 0
 
 
@@ -1293,9 +1296,15 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
             out['message'] += ' ' + PARTLY
 
 
-def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None):
+def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None, quiet=False):
     """The unit's run: the request read, the change made, the answer written. Returns
-    the exit code (0 also for a refusal: it is an answer, not a failure of the unit)."""
+    the exit code (0 also for a refusal: it is an answer, not a failure of the unit).
+
+    `quiet`: a change nobody pressed for (the extra-room timer, overflow). Its refusal
+    (a backup at work, setup running) is only logged, and nothing is written before the
+    change is under way: the page shows the last answer, and it was the person's answer
+    that was replaced by "Try again once it has finished", for a change they never asked
+    for, every ten minutes of a backup night."""
     # Every file this run touches is beside the request: its path (from the command
     # line) is taken only as the real path of a .json file, and the folder from it.
     real = os.path.realpath(request)
@@ -1307,7 +1316,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         with one_at_a_time(folder):
             asked = read_request(request)
             out['id'], out['asked'] = asked['id'], asked
-            write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
+            if not quiet:
+                write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(request)  # taken: the control service may accept the next one once this ends
             reason = not_now()
@@ -1325,8 +1335,11 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
         out.update(state='refused', message=str(refused))
-        if str(refused) == BUSY:
-            return 0  # the run at work writes the answer; this one leaves it alone
+        if str(refused) == BUSY or quiet:
+            # The run at work writes the answer (or, for a quiet one, the person's last
+            # answer stays shown): this one leaves it alone.
+            print(f'Media folders: refused: {refused}')
+            return 0
         with contextlib.suppress(RuntimeError, OSError):
             out['kinds'] = page_state(read_settings(settings_path), available)
     except (OSError, ValueError, KeyError, TypeError) as exc:

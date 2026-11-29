@@ -1192,7 +1192,7 @@ class DriveFolderTests(unittest.TestCase):
         # With room on the drive they go to, nothing is due, and the timer's run does nothing.
         self.assertEqual(media_locations.overflow_due(config, free), [])
         ran = []
-        media_locations.overflow(self.pc.kept, due=lambda config: [], run_change=lambda *a: ran.append(a))
+        media_locations.overflow(self.pc.kept, due=lambda config: [], run_change=lambda *a, **k: ran.append(a))
         self.assertEqual(ran, [])
         # Less than 10 GB left there: the extra room is due, for films only.
         room[str(self.pc.media / 'library' / 'movies')] = 9 * gb
@@ -1241,13 +1241,33 @@ class DriveFolderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             media_locations.overflow(
                 self.pc.kept, 'also.json', folder, due=lambda config: [('tv', 'tv')],
-                run_change=lambda *a: sent.append((a, json.loads(Path(a[1]).read_text()))),
+                run_change=lambda *a, **k: sent.append((a, json.loads(Path(a[1]).read_text()))),
             )  # fmt: skip
         ((args, request),) = sent
         self.assertEqual((args[0], Path(args[1]).name, args[2]), (self.pc.kept, 'overflow-request.json', 'also.json'))
         self.assertEqual({k: v for k, v in request.items() if k != 'id'},
                          {'change': 'target', 'kind': 'tv', 'target': 'tv', 'full': True})  # fmt: skip
         self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
+
+    def test_the_timers_run_refused_leaves_the_persons_last_answer_on_the_page(self):
+        """1.1.0's review: the timer's switch, refused while a backup ran, wrote its
+        "Try again once it has finished" over the person's own last answer every ten
+        minutes, for a change they never asked for."""
+        self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
+        shown = (self.pc.control / 'result.json').read_bytes()
+
+        @contextlib.contextmanager
+        def backup_at_work(config):
+            raise RuntimeError('A NekoServer backup or monthly update is running')
+            yield
+
+        request = self.pc.control / 'overflow-request.json'
+        request.write_text(json.dumps({'change': 'target', 'id': 'fedcba9876543210', 'kind': 'movies',
+                                       'target': 'movies', 'full': True}))  # fmt: skip
+        code = media_locations.run(self.pc.kept, request, self.pc.own, lock=backup_at_work, quiet=True)
+        self.assertEqual(code, 0)
+        self.assertEqual((self.pc.control / 'result.json').read_bytes(), shown)
+        self.assertEqual(self.pc.settings()['placement']['movies']['extra'][0]['new_files'], False)
 
     def test_a_folder_on_a_drive_that_is_gone_can_still_be_taken_away(self):
         """1.1.0, on a real server: with the drive dead, "Take away" was refused by the drive
@@ -1305,6 +1325,30 @@ class DriveFolderTests(unittest.TestCase):
         self.assertNotIn('made', self.pc.settings()['placement']['movies']['extra'][0])
         self.assertIsNone(self.kind(answer)['folders'][0]['made'])
         self.assertEqual(stat.S_IMODE(made.stat().st_mode), 0o750, "the person's folder keeps its modes")
+
+    def test_extra_room_on_a_drive_with_the_persons_films_on_it_is_still_extra_room(self):
+        """1.1.0's review: "Add as extra room" on a drive whose media/movies had films in it
+        connected the folder as theirs and dropped the choice, so new films never went
+        there once the drive they were saved on was full."""
+        made = self.d4 / 'media' / 'movies'
+        (made / 'Alien (1979)').mkdir(parents=True)
+        answer = self.make(downloads=False, when_full=True)
+        self.assertEqual(answer['state'], 'done', answer)
+        self.assertIn(media_locations.THEIRS.format(path=made), answer['notes'])
+        self.assertIn('It takes new films by itself once the drive they are saved on now is full', answer['message'])
+        entry = self.pc.settings()['placement']['movies']['extra'][0]
+        self.assertEqual((entry.get('when_full'), 'made' in entry), (True, False))
+        self.assertTrue(self.kind(answer)['folders'][0]['when_full'])
+
+    def test_extra_room_is_refused_for_a_kind_this_server_downloads_none_of(self):
+        self.pc.config['media_apps'] = {'music_downloads': False}
+        for path in (self.pc.kept, self.pc.own):
+            path.write_text(json.dumps(self.pc.config))
+        answer = self.make('music', downloads=False, when_full=True)
+        self.assertEqual(answer['state'], 'refused', answer)
+        self.assertIn('does not find and download new music', answer['message'])
+        self.assertFalse((self.d4 / 'media' / 'music').exists())
+        self.assertEqual(self.make('music', downloads=False)['state'], 'done')  # its own music there: as before
 
     def test_nekoservers_own_folders_on_an_extra_drive_are_never_media_folders(self):
         # T3-101-2: a drive the Drives page moved photos to (or left an old copy on) was
