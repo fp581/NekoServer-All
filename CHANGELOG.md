@@ -4,6 +4,9 @@
 
 A clear way to update a server that runs an older release.
 
+### Fixed
+- **Sites behind Cloudflare work after an upgrade.** An upgrade sent a source through Byparr only when Prowlarr had already marked it as failing, so a site added by hand on 1.1.0 that had not failed a search yet stayed as it was and Cloudflare kept turning it away. Each source is now tried once on the upgrade, and the ones Cloudflare turns away get Byparr's tag (saved even when Cloudflare turns Byparr away too, so Prowlarr tries again at each search).
+
 ### Added
 - **`sudo bash install.sh` offers the newest release.** When GitHub has a newer release than the folder holds (on the server's release channel), setup says so before it starts and asks to get it (`git pull`, fast-forward only). Setup then starts again with the new files and offers **Review this update**. Before, a folder never brought up to date with `git pull` found nothing to update and only offered to change settings.
 - **The update night upgrades NekoServer too.** A new release, once it has waited the settle days (7 by default) since the check found it, is installed on the weekly update night after the apps, through the same upgrade as the dashboard's button (checked afterwards, the previous release put back if it fails). The NekoServer tab says from which night. `"nekoserver_auto_upgrade": false` under `"maintenance"` turns it off.

@@ -8,6 +8,7 @@ tag to the site alone: every other site is still reached directly. A source adde
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -177,6 +178,34 @@ class EarlierSourceTests(unittest.TestCase):
             connect.unblock_existing('k', prowlarr.sources)
         self.assertNotIn(('POST', '/indexer/test'), prowlarr.calls)
         self.assertEqual(prowlarr.proxies, [])
+
+    def test_an_upgrade_tries_each_earlier_source_once(self):
+        # 1.1.0, the user's server: sites added by hand that had not failed a search yet
+        # were never tried, and Cloudflare still turned them away after the upgrade.
+        sources = [{'id': 1, 'name': '1337x', 'tags': []}, {'id': 2, 'name': 'YTS', 'tags': []}]
+        prowlarr = Prowlarr(guarded={'1337x'}, sources=sources, failing=())
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(connect, 'request', prowlarr), quiet():
+                connect.unblock_existing('k', prowlarr.sources, root)
+            self.assertEqual([s['tags'] for s in prowlarr.sources], [[7], []])
+            self.assertIn(('PUT', '/indexer/1?forceSave=true'), prowlarr.calls)
+            tests = len([c for c in prowlarr.calls if c == ('POST', '/indexer/test')])
+            self.assertEqual(tests, 2)
+            with mock.patch.object(connect, 'request', prowlarr), quiet():
+                connect.unblock_existing('k', prowlarr.sources, root)
+            self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer/test')]), tests)
+
+    def test_without_byparr_nothing_is_recorded_so_the_next_run_tries_again(self):
+        sources = [{'id': 1, 'name': 'EZTV', 'tags': []}]
+        prowlarr = Prowlarr(guarded={'EZTV'}, sources=sources)
+        with tempfile.TemporaryDirectory() as root:
+            with (
+                mock.patch.object(connect, 'request', prowlarr),
+                mock.patch.object(connect, 'cloudflare_tag', return_value=None),
+                quiet(),
+            ):
+                connect.unblock_existing('k', prowlarr.sources, root)
+            self.assertFalse((Path(root) / 'appdata/prowlarr/nekoserver-cloudflare-checked.json').exists())
 
 
 class ComposeTests(unittest.TestCase):
