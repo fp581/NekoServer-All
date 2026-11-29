@@ -352,7 +352,7 @@ def cut_off(seen):
     finished but whose result is gone now (`checked`, when it was looked at), and also:
     'gone': {step: words} of those finished ones, 'cut': whether `step` was cut off while
     it worked (left "running": the PC restarted, or setup was closed), 'done': how many
-    steps before it are done, 'checked': how many of those were looked at just now and
+    other steps are done (wherever they are in the order), 'checked': how many of those were looked at just now and
     are still there."""
     if seen['jobs']:
         return {'kind': seen['jobs'][0], 'step': None, 'left': []}
