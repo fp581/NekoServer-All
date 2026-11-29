@@ -53,6 +53,7 @@ class RunTests(unittest.TestCase):
         self.said, self.setups, self.slept = [], [], []
         self.here, self.rows, self.fails = False, NEW, False
         self.meanwhile = None  # what happens during the minute between the two looks
+        self.gateway_down = False  # the gateway had given up, and is started again
 
     def wait(self, seconds):
         self.slept.append(seconds)
@@ -80,6 +81,7 @@ class RunTests(unittest.TestCase):
                 setup,
                 lock or (lambda out, work: work()),
                 self.wait,
+                lambda: self.gateway_down,
             )
 
     def test_a_new_address_still_there_a_minute_later_runs_setup_again(self):
@@ -123,6 +125,28 @@ class RunTests(unittest.TestCase):
         self.assertEqual(home_address.read_seen(self.seen), {})
         self.assertIn('no home-network address now', self.said[-1])
         self.assertEqual((self.setups, self.slept), ([], []))
+
+    def test_the_gateway_that_gave_up_waiting_is_started_once_the_address_is_there(self):
+        """A start with the router off for long: the gateway gives up after six tries, and
+        nothing started it again when the network came back with the same address."""
+        self.here, self.gateway_down = True, True
+        self.assertEqual(self.look(), 0)
+        self.assertIn('started again', self.said[-1])
+        self.assertEqual(self.setups, [])
+        said = {'is-enabled': 'enabled', 'is-active': 'failed'}
+        ran = []
+
+        def run(argv, **how):
+            ran.append(argv[1])
+            return mock.Mock(stdout=said.get(argv[1], '') + '\n')
+
+        self.assertTrue(home_address.gateway_started(run))
+        self.assertEqual(ran, ['is-enabled', 'is-active', 'reset-failed', 'start'])
+        for enabled, active in (('enabled', 'active'), ('enabled', 'activating'), ('disabled', 'failed'), ('', '')):
+            said.update({'is-enabled': enabled, 'is-active': active})
+            ran.clear()
+            self.assertFalse(home_address.gateway_started(run), (enabled, active))
+            self.assertNotIn('start', ran)
 
     def test_an_upgrade_or_a_drive_move_at_work_is_waited_out(self):
         self.assertEqual(self.look(lock=lambda out, work: 2), 0)

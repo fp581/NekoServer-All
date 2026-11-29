@@ -95,7 +95,37 @@ def setup_again(config, settings, log_file, out=print):
         raise RuntimeError(problem.replace('its setup', 'setup', 1))
 
 
-def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lock=None, sleep=None):
+GATEWAY = 'nekoserver-gateway-lan.service'
+
+
+def gateway_started(run=None):
+    """The home gateway started again when it is switched on and not running, with the
+    address there: after a start with the router off for long it gives up (six tries,
+    about half an hour), and nothing started it again when the network came back with the
+    same address. True when it was started here."""
+    import subprocess
+
+    run = run or subprocess.run
+
+    def says(*argv):
+        try:
+            return run(
+                ['systemctl', *argv, GATEWAY], capture_output=True, text=True, timeout=30, check=False
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ''
+
+    if says('is-enabled') != 'enabled' or says('is-active') in ('active', 'activating', 'reloading', ''):
+        return False
+    says('reset-failed')
+    try:
+        run(['systemctl', 'start', '--no-block', GATEWAY], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lock=None, sleep=None, gateway=None):
     """One look. Returns the exit code (0 unless setup was run and did not work)."""
     import network_access
     from neko_common import read_settings
@@ -108,6 +138,8 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
             write_seen({}, seen_path)
         if what == 'offline':
             out('Home address: this server has no home-network address now; waiting for the network')
+        if what == 'same' and (gateway or gateway_started)():
+            out('Home address: the home gateway had given up waiting for the network; started again')
         return 0
     old = config['gateway']['lan_ip']
     if what == 'wait':
