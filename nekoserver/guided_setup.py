@@ -1267,9 +1267,11 @@ def choose_backup_times(ctx, prompt=None, output=None):
         weekly_words=weekly_words(ctx.config),
     )
     with page:
-        prompt, output = one_backup_question(ctx, shown, counts, prompt, output)
-        chosen = ask_backup_times(ctx, now, night_end, prompt, output)
-        kept = ask_backup_counts(counts, prompt, output)
+        # The questions only: what is said once they are answered (the counts kept, the
+        # times settled and how to change them later) is said with the real output.
+        asking, saying = one_backup_question(ctx, shown, counts, prompt, output)
+        chosen = ask_backup_times(ctx, now, night_end, asking, saying)
+        kept = ask_backup_counts(counts, asking, saying)
     keep_counts(ctx, kept, output)
     # Settings from before 0.48.0 (no "backup_times" yet) gave each job a time of its own.
     moved = jobs_moved(ctx.config, now, chosen) if backup_times(ctx.config) is None else []
@@ -1610,6 +1612,12 @@ def one_backup_question(ctx, shown, counts, prompt, output):
     import setup_progress
 
     if any(field['review'] or field['earlier'] for field in counts):
+        return prompt, output
+    # A time the clocks skip once a year is said, with another time offered
+    # (ask_past_clock_change): with Enter to keep them all, that warning was not shown.
+    offered = {key: shown[key] for key in ('daily', 'weekly_day', 'weekly', 'monthly')}
+    asked = ('daily', 'weekly', 'monthly') if weekly_copy(ctx.config) else ('daily', 'monthly')
+    if any(clock_change_misses(ctx.config, which, offered) for which in asked):
         return prompt, output
     output('\n=== When the backups run ===')
     output(backups_as_shown(ctx, shown, counts))

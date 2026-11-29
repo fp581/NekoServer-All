@@ -335,27 +335,33 @@ def unit_word(value):
     return '"' + str(value).replace('%', '%%') + '"'
 
 
-def media_folders_unit(data, settings=None):
-    """The one-off service that makes a change of the Media folders page: this release's
-    media_locations.py, kept on the SSD with the settings, the code setup uses for the
-    same choice. `settings`: the settings file setup was run from, saved too, so the
+def media_folders_command(data, settings=None):
+    """(the program, its --config, its --also) for media_locations.py, as both of its units
+    run it: this release's copy, kept on the SSD with the settings, the code setup uses for
+    the same choice. `settings`: the settings file setup was run from, saved too, so the
     next setup run has the same folders (left out when its name can't be one word of a
     unit: a quote, a backslash or a control character in it)."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    facts = SHARED['media_folders']
-    request = Path(facts['folder']) / facts['request']
     also = ''
     settings = settings if isinstance(settings, (str, Path)) else None
     plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
     if plain and Path(settings) != bundle / 'config.json':
         also = ' --also ' + unit_word(settings)
+    return f'/usr/bin/python3 -Es {bundle}/media_locations.py', f'--config {bundle}/config.json', also
+
+
+def media_folders_unit(data, settings=None):
+    """The one-off service that makes a change of the Media folders page
+    (media_folders_command)."""
+    facts = SHARED['media_folders']
+    request = Path(facts['folder']) / facts['request']
+    program, config, also = media_folders_command(data, settings)
     return (
         '[Unit]\nDescription=NekoServer change your media folders (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
         # A copy into the library takes as long as the files are big: never cut off.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/media_locations.py run --config {bundle}/config.json '
-        + f'--request {request}{also}\n'
+        + f'ExecStart={program} run {config} --request {request}{also}\n'
     )
 
 
@@ -367,14 +373,12 @@ def media_overflow_units(data, settings=None):
     """Extra room (1.1.0): every ten minutes, a kind whose drive for new downloads is full
     is switched to the folder made as its extra room on another drive
     (media_locations.overflow; nothing is done while no drive is full)."""
-    run = media_folders_unit(data, settings).split('ExecStart=', 1)[1].split(' run ', 1)
-    command = run[0] + ' overflow ' + run[1].split(' --request ', 1)[0]
-    also = (' --also ' + run[1].split(' --also ', 1)[1].strip()) if ' --also ' in run[1] else ''
+    program, config, also = media_folders_command(data, settings)
     return {
         MEDIA_OVERFLOW: '[Unit]\nDescription=NekoServer send new downloads to the extra room when a drive is full\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
-        + f'ExecStart={command}{also}\n',
+        + f'ExecStart={program} overflow {config}{also}\n',
         MEDIA_OVERFLOW_TIMER: '[Unit]\nDescription=NekoServer send new downloads to the extra room when a drive is full\n'
         + f'[Timer]\nOnBootSec=5min\nOnUnitInactiveSec=10min\nUnit={MEDIA_OVERFLOW}\n'
         + '[Install]\nWantedBy=timers.target\n',

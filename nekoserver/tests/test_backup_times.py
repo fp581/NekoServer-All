@@ -307,6 +307,30 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertIn('the weekly USB copy on Sun at 03:00', said)
         self.assertIn('the monthly check on the 1st at 02:30', said)
 
+    def test_enter_at_the_one_question_still_says_how_the_backups_run_and_how_to_change_them(self):
+        """1.1.0's review: the quiet output given to the questions after "keep these" was
+        also used for what is said once they are answered, so "Backups run ... To change
+        this later, run sudo bash install.sh again" was never shown."""
+        ctx = Ctx(self.config())
+        printed = []
+        guided_setup.choose_backup_times(ctx, prompt=lambda question='': '', output=printed.append)
+        self.assertTrue(any(line.startswith('Backups run ') for line in printed), printed)
+
+    def test_a_time_the_clocks_skip_is_never_kept_by_the_one_question(self):
+        """With Enter to keep them all, the warning that a night the clocks go forward skips
+        the weekly copy was not shown: each time is asked instead, the warning with it."""
+        times = {'daily': '04:15', 'weekly_day': 'Sun', 'weekly': '02:30', 'monthly': '02:30'}
+        ctx = Ctx(self.config(timezone='Europe/Berlin', backup_times=times))
+        asked, printed = [], []
+
+        def prompt(question=''):
+            asked.append(question)
+            return ''
+
+        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        self.assertFalse(any(question.startswith(KEEP_OR_CHANGE) for question in asked), asked)
+        self.assertTrue(any('that night has no 02:30: the weekly USB copy' in line for line in printed), printed)
+
     def test_a_time_typed_at_the_one_question_is_the_daily_time_and_the_rest_is_asked(self):
         ctx = Ctx(self.config())
         self.ask(ctx, '', '', '', first='05:30')

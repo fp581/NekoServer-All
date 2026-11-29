@@ -107,13 +107,22 @@ impl Folders {
     fn result(&self) -> PathBuf {
         self.folder.join(fact("result"))
     }
-    /// The service is at work (systemd says so).
+    /// The service is at work (systemd says so), or the extra-room timer's run of the
+    /// same code (media_locations.overflow): it writes the same answer, and while it told
+    /// the apps the page said "stopped before it finished" and let a second change start.
     fn running(&self) -> bool {
-        let (_, said) = (self.run)(&["systemctl", "is-active", fact("unit")]);
-        matches!(
-            said.trim(),
-            "active" | "activating" | "reloading" | "deactivating"
-        )
+        let (_, said) = (self.run)(&[
+            "systemctl",
+            "is-active",
+            fact("unit"),
+            fact("overflow_unit"),
+        ]);
+        said.lines().any(|line| {
+            matches!(
+                line.trim(),
+                "active" | "activating" | "reloading" | "deactivating"
+            )
+        })
     }
     /// How old the request waiting to be taken is, if one is there.
     fn waiting(&self) -> Option<Duration> {
@@ -607,6 +616,29 @@ mod tests {
             }
         });
         (Folders::new(folder.clone(), run), systemd, folder)
+    }
+
+    #[test]
+    fn the_extra_room_timers_run_is_a_change_at_work_too() {
+        let folder =
+            std::env::temp_dir().join(format!("neko-media-overflow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        // systemctl is-active answers one line per unit: the page's, then the timer's.
+        let run: Runner = Arc::new(|args: &[&str]| {
+            assert_eq!(args.get(3), Some(&"nekoserver-media-overflow.service"));
+            (0, "inactive\nactive\n".into())
+        });
+        let f = Folders::new(folder.clone(), run);
+        common::atomic_json(
+            &folder.join("result.json"),
+            &json!({"format": fact("format"), "state": "working"}),
+        )
+        .unwrap();
+        let state = f.state();
+        assert_eq!(state["working"], true);
+        assert_eq!(state["result"]["state"], "working");
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]

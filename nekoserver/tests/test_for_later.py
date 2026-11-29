@@ -75,6 +75,10 @@ class WaitingForAnotherStepTests(unittest.TestCase):
             [('step:tailscale', 'step_waits_for_you'), ('step:gateway_tailnet', 'step_waits_for_another')],
         )
         self.assertIn('step_waits_for_another', wizard.REASONS)
+        # A step waiting for the person after it in the plan explains nothing: still a fault.
+        later = {'plan': ['gateway_tailnet', 'tailscale'], 'steps': facts['steps']}
+        attention, _ = finish_states.step_items(later)
+        self.assertEqual([item['id'] for item in attention], ['step:gateway_tailnet'])
         # After a step that failed, the server still needs attention.
         facts['steps']['tailscale'] = 'failed'
         attention, pending = finish_states.step_items(facts)
