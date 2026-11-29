@@ -733,6 +733,53 @@ pub struct Fans {
     recovery: Option<String>,
     config: PathBuf,
     run_dir: PathBuf,
+    /// Fan groups (1.1.0): outputs that share one setting, by group id ("g1"…).
+    groups: BTreeMap<String, FanGroup>,
+    /// Names given to fans (speed sensors), by fan id.
+    fan_names: BTreeMap<String, String>,
+}
+/// Outputs that share one setting. Every member's own setting is the group's (with the
+/// member's own name and Detect fans' findings), so fan control and its safety rules
+/// still work output by output.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FanGroup {
+    pub name: String,
+    pub outputs: Vec<String>,
+    pub setting: Setting,
+}
+const MAX_GROUPS: usize = 8;
+const MAX_GROUP_OUTPUTS: usize = 16;
+/// A name typed on the page: no control characters, at most 40 characters, trimmed.
+fn clean_name(value: &Value) -> String {
+    value
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+fn group_from(value: &Value) -> Option<FanGroup> {
+    let name = clean_name(&value["name"]);
+    let outputs: Vec<String> = value["outputs"]
+        .as_array()?
+        .iter()
+        .filter_map(|o| o.as_str().map(str::to_string))
+        .take(MAX_GROUP_OUTPUTS)
+        .collect();
+    let mut setting = fans::setting_from(&value["setting"]).ok()?;
+    setting.name = String::new();
+    setting.fans = vec![];
+    (!name.is_empty() && !outputs.is_empty()).then_some(FanGroup {
+        name,
+        outputs,
+        setting,
+    })
+}
+fn group_json(g: &FanGroup) -> Value {
+    json!({"name": g.name, "outputs": g.outputs, "setting": fans::setting_json(&g.setting)})
 }
 fn settings_json(c: &Controller) -> serde_json::Map<String, Value> {
     c.settings
@@ -751,39 +798,236 @@ impl Fans {
             recovery: None,
             config,
             run_dir,
+            groups: BTreeMap::new(),
+            fan_names: BTreeMap::new(),
         }
     }
+    /// The saved groups and fan names (only with fan control switched on: a group sets
+    /// its outputs' settings). Every member follows its group's setting again.
+    pub fn load_groups_and_names(&mut self) {
+        let saved = common::json(&self.config.join("fans.json"), 1_000_000);
+        self.groups = saved["groups"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), group_from(v)?)))
+                    .take(MAX_GROUPS)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // An output is in one group at most: a later group never takes one already taken.
+        let mut taken = std::collections::BTreeSet::new();
+        for g in self.groups.values_mut() {
+            g.outputs.retain(|o| taken.insert(o.clone()));
+        }
+        self.groups.retain(|_, g| !g.outputs.is_empty());
+        self.fan_names = saved["fan_names"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), clean_name(v)))
+                    .filter(|(k, v)| !v.is_empty() && k.len() < 400)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for g in self.groups.clone().values() {
+            self.apply_group(g);
+        }
+    }
+    /// Every member of a group to the group's setting, keeping its own name and fans.
+    fn apply_group(&mut self, g: &FanGroup) {
+        for id in &g.outputs {
+            let own = self.controller.settings.get(id);
+            let mut setting = g.setting.clone();
+            setting.name = own.map(|s| s.name.clone()).unwrap_or_default();
+            setting.fans = own.map(|s| s.fans.clone()).unwrap_or_default();
+            self.controller.settings.insert(id.clone(), setting);
+        }
+    }
+    fn group_of(&self, output: &str) -> Option<(&String, &FanGroup)> {
+        self.groups
+            .iter()
+            .find(|(_, g)| g.outputs.iter().any(|o| o == output))
+    }
     fn save(&self) -> Result<()> {
+        let groups: serde_json::Map<String, Value> = self
+            .groups
+            .iter()
+            .map(|(k, g)| (k.clone(), group_json(g)))
+            .collect();
         common::atomic_json(
             &self.config.join("fans.json"),
-            &json!({"format": "neko-fans-v1", "outputs": settings_json(&self.controller)}),
+            &json!({"format": "neko-fans-v1", "outputs": settings_json(&self.controller),
+                "groups": groups, "fan_names": self.fan_names}),
         )
     }
     fn status(&self) -> Value {
+        let groups: serde_json::Map<String, Value> = self
+            .groups
+            .iter()
+            .map(|(k, g)| (k.clone(), group_json(g)))
+            .collect();
         json!({"inventory": fans::inventory_json(&self.controller.inventory),
             "settings": settings_json(&self.controller), "state": self.controller.status,
+            "groups": groups, "fan_names": self.fan_names,
             "detect": self.detect, "floor": fans::MIN_FLOOR, "recovery": self.recovery})
+    }
+    /// A setting asked for, checked against this board (its curve's temperatures).
+    fn checked_setting(&self, value: &Value) -> std::result::Result<Setting, Value> {
+        let setting = fans::setting_from(value).map_err(|e| refuse("E42", e))?;
+        if let fans::Mode::Curve { sensors, .. } = &setting.mode {
+            let temps = &self.controller.inventory.temps;
+            if !sensors.iter().all(|s| temps.iter().any(|t| &t.id == s)) {
+                return Err(refuse("E42", "Unknown temperature sensor"));
+            }
+        }
+        Ok(setting)
+    }
+    /// Saved, or put back as it was when it can't be (so a restart can't surprise anyone).
+    fn save_or_undo(
+        &mut self,
+        settings: BTreeMap<String, Setting>,
+        groups: BTreeMap<String, FanGroup>,
+        names: BTreeMap<String, String>,
+    ) -> Value {
+        if self.save().is_err() {
+            self.controller.settings = settings;
+            self.groups = groups;
+            self.fan_names = names;
+            return coded("E46");
+        }
+        if !self.detecting.load(Ordering::SeqCst) {
+            self.controller.step();
+        }
+        json!({"ok": true})
+    }
+    /// Make, change or remove a group. Outputs leaving a group (or a removed group's)
+    /// keep the setting they had, so no fan changes speed by surprise.
+    fn change_group(&mut self, request: &Value) -> Value {
+        let id = request["group"].as_str().unwrap_or("").to_string();
+        if !id.is_empty() && !self.groups.contains_key(&id) {
+            return refuse("E42", "Unknown fan group");
+        }
+        let before = (
+            self.controller.settings.clone(),
+            self.groups.clone(),
+            self.fan_names.clone(),
+        );
+        if request["delete"] == true {
+            if id.is_empty() {
+                return refuse("E42", "Unknown fan group");
+            }
+            self.groups.remove(&id);
+            return self.save_or_undo(before.0, before.1, before.2);
+        }
+        let name = clean_name(&request["name"]);
+        if name.is_empty() {
+            return refuse("E42", "Give the group a name");
+        }
+        let mut outputs: Vec<String> = Vec::new();
+        for o in request["outputs"].as_array().into_iter().flatten() {
+            let Some(o) = o.as_str() else {
+                return refuse("E42", "Unknown fan output");
+            };
+            if !self.controller.inventory.outputs.iter().any(|x| x.id == o) {
+                return refuse("E42", "Unknown fan output");
+            }
+            if self.group_of(o).is_some_and(|(other, _)| *other != id) {
+                return refuse("E42", "An output can be in one group only");
+            }
+            if !outputs.iter().any(|x| x == o) {
+                outputs.push(o.to_string());
+            }
+        }
+        if outputs.len() < 2 {
+            return refuse("E42", "A group needs at least 2 fan outputs");
+        }
+        if outputs.len() > MAX_GROUP_OUTPUTS {
+            return refuse("E42", "A group has at most 16 fan outputs");
+        }
+        let mut setting = match self.checked_setting(&request["setting"]) {
+            Ok(s) => s,
+            Err(refused) => return refused,
+        };
+        setting.name = String::new();
+        setting.fans = vec![];
+        let id = if id.is_empty() {
+            if self.groups.len() >= MAX_GROUPS {
+                return refuse("E42", "There can be at most 8 fan groups");
+            }
+            (1..)
+                .map(|n| format!("g{n}"))
+                .find(|g| !self.groups.contains_key(g))
+                .unwrap_or_default()
+        } else {
+            id
+        };
+        let group = FanGroup {
+            name,
+            outputs,
+            setting,
+        };
+        self.apply_group(&group);
+        self.groups.insert(id.clone(), group);
+        let mut answer = self.save_or_undo(before.0, before.1, before.2);
+        if answer["ok"] == true {
+            answer["group"] = json!(id);
+        }
+        answer
+    }
+    /// Name a fan output or a fan (an empty name takes it away).
+    fn change_name(&mut self, request: &Value) -> Value {
+        let id = request["id"].as_str().unwrap_or("").to_string();
+        let name = clean_name(&request["name"]);
+        let before = (
+            self.controller.settings.clone(),
+            self.groups.clone(),
+            self.fan_names.clone(),
+        );
+        match request["kind"].as_str() {
+            Some("output") if self.controller.inventory.outputs.iter().any(|o| o.id == id) => {
+                self.controller
+                    .settings
+                    .entry(id)
+                    .or_insert(Setting {
+                        mode: fans::Mode::Automatic,
+                        min: fans::MIN_FLOOR,
+                        name: String::new(),
+                        fans: vec![],
+                    })
+                    .name = name;
+            }
+            Some("fan") if self.controller.inventory.fans.iter().any(|f| f.id == id) => {
+                if name.is_empty() {
+                    self.fan_names.remove(&id);
+                } else {
+                    self.fan_names.insert(id, name);
+                }
+            }
+            Some("output") => return refuse("E42", "Unknown fan output"),
+            Some("fan") => return refuse("E42", "Unknown fan"),
+            _ => return refuse("E42", "Request not supported"),
+        }
+        self.save_or_undo(before.0, before.1, before.2)
     }
     fn change(&mut self, request: &Value) -> Value {
         let id = request["output"].as_str().unwrap_or("");
         if !self.controller.inventory.outputs.iter().any(|o| o.id == id) {
             return refuse("E42", "Unknown fan output");
         }
-        let mut setting = match fans::setting_from(&request["setting"]) {
-            Ok(v) => v,
-            Err(e) => return refuse("E42", e),
-        };
-        if let fans::Mode::Curve { sensor, .. } = &setting.mode {
-            if !self
-                .controller
-                .inventory
-                .temps
-                .iter()
-                .any(|t| &t.id == sensor)
-            {
-                return refuse("E42", "Unknown temperature sensor");
-            }
+        if let Some((_, g)) = self.group_of(id) {
+            return refuse(
+                "E42",
+                &format!(
+                    "This output is in the group \u{201c}{}\u{201d}: change the group, or take the output out of it first",
+                    g.name
+                ),
+            );
         }
+        let mut setting = match self.checked_setting(&request["setting"]) {
+            Ok(v) => v,
+            Err(refused) => return refused,
+        };
         // Detect's findings stay with the output.
         if setting.fans.is_empty() {
             setting.fans = self
@@ -971,7 +1215,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         };
     }
     drop(gate);
-    if ["fan", "detect", "detect_cancel"].contains(&op) && !service.fans_on {
+    if ["fan", "fan_group", "fan_name", "detect", "detect_cancel"].contains(&op) && !service.fans_on
+    {
         return refuse(
             "E42",
             "Fan control is switched off in setup (\"fan_control\": false)",
@@ -979,6 +1224,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     }
     match op {
         "fan" => service.fans().change(request),
+        "fan_group" => service.fans().change_group(request),
+        "fan_name" => service.fans().change_name(request),
         "detect" => start_detect(service),
         "detect_cancel" => {
             service.fans().cancel.store(true, Ordering::SeqCst);
@@ -1811,6 +2058,9 @@ pub fn run(a: &Args) -> Result<()> {
     };
     let controller = Controller::new(fans::discover(&hwmon), settings);
     let mut fans_state = Fans::new(controller, config.clone(), run_dir.clone());
+    if fans_on {
+        fans_state.load_groups_and_names();
+    }
     let _ = fans_state.controller.adopt_originals(left); // the journal already holds them
     fans_state.recovery = recovery;
     let options = Options {
@@ -3484,6 +3734,111 @@ mod tests {
         assert_eq!(refused["message"], "Unknown temperature sensor");
         assert_eq!(board.get("pwm1_enable"), "5", "nothing changed");
         assert_eq!(curve(&sensor)["ok"], true);
+    }
+    /// 1.1.0: a group gives every member its setting (each keeps its own name and fans),
+    /// a member can only be changed through its group, and leaving a group (or removing
+    /// it) keeps the setting the fan had. Groups and fan names survive a restart.
+    #[test]
+    fn fan_groups_share_one_setting_and_are_kept() {
+        let board = fans::tests::Board::new("groups");
+        let s = service(&board, None, 1);
+        let (a, b) = (first_output(&s, 0), first_output(&s, 1));
+        let ask = |request: Value| {
+            let mut r = request;
+            r["local"] = json!(true);
+            answer(&s, &r)
+        };
+        let fixed = |pct: u32| json!({"mode": "fixed", "fixed": pct, "min": 20});
+        assert_eq!(
+            ask(json!({"op": "fan_name", "kind": "output", "id": a, "name": "Front"}))["ok"],
+            true
+        );
+        let made = ask(
+            json!({"op": "fan_group", "name": "Case fans", "outputs": [a, b],
+            "setting": fixed(60)}),
+        );
+        assert_eq!(made["ok"], true, "{made}");
+        let group = made["group"].as_str().unwrap().to_string();
+        assert_eq!(
+            (board.get("pwm1"), board.get("pwm2")),
+            ("153".into(), "153".into())
+        );
+        let status = ask(json!({"op": "status"}));
+        assert_eq!(status["fans"]["groups"][&group]["name"], "Case fans");
+        assert_eq!(
+            status["fans"]["settings"][&a]["name"], "Front",
+            "own name kept"
+        );
+        let refused = ask(json!({"op": "fan", "output": b, "setting": fixed(80)}));
+        assert_eq!(refused["error"], "E42");
+        assert!(
+            refused["message"].as_str().unwrap().contains("Case fans"),
+            "{refused}"
+        );
+        for bad in [
+            json!({"op": "fan_group", "name": "One", "outputs": [a], "setting": fixed(50)}),
+            json!({"op": "fan_group", "name": "", "outputs": [a, b], "setting": fixed(50)}),
+            json!({"op": "fan_group", "name": "X", "outputs": [a, "nope"], "setting": fixed(50)}),
+            json!({"op": "fan_group", "name": "Twice", "outputs": [a, b], "setting": fixed(50)}),
+            json!({"op": "fan_group", "group": "g9", "name": "X", "outputs": [a, b], "setting": fixed(50)}),
+        ] {
+            assert_eq!(ask(bad.clone())["error"], "E42", "{bad}");
+        }
+        assert_eq!(board.get("pwm1"), "153", "nothing refused changed a fan");
+        // Restarted: the group, its setting and the names are all still there.
+        let config = board.0.join("config");
+        let mut again = Fans::new(
+            Controller::new(fans::discover(&board.hwmon()), load_settings(&config)),
+            config,
+            board.0.join("run"),
+        );
+        again.load_groups_and_names();
+        assert_eq!(again.groups[&group].outputs, vec![a.clone(), b.clone()]);
+        assert!(matches!(again.controller.settings[&b].mode, fans::Mode::Fixed(f) if f == 60.0));
+        assert_eq!(again.controller.settings[&a].name, "Front");
+        // Changed for both at once, then removed: each output keeps 80 %.
+        let changed = ask(
+            json!({"op": "fan_group", "group": group, "name": "Case fans",
+            "outputs": [a, b], "setting": fixed(80)}),
+        );
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(
+            (board.get("pwm1"), board.get("pwm2")),
+            ("204".into(), "204".into())
+        );
+        assert_eq!(
+            ask(json!({"op": "fan_group", "group": group, "delete": true}))["ok"],
+            true
+        );
+        assert_eq!(board.get("pwm2"), "204", "no surprise when a group goes");
+        assert_eq!(
+            ask(json!({"op": "fan", "output": b, "setting": fixed(40)}))["ok"],
+            true
+        );
+    }
+    #[test]
+    fn fans_can_be_named_and_unnamed() {
+        let board = fans::tests::Board::new("fan-names");
+        let s = service(&board, None, 1);
+        let fan = s.fans.lock().unwrap().controller.inventory.fans[0]
+            .id
+            .clone();
+        let ask = |kind: &str, id: &str, name: &str| {
+            answer(
+                &s,
+                &json!({"op": "fan_name", "local": true, "kind": kind, "id": id, "name": name}),
+            )
+        };
+        assert_eq!(ask("fan", &fan, "  Rear exhaust\u{7}  ")["ok"], true);
+        let names =
+            answer(&s, &json!({"op": "status", "local": true}))["fans"]["fan_names"].clone();
+        assert_eq!(names[&fan], "Rear exhaust");
+        assert_eq!(ask("fan", &fan, "")["ok"], true);
+        let names =
+            answer(&s, &json!({"op": "status", "local": true}))["fans"]["fan_names"].clone();
+        assert_eq!(names, json!({}));
+        assert_eq!(ask("fan", "nope", "X")["error"], "E42");
+        assert_eq!(ask("light", &fan, "X")["error"], "E42");
     }
     #[test]
     fn an_unreadable_journal_is_reported_not_taken_for_absent() {

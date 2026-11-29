@@ -1548,6 +1548,146 @@ p.fan-now {
   flex-wrap: wrap;
   margin-top: 4px;
 }
+/* 1.1.0: the picked curve point, several temperatures per curve, groups and the fan list. */
+.curve .handle.selected {
+  fill: var(--purple);
+}
+.curve-sensors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.sensor-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  width: 100%;
+}
+.sensor-row .field {
+  flex: 1;
+  min-width: 0;
+}
+.sensor-row .field select {
+  width: 100%;
+}
+.curve-point {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.curve-point .hint {
+  margin: 0;
+}
+.curve-point-fields {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.curve-point-fields[hidden] {
+  display: none;
+}
+.field.number {
+  flex: 1;
+  min-width: 110px;
+}
+.number-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.number-row input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+  min-height: 44px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.number-row .unit {
+  color: var(--muted);
+}
+.fan-group {
+  border-color: color-mix(in srgb, var(--purple) 40%, var(--line));
+}
+.group-members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.group-member,
+.fan-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+.group-member strong {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.member-now {
+  flex: 1 1 auto;
+}
+.member-now,
+.fan-speed {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.fan-list-title {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.fan-list {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
+.fan-item-words {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.fan-item-words .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+}
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.choice input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--purple);
+}
 .light {
   display: flex;
   flex-direction: column;

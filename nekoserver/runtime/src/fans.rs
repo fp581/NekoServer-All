@@ -174,11 +174,19 @@ pub fn curve_duty(points: &[(f64, f64)], temp: f64) -> f64 {
 pub enum Mode {
     Automatic,
     Fixed(f64),
+    /// Follows the hottest of `sensors` (1 to MAX_SENSORS). `hysteresis` (°C): the fan
+    /// only slows down once that temperature has fallen this far below the one it last
+    /// followed, so a reading that jumps up and down doesn't make the fan jump with it.
     Curve {
-        sensor: String,
+        sensors: Vec<String>,
         points: Vec<(f64, f64)>,
+        hysteresis: f64,
     },
 }
+/// How many temperatures one curve can follow (it follows the hottest).
+pub const MAX_SENSORS: usize = 4;
+/// The most a curve may wait for a temperature to fall before slowing down.
+pub const MAX_HYSTERESIS: f64 = 10.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     pub mode: Mode,
@@ -204,10 +212,31 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
             Mode::Fixed(pct)
         }
         "curve" => {
-            let sensor = value["sensor"]
-                .as_str()
-                .filter(|s| !s.is_empty() && s.len() < 400)
-                .ok_or("Choose the temperature the curve follows")?;
+            // "sensors" (since 1.1.0) or the one "sensor" saved before it.
+            let given: Vec<&Value> = match value["sensors"].as_array() {
+                Some(list) => list.iter().collect(),
+                None => vec![&value["sensor"]],
+            };
+            let mut sensors: Vec<String> = Vec::new();
+            for s in given {
+                let s = s
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() < 400)
+                    .ok_or("Choose the temperature the curve follows")?;
+                if !sensors.iter().any(|known| known == s) {
+                    sensors.push(s.to_string());
+                }
+            }
+            if sensors.is_empty() {
+                return Err("Choose the temperature the curve follows");
+            }
+            if sensors.len() > MAX_SENSORS {
+                return Err("A curve follows at most 4 temperatures");
+            }
+            let hysteresis = value["hysteresis"].as_f64().unwrap_or(0.0);
+            if !(0.0..=MAX_HYSTERESIS).contains(&hysteresis) {
+                return Err("Slowing down can wait for 0 to 10 °C of cooling");
+            }
             let points = value["points"]
                 .as_array()
                 .filter(|p| (2..=8).contains(&p.len()))
@@ -226,8 +255,9 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
                 );
             }
             Mode::Curve {
-                sensor: sensor.to_string(),
+                sensors,
                 points,
+                hysteresis,
             }
         }
         _ => return Err("Unknown fan mode"),
@@ -263,9 +293,16 @@ pub fn setting_json(s: &Setting) -> Value {
             v["mode"] = json!("fixed");
             v["fixed"] = json!(pct);
         }
-        Mode::Curve { sensor, points } => {
+        Mode::Curve {
+            sensors,
+            points,
+            hysteresis,
+        } => {
             v["mode"] = json!("curve");
-            v["sensor"] = json!(sensor);
+            // "sensor" too, so a page or a runtime from before 1.1.0 still reads it.
+            v["sensor"] = json!(sensors.first());
+            v["sensors"] = json!(sensors);
+            v["hysteresis"] = json!(hysteresis);
             v["points"] = json!(points.iter().map(|(t, d)| [t, d]).collect::<Vec<_>>());
         }
     }
@@ -315,6 +352,8 @@ pub struct Controller {
     stalls: BTreeMap<String, (u32, Option<Setting>)>,
     /// When each sensor went above EMERGENCY_C (kept by every step), for HOT_FOR.
     pub hot_since: BTreeMap<String, std::time::Instant>,
+    /// The temperature each curve last followed (for its hysteresis).
+    followed: BTreeMap<String, f64>,
 }
 /// The journal's form: {output id: {"enable": …, "pwm": …}}.
 pub fn originals_json(originals: &BTreeMap<String, Original>) -> Value {
@@ -352,6 +391,7 @@ impl Controller {
             rediscover: false,
             stalls: BTreeMap::new(),
             hot_since: BTreeMap::new(),
+            followed: BTreeMap::new(),
         }
     }
     pub fn with_journal(mut self, path: PathBuf) -> Self {
@@ -396,6 +436,26 @@ impl Controller {
             let hot = crit.is_some_and(|c| v >= c - 3.0) || v >= EMERGENCY_NOW_C || held;
             hot.then(|| format!("{} {} at {v:.0} °C", t.chip, t.label))
         })
+    }
+    /// The temperature a curve follows: the hottest of its sensors, held while it falls
+    /// by less than `hysteresis`. None (full speed) when any of them can't be read: the
+    /// one that can't may be the hot one.
+    fn curve_temperature(&mut self, id: &str, sensors: &[String], hysteresis: f64) -> Option<f64> {
+        let mut hottest: Option<f64> = None;
+        for s in sensors {
+            let t = self.temperature(s)?;
+            hottest = Some(hottest.map_or(t, |h| h.max(t)));
+        }
+        let Some(now) = hottest else {
+            self.followed.remove(id);
+            return None;
+        };
+        let followed = match self.followed.get(id) {
+            Some(&before) if now < before && before - now < hysteresis => before,
+            _ => now,
+        };
+        self.followed.insert(id.to_string(), followed);
+        Some(followed)
     }
     /// Note which sensors are above EMERGENCY_C now, and since when.
     fn track_heat(&mut self) {
@@ -507,13 +567,18 @@ impl Controller {
             let setting = self.settings.get(&out.id).cloned();
             let target = match setting.as_ref().map(|s| &s.mode) {
                 None | Some(Mode::Automatic) => {
+                    self.followed.remove(&out.id);
                     let state = self.released_state(&out.id, None);
                     self.status.insert(out.id.clone(), state);
                     continue;
                 }
                 Some(Mode::Fixed(pct)) => Ok(*pct),
-                Some(Mode::Curve { sensor, points }) => self
-                    .temperature(sensor)
+                Some(Mode::Curve {
+                    sensors,
+                    points,
+                    hysteresis,
+                }) => self
+                    .curve_temperature(&out.id, sensors, *hysteresis)
                     .map(|t| curve_duty(points, t))
                     .ok_or("The curve's temperature can't be read"),
             };
@@ -809,8 +874,9 @@ pub mod tests {
     fn curve(sensor: &str) -> Setting {
         Setting {
             mode: Mode::Curve {
-                sensor: sensor.into(),
+                sensors: vec![sensor.into()],
                 points: vec![(30.0, 20.0), (60.0, 60.0), (80.0, 100.0)],
+                hysteresis: 0.0,
             },
             min: 25.0,
             name: String::new(),
@@ -971,6 +1037,93 @@ pub mod tests {
         b.set("temp1_input", "78000");
         c.step();
         assert_eq!(b.get("pwm1"), "255", "within 3 °C of critical");
+    }
+
+    /// 1.1.0: a curve can follow the hottest of several temperatures; if any of them
+    /// can't be read, the fan runs at full speed (the unreadable one may be the hot one).
+    #[test]
+    fn a_curve_follows_the_hottest_of_its_temperatures() {
+        let b = Board::new("hottest");
+        b.set("temp2_input", "40000");
+        let inv = discover(&b.hwmon());
+        let (out, t1, t2) = (
+            inv.outputs[0].id.clone(),
+            inv.temps[0].id.clone(),
+            inv.temps[1].id.clone(),
+        );
+        let mut setting = curve(&t1);
+        if let Mode::Curve { sensors, .. } = &mut setting.mode {
+            sensors.push(t2);
+        }
+        let mut c = Controller::new(inv, BTreeMap::from([(out.clone(), setting)]));
+        b.set("temp1_input", "45000");
+        b.set("temp2_input", "60000");
+        c.step();
+        assert_eq!(b.get("pwm1"), "153", "60 °C, the hotter one: 60 %");
+        b.set("temp2_input", "999999000"); // no reading
+        c.step();
+        assert_eq!(b.get("pwm1"), "255");
+        assert!(c.status[&out]["note"]
+            .as_str()
+            .unwrap()
+            .contains("can't be read"));
+    }
+
+    /// 1.1.0: with hysteresis, a fan slows down only once its temperature has fallen that
+    /// far below the one it followed; it still speeds up at once.
+    #[test]
+    fn hysteresis_waits_for_real_cooling_before_slowing_down() {
+        let b = Board::new("hysteresis");
+        let inv = discover(&b.hwmon());
+        let (out, temp) = (inv.outputs[0].id.clone(), inv.temps[0].id.clone());
+        let mut setting = curve(&temp);
+        if let Mode::Curve { hysteresis, .. } = &mut setting.mode {
+            *hysteresis = 3.0;
+        }
+        let mut c = Controller::new(inv, BTreeMap::from([(out, setting)]));
+        b.set("temp1_input", "60000");
+        c.step();
+        assert_eq!(b.get("pwm1"), "153"); // 60 %
+        b.set("temp1_input", "58000");
+        c.step();
+        assert_eq!(b.get("pwm1"), "153", "2 °C cooler is within the 3 °C: held");
+        b.set("temp1_input", "62000");
+        c.step();
+        assert_eq!(b.get("pwm1"), "163", "warmer: at once (64 %)");
+        b.set("temp1_input", "58000");
+        c.step();
+        assert_eq!(b.get("pwm1"), "150", "4 °C cooler: slows down, 5 % a step");
+    }
+
+    #[test]
+    fn curve_settings_read_one_sensor_from_before_and_several_now() {
+        let old = setting_from(&json!({"mode":"curve","sensor":"a","points":[[30,20],[70,100]]}))
+            .unwrap();
+        assert_eq!(
+            old.mode,
+            Mode::Curve {
+                sensors: vec!["a".into()],
+                points: vec![(30.0, 20.0), (70.0, 100.0)],
+                hysteresis: 0.0
+            }
+        );
+        let new = setting_from(
+            &json!({"mode":"curve","sensors":["a","b","a"],"hysteresis":2,
+            "points":[[30,20],[70,100]]}),
+        )
+        .unwrap();
+        let saved = setting_json(&new);
+        assert_eq!(saved["sensors"], json!(["a", "b"]));
+        assert_eq!(saved["sensor"], "a", "still readable by a page from before");
+        assert_eq!(setting_from(&saved).unwrap(), new);
+        for bad in [
+            json!({"mode":"curve","sensors":[],"points":[[30,20],[70,100]]}),
+            json!({"mode":"curve","sensors":["a","b","c","d","e"],"points":[[30,20],[70,100]]}),
+            json!({"mode":"curve","sensors":["a"],"hysteresis":11,"points":[[30,20],[70,100]]}),
+            json!({"mode":"curve","sensors":["a"],"hysteresis":-1,"points":[[30,20],[70,100]]}),
+        ] {
+            assert!(setting_from(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

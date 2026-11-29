@@ -3125,7 +3125,9 @@ const FAN_MODES = [
   ['curve', 'Curve'],
   ['fixed', 'Fixed']
 ];
-const cooling = { outputsKey: '', lightsKey: '', outputs: new Map(), lights: new Map() };
+// The most temperatures one curve follows (fans.rs MAX_SENSORS).
+const MAX_CURVE_SENSORS = 4;
+const cooling = { outputsKey: '', fansKey: '', lightsKey: '', outputs: new Map(), lights: new Map() };
 
 function controlToken() {
   try {
@@ -3333,19 +3335,42 @@ function curveGrid(svg) {
 function curvePoint(svg, event) {
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
   const t = CURVE.tMin + ((point.x - CURVE.left) / (CURVE.right - CURVE.left)) * (CURVE.tMax - CURVE.tMin);
-  return [Math.round(t), Math.round(clamp(((CURVE.bottom - point.y) / (CURVE.bottom - CURVE.top)) * 100))];
+  return [
+    Math.round(clamp(t, CURVE.tMin, CURVE.tMax)),
+    Math.round(clamp(((CURVE.bottom - point.y) / (CURVE.bottom - CURVE.top)) * 100))
+  ];
 }
 /* Keep a moved point between its neighbours, inside the chart. */
 function placePoint(points, i, [t, d]) {
   const low = i > 0 ? points[i - 1][0] + 1 : CURVE.tMin;
   const high = i < points.length - 1 ? points[i + 1][0] - 1 : CURVE.tMax;
-  points[i] = [clamp(t, low, high), clamp(d)];
+  points[i] = [clamp(Math.round(t), low, high), clamp(Math.round(d))];
+}
+/* A point added where the chart was clicked: the curve's points with it, and where it
+ * went; null when there are 8 points already or one at that temperature. */
+function insertPoint(points, [t, d]) {
+  if (points.length >= 8 || points.some(p => p[0] === t)) {
+    return null;
+  }
+  const next = [...points.map(p => [...p]), [t, d]].sort((a, b) => a[0] - b[0]);
+  return { points: next, index: next.findIndex(p => p[0] === t) };
+}
+/* The curve without point i; null when that would leave fewer than 2 (or there is no i). */
+function withoutPoint(points, i) {
+  if (points.length <= 2 || !Number.isInteger(i) || i < 0 || i >= points.length) {
+    return null;
+  }
+  return points.filter((_, j) => j !== i).map(p => [...p]);
 }
 const ARROWS = { ArrowUp: [0, 5], ArrowDown: [0, -5], ArrowRight: [1, 0], ArrowLeft: [-1, 0] };
-function placeHandle(handle, i, [t, d]) {
+function placeHandle(handle, i, [t, d], selected) {
   handle.setAttribute('cx', curveX(t));
   handle.setAttribute('cy', curveY(d));
-  handle.setAttribute('aria-label', 'Point ' + (i + 1) + ': ' + t + ' °C, ' + d + '% (arrow keys move it)');
+  handle.setAttribute('class', 'handle' + (selected ? ' selected' : ''));
+  handle.setAttribute(
+    'aria-label',
+    'Point ' + (i + 1) + ': ' + t + ' °C, ' + d + '% (arrow keys move it, Delete removes it)'
+  );
 }
 function curveHandle(editor, i) {
   const handle = svgNode('circle', { r: 9, class: 'handle', tabindex: 0, role: 'slider' });
@@ -3356,6 +3381,12 @@ function curveHandle(editor, i) {
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     editor.dragging = i;
+    editor.select(i);
+  });
+  handle.addEventListener('focus', () => {
+    if (editor.selected !== i) {
+      editor.select(i);
+    }
   });
   handle.addEventListener('pointermove', e => {
     if (editor.dragging !== i) {
@@ -3370,8 +3401,16 @@ function curveHandle(editor, i) {
   handle.addEventListener('pointerup', stop);
   handle.addEventListener('pointercancel', stop);
   handle.addEventListener('keydown', e => {
+    if (!editor.enabled()) {
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      editor.remove(i);
+      return;
+    }
     const move = ARROWS[e.key];
-    if (!move || !editor.enabled()) {
+    if (!move) {
       return;
     }
     e.preventDefault();
@@ -3381,16 +3420,18 @@ function curveHandle(editor, i) {
   });
   return handle;
 }
-/* points(): the draft's points (edited in place); changed(): after an edit. */
+/* points(): the draft's points (edited in place); changed(): after an edit. A click on
+ * the chart adds a point there; a point is picked by pressing or focusing it. */
 function curveEditor(points, enabled, changed) {
   const svg = svgNode('svg', { viewBox: '0 0 330 196', class: 'curve' });
-  svg.setAttribute('aria-label', 'Fan curve: speed by temperature');
+  svg.setAttribute('aria-label', 'Fan curve: speed by temperature. Click the chart to add a point.');
   curveGrid(svg);
   const area = svgNode('path', { class: 'curve-area' }, svg);
   const line = svgNode('path', { class: 'curve-line' }, svg);
   const now = svgNode('g', { class: 'curve-now' }, svg);
   const handles = svgNode('g', {}, svg);
-  const editor = { svg, points, enabled, dragging: -1 };
+  const editor = { svg, points, enabled, dragging: -1, selected: -1, onDraw: () => {} };
+  const replace = next => points().splice(0, points().length, ...next);
   editor.draw = () => {
     const p = points(),
       path = p.map(([t, d], i) => (i ? 'L' : 'M') + curveX(t).toFixed(1) + ' ' + curveY(d).toFixed(1)).join(' ');
@@ -3402,16 +3443,48 @@ function curveEditor(points, enabled, changed) {
       'd',
       line.getAttribute('d') + ' L' + CURVE.right + ' ' + CURVE.bottom + ' L' + CURVE.left + ' ' + CURVE.bottom + ' Z'
     );
+    if (editor.selected >= p.length) {
+      editor.selected = -1;
+    }
     // Handles are moved, not replaced, so a drag or keyboard focus carries on.
     if (handles.children.length !== p.length) {
       handles.replaceChildren(...p.map((_, i) => curveHandle(editor, i)));
     }
-    p.forEach((point, i) => placeHandle(handles.children[i], i, point));
+    p.forEach((point, i) => placeHandle(handles.children[i], i, point, i === editor.selected));
+    editor.onDraw();
   };
   editor.changed = () => {
     changed();
     editor.draw();
   };
+  editor.select = i => {
+    editor.selected = i;
+    editor.draw();
+  };
+  editor.remove = i => {
+    const next = withoutPoint(points(), i);
+    if (!next) {
+      toast(points().length <= 2 ? 'A curve needs at least 2 points.' : 'Pick a point on the curve first.');
+      return;
+    }
+    replace(next);
+    editor.selected = Math.min(i, next.length - 1);
+    editor.changed();
+    handles.children[editor.selected]?.focus();
+  };
+  svg.addEventListener('click', e => {
+    if (!enabled() || e.target.closest?.('.handle')) {
+      return;
+    }
+    const at = insertPoint(points(), curvePoint(svg, e));
+    if (!at) {
+      toast(points().length >= 8 ? 'A curve has at most 8 points.' : 'There is a point at that temperature already.');
+      return;
+    }
+    replace(at.points);
+    editor.selected = at.index;
+    editor.changed();
+  });
   editor.marker = (temperature, duty) => {
     now.replaceChildren();
     if (!numeric(temperature)) {
@@ -3423,17 +3496,94 @@ function curveEditor(points, enabled, changed) {
   editor.draw();
   return editor;
 }
+/* The picked point's temperature and speed as numbers to type, and Remove. */
+function pointFields(card) {
+  const box = el('div', 'curve-point'),
+    said = el('p', 'hint', 'Click the chart to add a point, or pick a point to type its values or remove it.');
+  const field = (label, unit) => {
+    const wrap = el('label', 'field number', label),
+      input = el('input');
+    Object.assign(input, { type: 'number', step: 1, inputMode: 'numeric' });
+    const row = el('span', 'number-row');
+    row.append(input, el('span', 'unit', unit));
+    wrap.append(row);
+    return [wrap, input];
+  };
+  const [tWrap, tInput] = field('Temperature', '°C'),
+    [dWrap, dInput] = field('Speed', '%');
+  const remove = button('Remove point', () => card.editor.remove(card.editor.selected), 'button small secondary');
+  const fields = el('div', 'curve-point-fields');
+  fields.append(tWrap, dWrap, remove);
+  box.append(said, fields);
+  const typed = () => {
+    const i = card.editor.selected,
+      p = card.draft.points;
+    if (i < 0 || i >= p.length || tInput.value === '' || dInput.value === '') {
+      return;
+    }
+    placePoint(p, i, [Number(tInput.value), Number(dInput.value)]);
+    card.editor.changed();
+  };
+  tInput.addEventListener('change', typed);
+  dInput.addEventListener('change', typed);
+  box.show = () => {
+    const i = card.editor.selected,
+      p = card.draft.points;
+    fields.hidden = i < 0 || i >= p.length;
+    if (fields.hidden) {
+      return;
+    }
+    tInput.min = i > 0 ? p[i - 1][0] + 1 : CURVE.tMin;
+    tInput.max = i < p.length - 1 ? p[i + 1][0] - 1 : CURVE.tMax;
+    if (document.activeElement !== tInput) {
+      tInput.value = p[i][0];
+    }
+    if (document.activeElement !== dInput) {
+      dInput.value = p[i][1];
+    }
+    tWrap.firstChild.textContent = 'Point ' + (i + 1) + ': temperature';
+    remove.disabled = p.length <= 2 || !canChange();
+  };
+  return box;
+}
 
-/* ---------- fan outputs ---------- */
+/* ---------- fan outputs and groups ---------- */
+function fanNames() {
+  return object(state.control?.fans?.fan_names);
+}
 function outputName(out, setting) {
   return text(setting?.name) || 'Output ' + text(out.label).replace(/^pwm/, '') + ' · ' + text(out.chip);
 }
-function fanName(fan) {
-  return text(fan.label).replace(/^fan/, 'Fan ');
+function fanName(fan, names = fanNames()) {
+  return text(names[fan.id]) || text(fan.label).replace(/^fan/, 'Fan ');
 }
 function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
+/* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
+function curveSensors(s, temps) {
+  const given = values(s.sensors).filter(id => typeof id === 'string' && id);
+  if (given.length) {
+    return [...new Set(given)].slice(0, MAX_CURVE_SENSORS);
+  }
+  return [text(s.sensor, (temps.find(t => numeric(t.value)) || temps[0])?.id || '')];
+}
+/* What a curve follows now: the hottest of its temperatures, none when any can't be
+ * read (the control service runs the fan at full speed then). */
+function curveTemperature(sensors, temps) {
+  let hottest = null;
+  for (const id of sensors) {
+    const t = temps.find(x => x.id === id)?.value;
+    if (!numeric(t)) {
+      return null;
+    }
+    hottest = hottest === null ? t : Math.max(hottest, t);
+  }
+  return hottest;
+}
+/* A setting as the card edits it. Which fans an output drives is not part of it: only
+ * Detect fans finds that out, and a save never sends it (an old copy would undo what a
+ * detection run meanwhile found). */
 function draftFrom(setting, temps) {
   const s = object(setting);
   return {
@@ -3445,32 +3595,39 @@ function draftFrom(setting, temps) {
       'auto'
     ),
     fixed: numeric(s.fixed) ? Math.max(20, s.fixed) : 60, // never below the 20 % floor
-    sensor: text(s.sensor, (temps.find(t => numeric(t.value)) || temps[0])?.id || ''),
+    sensors: curveSensors(s, temps),
+    // Curves saved before 1.1.0 had none; a new curve starts at 2 °C.
+    hysteresis: numeric(s.hysteresis) ? clamp(s.hysteresis, 0, 10) : s.mode === 'curve' ? 0 : 2,
     points: list(s.points).length ? s.points.map(p => [...p]) : PRESETS.Balanced.map(p => [...p]),
     min: numeric(s.min) ? s.min : 20,
-    name: text(s.name),
-    fans: values(s.fans)
+    name: text(s.name)
   };
 }
 function settingFrom(draft) {
-  const setting = { mode: draft.mode, min: draft.min, name: draft.name.trim(), fans: draft.fans };
+  const setting = { mode: draft.mode, min: draft.min, name: draft.name.trim() };
   if (draft.mode === 'fixed') {
     setting.fixed = draft.fixed;
   }
   if (draft.mode === 'curve') {
-    Object.assign(setting, { sensor: draft.sensor, points: draft.points });
+    Object.assign(setting, {
+      sensors: [...draft.sensors],
+      sensor: draft.sensors[0],
+      points: draft.points.map(p => [...p]),
+      hysteresis: draft.hysteresis
+    });
   }
   return setting;
 }
-function rangeField(label, min, max, value, onInput) {
+function rangeField(label, min, max, value, onInput, unit = '%') {
   const wrap = el('label', 'field range'),
     input = el('input'),
-    shown = el('output', '', value + '%');
+    shown = el('output', '', value + unit);
   Object.assign(input, { type: 'range', min, max, step: 1, value });
   input.addEventListener('input', () => {
-    shown.textContent = input.value + '%';
+    shown.textContent = input.value + unit;
     onInput(Number(input.value));
   });
+  wrap.dataset.unit = unit;
   const head = el('span', 'range-head', label);
   head.append(shown);
   wrap.append(head, input);
@@ -3508,21 +3665,60 @@ function modeChips(card) {
   }
   return chips;
 }
-function sensorSelect(card, temps) {
-  const wrap = el('label', 'field', 'Follows'),
-    select = el('select');
-  for (const t of temps) {
-    const option = el('option', '', temperatureName(t));
-    option.value = t.id;
-    select.append(option);
-  }
-  select.value = card.draft.sensor;
-  select.addEventListener('change', () => {
-    card.draft.sensor = select.value;
-    card.edited();
-  });
-  wrap.append(select);
-  return wrap;
+/* One menu per temperature the curve follows (it follows the hottest), each but the
+ * first with Remove, and "+ Temperature" for up to four. */
+function sensorPicker(card, temps) {
+  const box = el('div', 'curve-sensors');
+  box.render = () => {
+    const rows = card.draft.sensors.map((id, i) => {
+      const wrap = el(
+          'label',
+          'field',
+          i ? 'and' : card.draft.sensors.length > 1 ? 'Follows the hottest of' : 'Follows'
+        ),
+        select = el('select');
+      for (const t of temps) {
+        const option = el('option', '', temperatureName(t));
+        option.value = t.id;
+        // A temperature another menu has already chosen is not offered twice.
+        option.disabled = t.id !== id && card.draft.sensors.includes(t.id);
+        select.append(option);
+      }
+      select.value = id;
+      // Not drawn again (that would take the focus away while choosing with the keys):
+      // only which temperatures the other menus may offer changes.
+      select.addEventListener('change', () => {
+        card.draft.sensors[i] = select.value;
+        for (const [j, other] of [...box.querySelectorAll('select')].entries()) {
+          for (const option of other.options) {
+            option.disabled = option.value !== card.draft.sensors[j] && card.draft.sensors.includes(option.value);
+          }
+        }
+        card.touch();
+      });
+      const row = el('div', 'sensor-row');
+      wrap.append(select);
+      row.append(wrap);
+      if (i) {
+        row.append(
+          button('Remove', () => {
+            card.draft.sensors.splice(i, 1);
+            card.edited();
+          })
+        );
+      }
+      return row;
+    });
+    const unused = temps.filter(t => !card.draft.sensors.includes(t.id));
+    const add = button('+ Temperature', () => {
+      card.draft.sensors.push((unused.find(t => numeric(t.value)) || unused[0]).id);
+      card.edited();
+    });
+    add.hidden = !unused.length || card.draft.sensors.length >= MAX_CURVE_SENSORS;
+    box.replaceChildren(...rows, add);
+  };
+  box.render();
+  return box;
 }
 function presetRow(card) {
   const row = el('div', 'chips presets');
@@ -3532,19 +3728,17 @@ function presetRow(card) {
         name,
         () => {
           card.draft.points = points.map(p => [...p]);
+          card.editor.selected = -1;
           card.edited();
         },
         'button small secondary'
       )
     );
   }
-  row.append(
-    button('+ Point', () => addPoint(card), 'button small secondary'),
-    button('− Point', () => removePoint(card), 'button small secondary')
-  );
+  row.append(button('+ Point', () => addPoint(card), 'button small secondary'));
   return row;
 }
-/* A new point halfway along the widest gap; the last point can't go below two. */
+/* A new point halfway along the widest gap (a click on the chart puts one where it is). */
 function addPoint(card) {
   const p = card.draft.points;
   if (p.length >= 8) {
@@ -3563,20 +3757,13 @@ function addPoint(card) {
     return;
   }
   p.splice(at, 0, [t, Math.round(curveDuty(p, t))]);
+  card.editor.selected = at;
   card.edited();
 }
-function removePoint(card) {
-  if (card.draft.points.length <= 2) {
-    toast('A curve needs at least 2 points.');
-    return;
-  }
-  card.draft.points.splice(-2, 1);
-  card.edited();
-}
-function nameField(card) {
-  const wrap = el('label', 'field', 'Name (optional)'),
+function nameField(card, label, placeholder) {
+  const wrap = el('label', 'field', label),
     input = el('input');
-  Object.assign(input, { type: 'text', maxLength: 40, placeholder: 'e.g. Processor fan', value: card.draft.name });
+  Object.assign(input, { type: 'text', maxLength: 40, placeholder, value: card.draft.name });
   input.addEventListener('input', () => {
     card.draft.name = input.value;
     card.touch();
@@ -3584,42 +3771,295 @@ function nameField(card) {
   wrap.append(input);
   return wrap;
 }
+/* The setting a card shows, as the server has it: an output's own, or its group's (with
+ * the group's name as the card's name). */
+function savedSetting(target, fans) {
+  if (target.kind === 'group') {
+    const g = object(fans.groups?.[target.id]);
+    return { ...object(g.setting), name: text(g.name) };
+  }
+  return fans.settings?.[target.id];
+}
+function groupOf(fans, outputId) {
+  return Object.entries(object(fans.groups)).find(([, g]) => values(g?.outputs).includes(outputId))?.[0] ?? null;
+}
+/* What Save sends for a card. A group's name is its own, never an output's. */
+function saveRequest(target, fans, draft) {
+  const setting = structuredClone(settingFrom(draft));
+  if (target.kind === 'group') {
+    const g = object(fans.groups?.[target.id]);
+    return [
+      'fan-group',
+      {
+        group: target.id,
+        name: setting.name || text(g.name),
+        outputs: values(g.outputs),
+        setting: { ...setting, name: '' }
+      }
+    ];
+  }
+  return ['fan', { output: target.id, setting }];
+}
 async function saveOutput(card) {
   const version = card.version,
-    setting = structuredClone(settingFrom(card.draft)); // what is sent, as it is now
+    [op, body] = saveRequest(card.target, object(state.control?.fans), card.draft); // what is sent, as it is now
+  if (card.target.kind === 'group' && !body.name) {
+    toast('Give the group a name.');
+    return;
+  }
   card.saving = true;
   card.refreshButtons();
-  const ok = await change('fan', { output: card.id, setting });
+  const ok = await change(op, body);
   card.saving = false;
   if (ok) {
     card.savedAt = Date.now(); // readings asked before this are older than the save
-    card.acknowledged = setting; // what the server now has: Undo goes back to this
+    card.acknowledged = card.target.kind === 'group' ? { ...body.setting, name: body.name } : body.setting; // Undo goes back to this
   }
   if (ok && card.version === version) {
     card.dirty = false;
-    toast('Saved. The fan follows it now.');
+    toast(
+      card.target.kind === 'group' ? 'Saved. Every fan in the group follows it now.' : 'Saved. The fan follows it now.'
+    );
   } else if (ok) {
     toast('Saved, but you changed it while saving: press Save again to keep your latest change.');
   }
   card.refreshButtons();
 }
-function outputCard(out, c) {
+/* ---------- dialogs: groups, Copy to…, names ---------- */
+/* Checkboxes, one per choice ([value, label]); the chosen values. */
+function choiceList(choices, chosen = []) {
+  const box = el('fieldset', 'choices');
+  for (const [value, label] of choices) {
+    const wrap = el('label', 'choice'),
+      input = el('input');
+    Object.assign(input, { type: 'checkbox', value, checked: chosen.includes(value) });
+    wrap.append(input, el('span', '', label));
+    box.append(wrap);
+  }
+  box.chosen = () => [...box.querySelectorAll('input:checked')].map(i => i.value);
+  return box;
+}
+function dialogError() {
+  const said = el('p', 'dialog-error');
+  said.setAttribute('role', 'alert');
+  said.hidden = true;
+  said.say = message => {
+    said.textContent = message;
+    said.hidden = false;
+  };
+  return said;
+}
+/* Outputs a group may have: its own members and every output in no group. */
+function groupableOutputs(fans, group = null) {
+  return list(fans.inventory?.outputs).filter(o => {
+    const g = groupOf(fans, o.id);
+    return g === null || g === group;
+  });
+}
+function textInput(value, placeholder) {
+  const input = el('input');
+  Object.assign(input, { type: 'text', maxLength: 40, value, placeholder, required: true });
+  return input;
+}
+/* New group, or a group's name and members. A new group starts with the setting of the
+ * first output chosen that NekoServer runs (a curve or a fixed speed), else the
+ * motherboard's: outputs that had another setting change to it. */
+function groupStart(fans, members) {
+  const settings = object(fans.settings);
+  const from = members.find(id => ['curve', 'fixed'].includes(settings[id]?.mode)) ?? members[0];
+  return settingFrom(draftFrom(settings[from], list(fans.inventory?.temps)));
+}
+function groupDialog(groupId = null) {
+  const fans = object(state.control?.fans),
+    g = groupId ? object(fans.groups?.[groupId]) : {};
+  const outputs = groupableOutputs(fans, groupId);
+  const name = textInput(text(g.name), 'e.g. Case fans'),
+    label = el('label', 'field', 'Group name');
+  label.append(name);
+  const choices = choiceList(
+    outputs.map(o => [o.id, outputName(o, fans.settings?.[o.id])]),
+    values(g.outputs)
+  );
+  const said = dialogError();
+  const save = button(
+    groupId ? 'Save group' : 'Make group',
+    async () => {
+      const members = choices.chosen();
+      if (!name.value.trim()) {
+        said.say('Give the group a name.');
+        return;
+      }
+      if (members.length < 2) {
+        said.say('Choose at least 2 fan outputs.');
+        return;
+      }
+      const setting = groupId ? object(g.setting) : groupStart(fans, members);
+      save.disabled = true;
+      const answer = await postControl('fan-group', {
+        ...(groupId ? { group: groupId } : {}),
+        name: name.value.trim(),
+        outputs: members,
+        setting: { ...setting, name: '' }
+      });
+      save.disabled = false;
+      if (!answer.ok) {
+        said.say(controlMessage(answer));
+        return;
+      }
+      $('dialog').close();
+      toast(groupId ? 'Group saved.' : 'Group made. Its fans share one setting now.');
+      void load('control');
+    },
+    'button'
+  );
+  openDialog('FANS', groupId ? 'Edit group' : 'New fan group', [
+    el(
+      'p',
+      '',
+      groupId
+        ? 'An output you take out keeps the speed it has now, so it can be set on its own again.'
+        : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the curve or speed of the first output you choose that has one, and you can change it after.'
+    ),
+    label,
+    choices,
+    said,
+    save
+  ]);
+  requestAnimationFrame(() => name.focus());
+}
+async function ungroup(groupId) {
+  if (await change('fan-group', { group: groupId, delete: true })) {
+    toast('Group removed. Each fan keeps its speed, and can be set on its own again.');
+  }
+}
+/* Where a card's setting can be copied: every other output not in a group, and every
+ * other group. */
+function copyTargets(fans, from) {
+  const outputs = list(fans.inventory?.outputs)
+    .filter(o => groupOf(fans, o.id) === null && !(from.kind === 'output' && from.id === o.id))
+    .map(o => ['output:' + o.id, outputName(o, fans.settings?.[o.id])]);
+  const groups = Object.entries(object(fans.groups))
+    .filter(([id]) => !(from.kind === 'group' && from.id === id))
+    .map(([id, g]) => ['group:' + id, 'Group: ' + text(g.name)]);
+  return [...outputs, ...groups];
+}
+/* The requests that copy a setting to the chosen outputs and groups; each keeps its own
+ * name. */
+function copyRequests(fans, setting, chosen) {
+  return chosen.map(choice => {
+    const [kind, ...rest] = choice.split(':'),
+      id = rest.join(':');
+    const copied = structuredClone(setting);
+    if (kind === 'group') {
+      const g = object(fans.groups?.[id]);
+      return [
+        'fan-group',
+        { group: id, name: text(g.name), outputs: values(g.outputs), setting: { ...copied, name: '' } }
+      ];
+    }
+    return ['fan', { output: id, setting: { ...copied, name: text(fans.settings?.[id]?.name) } }];
+  });
+}
+function copyDialog(card) {
+  const fans = object(state.control?.fans),
+    targets = copyTargets(fans, card.target);
+  if (!targets.length) {
+    toast('There is no other fan output or group to copy to.');
+    return;
+  }
+  const choices = choiceList(targets),
+    said = dialogError();
+  const go = button(
+    'Copy',
+    async () => {
+      const chosen = choices.chosen();
+      if (!chosen.length) {
+        said.say('Choose where to copy it.');
+        return;
+      }
+      go.disabled = true;
+      const failed = [];
+      for (const [op, body] of copyRequests(fans, settingFrom(card.draft), chosen)) {
+        const answer = await postControl(op, body);
+        if (!answer.ok) {
+          failed.push(controlMessage(answer));
+        }
+      }
+      go.disabled = false;
+      void load('control');
+      if (failed.length) {
+        said.say(failed.join(' '));
+        return;
+      }
+      $('dialog').close();
+      toast('Copied to ' + plural(chosen.length, 'place') + '.');
+    },
+    'button'
+  );
+  openDialog('FANS', 'Copy to…', [
+    el(
+      'p',
+      '',
+      'Copies what this card shows now (saved or not): the mode, the curve or speed, and “Never slower than”. Names stay as they are.'
+    ),
+    choices,
+    said,
+    go
+  ]);
+}
+/* Name a fan output or a fan (an empty name gives back the board's own). */
+function renameDialog(kind, id, current, fallback) {
+  const input = textInput(current, fallback),
+    label = el('label', 'field', 'Name');
+  input.required = false;
+  label.append(input);
+  const said = dialogError();
+  const form = el('form', 'unlock');
+  const save = el('button', 'button', 'Save name');
+  save.type = 'submit';
+  form.append(label, save);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    save.disabled = true;
+    const answer = await postControl('fan-name', { kind, id, name: input.value.trim() });
+    save.disabled = false;
+    if (!answer.ok) {
+      said.say(controlMessage(answer));
+      return;
+    }
+    $('dialog').close();
+    toast(input.value.trim() ? 'Name saved.' : 'Name removed.');
+    void load('control');
+  });
+  openDialog('FANS', kind === 'fan' ? 'Name this fan' : 'Name this output', [
+    el('p', '', 'Leave it empty to use the name the board gives it (' + fallback + ').'),
+    form,
+    said
+  ]);
+  requestAnimationFrame(() => input.focus());
+}
+
+/* ---------- a card: one output, or one group ---------- */
+function outputCard(target, c) {
   const fans = object(c.fans),
-    temps = list(fans.inventory?.temps);
+    temps = list(fans.inventory?.temps),
+    isGroup = target.kind === 'group';
   const card = {
-    id: out.id,
-    draft: draftFrom(fans.settings?.[out.id], temps),
+    id: target.id,
+    target,
+    draft: draftFrom(savedSetting(target, fans), temps),
     dirty: false,
     saving: false,
     version: 0,
     savedAt: 0,
-    acknowledged: fans.settings?.[out.id],
-    root: el('article', 'card fan-control')
+    acknowledged: savedSetting(target, fans),
+    root: el('article', 'card fan-control' + (isGroup ? ' fan-group' : ''))
   };
   const title = el('h3'),
     badgeNode = el('span', 'badge neutral'),
     now = el('p', 'fan-now'),
-    note = el('p', 'hint');
+    note = el('p', 'hint'),
+    members = el('div', 'group-members');
   const head = el('div', 'card-heading');
   head.append(title, badgeNode);
   const chips = modeChips(card);
@@ -3636,12 +4076,26 @@ function outputCard(out, c) {
     }
   );
   const curve = el('div', 'curve-box');
-  const editor = curveEditor(
+  card.editor = curveEditor(
     () => card.draft.points,
     canChange,
     () => card.touch()
   );
-  curve.append(sensorSelect(card, temps), editor.svg, presetRow(card));
+  const sensors = sensorPicker(card, temps),
+    point = pointFields(card);
+  card.editor.onDraw = () => point.show();
+  const hysteresis = rangeField(
+    'Slow down only after it cools by',
+    0,
+    10,
+    card.draft.hysteresis,
+    v => {
+      card.draft.hysteresis = v;
+      card.touch();
+    },
+    ' °C'
+  );
+  curve.append(sensors, card.editor.svg, point, presetRow(card), hysteresis);
   const minimum = rangeField('Never slower than', 20, 100, card.draft.min, v => {
     card.draft.min = v;
     raiseFixed(fixed, card.draft);
@@ -3651,20 +4105,42 @@ function outputCard(out, c) {
   const undo = button('Undo changes', () => {
     card.draft = draftFrom(card.acknowledged, temps);
     card.dirty = false;
+    card.editor.selected = -1;
     card.rebuild();
   });
+  const copy = button('Copy to…', () => copyDialog(card));
   const actions = el('div', 'fan-actions');
-  actions.append(save, undo);
+  actions.append(save, undo, copy);
+  const extra = [copy];
+  if (isGroup) {
+    const edit = button('Members…', () => groupDialog(target.id)),
+      split = button('Ungroup', () => ungroup(target.id));
+    actions.append(edit, split);
+    extra.push(edit, split);
+  }
   const naming = el('details', 'more');
-  naming.append(el('summary', '', 'Name this output'), nameField(card));
-  card.root.append(head, now, note, chips, fixed, curve, minimum, naming, actions);
+  naming.append(
+    el('summary', '', isGroup ? 'Rename this group' : 'Name this output'),
+    nameField(card, isGroup ? 'Group name' : 'Name (optional)', isGroup ? 'e.g. Case fans' : 'e.g. Processor fan')
+  );
+  card.root.append(head, now, note);
+  if (isGroup) {
+    card.root.append(members);
+  }
+  card.root.append(chips, fixed, curve, minimum, naming, actions);
   card.refreshButtons = () => {
     const allowed = canChange();
     save.disabled = !card.dirty || card.saving || !allowed;
     undo.disabled = !card.dirty || card.saving;
-    for (const n of card.root.querySelectorAll('input, select, .chips button')) {
+    for (const n of card.root.querySelectorAll(
+      'input, select, .chips button, .curve-sensors button, .curve-point button'
+    )) {
       n.disabled = !allowed;
     }
+    for (const b of [...extra, ...members.querySelectorAll('button')]) {
+      b.disabled = !allowed || card.saving;
+    }
+    point.show();
   };
   card.rebuild = () => {
     for (const b of chips.children) {
@@ -3676,14 +4152,15 @@ function outputCard(out, c) {
     // Every control and label shows the draft (after Undo, or a change elsewhere).
     for (const [field, value] of [
       [fixed, card.draft.fixed],
-      [minimum, card.draft.min]
+      [minimum, card.draft.min],
+      [hysteresis, card.draft.hysteresis]
     ]) {
       field.querySelector('input').value = value;
-      field.querySelector('output').textContent = value + '%';
+      field.querySelector('output').textContent = value + field.dataset.unit;
     }
     naming.querySelector('input').value = card.draft.name;
-    curve.querySelector('select').value = card.draft.sensor;
-    editor.draw();
+    sensors.render();
+    card.editor.draw();
     card.refreshButtons();
   };
   // Every edit has a number, so a save only clears the edits it actually sent.
@@ -3696,7 +4173,7 @@ function outputCard(out, c) {
     card.touch();
     card.rebuild();
   };
-  card.update = data => updateOutput(card, data, { title, badgeNode, now, note, editor });
+  card.update = data => updateOutput(card, data, { title, badgeNode, now, note, members });
   card.rebuild();
   card.update(c);
   return card;
@@ -3706,16 +4183,27 @@ const OUTPUT_STATES = {
   auto: ['neutral', 'Motherboard'],
   stuck: ['warning', 'Not handed back']
 };
+/* A group's badge: the most serious of its outputs' states. */
+function groupState(modes) {
+  return ['stuck', 'controlled', 'auto'].find(m => modes.includes(m)) || 'auto';
+}
 function linkedFans(setting, inventory) {
   const ids = values(setting?.fans);
   return list(inventory.fans).filter(f => ids.includes(f.id));
 }
+function memberLine(out, fans, inventory, names) {
+  const saved = fans.settings?.[out.id],
+    live = object(fans.state?.[out.id]);
+  return joined([
+    pct(firstOf([[numeric(live.percent), live.percent]], out.value)),
+    ...linkedFans(saved, inventory).map(f => fanName(f, names) + ' ' + rpm(f.value))
+  ]);
+}
 function updateOutput(card, c, parts) {
   const fans = object(c.fans),
     inventory = object(fans.inventory),
-    saved = fans.settings?.[card.id];
-  const out = list(inventory.outputs).find(o => o.id === card.id) || {};
-  const live = object(fans.state?.[card.id]);
+    names = object(fans.fan_names),
+    saved = savedSetting(card.target, fans);
   const fresh = draftFrom(saved, list(inventory.temps));
   // A reading asked for before the last save shows the old setting: never adopt it.
   const current = (state.controlAsked ?? 0) >= card.savedAt;
@@ -3726,25 +4214,60 @@ function updateOutput(card, c, parts) {
     current &&
     !card.dirty &&
     !card.saving &&
-    parts.editor.dragging < 0 &&
+    card.editor.dragging < 0 &&
     JSON.stringify(fresh) !== JSON.stringify(card.draft)
   ) {
     card.draft = fresh; // changed elsewhere (another device)
     card.rebuild();
   }
-  parts.title.textContent = outputName(out, saved);
-  const [look, label] = OUTPUT_STATES[live.mode] || OUTPUT_STATES.auto;
-  parts.badgeNode.className = 'badge ' + look;
-  parts.badgeNode.textContent = label;
-  const linked = linkedFans(saved, inventory);
-  parts.now.textContent = joined([
-    'Now ' + pct(firstOf([[numeric(live.percent), live.percent]], out.value)),
-    ...linked.map(f => fanName(f) + ' ' + rpm(f.value))
-  ]);
-  parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
-  const sensor = list(inventory.temps).find(t => t.id === card.draft.sensor);
-  const temperature = sensor?.value;
-  parts.editor.marker(temperature, Math.max(card.draft.min, curveDuty(card.draft.points, temperature)));
+  if (card.target.kind === 'group') {
+    const g = object(fans.groups?.[card.id]),
+      outs = values(g.outputs)
+        .map(id => list(inventory.outputs).find(o => o.id === id))
+        .filter(Boolean);
+    parts.title.textContent = text(g.name, 'Fan group');
+    const [look, label] = OUTPUT_STATES[groupState(outs.map(o => object(fans.state?.[o.id]).mode))];
+    parts.badgeNode.className = 'badge ' + look;
+    parts.badgeNode.textContent = label;
+    parts.now.textContent = plural(outs.length, 'fan output') + ' share this setting';
+    const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
+    const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
+    parts.note.textContent =
+      notes.join(' ') || (unknown ? 'Which fans some outputs drive is unknown: use Detect fans.' : '');
+    const key = outs.map(o => o.id + '=' + text(fans.settings?.[o.id]?.name)).join('|');
+    if (parts.members.dataset.key !== key) {
+      parts.members.dataset.key = key;
+      parts.members.replaceChildren(
+        ...outs.map(o => {
+          const row = el('div', 'group-member');
+          const name = outputName(o, fans.settings?.[o.id]);
+          row.append(
+            el('strong', '', name),
+            el('span', 'member-now'),
+            button('Rename', () => renameDialog('output', o.id, text(fans.settings?.[o.id]?.name), outputName(o, {})))
+          );
+          row.dataset.output = o.id;
+          return row;
+        })
+      );
+    }
+    for (const row of parts.members.children) {
+      const o = outs.find(x => x.id === row.dataset.output);
+      row.querySelector('.member-now').textContent = o ? memberLine(o, fans, inventory, names) : '';
+    }
+  } else {
+    const out = list(inventory.outputs).find(o => o.id === card.id) || {};
+    const live = object(fans.state?.[card.id]);
+    parts.title.textContent = outputName(out, saved);
+    const [look, label] = OUTPUT_STATES[live.mode] || OUTPUT_STATES.auto;
+    parts.badgeNode.className = 'badge ' + look;
+    parts.badgeNode.textContent = label;
+    const linked = linkedFans(saved, inventory);
+    parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
+    parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
+  }
+  const temperature = curveTemperature(card.draft.sensors, list(inventory.temps));
+  card.editor.marker(temperature, Math.max(card.draft.min, curveDuty(card.draft.points, temperature)));
   card.refreshButtons();
 }
 
@@ -3783,6 +4306,12 @@ function detectRow(fans) {
     return [row];
   }
   const parts = [button('Detect fans', startDetect, 'button small')];
+  // A group needs two outputs that are in no group yet.
+  if (groupableOutputs(fans).length >= 2) {
+    const make = button('New group', () => groupDialog(), 'button small secondary');
+    make.disabled = !canChange();
+    parts.push(make);
+  }
   if (fans.recovery) {
     parts.unshift(el('p', 'hint reason', text(fans.recovery)));
   }
@@ -3807,20 +4336,34 @@ function outputsBadge(c) {
   const outputs = list(c.fans?.inventory?.outputs);
   return outputs.length ? ['neutral', plural(outputs.length, 'output')] : ['unknown', 'None found'];
 }
+/* The cards the page shows, in order: each group (its outputs are inside it), then each
+ * output in no group. */
+function fanTargets(fans) {
+  const groups = Object.keys(object(fans.groups)).map(id => ({ kind: 'group', id }));
+  const outputs = list(fans.inventory?.outputs)
+    .filter(o => groupOf(fans, o.id) === null)
+    .map(o => ({ kind: 'output', id: o.id }));
+  return [...groups, ...outputs];
+}
 function renderOutputs(c) {
-  const outputs = list(c.fans?.inventory?.outputs);
+  const fans = object(c.fans),
+    targets = fanTargets(fans);
   const key =
-    outputs.map(o => o.id).join('|') +
+    targets.map(t => t.kind + ':' + t.id).join('|') +
     '#' +
-    list(c.fans?.inventory?.temps)
+    Object.values(object(fans.groups))
+      .map(g => values(g?.outputs).join(','))
+      .join('|') +
+    '#' +
+    list(fans.inventory?.temps)
       .map(t => t.id)
       .join('|');
   if (key !== cooling.outputsKey) {
     cooling.outputsKey = key;
-    cooling.outputs = new Map(outputs.map(o => [o.id, outputCard(o, c)]));
+    cooling.outputs = new Map(targets.map(t => [t.kind + ':' + t.id, outputCard(t, c)]));
     put(
       'fan-outputs',
-      outputs.length
+      targets.length
         ? [...cooling.outputs.values()].map(card => card.root)
         : [
             empty(
@@ -3834,10 +4377,54 @@ function renderOutputs(c) {
     card.update(c);
   }
 }
-function unlinkedFans(c) {
-  const settings = object(c.fans?.settings);
-  const linked = new Set(Object.values(settings).flatMap(s => values(s?.fans)));
-  return list(c.fans?.inventory?.fans).filter(f => !linked.has(f.id));
+/* Every fan (speed sensor), with its name and the output that drives it. */
+function fanRows(c) {
+  const fans = object(c.fans),
+    inventory = object(fans.inventory),
+    names = object(fans.fan_names);
+  return list(inventory.fans).map(f => {
+    const output = list(inventory.outputs).find(o => values(fans.settings?.[o.id]?.fans).includes(f.id));
+    return {
+      id: f.id,
+      name: fanName(f, names),
+      own: text(names[f.id]),
+      board: fanName(f, {}),
+      speed: rpm(f.value),
+      on: output
+        ? 'On ' + outputName(output, fans.settings?.[output.id])
+        : 'Not linked to an output yet: use Detect fans'
+    };
+  });
+}
+function renderFanList(c) {
+  const rows = fanRows(c);
+  const key = rows.map(r => r.id + '=' + r.name + '=' + r.on).join('|');
+  if (key === cooling.fansKey) {
+    for (const node of $('fan-loose').querySelectorAll('[data-fan]')) {
+      node.querySelector('.fan-speed').textContent = rows.find(r => r.id === node.dataset.fan)?.speed || '—';
+    }
+  } else {
+    cooling.fansKey = key;
+    const cards = rows.map(r => {
+      const card = el('div', 'fan-item');
+      card.dataset.fan = r.id;
+      const words = el('div', 'fan-item-words');
+      words.append(el('strong', '', r.name), el('span', 'hint', r.on));
+      card.append(
+        words,
+        el('span', 'fan-speed', r.speed),
+        button('Rename', () => renameDialog('fan', r.id, r.own, r.board))
+      );
+      return card;
+    });
+    put('fan-loose', rows.length ? [el('h3', 'fan-list-title', 'Fans'), el('div', 'fan-list', '')] : []);
+    $('fan-loose')
+      .querySelector('.fan-list')
+      ?.replaceChildren(...cards);
+  }
+  for (const b of $('fan-loose').querySelectorAll('button')) {
+    b.disabled = !canChange();
+  }
 }
 
 /* ---------- lighting ---------- */
@@ -4041,7 +4628,7 @@ function renderCooling() {
     const waiting = state.controlError ? codeLine(state.controlError) : 'Looking for fans and lights…';
     put('fan-outputs', [empty(waiting)]);
     put('lights', [empty(waiting)]);
-    cooling.outputsKey = cooling.lightsKey = '';
+    cooling.outputsKey = cooling.fansKey = cooling.lightsKey = '';
     return;
   }
   put('control-access', accessRow(object(c.access)));
@@ -4053,18 +4640,13 @@ function renderCooling() {
         'Fan control is switched off in setup ("fan_control": false), so the motherboard runs every fan. Turn it on there and run setup again to set curves here.'
       )
     ]);
-    cooling.outputsKey = '';
+    cooling.outputsKey = cooling.fansKey = '';
+    put('fan-loose', []);
   } else {
     put('fan-detect', detectRow(object(c.fans)));
     renderOutputs(c);
+    renderFanList(c);
   }
-  const loose = unlinkedFans(c);
-  put(
-    'fan-loose',
-    loose.length
-      ? [hint('Fans not linked to an output: ' + loose.map(f => fanName(f) + ' (' + rpm(f.value) + ')').join(', '))]
-      : []
-  );
   renderLights(c);
 }
 
