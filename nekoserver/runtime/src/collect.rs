@@ -801,7 +801,12 @@ fn extra_drive_name(cfg: &Value, drive: &str) -> String {
             "a folder of your {}",
             folders
                 .iter()
-                .map(|kind| chars(kind, 20))
+                .map(|kind| match kind.as_str() {
+                    // As the pages say them, not as the settings name them.
+                    "movies" => "films".to_string(),
+                    "tv" => "shows".to_string(),
+                    _ => chars(kind, 20),
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -3273,6 +3278,7 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
         .map(|a| text(&a["name"]))
         .collect()
 }
+const GONE_FOR_GOOD: &str = " If you no longer have this drive: take away what is on it on the Media folders page, then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
 /// `stopped`: the apps held while it is away, when its alert names them; `running`: the
 /// ones with files there that still run (T1-19), "" for none.
@@ -3285,6 +3291,11 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
             detail.push_str(&format!(
                 " Without their files until it is back: {running}. They are restarted once it is."
             ));
+        }
+        // An Extra drive that is gone for good can be let go (1.1.0: nothing said how, and
+        // the alert stayed for ever, seen on a real server with a drive taken out).
+        if crate::drives::extra(id) && d["status"] != "wrong_drive" {
+            detail.push_str(GONE_FOR_GOOD);
         }
         out.add(
             format!("mount:{id}"),
@@ -7255,6 +7266,17 @@ mod split_tests {
         assert_eq!(running_on(&s, &d), ["Jellyfin", "Immich"]);
         let mut out = Alerts(Vec::new());
         drive_state_alert(&mut out, &d, "", "Jellyfin, Immich");
+        // An Extra drive that is away says how to let it go for good; the media drive,
+        // and a drive that is the wrong one, do not (there is nothing to stop using).
+        assert!(text(&out.0[0]["detail"]).ends_with(GONE_FOR_GOOD));
+        for other in [
+            json!({"id": "media", "name": "Media HDD", "status": "missing"}),
+            json!({"id": "d3", "name": "Extra drive d3", "status": "wrong_drive"}),
+        ] {
+            let mut said = Alerts(vec![]);
+            drive_state_alert(&mut said, &other, "", "");
+            assert!(!text(&said.0[0]["detail"]).contains("no longer have this drive"));
+        }
         let said = text(&out.0[0]["detail"]).to_string();
         assert!(
             said.contains("Without their files until it is back: Jellyfin, Immich."),
