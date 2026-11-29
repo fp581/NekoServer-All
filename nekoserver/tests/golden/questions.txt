@@ -41,6 +41,7 @@ media-connect.py
     source_filter
     {question} (Enter alone takes the ticked ones): | (Enter alone skips):
     {row['label']} (Enter alone keeps its default):
+    new_recommended_sources
     qbit_password
     qbit_user
 modules/assistant.py

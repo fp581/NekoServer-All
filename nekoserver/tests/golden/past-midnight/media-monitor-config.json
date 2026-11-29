@@ -1,5 +1,5 @@
 {
-  "project_name": "NekoServer v1.1.0",
+  "project_name": "NekoServer v1.2.0",
   "timezone": "Asia/Jerusalem",
   "data_mount": "/srv/nekoserver",
   "media_mount": "/mnt/nekoserver-media",
