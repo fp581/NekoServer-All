@@ -149,7 +149,7 @@ def request(app, key, endpoint, method='GET', payload=None, timeout=12):
         raise RuntimeError(f'{app} {endpoint}: unavailable on localhost') from None
     except TimeoutError:
         raise RuntimeError(
-            f'{app} {endpoint}: no whole answer within {REQUEST_TIME_LIMIT} seconds. Check that {app} runs '
+            f'{app} {endpoint}: no whole answer within {timeout} seconds. Check that {app} runs '
             f'(sudo docker ps shows it "healthy"), then run setup again'
         ) from None
 
@@ -488,16 +488,30 @@ def indexer_tried(entry, name, key, apply):
 
 def created_indexer(entry, name, key):
     """The indexer made in Prowlarr. A site Cloudflare guards ("blocked by CloudFlare
-    Protection") is tried once more through Byparr."""
+    Protection") is tried once more through Byparr, and added through it even when
+    Cloudflare turns Byparr away this time. Prowlarr tests a new source by visiting
+    it (through Byparr, a browser's visit: half a minute or more), so the request may
+    take that long."""
     try:
-        return request('prowlarr', key, INDEXERS, 'POST', entry)
+        return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
     except RuntimeError as exc:
         tag = cloudflare_tag(key) if blocked_by_cloudflare(str(exc)) else None
         if tag is None or tag in entry.get('tags', []):
             raise
     print(f'{name}: Cloudflare guards this site; trying again through Byparr')
     entry['tags'] = [*entry.get('tags', []), tag]
-    return request('prowlarr', key, INDEXERS, 'POST', entry)
+    try:
+        return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
+    except RuntimeError as exc:
+        # Cloudflare turned Byparr away this time too (it is stricter with some
+        # connections, and Byparr may still be starting). The source is added all the
+        # same, through Byparr: Prowlarr tries it again at every search, so it is not
+        # left to be added by hand (the user, 2026-11-29).
+        made = next((row for row in listed('prowlarr', key, INDEXERS) if already_there([row], entry)), None)
+        if made is not None:
+            return made  # Prowlarr finished saving it after all
+        print(f'{name}: not reached through Byparr yet ({exc}); added anyway, and Prowlarr tries it again by itself')
+        return request('prowlarr', key, INDEXERS + FORCE_SAVE, 'POST', entry, REQUEST_TIME_LIMIT)
 
 
 # ---- Sites behind Cloudflare --------------------------------------------------------------
@@ -513,6 +527,10 @@ BYPARR_URL = 'http' + '://byparr:8191/'  # on the apps' own network, as in_docke
 CLOUDFLARE_TAG = 'cloudflare'
 PROXIES = '/indexerproxy'
 PROXY_KIND = 'FlareSolverr'  # Prowlarr's name for a proxy that answers as FlareSolverr does
+
+
+# Saved even when Prowlarr's own test of it fails (its providers' API).
+FORCE_SAVE = '?forceSave=true'
 
 
 def blocked_by_cloudflare(reason):
@@ -538,7 +556,9 @@ def cloudflare_tag(key):
         proxy['tags'] = [tag['id']]
         if not field_set(proxy.get('fields', []), 'host', BYPARR_URL):
             raise RuntimeError('Prowlarr\'s FlareSolverr proxy has no "host" setting')
-        request('prowlarr', key, PROXIES, 'POST', proxy)
+        # Saved without Prowlarr's test of it (forceSave): Byparr, started with Prowlarr,
+        # may still be starting its browser, and the test then waited past every limit.
+        request('prowlarr', key, PROXIES + FORCE_SAVE, 'POST', proxy, REQUEST_TIME_LIMIT)
         print('Prowlarr: sites behind Cloudflare are opened through Byparr from now on')
         return tag['id']
     except (RuntimeError, StopIteration, KeyError, TypeError) as exc:

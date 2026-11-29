@@ -74,7 +74,7 @@ def prowlarr_ready(root):
     return key
 
 
-def sources_step(root, key):
+def sources_step(root, key, have):
     section('Setup\'s download sources step: Continue on the list as it opens')
     wanted = connect.recommended_names()
     # Enter alone (Continue in the window): the filter shows them all, and the ticked
@@ -89,15 +89,15 @@ def sources_step(root, key):
         except RuntimeError as exc:
             print('The step said:', exc)
     configured = json.loads(prowlarr_get(key, '/api/v1/indexer'))
-    have = {str(row.get('name')).casefold(): row for row in configured}
+    have.update({str(row.get('name')).casefold(): row for row in configured})
     schemas = {str(s.get('name')).casefold(): s for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
     expected = [n for n in wanted if n in schemas and not connect.needs_login(schemas[n])]
     print('Recommended:', ', '.join(wanted))
     print('In Prowlarr now:', ', '.join(sorted(row.get('name') for row in configured)))
     missing = [n for n in expected if n not in have]
-    check(not missing, 'every ticked source that needs no login is in Prowlarr', missing)
-    check(all(have[n].get('enable') for n in expected), 'and each is switched on')
-    for name in expected:
+    # How each answers from here: GitHub's computers are turned away by some sites
+    # (Cloudflare), which a home connection is not; said, not counted.
+    for name in [n for n in expected if n in have]:
         try:
             request = urllib.request.Request(
                 PROWLARR + '/api/v1/indexer/test',
@@ -109,6 +109,10 @@ def sources_step(root, key):
             print(f'   {have[name]["name"]}: answers')
         except urllib.error.HTTPError as exc:
             print(f'   {have[name]["name"]}: test refused here ({exc.read(300).decode(errors="replace")})')
+        except OSError as exc:
+            print(f'   {have[name]["name"]}: no answer here ({exc})')
+    check(not missing, 'every ticked source that needs no login is in Prowlarr', missing)
+    check(all(have[n].get('enable') for n in expected), 'and each is switched on')
     return have
 
 
@@ -177,7 +181,7 @@ def main(argv):
         print(f'FAIL: {exc}', flush=True)
         return 1
     for name, test in (
-        ('Download sources step', lambda: have.update(sources_step(root, key))),
+        ('Download sources step', lambda: sources_step(root, key, have)),
         ('Torrentio', lambda: torrentio_test(key, have)),
         ('Streaming in Jellyfin', lambda: streaming_test(root)),
     ):

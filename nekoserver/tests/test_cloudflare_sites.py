@@ -32,9 +32,11 @@ class Prowlarr:
     """Prowlarr's API as far as this needs it. `guarded`: the sites Cloudflare guards,
     which go in only with the proxy's tag."""
 
-    def __init__(self, guarded=(), proxies=(), sources=(), failing=()):
+    def __init__(self, guarded=(), proxies=(), sources=(), failing=(), stubborn=()):
         self.guarded, self.proxies, self.sources = set(guarded), list(proxies), [dict(s) for s in sources]
         self.failing, self.tags, self.calls = set(failing), [], []
+        # Sites Cloudflare turns away through Byparr too (it did on GitHub's computers).
+        self.stubborn = set(stubborn)
 
     def through_byparr(self, entry):
         ours = [t['id'] for t in self.tags if t['label'] == 'cloudflare']
@@ -42,6 +44,10 @@ class Prowlarr:
 
     def __call__(self, app, key, endpoint, method='GET', payload=None, timeout=12):
         self.calls.append((method, endpoint))
+        forced = endpoint.endswith('?forceSave=true')
+        endpoint = endpoint.removesuffix('?forceSave=true')
+        if (method, endpoint) == ('GET', '/indexer'):
+            return self.sources
         if (method, endpoint) == ('GET', '/indexerproxy'):
             return self.proxies
         if (method, endpoint) == ('GET', '/indexerproxy/schema'):
@@ -57,8 +63,10 @@ class Prowlarr:
         if (method, endpoint) == ('GET', '/indexerstatus'):
             return [{'indexerId': i} for i in self.failing]
         if endpoint in ('/indexer', '/indexer/test') and method == 'POST':
-            if payload['name'] in self.guarded and not self.through_byparr(payload):
+            if payload['name'] in self.guarded and not self.through_byparr(payload) and not forced:
                 raise RuntimeError(BLOCKED)
+            if payload['name'] in self.stubborn and not forced:
+                raise RuntimeError('prowlarr /indexer: HTTP 400: Empty cookies returned by FlareSolverr.')
             if endpoint == '/indexer':
                 self.sources.append(payload)
             return payload
@@ -82,6 +90,18 @@ class NewSourceTests(unittest.TestCase):
         self.assertEqual(proxy['name'], 'Byparr (sites behind Cloudflare)')
         self.assertEqual(proxy['tags'], [7])
         self.assertIn({'name': 'host', 'value': 'http://byparr:8191/'}, proxy['fields'])
+
+    def test_one_cloudflare_turns_away_through_byparr_too_is_added_all_the_same(self):
+        # The real-apps run of 2026-11-29: on GitHub's computers Cloudflare refused 1337x,
+        # EZTV and The Pirate Bay through Byparr too, and they were left to be added by hand.
+        prowlarr = Prowlarr(guarded={'EZTV'}, stubborn={'EZTV'})
+        with mock.patch.object(connect, 'request', prowlarr), quiet():
+            made = connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
+        self.assertEqual(made['tags'], [7])  # through Byparr, which Prowlarr tries at each search
+        self.assertEqual([s['name'] for s in prowlarr.sources], ['EZTV'])
+        self.assertIn(('POST', '/indexer?forceSave=true'), prowlarr.calls)
+        # The proxy itself is saved without Prowlarr's test (Byparr may still be starting).
+        self.assertIn(('POST', '/indexerproxy?forceSave=true'), prowlarr.calls)
 
     def test_other_sites_are_reached_directly(self):
         prowlarr = Prowlarr(guarded={'EZTV'})
@@ -116,7 +136,7 @@ class NewSourceTests(unittest.TestCase):
         prowlarr = Prowlarr(guarded={'EZTV'})
 
         def no_byparr(app, key, endpoint, method='GET', payload=None, timeout=12):
-            if (method, endpoint) == ('POST', '/indexerproxy'):
+            if (method, endpoint) == ('POST', '/indexerproxy?forceSave=true'):
                 raise RuntimeError('prowlarr /indexerproxy: HTTP 400: Unable to reach byparr')
             return prowlarr(app, key, endpoint, method, payload)
 
