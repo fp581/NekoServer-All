@@ -208,6 +208,25 @@ class CapacityRerunTests(unittest.TestCase):
             with mock.patch.object(capacity, 'assess', return_value=(['SSD too small'], ['low'])):
                 self.assertIsNone(capacity.run(ctx, prompt=answers()))
             self.assertIn('Drive space: SSD too small', ctx.logs)
+            self.assertNotIn(capacity.MEASURING, ctx.logs)  # nothing there to add up: nothing said
+
+    def test_adding_up_a_big_library_is_said_before_it_starts(self):
+        """1.1.0, a real server: setup said nothing for minutes while it added up the photos
+        on a slow hard disk, and looked stuck."""
+        with tempfile.TemporaryDirectory() as folder:
+            media = Path(folder) / 'media'
+            ctx = Ctx({'data_mount': folder, 'media_mount': str(media)})
+            library = capacity.photo_library(ctx.config)
+            library.mkdir(parents=True)
+            before = []  # what had been said each time the adding up started
+            with mock.patch.object(
+                capacity, 'assess', side_effect=lambda config, **how: before.append(list(ctx.logs)) or ([], [])
+            ):
+                capacity.run(ctx, prompt=answers())
+                (library / 'photo.jpg').write_text('x')
+                capacity.run(ctx, prompt=answers())
+            self.assertNotIn(capacity.MEASURING, before[0])  # an empty library: added up in no time
+            self.assertEqual(before[1][-1], capacity.MEASURING)  # said before the adding up starts
 
 
 class PhoneGuidePathTests(unittest.TestCase):

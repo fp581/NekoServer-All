@@ -728,21 +728,36 @@ class TailscaleStartReasonTests(unittest.TestCase):
         link = 'https://login.tailscale.com/a/g17550712efaf1e2a'
         gave_up = mock.Mock(returncode=1, stdout='{"BackendState":"NoState"}\n', stderr='timeout waiting\n')
         status = mock.Mock(returncode=0, stdout=json.dumps({'BackendState': 'NeedsLogin', 'AuthURL': link}))
-        with mock.patch.object(tailscale.subprocess, 'run', side_effect=[gave_up, status]) as run:
+        nothing_yet = mock.Mock(returncode=0, stdout='{"BackendState":"NoState"}')
+        with mock.patch.object(tailscale.subprocess, 'run', side_effect=[nothing_yet, gave_up, status]) as run:
             self.assertEqual(tailscale.login_targets(), [('url', link)])
-        self.assertEqual(run.call_args_list[0][0][0][:3], ['tailscale', 'up', '--json'])
-        self.assertEqual(run.call_args_list[1][0][0], ['tailscale', 'status', '--json'])
+        # The status first (1.1.0: a link already there is used without asking again),
+        # then tailscale up, then the status once more.
+        self.assertEqual(run.call_args_list[0][0][0], ['tailscale', 'status', '--json'])
+        self.assertEqual(run.call_args_list[1][0][0][:3], ['tailscale', 'up', '--json'])
+        self.assertEqual(run.call_args_list[2][0][0], ['tailscale', 'status', '--json'])
+
+    def test_a_link_tailscale_already_holds_is_used_without_asking_again(self):
+        # 1.1.0, a first install: every "Not yet" ran tailscale up again, up to 45 silent seconds.
+        from modules import tailscale
+
+        link = 'https://login.tailscale.com/a/g17550712efaf1e2a'
+        status = mock.Mock(returncode=0, stdout=json.dumps({'BackendState': 'NeedsLogin', 'AuthURL': link}))
+        with mock.patch.object(tailscale.subprocess, 'run', return_value=status) as run:
+            self.assertEqual(tailscale.login_targets(), [('url', link)])
+        self.assertEqual([call[0][0][1] for call in run.call_args_list], ['status'])
 
     def test_a_link_from_tailscale_up_itself_is_used_at_once(self):
         from modules import tailscale
 
         link = 'https://login.tailscale.com/a/1d88c76401334e'
         printed = '{"BackendState":"NoState"}\n{"BackendState":"NeedsLogin","AuthURL":"%s"}\n' % link
+        nothing_yet = mock.Mock(returncode=0, stdout='{"BackendState":"NoState"}')
         with mock.patch.object(
-            tailscale.subprocess, 'run', return_value=mock.Mock(returncode=1, stdout=printed)
+            tailscale.subprocess, 'run', side_effect=[nothing_yet, mock.Mock(returncode=1, stdout=printed)]
         ) as run:
             self.assertEqual(tailscale.login_targets(), [('url', link)])
-        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_count, 2)  # the status (no link yet), then tailscale up
         # Only Tailscale's own sign-in host is trusted as a link.
         self.assertEqual(tailscale.login_url_in('{"AuthURL":"https://evil.example/a/1"}'), '')
 
@@ -912,7 +927,9 @@ class AccountSetupReasonTests(unittest.TestCase):
                 {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
             )
         self.assertEqual(pending, ['jellyfin'])
-        self.assertIn('Jellyfin administrator: not verified (Local account API request failed (HTTP 503)', logged[-1])
+        # 1.1.0: said as what it is (the app is not ready), with the answer's number kept.
+        self.assertIn('Jellyfin administrator: not verified (it stopped answering part-way through', logged[-1])
+        self.assertIn('(HTTP 503)', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
     def test_a_reply_of_another_shape_is_not_verified_and_said_in_words(self):
@@ -1607,7 +1624,7 @@ class OnboardingCompletionTests(unittest.TestCase):
             with (
                 mock.patch.object(onboard, 'mount_ok', return_value=True),
                 mock.patch.object(onboard, 'report', return_value=[]) as checked,
-                mock.patch.object(onboard, 'run_program', return_value=0) as call,
+                mock.patch.object(onboard, 'run_program', return_value=0),
                 mock.patch.object(onboard.media_readiness, 'check', return_value=[]),
                 mock.patch('builtins.print'),
             ):
@@ -1626,20 +1643,27 @@ class OnboardingCompletionTests(unittest.TestCase):
                 module.main(['--config', str(config), '--root-folders'])
             self.assertEqual(chosen.call_args.args[3], ('lidarr',))
 
-    def test_a_confirmed_playback_is_recorded_and_a_skipped_one_is_only_noted(self):
+    def test_the_playback_test_is_not_asked_during_the_run_and_is_only_noted(self):
+        """1.1.0: "play something in Jellyfin" stopped the run before the server was
+        usable. It is not asked during the run: noted as not tried yet, as a skip was,
+        and the finishing screen says how to try it until someone says it played."""
+        import finish_states
         import wizard
         from modules import onboarding
 
         with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
             logs = []
             ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}}, log=logs.append)
-
-            def skip(*a, **k):
-                raise KeyboardInterrupt
-
-            onboarding.witness_playback(ctx, checkpoint=skip)
+            with (
+                mock.patch.object(onboarding.guided_setup, 'checkpoint', side_effect=AssertionError('asked')),
+                mock.patch('builtins.input', side_effect=AssertionError('asked')),
+            ):
+                onboarding.witness_playback(ctx)
             self.assertFalse(onboarding.playback_record(ctx.config).exists())
             self.assertIn('Playback verification pending', logs[-1])
+            self.assertIn('Play a video in Jellyfin', logs[-1])
+            self.assertEqual(neko_common.optional_answers(d), {'playback': 'skipped'})  # as a skip was
             out = []
             states = {'onboarding': {'status': 'success'}}
             config = {'data_mount': d, 'profiles': {'full': ['onboarding']}, 'media': {'services': ['jellyfin']}}
@@ -1647,8 +1671,9 @@ class OnboardingCompletionTests(unittest.TestCase):
             text = '\n'.join(out)
             self.assertIn('NekoServer is ready!', text)
             self.assertIn('Playback verification pending', text)
-            onboarding.witness_playback(ctx, checkpoint=lambda *a, **k: True)
-            self.assertTrue(onboarding.playback_record(ctx.config).exists())
+            self.assertIn('Play a film or show in Jellyfin once to be sure', text)
+            # "It worked" on the finishing page ends it, as a yes in the run of an earlier release did.
+            finish_states.record_test(config, 'play_video', finish_states.SEEN)
             out = []
             wizard.finishing_screen(config, states, output=out.append)
             self.assertNotIn('Playback verification pending', '\n'.join(out))

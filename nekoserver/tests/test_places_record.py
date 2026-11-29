@@ -74,8 +74,49 @@ class RecordTests(Folder):
         job = storage_jobs.Job(request, config, [settings], self.root / 'state', self.root / 'run', out=lambda *a: None)
         job.commit('switch', [['locations', 'photos', 'd3']], here='media', to='d3')
         record = json.loads((self.root / 'state' / 'places.json').read_text())
-        self.assertEqual(record, {'storage': {'d3': D3}, 'locations': {'photos': 'd3'}})
+        self.assertEqual(record, {'storage': {'d3': D3}, 'locations': {'photos': 'd3'}, 'folders': {}})
         self.assertEqual(json.loads(settings.read_text())['locations'], {'photos': 'd3'})
+
+    def test_a_folder_connected_on_the_dashboard_outlives_a_settings_file_without_it(self):
+        """1.1.0, seen on a real server: a folder made on an Extra drive for new films was in
+        the settings files alone. Setup run from a settings file that lacked it disconnected
+        it without a word."""
+        made = {'path': '/mnt/nekoserver-drives/d3/media/movies', 'holds': 'movies', 'use': 'in_place',
+                'new_files': True, 'made': 'd3', 'slot': 'movies'}  # fmt: skip
+        on_the_server = server()
+        on_the_server['placement'] = {'movies': {'install': 'ssd', 'data': 'd3', 'extra': [made]}}
+        neko_common.write_places(on_the_server, self.record)
+        self.assertEqual(json.loads(self.record.read_text())['folders'], {'movies': [made]})
+        # The person's own file never had it (nor the moved places).
+        old_file = settings_file(self.root, **stale())
+        config = json.loads(old_file.read_text())
+        said = []
+        self.assertTrue(neko_common.take_places(config, [old_file], said.append, self.record))
+        self.assertEqual(config['placement']['movies']['extra'], [made])
+        self.assertEqual(json.loads(old_file.read_text())['placement']['movies']['extra'], [made])
+        # Only the folders differing is said as that, in one line.
+        same_places = server()
+        new, line = neko_common.current_places(same_places, self.record)
+        self.assertEqual(neko_common.folders_of(new), {'movies': [made]})
+        self.assertIn('folders of films, shows and music were changed on the dashboard', line)
+        self.assertIn('1 of yours connected', line)
+        # Agreeing settings change nothing and say nothing.
+        self.assertEqual(neko_common.current_places(on_the_server, self.record), (on_the_server, None))
+        # A folder taken away on the dashboard stays away: a file that still names it loses it.
+        gone = server()
+        neko_common.write_places(gone, self.record)
+        new, line = neko_common.current_places(on_the_server, self.record)
+        self.assertEqual(neko_common.folders_of(new), {})
+        self.assertNotIn('extra', new['placement']['movies'])
+        self.assertIn('0 of yours connected', line)
+
+    def test_a_record_from_before_names_no_folders_and_the_settings_own_are_kept(self):
+        made = {'path': '/mnt/nas/films', 'holds': 'movies', 'use': 'in_place', 'slot': 'movies'}
+        config = server()
+        config['placement'] = {'movies': {'extra': [made]}}
+        self.record.parent.mkdir(parents=True)
+        self.record.write_text(json.dumps({'storage': {'d3': D3}, 'locations': moved()}))  # as 1.0.x wrote it
+        self.assertEqual(neko_common.current_places(config, self.record), (config, None))
 
     def test_the_record_holds_no_ssd_or_media_drive(self):
         neko_common.write_places(server())

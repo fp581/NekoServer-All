@@ -50,6 +50,29 @@ class OfflineDriveTests(unittest.TestCase):
             storage.choose_usb(context)
         self.assertNotIn(storage.OFFLINE_WANTED, context.config['photos'])
 
+    def test_no_drive_connected_that_could_be_one_is_waited_for_not_a_failure(self):
+        """1.1.0, seen on a real install: with no drive that could be the offline backup the
+        step stopped setup with "did not finish" and "Retry this step now?", though the page
+        before had said no drive connected now can be one."""
+        said = []
+        context = types.SimpleNamespace(config={'photos': {}}, log=said.append)
+        with (
+            mock.patch.object(photo_backup.sys.stdin, 'isatty', return_value=True),
+            mock.patch('modules.storage.inventory_now', return_value={'blockdevices': []}),
+            mock.patch.object(photo_backup, 'eligible', return_value=[]),
+            mock.patch.object(
+                photo_backup, 'no_backup_drive', return_value='No eligible backup drive: connect it first'
+            ),
+            mock.patch.object(photo_backup, 'select_external', side_effect=AssertionError('nothing to choose from')),
+        ):
+            uuid, waiting = photo_backup.the_drive(context, context.config['photos'])
+        self.assertIsNone(uuid)
+        self.assertEqual(waiting, photo_backup.NO_DRIVE_YET)  # needs_setup: no "Retry this step now?"
+        self.assertEqual(waiting['status'], 'needs_setup')
+        self.assertEqual(
+            said, ['Offline backup drive: No eligible backup drive: connect it first. The weekly copy waits for it.']
+        )
+
     def test_none_for_now_says_how_to_add_one_without_editing_settings(self):
         said = []
         context = types.SimpleNamespace(config={'photos': {'deploy_immich': True}}, log=said.append)

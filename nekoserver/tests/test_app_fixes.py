@@ -619,7 +619,9 @@ class OptionalAnswersTests(unittest.TestCase):
             # Media a person has is asked on the storage page (0.50.0), not here.
             self.assertNotIn('--sources', cmd)
             self.assertIn('--indexers', cmd)
-            self.assertEqual(asked, ['Test playback (optional)'])
+            # The playback test is never asked during the run (1.1.0): noted as not tried yet.
+            self.assertEqual(asked, [])
+            self.assertIn(onboarding_words().PLAYBACK_LATER, logs)
             self.assertFalse([line for line in printed if 'Last time' in line])
             self.assertEqual(
                 json.loads((Path(d) / 'config/onboarding-answers.json').read_text()), {'playback': 'skipped'}
@@ -633,17 +635,17 @@ class OptionalAnswersTests(unittest.TestCase):
             self.assertEqual(asked, [])
             self.assertIn('Last time, the optional questions were answered this way:', printed)
             self.assertNotIn('  Download sources: none added', printed)
-            self.assertIn('  Indexers (Prowlarr): none chosen', printed)
+            self.assertIn('  Download sources (Prowlarr): none chosen', printed)
             self.assertIn('  Playback test: skipped', printed)
             self.assertTrue(any('Change any of these answers?' in line for line in printed), printed)
             self.assertIn('Optional questions: kept as answered last time', logs)
-            self.assertIn('Playback test: skipped last time and not asked again (optional)', logs)
+            self.assertIn(onboarding_words().PLAYBACK_LATER, logs)
         with tempfile.TemporaryDirectory() as d:
             # Yes: asked as on the first run.
             cmd, printed, asked, logs = self.gate(d, kept, ['yes'])
             self.assertNotIn('--sources', cmd)
             self.assertIn('--indexers', cmd)
-            self.assertEqual(asked, ['Test playback (optional)'])
+            self.assertEqual(asked, [])
             self.assertIn('Optional questions: asked again', logs)
         with tempfile.TemporaryDirectory() as d:
             # The playback test done already is not listed; a question with no kept answer is asked.
@@ -651,6 +653,12 @@ class OptionalAnswersTests(unittest.TestCase):
             self.assertNotIn('--sources', cmd)
             self.assertIn('--indexers', cmd)
             self.assertFalse([line for line in printed if 'Playback test' in line])
+
+
+def onboarding_words():
+    from modules import onboarding
+
+    return onboarding
 
 
 class NextcloudSettingsTests(unittest.TestCase):

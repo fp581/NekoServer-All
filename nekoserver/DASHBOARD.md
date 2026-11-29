@@ -41,6 +41,7 @@ Installing needs the secure Tailscale address (https) or the server's own addres
 | **Media folders** | Your films, shows and music: NekoServer's own library and the folders of yours connected to it, whether each is there now, and where new downloads go. Add a folder, take one away, or send new downloads elsewhere; see **Media folders** below. Needs the PIN on every device. |
 | **Drives** | Every disk in the server and what it is (Apps drive, Media and backups drive, Offline backup drive, Extra drive, mirror drive, system drive, not in use), and where your photos, films and shows, music, Nextcloud files and backups are kept, with their size. **Use this drive** or **Erase and prepare** for a disk not in use, **Stop using this drive** for an empty Extra drive, **Move to…** another drive, the old copy a move leaves (**Move back**, **Delete the old copy**), and **Add the replacement drive** for a mirror that lost one. Erasing a disk and deleting an old copy ask for words typed to confirm and the PIN again. Needs the PIN on every device. |
 | **Backup cards** | Only with backup cards switched on ([BACKUP-CARDS.md](BACKUP-CARDS.md)): the cards of the set (which one is in, which is full, how many files are on the cards and how many wait for one), **Look for cards** to list the SD cards and USB sticks plugged in, **Use this as card N of the set** for an empty one, and **Write to the card now**. Everything on it needs the PIN on every device, the server too. The Backups page shows the set too, with the same button. |
+| **Themes** | Every theme as a card with a small picture of it, dark and light; press one to use it. The choice is remembered for you on every device when you come through Tailscale, and for the server's own browser (see *Themes* below). |
 | **Needs attention** | Everything to look at, most urgent first, each with "What should I do?". |
 | **Help** | Step-by-step guides, the error codes below, installing it as an app, and a privacy-safe summary to share. |
 
@@ -48,12 +49,19 @@ On a phone the main pages are in the bar at the bottom; **More** opens the rest.
 
 ## Themes
 
-Settings (⚙) → *Theme* picks one of two, in each browser on its own:
+The dashboard starts in the **Professional** theme (since 1.1.0). The **Themes** page in the menu shows every theme as a card with a small picture of it, dark and light: press a picture to use it (Settings (⚙) → *Theme* has the same list). A browser that chose the cat before keeps it.
+
+**Your theme follows you.** The choice (theme, light or dark, text size, the cat's motion) is kept on the server for each person: for who Tailscale says you are, on every device you open the dashboard on through Tailscale, and for the browser on the server itself. On the home network the dashboard does not know who you are, so there the choice stays in that browser; the Themes page says which it is. The server keeps only these four choices, one small file for each person in the dashboard's own folder (`/var/lib/private/nekoserver-dashboard-prefs`), and takes the name only from Tailscale itself.
 
 | Theme | What it is |
 | --- | --- |
-| **Moonlit Neko (with the cat)** | The one it has always had: purple and peach, the cat on every page, friendly words. |
-| **Professional (quiet, no cat)** | A calm panel where only the status has colour: grey-green neutrals, one blue for what you can press, one font made to be easy to read (Atkinson Hyperlegible Next), no cat, no taglines, and plain words ("Everything is running."). |
+| **Professional (quiet, no cat)** | The one a browser starts with. A calm panel where only the status has colour: grey-green neutrals, one blue for what you can press, one font made to be easy to read (Atkinson Hyperlegible Next), no cat, no taglines, and plain words ("Everything is running."). |
+| **Moonlit Neko (with the cat)** | The one it had from the start: purple and peach, the cat on every page, friendly words. Choose it in Settings. |
+| **High contrast** | Professional's layout in black on white, or white on black, with strong lines: most text is 12:1 or more. |
+| **Ocean** | Professional's layout in deep blue-greens. |
+| **Rose** | Professional's layout in warm greys with a rose accent. |
+
+The setup window has the same two looks: it starts in Professional too, and the ◐ button beside ☾ / ☀ changes to the cat's colours and back.
 
 Each has a dark and a light mode. The ☾ / ☀ button at the top right switches between them (in Moonlit Neko they are Neko night and Lamplight), and Settings can also follow the device.
 
@@ -96,8 +104,10 @@ When the device asks for less motion (or Settings → *Cat animation* is *Still 
 
 Like a fan-control app, built in:
 
-- **Every fan is found by itself.** Give one a name if you like ("Processor fan").
-- **Three ways to run a fan:** *Motherboard* (the PC's own setting stays in charge; this is the default), *Fixed* (one speed), or *Curve*: drag the points to set the speed for each temperature. *Silent*, *Balanced* and *Performance* are ready-made starting points. Nothing changes until you press **Save**.
+- **Every fan is found by itself.** Give a fan output a name if you like ("Processor fan"), and each fan too: the **Fans** list under the cards shows every fan, its speed, and which output drives it (**Rename** to name it).
+- **Three ways to run a fan:** *Motherboard* (the PC's own setting stays in charge; this is the default), *Fixed* (one speed), or *Curve*: the speed for each temperature. *Silent*, *Balanced* and *Performance* are ready-made starting points. Nothing changes until you press **Save**.
+- **Curves:** drag a point, or click the chart to add one where you click. Pick a point to type its temperature and speed, or to remove it (**Remove point**, or the Delete key). A curve can follow up to four temperatures (**+ Temperature**): it follows the hottest, so one fan can cool for the processor and the graphics card. **Slow down only after it cools by** (0 to 10 °C, 2 °C for a new curve) keeps a fan from speeding up and slowing down with every small change: it speeds up at once, and slows down once the temperature has really fallen.
+- **Groups:** **New group** puts fan outputs together (the case fans, say), so one card and one setting runs them all. The group starts with the curve or speed of the first output you choose that has one. **Members…** adds or takes outputs out, **Ungroup** ends the group; an output that leaves keeps the speed it has, so nothing changes by surprise. **Copy to…** on any card copies what it shows to other outputs and groups.
 - **Detect fans** finds which fan is which. Every fan spins up to full speed, then each one is slowed in turn. It is loud, and takes about 10 seconds per fan. You can stop it at any time.
 - **It is built to be safe.** A fan NekoServer controls never runs slower than 20%, goes to full speed when things get hot or a temperature can't be read, and goes back to the motherboard's own control whenever NekoServer stops.
 - **RGB lighting** (on the motherboard, memory, graphics card and USB devices): pick a colour, brightness and effect per device, or *Apply to all*. Your choice comes back after a restart. Memory and motherboard lighting need one restart of the PC after setup.
@@ -144,13 +154,37 @@ On a computer, right-click an app on **Your apps**, or a program on **Processes*
 The films, shows and music you already had are asked about during setup. **Media folders** does the same after setup, at any time: it shows, for films, shows and music, NekoServer's own library and each folder of yours connected to it (**Ready**, or why it is not there now), and which one new downloads go to. Everything on this page needs your PIN, on the server too.
 
 - **Add a folder**: choose what is in it, then type its path as this server sees it (for a NAS: where its shared folder is mounted here) or press **Pick a folder** to choose from the drives and shared folders mounted under /mnt, /media, /run/media and /srv. **Use it where it is** connects it to the apps without copying anything; **Copy its files into the library** copies them, and your folder is kept as it is. Tick **New downloads go there** to save new ones in it. For music, the page asks what setup asks, **Back this up too?**, in the same words; the answer counts for music on a NAS, as in setup, and the music backup copies it from the next night on (each folder of music says whether it is backed up). The server checks the folder first, as the apps' account would use it, and says in plain words why one can't be used (nothing is mounted there, the apps can't read it, it is read-only, it is not connected at every start). (`/mnt/nekoserver-drives`, where the Extra drives are mounted, is NekoServer's own folder: setup keeps it open to pass through, 0755, as /mnt.)
-- **A new folder on an Extra drive** (1.0.1): offered for each kind while an Extra drive is connected, and opened by **Use for films, shows or music** on that drive's card on the Drives page. NekoServer makes `/mnt/nekoserver-drives/<drive>/media/<kind>` (`movies`, `tv` or `music`) for the apps (the apps' account owns it, mode 2775, as the library's folders; the `media` folder above it is root's, 0755; nothing else on the drive is changed) and connects it as a folder used where it is, with **New downloads go there** if ticked. It is saved as NekoServer's folder on that drive, so **Stop using this drive** waits until it is taken away. For music, **Back this up too?** is asked as for a NAS (yes unless you say no), and the backups page names the folder in the music backup's row. One taken away keeps its files; made again, it is used as it is.
-- **Send new downloads here**: new films, shows or music go to NekoServer's library, or to a connected folder the apps may write to (checked first). The folder they went to before stays connected, read-only, so what was downloaded into it stays in your library; that is so for a folder that took only the new downloads too (0.51 disconnected that one).
-- **Take away**: the folder is disconnected from the apps. **The files in it are never deleted, moved or changed**; they are just no longer shown.
+- **A new folder on an Extra drive** (1.0.1): offered for each kind while an Extra drive is connected, and opened by **Use for films, shows or music** on that drive's card on the Drives page. NekoServer makes `/mnt/nekoserver-drives/<drive>/media/<kind>` (`movies`, `tv` or `music`) for the apps (the apps' account owns it, mode 2775, as the library's folders; the `media` folder above it is root's, 0755; nothing else on the drive is changed) and connects it as a folder used where it is, with **New downloads go there** if ticked. It is saved as NekoServer's folder on that drive, so **Stop using this drive** waits until it is taken away. For music, **Back this up too?** is asked as for a NAS (yes unless you say no), and the backups page names the folder in the music backup's row. One taken away keeps its files; made again, it is used as it is. In Jellyfin and Navidrome its library is named after the drive, as **TV Shows (Extra drive d4)**.
+- **Send new downloads here**: new films, shows or music go to NekoServer's library, or to a connected folder the apps may write to (checked first). The folder they went to before stays connected, read-only, so what was downloaded into it stays in your library; that is so for a folder that took only the new downloads too (0.51 disconnected that one). A folder NekoServer made on an Extra drive stays open to the apps instead (1.1.0): it holds only what they saved, and Sonarr, Radarr and Lidarr save a new episode, a better copy or a new album in the folder its show, film or artist is in already.
+- **Take away**: the folder is disconnected from the apps. **The files in it are never deleted, moved or changed**; they are just no longer shown. NekoServer tidies up after itself in the apps (1.1.0): Sonarr, Radarr and Lidarr lose the folder from their list of root folders when they keep nothing in it, and Jellyfin loses the library NekoServer made for it when that library lists nothing. A library that still lists films or shows holds what you watched, so it is yours to remove, and the page says where.
 
 Each kind can have up to 8 folders of yours connected; new downloads go to one place only (the NekoServer library, or one of those folders). With 8 connected, another one is refused until you take one away (or copy it into the library instead). Each folder keeps its place in the apps (`/data/existing/movies`, `/data/existing/movies-2` ...) for as long as it is connected, so taking one away never moves the others, and the folders a 0.51 server had stay where they were. The change is made by the same code setup uses, so setup and this page always agree, and both copies of your settings are saved. The apps that see these folders are then restarted and told (Jellyfin's and Navidrome's libraries, the folders of Sonarr, Radarr and Lidarr). When something is left for you, such as a Jellyfin library to remove or Seerr's folder for requests to choose, the page says it under **What to do next**. When a step after the change does not finish (Jellyfin does not answer, say), the change is **Partly done**: it is kept, nothing is undone, and **What to do next** names the step, why, and what to do (for example "Jellyfin's library was not updated: … Check that Jellyfin runs, then run setup again").
 
 **A folder an app holds open** (a film playing from it, say) can't be disconnected right away: it is closed to new files at once, and the page says to restart the server; it is gone after the restart. **Copy its files into the library** starts at once. While it copies, the page shows how far it is (files and size copied of the total), the same on every device and after a reload, and says that backups and monthly updates wait until the copy is done. While a change is at work the page says **Working on it…**; a second change waits until it has finished, and so does a change while setup, an upgrade or a backup runs.
+
+## Drives
+
+The **Drives** page shows every disk in the server and where each kind of your data is kept. Looking needs your PIN, on every device; erasing a disk or deleting a copy asks for the PIN again and for words you type.
+
+**Adding a drive.** Connect the disk and press **Look again**. A disk that is not in use says what can be done with it:
+
+- **Use this drive**: it has one Linux filesystem (ext4, XFS or Btrfs). Its files are kept.
+- **Erase and prepare**: anything else (a new disk, one from Windows). Everything on it is erased and one ext4 filesystem is made. You type the disk's size and the end of its serial, as the page shows them.
+- No button, with the reason: the disk Linux runs from, a drive that already has a role, a disk that is mounted (unmount it first), a mirror's drive, swap, or a disk smaller than 8 GB.
+
+The drive becomes an **Extra drive** and is connected at every start. **Stop using this drive** disconnects one that holds nothing of NekoServer's; nothing on it is erased.
+
+**Giving your apps room on it.**
+
+- **Use for films, shows or music** on the Extra drive's card opens **Media folders** with *A new folder on an Extra drive* chosen for that drive, and asks **How should this drive be used?** (the small (i) after each choice says what it means: press it, or rest the pointer on it for three seconds):
+  - **Add as extra room**: new ones keep being saved where they are saved now. Once that drive is nearly full (less than 10 GB free), they are saved on the new drive, by themselves. Nothing is moved.
+  - **Continue on this drive**: new ones are saved on the new drive from now on. What you have stays on the old drive and keeps playing.
+  - **Replace the old drive**: everything of that kind is copied to the new drive and used there (films and shows go together). This is **Move to…**, below, started from here.
+- **Move to…** on a kind's card (photos, films and shows, music, Nextcloud files, backups) moves that kind whole. The files are copied while the apps keep running; for the last step every app pauses and starts again by itself (the page says how long it took last time). The old copy stays on the drive it came from until you press **Delete the old copy**; **Move back** uses it again. Photos and Nextcloud's files are always in one place: they are moved, not spread over two drives. The apps' own settings stay on the apps drive.
+
+**A mirror with a drive missing** shows **Add the replacement drive**, and the rebuild's progress.
+
+**While a change is at work** you can close the page: it goes on, and the page shows how it ended. After a power cut a change is finished or undone before the apps start. When a drive it needs is away, the page names it and offers **Try again** and **Give it up**.
 
 ## Error codes
 
@@ -218,7 +252,7 @@ There is nothing to configure. The dashboard reads what Linux reports:
 To see everything the dashboard can read on this computer:
 
 ```bash
-/usr/local/lib/nekoserver-dashboard/v1.0.1/nekoserver-runtime hardware
+/usr/local/lib/nekoserver-dashboard/v1.1.0/nekoserver-runtime hardware
 ```
 
 ### Fan control in detail
@@ -226,6 +260,7 @@ To see everything the dashboard can read on this computer:
 Fan control is written in Rust, as part of NekoServer's runtime.
 
 - **Every fan output is found automatically** (each `pwm` output Linux can control on the motherboard chip, graphics card or cooler).
+- **A curve that follows several temperatures** goes to full speed when any one of them can't be read (the one that can't may be the hot one). Its hysteresis only ever holds a speed up, never lower than the curve says for the temperature it last followed. **A group** is kept in `/etc/nekoserver-control/fans.json` beside each output's own setting, and each member output gets the group's setting, so everything below (the floor, full speed when hot, the hand-back) still works output by output. An output is in one group at most; there are at most 8 groups.
 - **Curves** have 2 to 8 points and follow the temperature you choose. The yellow line shows the temperature now.
 - **Detect fans** stops by itself if anything gets hot (85 °C, or near a sensor's own critical limit) or a temperature can no longer be read, and it won't start when no temperature can be read at all, or while a fan hasn't gone back to the motherboard. A fan whose speed can't be read is left out rather than guessed, and retrying it never pauses the temperature checks or Stop.
 - **Safety:** speeds rise at once and fall gently (5% every 2 seconds), so fans don't hunt up and down. A controlled fan never goes below 20% (you can set a higher floor). Every controlled fan (curve or fixed speed) goes to full speed 3 °C below a sensor's own critical limit, at 105 °C, after five minutes above 95 °C (today's processors run at 95-100 °C under full load by design, so one such reading is no emergency), when its curve's temperature can't be read, or when no temperature can be read at all. A fan that stops at the speed it is given (some fans can't run at 20%) is noticed when *Detect fans* has linked it to its output: after a few seconds it gets full speed, and the page asks you to raise *Never slower than*. A fan is only taken over when its own setting can be read, so it can always be put back; and before every change NekoServer checks the fan output still belongs to the same chip (Linux reuses hwmon numbers when devices come and go). If the control service stops for any reason, a crash included, every output is handed back to the motherboard: the motherboard's own setting is written down before a fan is changed, and kept until it has really been put back. A fan the motherboard won't take back runs at full speed (shown as *Not handed back*; if even full speed can't be set, the page says so) while NekoServer keeps trying. A damaged recovery record is never deleted: it is kept and the page asks you to check the fans. Switching fan control off in setup only finishes once every fan is back with the motherboard.
@@ -251,7 +286,7 @@ After a restart (or a power cut):
 - the drives mount, then **Docker** starts (it waits for both drives) and starts every app again;
 - **Tailscale** reconnects, with its phone addresses;
 - the **dashboard** starts, takes its first readings 15 seconds after boot and every minute after that, and restarts itself if it ever stops;
-- the **home network gateway** (the HTTPS addresses at home) starts once the drives and the network are there. If its start check refuses (the PC's home address changed, say), it tries six times, about a minute, then stops and shows as stopped with an error; run setup again (`sudo bash install.sh`) to choose the home address again.
+- the **home network gateway** (the HTTPS addresses at home) starts once the drives and the network are there. If its start check refuses (the PC's home address changed, say), it tries six times, about a minute, then stops and shows as stopped with an error. When the home address changed, NekoServer follows it by itself (1.1.0, `nekoserver-home-address.timer`): once the new address is still there a minute after it was first seen, setup is run again without questions and the gateway starts at the new address. With no home-network address at all (a cable out, the router off) nothing is changed, and the gateway comes back with the network.
 
 Server health → *Starts by itself* shows each of these: whether it starts at boot and whether it is working now. A service that stopped with an error is never shown green, even when it starts at boot; Needs attention lists it (urgent for Docker, Tailscale, the dashboard and Samba), together with anything switched off.
 
@@ -263,7 +298,7 @@ The dashboard is part of the normal setup (the full profile installs it). To ins
 sudo bash install.sh --profile dashboard --apply
 ```
 
-Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v1.0.1` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
+Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v1.1.0` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
 
 ### What runs, and what it can see
 

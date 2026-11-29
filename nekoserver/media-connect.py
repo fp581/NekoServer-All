@@ -36,6 +36,7 @@ import qbit_setup
 import questions
 import account_store
 import setup_progress
+from neko_common import mounted_here
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -1068,6 +1069,53 @@ def root_folder(app, root, media, apply, music=None, config=None, ready=existing
     yours = ready(config, category) if config else None
     if yours and yours != path:
         one_root_folder(app, key, yours, 'Neko Music (your folder)', apply)
+    if config:
+        forget_root_folders(app, key, category, config, apply)
+
+
+# What each app keeps in its root folders (its API), to see whether one is still used.
+KEPT_THERE = {'sonarr': '/series', 'radarr': '/movie', 'lidarr': '/artist'}
+
+
+def forget_root_folders(app, key, category, config, apply):
+    """The app's root folders at a place under /data/existing that no folder of the
+    settings is connected at any more, taken off the app's list when nothing the app
+    keeps is in them (1.1.0, seen on a real server: a folder taken away on the Media
+    folders page stayed in Sonarr as a folder to save new shows in, and what was saved
+    there went into the bare mount folder, which no app plays from). Taking a root folder
+    off the list deletes no files. One the app still has films, shows or artists in is
+    theirs to sort out and is kept; so is every folder elsewhere. Trouble here is said
+    and never fails the step: the folders that are wanted are there by now."""
+    used = {
+        existing_media.container_path(e['holds'], e['slot'])
+        for e in existing_media.extras(config)
+        if e['holds'] == category
+    }
+    try:
+        gone = [
+            r
+            for r in listed(app, key, ROOT_FOLDERS)
+            if (place := str(r.get('path', '')).rstrip('/')).startswith(existing_media.CONTAINER + '/')
+            and existing_media.is_slot(category, place[len(existing_media.CONTAINER) + 1 :])
+            and place not in used
+            and r.get('id') is not None
+        ]
+        if not gone:
+            return
+        kept_paths = [str(x.get('path', '')).rstrip('/') + '/' for x in listed(app, key, KEPT_THERE[app])]
+        for found in gone:
+            place = str(found['path']).rstrip('/')
+            if any(path.startswith(place + '/') for path in kept_paths):
+                print(f'{app}: root folder {place} is no longer connected, but {app} still keeps things in it; kept')
+                continue
+            print(
+                f'{app}: root folder {place} is no longer connected; taken off the list',
+                'APPLY' if apply else 'PREVIEW',
+            )
+            if apply:
+                request(app, key, f"{ROOT_FOLDERS}/{int(found['id'])}", 'DELETE')
+    except (RuntimeError, ValueError, TypeError, OSError, KeyError) as exc:
+        print(f'{app}: a root folder no longer connected was left as it is ({exc})')
 
 
 def one_root_folder(app, key, path, name, apply):
@@ -1165,7 +1213,7 @@ def mounted_ssd(parser, args, config):
     real = os.path.realpath(root)
     if not real.startswith(os.sep) or real != os.path.abspath(root):
         parser.error('Data SSD must be mounted at --data-root (its real path: no links, no //)')
-    if not os.path.isdir(real) or not os.path.ismount(real):
+    if not os.path.isdir(real) or not mounted_here(real):
         parser.error('Data SSD must be mounted at --data-root')
     return Path(real)
 

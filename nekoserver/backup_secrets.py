@@ -4,8 +4,8 @@
 The password folder (secrets/accounts) is stored in each monthly snapshot only as
 an OpenSSL CMS envelope, ``secrets.tar.cms``. The unattended backup encrypts it to
 a public certificate, so it needs no password at night. The matching private key
-is protected by a backup password chosen once during setup and typed twice
-(PBKDF2-SHA256, 600,000 iterations), and a copy travels with every snapshot, so
+is protected by a backup password chosen once during setup and typed twice (on
+setup's accounts page, before anything is installed; PBKDF2-SHA256, 600,000 iterations), and a copy travels with every snapshot, so
 restoring needs only that password. Keys made before 0.28.5 open with the sudo
 password that was current then (setup accepted it after a sudo check, which a
 passwordless sudo rule let through unchecked, so it is no longer used).
@@ -144,12 +144,25 @@ def kept_key(key_dir=KEY_DIR):
     return KEPT_KEY.format(day=day, folder=key_dir)
 
 
-def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True):
+# Said when the key is made with the backup password chosen on the accounts page.
+MADE_AHEAD = (
+    'Backup key created with the backup password you chose before the install started. Restoring the '
+    'password list will ask for it.'
+)
+
+
+def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, chosen=None):
     """Interactively create the key, protected by a backup password typed twice: a typo
     can't become the password without being noticed. (sudo's own check is not used: a
-    passwordless sudo rule lets any text through.)"""
+    passwordless sudo rule lets any text through.) `chosen`: the backup password typed
+    twice on setup's accounts page before the approval; the key is then made with it and
+    nothing is asked."""
     if configured(key_dir):
         out(kept_key(key_dir))
+        return
+    if chosen:
+        create_key(chosen, key_dir)
+        out(MADE_AHEAD)
         return
     if intro:
         out('One-time setup: monthly backups store the app password list encrypted.')

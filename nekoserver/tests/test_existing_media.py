@@ -139,7 +139,7 @@ class CheckTests(unittest.TestCase):
         refused = self.refusal()
         self.assertEqual(refused.code, 'not_mounted')
         self.assertIn(f'Nothing is mounted at {self.pc.nas} now', str(refused))
-        self.assertIn('not your movies', str(refused))
+        self.assertIn('not your films', str(refused))
         # A share mounted on first use that did not connect.
         self.pc.mounts[str(self.pc.nas)] = ('systemd-1', 'autofs')
         self.assertEqual(self.refusal().code, 'not_mounted')
@@ -216,7 +216,7 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(found['read_only'])
         self.assertEqual(found['new_files']['code'], 'read_only')
         self.assertIn('is read-only here (nas:/tank', found['new_files']['reason'])
-        self.assertIn('Choose another folder for new movies', found['new_files']['reason'])
+        self.assertIn('Choose another folder for new films', found['new_files']['reason'])
         self.assertEqual([write for *_, write in asked], [False], 'no write is tried on a read-only mount')
         # Exported read-only by the NAS though mounted for writing: the write says so.
         found, _ = self.pc.check(new_files=True, said={'write': 'write Read-only file system'})
@@ -250,7 +250,7 @@ class CheckTests(unittest.TestCase):
                 self.assertNotIn('group', reason, fstype)
                 self.assertIn('formatted for Windows', reason)
                 self.assertIn('uid=1000,gid=1000  to its mount options', reason)
-                self.assertIn('choose another folder for new movies', reason)
+                self.assertIn('choose another folder for new films', reason)
             refused = self.refusal(said={'read': 'read Permission denied'})
             self.assertIn('uid=1000,gid=1000  to its mount options', str(refused))
         # A Linux drive keeps its own advice.
@@ -431,6 +431,12 @@ class SettingsTests(unittest.TestCase):
         more = existing_media.with_choice(config, existing_media.entry_for('movies', self.folder('old-films')))
         self.assertEqual([e['slot'] for e in existing_media.extras(more)], ['movies', 'movies-new', 'movies-2'])
         self.assertEqual(existing_media.library_name(existing_media.extras(more)[2]), 'Movies (your folder 2)')
+        # A folder NekoServer made on an Extra drive (1.1.0) is not "your folder".
+        made = {**existing_media.extras(more)[2], 'made': 'd4'}
+        self.assertEqual(existing_media.library_name(made), 'Movies (Extra drive d4)')
+        self.assertEqual(
+            existing_media.library_name({'holds': 'tv', 'slot': 'tv', 'made': 'd12'}), 'TV Shows (Extra drive d12)'
+        )
         self.assertEqual(existing_media.new_files_folder(more, 'movies'), '/data/existing/movies-new')
         # Taking the first away moves no other folder: the apps' libraries stay valid.
         fewer = existing_media.without_choice(more, 'movies', 'movies')
@@ -867,7 +873,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_the_folder_in_a_library_of_another_kind_is_not_passed(self):
         """Review of 0.51.2: the folder of films in a music library passed, on its path."""
-        for kind, said in (('music', 'which is for music, not for movies'), (None, 'which is for mixed content')):
+        for kind, said in (('music', 'which is for music, not for films'), (None, 'which is for mixed content')):
             mine = {'Name': 'Mine', 'Locations': ['/data/existing/movies/'], 'CollectionType': kind, 'ItemId': '4'}
             client = Jellyfin([mine])
             (row,) = self.libraries(client)
@@ -896,6 +902,53 @@ class LibraryTests(unittest.TestCase):
         # Removed in Jellyfin: nothing left to say. A library elsewhere is nobody's business.
         client.libraries[:] = [{'Name': 'Mine', 'Locations': ['/data/movies', '/media/films'], 'ItemId': '2'}]
         self.assertEqual(self.libraries(client, config=taken_back), [])
+
+    def test_an_empty_library_nekoserver_made_is_removed_and_one_with_films_is_kept(self):
+        """1.1.0, a real server: a folder made on an Extra drive and taken away a minute
+        later left its empty library in Jellyfin, with a step for the person in Jellyfin's
+        settings. A library that lists nothing holds nothing watched: it is removed."""
+
+        class Counting(Jellyfin):
+            listed = 0
+
+            def call(self, endpoint, method='GET', payload=None):
+                if endpoint.startswith('/Items?'):
+                    self.calls.append((method, endpoint))
+                    return {'Items': [], 'TotalRecordCount': self.listed}
+                if method == 'DELETE':
+                    self.calls.append((method, endpoint))
+                    name = urllib.parse.parse_qs(endpoint.split('?')[1])['name'][0]
+                    self.libraries[:] = [x for x in self.libraries if x['Name'] != name]
+                    return {}
+                return super().call(endpoint, method, payload)
+
+        taken_back = existing_media.without_choice(self.config, 'movies')
+        client = Counting()
+        self.libraries(client)
+        self.assertEqual(self.libraries(client, config=taken_back), [])
+        self.assertEqual(client.libraries, [])
+        self.assertIn(('DELETE', '/Library/VirtualFolders?name=Movies+%28your+folder%29'), client.calls)
+        # So is the library of a folder made on an Extra drive, under its own name.
+        on_drive = {'Name': 'Movies (Extra drive d4)', 'Locations': ['/data/existing/movies/'], 'ItemId': '9'}
+        client = Counting([on_drive])
+        self.assertEqual(self.libraries(client, config=taken_back), [])
+        self.assertEqual(client.libraries, [])
+        # With films in it, a look without apply, a library of another name, or one with a
+        # second folder: kept and said, as before.
+        ours = {'Name': 'Movies (your folder)', 'Locations': ['/data/existing/movies'], 'ItemId': '9'}
+        for library, listed, apply in (
+            (ours, 3, True),
+            (ours, 0, False),
+            ({**ours, 'Name': 'Mine'}, 0, True),
+            ({**ours, 'Locations': ['/data/existing/movies', '/media/films']}, 0, True),
+            ({**ours, 'ItemId': None}, 0, True),
+        ):
+            client = Counting([dict(library)])
+            client.listed = listed
+            (row,) = self.libraries(client, apply=apply, config=taken_back)
+            self.assertEqual(row['status'], 'needs_setup', library)
+            self.assertEqual(len(client.libraries), 1, library)
+            self.assertNotIn('DELETE', {method for method, _ in client.calls})
 
     def test_the_library_step_is_reached_once_every_folder_is_taken_back(self):
         import existing_page
@@ -1084,7 +1137,7 @@ class NewFilesTests(unittest.TestCase):
         self.assertIn(f'{self.new} {library / "movies-new"} none bind,ro,nofail', existing_media.fstab_lines(one)[1])
         said = existing_media.stays_words(existing_media.download_only(config, 'movies'))
         self.assertIn('stays connected, used where it is (read-only)', said)
-        self.assertIn('the movies in it stay in your library', said)
+        self.assertIn('the films in it stay in your library', said)
         # And back: a folder of their own takes them from the films' folder, in its place.
         found, _ = self.pc.check(folder=self.new, new_files=True)
         back = existing_media.with_choice(one, existing_media.entry_for('movies', found, use=existing_media.NEW))
@@ -1252,6 +1305,39 @@ class RootFolderTests(unittest.TestCase):
         # NekoServer's own folders are still given; the person's are not, so no app makes
         # a folder in the bare mount point.
         self.assertEqual([path for _, path, _ in self.posted], ['/data/tv', '/data/movies', '/data/music'])
+
+    def test_a_folder_taken_away_leaves_the_apps_list_unless_the_app_keeps_things_there(self):
+        """1.1.0, a real server: a folder for shows taken away on the Media folders page
+        stayed in Sonarr as a place to save new shows in."""
+        deleted = []
+        kept = {'sonarr': [], 'radarr': [{'path': '/data/existing/movies-2/A Film (2020)'}]}
+        self.folders['sonarr'] = [
+            {'id': 4, 'path': '/data/existing/tv-2', 'accessible': True},  # taken away, nothing in it
+            {'id': 5, 'path': '/mnt/own/tv', 'accessible': True},  # the person's own: not NekoServer's business
+            {'id': 6, 'path': '/data/existing/movies', 'accessible': True},  # not a place for shows
+        ]
+        self.folders['radarr'] = [
+            {'id': 7, 'path': '/data/existing/movies-2/', 'accessible': True},  # taken away, a film still there
+            {'id': 8, 'path': '/data/existing/movies-3', 'accessible': True},  # taken away, nothing in it
+        ]
+        answer = self.request
+
+        def request(app, key, endpoint, method='GET', payload=None):
+            if method == 'DELETE':
+                deleted.append((app, endpoint))
+                return {}
+            if endpoint in ('/series', '/movie', '/artist'):
+                return kept.get(app, [])
+            return answer(app, key, endpoint, method, payload)
+
+        self.request = request
+        self.configure(self.chosen())
+        self.assertEqual(deleted, [('sonarr', '/rootfolder/4'), ('radarr', '/rootfolder/8')])
+        # The folder that is connected (films, /data/existing/movies) is never one of them,
+        # and without the settings (setup's first connecting run) nothing is looked for.
+        deleted.clear()
+        self.configure(None)
+        self.assertEqual(deleted, [])
 
 
 class Answer:

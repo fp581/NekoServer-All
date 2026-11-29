@@ -13,14 +13,24 @@
     blocked: '…',
     pending: '·'
   };
+  // The same words for a step and for a group of steps (setup_stages.WORDS).
   const WORDS = {
-    success: 'done',
+    success: 'completed',
     running: 'running',
     needs_setup: 'needs you',
     unavailable: 'not on this PC',
-    failed: 'did not finish',
+    failed: 'failed',
     blocked: 'waiting',
-    pending: ''
+    pending: 'waiting'
+  };
+  // A group's status as a class, for its mark and colour.
+  const GROUP_CLASS = {
+    completed: 'success',
+    running: 'running',
+    'needs you': 'needs_setup',
+    failed: 'failed',
+    waiting: 'pending',
+    'not on this PC': 'unavailable'
   };
   const HEADERS = { 'Content-Type': 'application/json' };
   const chosen = {}; // the switches pressed here that are not saved yet
@@ -36,7 +46,8 @@
   let pageInputs = {}; // the fields of the page shown, by key
   let pickInputs = []; // the tick boxes of a list to pick from (the "pick" page)
   let finishedShown = false; // the finishing screen is up: it stays, also once setup has closed
-  let finishBuilt = false; // the finishing page's cards are made (once: a login shown stays shown)
+  let finishBuilt = null; // the finishing page its cards were made from (once each: a login shown stays shown)
+  let finishQuestion = null; // the question setup waits on while the finishing page is open
 
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -113,6 +124,7 @@
   /* Every card as it stands now. One that needs another (the downloads: films and
      shows, or music) is off and cannot be pressed while none of those is on. The
      caption always says yes or no, in a fixed width, so nothing moves. */
+  let moreSummary = null; // the heading of the first page's folded "More options"
   function showCards() {
     for (const card of cards) {
       const needs = card.extra.needs || [];
@@ -122,6 +134,12 @@
       card.input.disabled = !offered;
       card.node.className = cardClass(card.extra, on, offered);
       card.caption.textContent = on ? 'yes' : 'no';
+    }
+    if (moreSummary) {
+      const on = cards.filter(card => card.more && card.input.checked).length;
+      moreSummary.textContent =
+        'More options: a TV, phone alerts, an AI assistant, a NAS, backup cards' +
+        (on ? ' (' + on + ' switched on)' : ' (none switched on)');
     }
   }
 
@@ -162,41 +180,58 @@
     return 'Needs ' + titles.join(' or ') + ' switched on.';
   }
 
+  /* One choice's card: its switch (saved when pressed), what it needs and installs, and
+     the card it sits inside (a switch inside another's card), if any. */
+  function choiceCard(extra, extras) {
+    const input = el('input', { type: 'checkbox', 'aria-label': extra.title });
+    const caption = el('span', { class: 'caption' });
+    const parent = extra.under ? cards.find(card => card.extra.id === extra.under) : null;
+    const node = cardNode(extra, parent, input, caption);
+    input.addEventListener('change', () => {
+      switches[extra.id] = input.checked;
+      chosen[extra.id] = input.checked;
+      showCards();
+      // One after another: two quick presses sent side by side could arrive the other
+      // way round, and the one pressed first would be the one saved.
+      const change = { [extra.id]: input.checked };
+      saving = saving.then(() => save(change));
+    });
+    // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
+    // so it reads before the card goes grey and nothing moves when it does; a switch
+    // inside its card needs no words, the card it is in says it.
+    if (!parent && extra.needs?.length)
+      node.append(el('small', { class: 'card-small card-needs', text: needsSaid(extra, extras) }));
+    if (extra.installs.length) node.append(...installsOf(extra));
+    return { extra, input, caption, node, parent };
+  }
+
   /* One card for each part a person can leave out, under the heading of its kind. */
   function buildChoices(extras) {
     const box = $('extras');
     box.replaceChildren();
     cards = [];
     let part = '';
+    // The apps are the page; everything after them (the optional extras, the storage
+    // extras) is under "More options", closed: a person who wants photos and films reads
+    // four cards, not twelve. What is switched on in there is counted on its heading.
+    const first = extras.find(extra => extra.part)?.part || '';
+    const more = el('div', { class: 'extras more-cards' });
+    moreSummary = el('summary', { class: 'more-summary' });
+    const folded = el('details', { class: 'more-options', id: 'more-options' }, moreSummary, more);
     for (const extra of extras) {
+      const target = extra.part && extra.part !== first ? more : box;
       if (extra.part && extra.part !== part) {
         part = extra.part;
-        box.append(el('h2', { class: 'part-title', text: part }));
+        target.append(el('h2', { class: 'part-title', text: part }));
       }
-      const input = el('input', { type: 'checkbox', 'aria-label': extra.title });
-      const caption = el('span', { class: 'caption' });
-      const parent = extra.under ? cards.find(card => card.extra.id === extra.under) : null;
-      const node = cardNode(extra, parent, input, caption);
-      input.addEventListener('change', () => {
-        switches[extra.id] = input.checked;
-        chosen[extra.id] = input.checked;
-        showCards();
-        // One after another: two quick presses sent side by side could arrive the other
-        // way round, and the one pressed first would be the one saved.
-        const change = { [extra.id]: input.checked };
-        saving = saving.then(() => save(change));
-      });
-      // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
-      // so it reads before the card goes grey and nothing moves when it does; a switch
-      // inside its card needs no words, the card it is in says it.
-      if (!parent && (extra.needs || []).length)
-        node.append(el('small', { class: 'card-small card-needs', text: needsSaid(extra, extras) }));
-      if (extra.installs.length) node.append(...installsOf(extra));
-      if (parent) parent.node.append(node);
-      else box.append(node);
-      cards.push({ extra, input, caption, node });
+      const { parent, ...card } = choiceCard(extra, extras);
+      if (parent) parent.node.append(card.node);
+      else target.append(card.node);
+      cards.push({ ...card, more: target === more });
     }
+    if (more.children.length) box.append(folded);
     built = true;
+    showCards();
   }
 
   /* The review: what Install will do, as setup's server says it from the settings. */
@@ -211,7 +246,8 @@
       ...review.sections.map(section =>
         el(
           'div',
-          { class: 'review-part' },
+          // Where the files go (first) spans the page instead of a narrow column.
+          { class: section.wide ? 'review-part wide' : 'review-part' },
           el('h2', { text: section.title }),
           el('ul', {}, ...section.lines.map(line => el('li', { text: line })))
         )
@@ -278,19 +314,21 @@
 
   /* The ways to answer: off while an answer is on its way, on again for the next question. */
   function askControls(enabled) {
-    for (const id of ['ask-send', 'ask-page-send', 'ask-page-skip']) $(id).disabled = !enabled;
+    for (const id of ['ask-send', 'ask-page-send', 'ask-page-skip', 'ask-page-again']) $(id).disabled = !enabled;
     for (const b of askButtons()) b.disabled = !enabled;
     for (const input of [...Object.values(pageInputs), ...pickInputs]) input.disabled = !enabled;
     for (const option of $('ask-options').children) option.disabled = !enabled;
   }
 
   /* `fields`: the other answers of a page (the backup times, a password's second entry), sent with the one asked. */
-  async function answer(seq, text, skip = false, fields = null) {
+  async function answer(seq, text, skip = false, fields = null, again = false) {
     askControls(false);
     $('ask-note').textContent = skip ? 'Left for now. Setup goes on in a moment…' : 'Sent. Setup goes on in a moment…';
+    if (again) $('ask-note').textContent = 'Looking at the drives again…';
     try {
       let body = { seq, text };
-      if (skip) body = { seq, text: '', skip: true };
+      if (again) body = { seq, text: '', again: true };
+      else if (skip) body = { seq, text: '', skip: true };
       else if (fields) body = { seq, text, fields };
       const { ok } = await post('api/answer', body);
       if (!ok) $('ask-note').textContent = 'That question was already answered in the terminal.';
@@ -321,6 +359,12 @@
     else void answer(askedSeq, '', true);
   });
 
+  // The storage page's "Look again": setup reads the drives anew and shows the page again
+  // (a drive formatted or plugged in while the page was open). Nothing chosen on it is sent.
+  $('ask-page-again').addEventListener('click', () => {
+    if (askedSeq != null) void answer(askedSeq, '', false, null, true);
+  });
+
   /* ---- pages: related questions shown and answered together.
      Each kind of page says what it asks (prompt), draws its rows (build), reads them
      (values), says why they cannot be sent yet (problem), and names its Send button. */
@@ -334,8 +378,8 @@
       problem: backupTimesProblem,
       send: () => 'Save these times',
       skip: true,
-      note: () =>
-        'Save sends all three at once; in the terminal they are asked one at a time. Skip for now keeps the times shown.'
+      // Most people keep the times shown: said first (1.1.0 review: the note was about the terminal).
+      note: () => 'The times shown are good for most homes: Skip for now keeps them. Change a time, then Save.'
     },
     // A password or PIN chosen now: two hidden fields that must match.
     new_password: {
@@ -369,7 +413,7 @@
     prompt: page =>
       page.steps.length === 1
         ? page.steps[0].title + ' did not finish.'
-        : 'These steps did not finish. Each can be tried again now.',
+        : 'These steps are not finished. Each can be tried now.',
     build: buildRetry,
     values: page => ({ answer: page.leave }),
     problem: () => '',
@@ -720,7 +764,9 @@
     page.choices.forEach((choice, index) => {
       const button = el('button', {
         type: 'button',
-        class: page.kind === 'yesno' && index === 0 ? 'primary' : 'secondary',
+        // The first stands out where Enter alone takes it in the terminal (a yes or no, and
+        // a choice of two whose first is the default): the window says the same default.
+        class: (page.kind === 'yesno' || page.first) && index === 0 ? 'primary' : 'secondary',
         text: choice.label
       });
       button.addEventListener('click', () => {
@@ -752,18 +798,53 @@
      its QR code, and "Show login" for the login it is signed in with. */
   function stepExtras(step) {
     const parts = [];
+    // The phone's app in its store: a code to scan for an iPhone, one for an Android phone.
+    const stores = (step.stores || []).filter(store => qrPicture(store.qr));
+    if (stores.length) {
+      parts.push(
+        el(
+          'div',
+          { class: 'step-stores' },
+          el('small', { class: 'muted', text: 'Get the app: scan the code for your phone with its camera.' }),
+          ...stores.map(store => {
+            const code = el('img', {
+              class: 'login-qr',
+              alt: store.app + ' for ' + store.phone + ' as a QR code',
+              width: '120',
+              height: '120'
+            });
+            code.src = qrPicture(store.qr);
+            return el(
+              'figure',
+              { class: 'step-store' },
+              code,
+              el('figcaption', { text: store.phone + ': ' + store.app })
+            );
+          })
+        )
+      );
+    }
     if (step.address) {
-      const address = el('div', { class: 'step-address' }, el('code', { text: step.address }));
-      if (step.qr) {
+      const address = el(
+        'div',
+        { class: 'step-address' },
+        el('small', { class: 'muted', text: 'The address to enter in the app:' }),
+        el('code', { text: step.address })
+      );
+      if (qrPicture(step.qr)) {
         const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '120', height: '120' });
-        code.src = step.qr;
+        code.src = qrPicture(step.qr);
         address.append(code);
       }
       parts.push(address);
     }
     if (step.login) {
-      const { shown, button, note } = loginParts(step.login);
+      // The username and the password are on the step's own card from the start (1.0.1:
+      // the page that says which app to install and its address shows what to sign in
+      // with too); Hide takes them away.
+      const { shown, button, note, show } = loginParts(step.login);
       parts.push(el('div', { class: 'row-inputs' }, button, note), shown);
+      void show();
     }
     return parts;
   }
@@ -871,11 +952,23 @@
       pickInputs.push(input);
       choice.append(el('label', { class: 'pick-row' }, input, el('span', { class: 'pick-name', text: label })));
     }
+    // The rows to fill in first (the backup password, an app with data already): with
+    // strong passwords made for you, the rest are one line under them, not a row each
+    // (1.1.0 review: the one box to fill came after thirteen rows that said the same).
+    const typedFirst = app => (app.always || app.existing ? 0 : 1);
+    const apps = [...page.apps].sort((a, b) => typedFirst(a) - typedFirst(b));
     const rows = el('div', { class: 'storage accounts', id: 'ask-page-accounts' });
-    for (const app of page.apps) rows.append(accountRow(page, app));
+    for (const app of apps) rows.append(accountRow(page, app));
+    const made = el('p', { class: 'drives-needs accounts-made', id: 'ask-page-made' });
     const problem = el('p', { class: 'drives-needs account-problem', text: page.fields.problem || '' });
-    $('ask-page').replaceChildren(el('p', { class: 'drives-needs', text: page.hint }), choice, rows, problem);
+    $('ask-page').replaceChildren(el('p', { class: 'drives-needs', text: page.hint }), choice, rows, made, problem);
     showAccountRows();
+  }
+
+  // What a password box asks for: a PIN, a password of at least n characters, or a password.
+  function passwordHint(app) {
+    if (app.pin) return 'PIN (6 to 8 digits)';
+    return app.least ? 'Password (at least ' + app.least + ' characters)' : 'Password';
   }
 
   /* One app's row of the accounts page: its user name (or none, for a secret of the server
@@ -892,7 +985,7 @@
     user.value = page.fields['user:' + app.id] || '';
     const password = hiddenInput('pass:' + app.id, 'Password for ' + app.name);
     const again = hiddenInput('again:' + app.id, 'The same password again for ' + app.name);
-    password.placeholder = app.pin ? 'PIN (6 to 8 digits)' : 'Password';
+    password.placeholder = passwordHint(app);
     again.placeholder = 'The same again';
     // A secret of the server itself (the dashboard PIN, the shared folders' password): no user name.
     if (app.secret_only) user.hidden = true;
@@ -907,9 +1000,11 @@
       el('span', { class: 'row-title', text: app.name }),
       typed,
       made,
-      app.existing ? el('small', { text: page.existing }) : null
+      app.existing ? el('small', { text: page.existing }) : null,
+      // Why a row is typed in with either choice (the backup password: never made for you).
+      app.note ? el('small', { text: app.note }) : null
     );
-    accountRows.push({ app, user, password, again, typed, made });
+    accountRows.push({ app, user, password, again, typed, made, node });
     // Off with the other controls while the answer is on its way.
     Object.assign(pageInputs, { ['user:' + app.id]: user, ['pass:' + app.id]: password, ['again:' + app.id]: again });
     return node;
@@ -919,13 +1014,24 @@
     return pickInputs.find(input => input.checked)?.value || '';
   }
 
-  /* A row is typed in with your own logins, and always for an app that has data already. */
+  /* A row is typed in with your own logins, and always for an app that has data already
+     and for the backup password. */
   function showAccountRows() {
+    const madeFor = [];
     for (const row of accountRows) {
-      const typed = accountsMode() === '2' || row.app.existing;
+      const typed = accountsMode() === '2' || row.app.existing || row.app.always;
       row.typed.hidden = !typed;
       row.made.hidden = typed;
+      row.node.hidden = !typed;
+      if (!typed) madeFor.push(row.app.name);
     }
+    const made = $('ask-page-made');
+    made.hidden = !madeFor.length;
+    made.textContent = madeFor.length
+      ? 'Made and saved for you: ' +
+        madeFor.join(', ') +
+        '. Nothing to type for these; Show login shows each one when you need it.'
+      : '';
   }
 
   function accountsValues() {
@@ -957,6 +1063,7 @@
     // No PIN is a choice: phones can then only look at the dashboard.
     if (app.pin && !password && !again) return '';
     if (!password) return app.name + ': fill in a ' + (app.pin ? 'PIN' : 'password') + '.';
+    if (app.least && password.length < app.least) return app.name + ': use at least ' + app.least + ' characters.';
     if (password !== again) return app.name + ': the two passwords are not the same.';
     return '';
   }
@@ -984,11 +1091,43 @@
     );
   }
 
+  // Said after the drive a role recommends: the one chosen before, or the recommended one.
+  function recommendedWord(role) {
+    return role.before ? ' (chosen before)' : ' (recommended)';
+  }
+
   /* How the chosen drive stands, under its line (it changes with the choice). */
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
-    facts.textContent = drive ? [drive.state, drive.caution].filter(Boolean).join(' · ') : '';
+    // A caution that begins by saying what the drive is says it once ("the disk Linux runs
+    // from · It is the disk Linux runs from: …" was said twice).
+    const said = drive?.state && drive.caution?.includes(drive.state) ? '' : drive?.state;
+    facts.textContent = drive ? [said, drive.caution].filter(Boolean).join(' · ') : '';
     if (drive) facts.append(driveDetails(drive));
+  }
+
+  /* The drives no line of the storage page can use, each with why and how to make it
+     usable (a new disk with no filesystem: the command to format it). The lists name such
+     a drive with the first sentence of why only, and it cannot be chosen there, so the way
+     to make it usable was said nowhere on the page but in the terminal's text above it. */
+  function unusableDrives(page) {
+    const seen = new Map();
+    for (const role of page.roles) {
+      for (const drive of role.rows) {
+        const before = seen.get(drive.number) || { what: drive.what, why: drive.why || '', usable: false };
+        seen.set(drive.number, {
+          what: drive.what,
+          why: (drive.why || '').length > before.why.length ? drive.why : before.why,
+          usable: before.usable || !drive.why
+        });
+      }
+    }
+    const unusable = [...seen.values()].filter(drive => !drive.usable && drive.why);
+    if (!unusable.length) return [];
+    return [
+      el('p', { class: 'drives-needs', text: 'Cannot be used yet:' }),
+      ...unusable.map(drive => el('p', { class: 'drives-needs', text: drive.what + ': ' + drive.why }))
+    ];
   }
 
   /* The storage page: every line is a list to choose from. A drive is named by what it
@@ -1006,7 +1145,7 @@
           ' · ' +
           drive.what +
           (drive.why ? ' (not this one: ' + drive.why.split('. ')[0] + ')' : '') +
-          (String(drive.number) === role.recommended ? ' (recommended)' : ''),
+          (String(drive.number) === role.recommended ? recommendedWord(role) : ''),
         off: drive.why
       }));
       options.unshift({ value: '', text: role.optional ? 'None for now' : 'Choose a drive…' });
@@ -1015,11 +1154,24 @@
       const facts = el('small', { class: 'drive-facts', id: 'ask-page-' + role.key + '-facts' });
       select.addEventListener('change', () => driveFacts(role, select, facts));
       driveFacts(role, select, facts);
-      rows.push(row(role.title, [select], 'For ' + role.holds + '. ' + role.needs), facts);
+      // How the drive stands, inside its line (1.1.0 review: "ready to use" and Details
+      // stood under the line's box, apart from it).
+      const line = row(role.title, [select], 'For ' + role.holds + '. ' + role.needs);
+      line.append(facts);
+      rows.push(line);
+      select.addEventListener('change', () => offTaken(page));
     }
+    if (page.places.length)
+      rows.push(
+        el('p', {
+          class: 'drives-needs',
+          text: 'Where each app keeps its files. The recommended place is chosen already; change it only if you want to.'
+        })
+      );
     for (const place of page.places) {
       const options = place.options.map(([value, text]) => ({ value, text }));
       const select = chooser(place.key, place.title, options, page.fields[place.key] || place.recommended || '');
+      select.addEventListener('change', () => offTaken(page));
       // Files kept on the backups' drive: what that means for their backup, said while it is chosen.
       const beside = el('small', { class: 'drive-facts', id: 'ask-page-' + place.key + '-facts' });
       const say = () => {
@@ -1051,8 +1203,41 @@
         );
       } else rows.push(row(place.title, [select], ''), beside);
     }
-    rows.push(el('p', { class: 'drives-needs', text: page.network }));
+    rows.push(...unusableDrives(page), el('p', { class: 'drives-needs', text: page.network }));
     $('ask-page').replaceChildren(el('div', { class: 'storage' }, ...rows));
+    offTaken(page);
+  }
+
+  /* "On a drive of their own: 2 · ..." is not on offer while drive 2 has a line of its own
+     above (the apps drive, say): it is said so, and cannot be chosen (1.1.0 review: it read
+     as a third drive beside the two already chosen). */
+  function offTaken(page) {
+    const taken = takenDrives(page);
+    for (const place of page.places) {
+      const select = pageInputs[place.key];
+      for (const option of select?.children ?? []) markTaken(option, taken);
+      if (select?.selectedOptions?.[0]?.disabled) select.value = place.recommended || '';
+    }
+  }
+
+  // Each drive chosen for a role, by its number: the role's name ("the apps drive").
+  function takenDrives(page) {
+    const taken = {};
+    for (const role of page.roles) {
+      const value = pageInputs[role.key]?.value;
+      if (value && !taken[value]) taken[value] = role.title.toLowerCase();
+    }
+    return taken;
+  }
+
+  // An option "drive:N" is turned off, and says why, while drive N has a role.
+  function markTaken(option, taken) {
+    const value = String(option.value ?? '');
+    if (!value.startsWith('drive:')) return;
+    const role = taken[value.slice('drive:'.length)];
+    option.base ??= option.textContent;
+    option.disabled = !!role;
+    option.textContent = role ? option.base + ' (already the ' + role + ')' : option.base;
   }
 
   /* A role without a drive is said before anything is sent, and so is the offline backup on
@@ -1088,6 +1273,14 @@
         if (askedSeq != null) void answer(askedSeq, step.answer);
       });
       pickInputs.push(button); // off with the other controls while an answer is on its way
+      if (step.card)
+        return el(
+          'div',
+          { class: 'retry' },
+          el('div', { class: 'row-title', text: step.title + (step.card.optional ? ' (optional)' : '') }),
+          ...cardParts(step.card).filter(Boolean),
+          button
+        );
       const fix = step.fix
         ? el(
             'div',
@@ -1120,8 +1313,7 @@
       shown.hidden = true;
       button.textContent = 'Show login';
     };
-    button.addEventListener('click', async () => {
-      if (!shown.hidden) return hide();
+    const show = async () => {
       note.textContent = '';
       let login = null;
       try {
@@ -1135,51 +1327,136 @@
       }
       showLogin(shown, login);
       button.textContent = 'Hide';
-    });
-    return { shown, button, note };
+    };
+    button.addEventListener('click', () => (shown.hidden ? show() : hide()));
+    return { shown, button, note, show };
   }
 
-  /* One card for each saved login: its name and username, and "Show login", which asks
-     setup's own server for the password (and a QR code of it) and shows it until Hide. */
+  /* A card for one saved login: its name and username, and "Show login", which asks
+     setup's own server for the password and shows it until Hide. */
+  function loginCard(app) {
+    const { shown, button, note } = loginParts(app.id);
+    return el(
+      'div',
+      { class: 'retry login' },
+      el('div', { class: 'row-title', text: app.title }),
+      el('p', { class: 'retry-why', text: 'Username: ' + app.username }),
+      shown,
+      button,
+      note
+    );
+  }
+
   function buildLogins(page) {
     pageInputs = {};
     pickInputs = [];
-    const cards = page.apps.map(app => {
-      const { shown, button, note } = loginParts(app.id);
-      return el(
-        'div',
-        { class: 'retry login' },
-        el('div', { class: 'row-title', text: app.title }),
-        el('p', { class: 'retry-why', text: 'Username: ' + app.username }),
-        shown,
-        button,
-        note
-      );
-    });
-    $('ask-page').replaceChildren(...cards);
+    $('ask-page').replaceChildren(...page.apps.map(loginCard));
   }
 
-  /* The password as text you can copy, and as a QR code for the phone's camera. */
-  function showLogin(target, login) {
-    const field = el('input', { type: 'text', readonly: '', 'aria-label': 'Password', class: 'login-password' });
-    field.value = login.password;
+  /* A step that sends you to a page in your browser (guided_setup.handoff). Before 1.1.0
+     the window showed only its yes or no, the steps and the link were in the terminal
+     alone, and every "Not yet" opened the page again in a new tab. Now the page has, in
+     one place: what to do and why (the Tailscale steps), the address as a link to click
+     or copy (with its QR code there), "Open again", which asks setup to open it once
+     more, "Check again", which runs the step's check without opening anything, and
+     "Show login" for the step's saved login. Setup knows only that it opened the page,
+     not whether that tab is still open, so nothing here says it is. */
+  function buildHandoff(page) {
+    const target = $('ask-handoff');
+    const shown = page?.handoff;
+    target.hidden = !shown;
+    if (!shown) {
+      target.replaceChildren();
+      return;
+    }
+    const parts = [];
+    if (shown.why) parts.push(el('p', { class: 'retry-why', text: shown.why }));
+    const steps = shown.steps || [];
+    if (steps.length)
+      parts.push(
+        el('ol', { class: 'handoff-steps', id: 'ask-handoff-steps' }, ...steps.map(line => el('li', { text: line })))
+      );
+    const links = shown.links || [];
+    parts.push(...links.map(handoffLink));
+    if (steps.length && !links.length && shown.missing) parts.push(el('p', { class: 'muted', text: shown.missing }));
+    const buttons = [];
+    if (shown.open) buttons.push(handoffButton('open', 'Open again', 'Opening the page again…'));
+    if (shown.check) buttons.push(handoffButton('check', 'Check again', 'Checking again…'));
+    if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
+    parts.push(...(shown.logins || []).map(loginCard));
+    target.replaceChildren(...parts);
+  }
+
+  /* A QR code as setup draws it: an SVG picture in the answer itself. Anything else
+     (an address to load from, a script) is not a QR code, and shows nothing. */
+  function qrPicture(value) {
+    const picture = String(value || '');
+    return /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+=*$/.test(picture) ? picture : '';
+  }
+
+  /* The page's address as text to copy (with Copy), and its QR code when setup made one.
+     Not a link: the address comes from setup's answer, and "Open again" opens it in the
+     browser setup started, so the window never turns that text into something to click. */
+  function handoffLink(link) {
+    const box = el(
+      'div',
+      { class: 'step-address' },
+      loginValue('The page for this step: copy it into your browser', String(link.url || ''), 'step-url')
+    );
+    if (qrPicture(link.qr)) {
+      const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
+      code.src = qrPicture(link.qr);
+      box.append(code);
+    }
+    return box;
+  }
+
+  /* "Open again" and "Check again": the word the terminal takes for each, sent as the answer. */
+  function handoffButton(word, label, note) {
+    const button = el('button', { type: 'button', class: 'secondary', id: 'ask-handoff-' + word, text: label });
+    button.addEventListener('click', () => {
+      if (askedSeq == null) return;
+      void answer(askedSeq, word);
+      $('ask-note').textContent = note;
+    });
+    pickInputs.push(button); // off with the other controls while the answer is on its way
+    return button;
+  }
+
+  /* One of a login's two values, as large text a phone's camera reads, with Copy.
+     `look`: the field's class (a page's address is smaller text, the whole of it shown). */
+  function loginValue(name, value, look = 'login-password') {
+    const field = el('input', { type: 'text', readonly: '', 'aria-label': name, class: look });
+    field.value = value;
     const copy = el('button', { type: 'button', class: 'secondary', text: 'Copy' });
     copy.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(login.password);
+        await navigator.clipboard.writeText(value);
         copy.textContent = 'Copied';
       } catch {
         field.select?.();
         copy.textContent = 'Select and copy it';
       }
     });
-    const parts = [el('div', { class: 'row-inputs' }, field, copy)];
-    if (login.qr) {
-      const code = el('img', { class: 'login-qr', alt: 'The password as a QR code', width: '180', height: '180' });
-      code.src = login.qr;
-      parts.push(code, el('small', { text: 'Scan it with the phone camera: it shows the password as text to paste.' }));
-    }
-    target.replaceChildren(...parts);
+    return el(
+      'div',
+      { class: 'login-value' },
+      el('small', { class: 'muted', text: name }),
+      el('div', { class: 'row-inputs' }, field, copy)
+    );
+  }
+
+  /* The username and the password as text to copy, far apart (setup.css): a phone's
+     camera pointed at one does not take the other with it. No QR code of either: the
+     page's codes are for the phone's apps and the server's address. */
+  function showLogin(target, login) {
+    // The line of help is first: nothing else stands near the password.
+    target.replaceChildren(
+      el('small', { text: 'Point the phone camera at one, hold on the text and copy it. Capital letters matter.' }),
+      loginValue('Username', login.username),
+      el('div', { class: 'login-apart', 'aria-hidden': 'true' }),
+      loginValue('Password', login.password)
+    );
     target.hidden = false;
   }
 
@@ -1211,6 +1488,7 @@
     const problem = kind.problem(page, values);
     if (problem) {
       $('ask-note').textContent = problem;
+      $('ask-note').className = 'muted small problem';
       return;
     }
     // The terminal's prompt stands for one field: its answer is that value, the rest ride along.
@@ -1300,6 +1578,71 @@
     $('ask-page-send').hidden = kind.sends ? !kind.sends(page) : false;
     $('ask-page-skip').hidden = !(typeof kind.skip === 'function' ? kind.skip(page) : kind.skip);
     $('ask-page-skip').textContent = page.skip_label || 'Skip for now';
+    $('ask-page-again').hidden = page.again !== true;
+  }
+
+  const ECHO = /\(from the setup window\)\s*$/;
+
+  /* ---- no terminal text in the window (1.1.0, from the person: "no spillage of CLI text").
+     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
+     skips", "Type 1 or 2, then press Enter"), its headings ("=== ... ==="), its echo of the
+     window's answers, its numbered lists and Linux's device details. The window has its own
+     buttons and lists for all of these, so they are taken out of everything it shows from
+     the terminal: a question's words, the lines above it, and the reply to an answer. */
+  // The parts of a question that only say how to answer in the terminal.
+  const ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
+  const BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
+  const KEYS = /\b(?:Enter|press|type)\b/i;
+  const HOW_TO_TYPE = [
+    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
+    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
+  ];
+  // A whole line that is about the terminal alone.
+  const TERMINAL_LINE = [
+    ECHO,
+    /^(?:={3}|-{3}|─{3})/, // a heading or a ruled line
+    /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i,
+    /^Details: /, // Linux's own names for a drive (the window's lists have Details)
+    /^Tip: .*\btype r\b/i,
+    /^\[?\d{1,3} ?[\]).:=] / // a numbered line of a list: the window shows its own buttons
+  ];
+
+  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
+  // whole question, less its keys.
+  function plainPrompt(text, whole = true) {
+    let plain = String(text || '')
+      .replace(ANSWER_KEYS, '')
+      .replace(BRACKET, words => (KEYS.test(words) ? '' : words));
+    if (whole) for (const pattern of HOW_TO_TYPE) plain = plain.replace(pattern, '');
+    // "Press Enter when the drive is ready…": the window's button is Send.
+    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
+    plain = plain.replace(/\s+/g, ' ').trim();
+    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
+    if (!plain && whole) return plainPrompt(text, false);
+    return plain || 'Your answer';
+  }
+
+  // `buttons`: the numbered lines are the window's buttons, so not said again as lines.
+  function plainLines(lines, buttons = false) {
+    const rules = buttons ? TERMINAL_LINE : TERMINAL_LINE.slice(0, -1);
+    return lines.map(line => line.trim()).filter(line => line && !rules.some(pattern => pattern.test(line)));
+  }
+  const SAID_LINES = 3; // more than this since the last answer is a listing, not a reply to it
+
+  /* A question in its own words (an 'ask' page) hides the terminal's text above it. What the
+     terminal said back to the last answer is shown, though: why it was not taken ("D:/Movies
+     is not a folder on this PC"), or why the next question comes ("... may read /srv/films
+     but not write there"). Before 1.1.0's review the window only emptied the box. Only the
+     lines after the window's last answer, and only a few: a list is not a reply. */
+  function showSaid(page, context) {
+    let said = [];
+    if (page?.form === 'ask' && !page.above) {
+      const echoed = context.map(line => ECHO.test(line)).lastIndexOf(true);
+      said = plainLines(context.slice(echoed + 1));
+      if (said.length > SAID_LINES) said = [];
+    }
+    $('ask-said').textContent = said.join(' ');
+    $('ask-said').hidden = !said.length;
   }
 
   function showQuestion(q, current) {
@@ -1315,26 +1658,17 @@
     if (q.seq === askedSeq) return; // already on screen; keep what is being typed
     askedSeq = q.seq;
     askedQuestion = q;
-    $('ask-label').textContent = current ? 'A QUESTION · ' + current.title : 'A QUESTION';
-    const context = $('ask-context');
-    context.textContent = q.context.join('\n');
     const page = pageOf(q);
-    // A list to pick from shows every row itself (the terminal's last lines are its tail),
-    // and the retry cards say what the terminal said.
-    // A question in its own words shows what came before it only when it is about that.
-    const alone =
-      ['pick', 'retry', 'logins', 'drives', 'part'].includes(page?.form) || (page?.form === 'ask' && !page.above);
-    context.hidden = !q.context.length || alone;
-    context.scrollTop = context.scrollHeight; // the last lines matter most
-    let prompt = q.text;
-    if (page) prompt = PAGES[page.form].prompt(page);
-    else if (q.secret) prompt = q.text + ' (hidden while you fill it in, here or in the terminal)';
-    $('ask-prompt').textContent = prompt;
+    showContext(q, page);
+    const label = page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION';
+    $('ask-label').textContent = current ? label + ' · ' + current.title : label;
+    $('ask-prompt').textContent = promptOf(q, page);
     const yesno = q.kind === 'yesno' && !page; // a page has its own buttons
     $('ask-answer').hidden = yesno || !!page;
     $('ask-yesno').hidden = !yesno;
     $('ask-skip').hidden = !canSkip(q);
     showPage(q, page);
+    buildHandoff(q.page);
     showChoices(page || yesno ? { ...q, context: [] } : q);
     const input = $('ask-input');
     input.type = q.secret ? 'password' : 'text';
@@ -1343,35 +1677,161 @@
     input.disabled = false;
     askControls(true);
     $('ask-note').textContent = page ? PAGES[page.form].note(page) : askNote(q, yesno);
+    $('ask-note').className = 'muted small';
     if (page) Object.values(pageInputs)[0]?.focus();
     else if (!yesno) input.focus();
   }
 
+  // What the terminal said before the question, in plain words, where it is about the question.
+  function showContext(q, page) {
+    const context = $('ask-context');
+    // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
+    // the terminal's record, not news: a page answered all at once left a block of them above
+    // the next question (1.1.0 review: the accounts page under the backup times' echo).
+    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
+    const lines = plainLines(q.context, buttons);
+    context.textContent = lines.join('\n');
+    // A list to pick from shows every row itself (the terminal's last lines are its tail),
+    // and the retry cards say what the terminal said.
+    // A question in its own words shows what came before it only when it is about that.
+    // The backup times and the accounts are pages that say everything themselves.
+    const alone =
+      ['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form) ||
+      (page?.form === 'ask' && !page.above);
+    context.hidden = !lines.length || alone;
+    showSaid(page, q.context);
+    context.scrollTop = context.scrollHeight; // the last lines matter most
+  }
+
+  // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
+  // The storage page is a page of choices, so its label says so (1.1.0 review).
+  function promptOf(q, page) {
+    if (page) return PAGES[page.form].prompt(page);
+    if (q.secret) return plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
+    return plainPrompt(q.text);
+  }
+
   /* ---- while it runs */
 
-  function stepList(target, steps, current) {
-    target.replaceChildren();
-    for (const s of steps) {
-      const word = s.status in WORDS ? WORDS[s.status] : s.status;
-      const item = el(
-        'li',
-        { class: s.status },
-        el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[s.status] || '·' }),
-        el(
-          'div',
-          {},
-          s.title + (word ? ' — ' + word : ''),
-          s.reason && s.status !== 'success' ? el('small', { text: s.reason }) : null
-        )
-      );
-      if (s.status === 'running') item.setAttribute('aria-current', 'step');
-      target.append(item);
-      // Keep the step under way in view as the list moves on (not on every poll).
-      if (s.status === 'running' && current !== shownCurrent) {
-        item.scrollIntoView({ block: 'center' });
-        shownCurrent = current;
-      }
+  /* ---- where the person is: the six stages at the top, on every page */
+
+  function showStages(stages) {
+    const list = $('stages');
+    list.hidden = !stages;
+    if (!stages) return;
+    list.replaceChildren(
+      ...stages.map(stage => {
+        const item = el(
+          'li',
+          { class: 'stage ' + stage.state },
+          el('span', { class: 'stage-number', 'aria-hidden': 'true', text: String(stage.number) }),
+          el('span', { text: stage.title })
+        );
+        if (stage.state === 'now') item.setAttribute('aria-current', 'step');
+        return item;
+      })
+    );
+  }
+
+  /* ---- the steps, under a few headings */
+
+  /* What a step that did not finish says, each on its own line: what failed, what still
+     works, what you can do (with the known fix's steps), whether a retry is safe. The
+     step's own reason and the log file are under "Show details". `key`: a card in the
+     step list, made again on every poll, keeps its details open once opened. */
+  const cardsOpen = {};
+  function cardParts(card, key) {
+    const lines = card.lines.map(([label, text]) =>
+      el('div', { class: 'card-line' }, el('b', { text: label }), el('span', { text: text }))
+    );
+    const fix = card.fix
+      ? el('ol', { class: 'retry-fix' }, ...card.fix.steps.map(line => el('li', { text: line })))
+      : null;
+    const details = el(
+      'details',
+      { class: 'card-details' },
+      el('summary', { text: 'Show details' }),
+      el('p', { class: 'retry-why', text: card.reason }),
+      card.log ? el('p', { class: 'muted', text: 'The full log: ' + card.log }) : null
+    );
+    if (key) {
+      details.open = !!cardsOpen[key];
+      details.addEventListener('toggle', () => {
+        cardsOpen[key] = details.open;
+      });
     }
+    return [el('div', { class: 'card-lines' }, ...lines), fix, details];
+  }
+
+  function stepTitle(s) {
+    return s.title + (s.optional ? ' (optional)' : '');
+  }
+
+  /* One step's row: its mark, its title and status, and under it its reason, or the
+     whole card when it did not finish. */
+  function stepRow(s, current) {
+    const word = s.status in WORDS ? WORDS[s.status] : s.status;
+    const said = s.card
+      ? cardParts(s.card, s.id)
+      : [s.reason && s.status !== 'success' ? el('small', { text: s.reason }) : null];
+    const item = el(
+      'li',
+      { class: s.status + (s.optional ? ' optional' : '') },
+      el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[s.status] || '·' }),
+      el('div', {}, stepTitle(s) + (word ? ': ' + word : ''), ...said)
+    );
+    if (s.status === 'running') item.setAttribute('aria-current', 'step');
+    // Keep the step under way in view as the list moves on (not on every poll).
+    if (s.status === 'running' && current !== shownCurrent) {
+      queueMicrotask(() => item.scrollIntoView({ block: 'center' }));
+      shownCurrent = current;
+    }
+    return item;
+  }
+
+  const opened = {}; // the groups opened or closed here by the person, by title: kept over each poll
+
+  /* A heading with its status, folded open on its steps. It is open at first while one of
+     them runs or needs the person (setup says which); once the person opens or closes
+     it, it stays as they left it. */
+  function groupItem(group, rows) {
+    const open = group.title in opened ? opened[group.title] : group.open;
+    const kind = GROUP_CLASS[group.status] || 'pending';
+    const node = el(
+      'details',
+      // Its own name for the status: "running" alone is the class of the window's two-column
+      // layout, and gave an open group that layout (its steps squeezed beside its heading).
+      { class: 'group group-' + kind },
+      el(
+        'summary',
+        {},
+        el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[kind] || '·' }),
+        el('span', { class: 'group-title', text: group.title }),
+        el('span', { class: 'group-status', text: group.status })
+      ),
+      el('ol', { class: 'group-steps' }, ...rows)
+    );
+    node.open = open;
+    node.addEventListener('toggle', () => {
+      if (node.open !== open) opened[group.title] = node.open;
+    });
+    return el('li', { class: 'group-row' }, node);
+  }
+
+  function stepList(target, steps, current, groups) {
+    if (!groups?.length) {
+      target.replaceChildren(...steps.map(s => stepRow(s, current)));
+      return;
+    }
+    const byId = Object.fromEntries(steps.map(s => [s.id, s]));
+    target.replaceChildren(
+      ...groups.map(group =>
+        groupItem(
+          group,
+          group.steps.filter(id => byId[id]).map(id => stepRow(byId[id], current))
+        )
+      )
+    );
   }
 
   function showCurrent(state, current) {
@@ -1384,11 +1844,34 @@
       box.append(el('div', { class: 'eyebrow', text: 'Installing' }));
       for (const p of current.packages)
         box.append(
-          el('span', { class: 'package' }, el('b', { text: p.name }), p.explanation ? ' — ' + p.explanation : '')
+          el('span', { class: 'package' }, el('b', { text: p.name }), p.explanation ? ' · ' + p.explanation : '')
         );
     }
-    $('now-notes').replaceChildren(...current.notes.map(n => el('li', { text: n })));
+    showDetails(current.notes, state.log);
   }
+
+  /* The step's own last log lines, folded under "Show details" so they never fill the
+     card: what is happening is said above them in plain words. */
+  function showDetails(notes, log) {
+    $('now-details').hidden = !notes.length && !log;
+    $('now-notes').replaceChildren(...notes.map(n => el('li', { text: n })));
+    $('now-log').textContent = log ? 'The full log is in ' + log : '';
+  }
+
+  // "Show details" stays open once the person opens it, also after a reload of the window.
+  const DETAILS_KEY = 'neko-setup-details';
+  try {
+    $('now-details').open = localStorage.getItem(DETAILS_KEY) === 'open';
+  } catch {
+    /* no storage here: it starts closed */
+  }
+  $('now-details').addEventListener('toggle', () => {
+    try {
+      localStorage.setItem(DETAILS_KEY, $('now-details').open ? 'open' : 'closed');
+    } catch {
+      /* no storage here: it is not remembered */
+    }
+  });
 
   /* A menu of its own: its name, and what the terminal said last (the same words). */
   function showSession(session) {
@@ -1396,7 +1879,7 @@
     $('now-title').textContent = session.title;
     $('now-text').textContent = session.lines.join('\n');
     $('now-packages').replaceChildren();
-    $('now-notes').replaceChildren();
+    showDetails([], '');
   }
 
   function showBetween(state) {
@@ -1405,7 +1888,7 @@
     $('now-title').textContent = 'Getting the next step ready…';
     $('now-text').textContent = waiting.length ? 'Still needs you: ' + waiting.map(s => s.title).join(', ') : '';
     $('now-packages').replaceChildren();
-    $('now-notes').replaceChildren();
+    showDetails([], state.log);
   }
 
   function progress(state) {
@@ -1450,7 +1933,7 @@
     else showBetween(state);
     $('running').className = state.session ? 'running alone' : 'running';
     $('steps').hidden = !!state.session;
-    stepList($('steps'), state.steps, state.current);
+    stepList($('steps'), state.steps, state.current, state.groups);
   }
 
   /* How one thing stands: its label, a mark for its state, and the words for it. */
@@ -1495,49 +1978,129 @@
     );
   }
 
-  /* The finishing page: a card for each app, the backups, what still waits, the dashboard. */
-  function buildFinish(page) {
-    const cards = page.apps.map(app => {
-      const parts = [
-        el('div', { class: 'row-title', text: app.name }),
-        el('div', { class: 'finish-states' }, ...app.states.map(stateChip))
-      ];
-      const buttons = [];
-      if (app.url) {
-        parts.push(el('code', { text: app.url }));
-        buttons.push(
-          el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
-        );
+  /* One address of an app: where it is, how it stands (checked from here or not), and Open. */
+  function addressRow(address) {
+    const parts = [el('b', { text: address.label + ': ' })];
+    if (address.url) {
+      parts.push(
+        el('code', { text: address.url }),
+        el('a', { class: 'secondary button', href: address.url, target: '_blank', rel: 'noopener', text: 'Open' })
+      );
+    }
+    parts.push(el('small', { class: 'muted', text: address.words }));
+    return el('div', { class: 'finish-address ' + (address.state || 'not_tested') }, ...parts);
+  }
+
+  /* How signing in to an app stands: its account, its saved login, this PC's Firefox, phones and TVs. */
+  function signinPart(signin) {
+    if (!signin?.states?.length) return null;
+    const parts = [el('div', { class: 'finish-states' }, ...signin.states.map(stateChip))];
+    if (signin.devices) parts.push(el('small', { class: 'muted', text: signin.devices }));
+    return el('div', { class: 'finish-signin' }, ...parts);
+  }
+
+  /* An app's card: its states, its addresses, how signing in stands, its buttons and its test. */
+  function appCard(app) {
+    const parts = [
+      el('div', { class: 'row-title', text: app.name }),
+      el('div', { class: 'finish-states' }, ...app.states.map(stateChip))
+    ];
+    const addresses = app.addresses || [];
+    parts.push(...addresses.map(addressRow));
+    const buttons = [];
+    // An app with neither address set up opens on this PC only.
+    if (app.url && !addresses.some(address => address.url)) {
+      parts.push(el('code', { text: app.url }));
+      buttons.push(
+        el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
+      );
+    }
+    const signin = signinPart(app.signin);
+    if (signin) parts.push(signin);
+    let shown = null;
+    if (app.login) {
+      const login = loginParts(app.login);
+      buttons.push(login.button, login.note);
+      shown = login.shown;
+    }
+    if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
+    if (shown) parts.push(shown);
+    if (app.test) parts.push(testRow(app.test));
+    return el('div', { class: 'retry finish-app' }, ...parts);
+  }
+
+  /* "Try this step again" on the finishing page: setup is waiting on its last question
+     (press Enter in the terminal), and this button answers it with the step to run. */
+  function retryButton(step) {
+    const button = el('button', { type: 'button', class: 'primary', text: 'Try this step again' });
+    const note = el('small', { class: 'muted' });
+    button.addEventListener('click', async () => {
+      const seq = finishQuestion?.seq;
+      if (seq == null) {
+        note.textContent = 'Setup is not waiting for this window any more. Run setup again to try this step.';
+        return;
       }
-      let shown = null;
-      if (app.login) {
-        const login = loginParts(app.login);
-        buttons.push(login.button, login.note);
-        shown = login.shown;
+      button.disabled = true;
+      let sent = null;
+      try {
+        sent = await post('api/answer', { seq, text: step });
+      } catch {
+        /* said below */
       }
-      if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
-      if (shown) parts.push(shown);
-      if (app.test) parts.push(testRow(app.test));
-      return el('div', { class: 'retry finish-app' }, ...parts);
+      if (!sent?.ok) {
+        button.disabled = false;
+        note.textContent = 'That did not reach setup. Try again, or run setup again later.';
+      }
     });
-    const list = (title, lines) =>
-      lines.length
-        ? el(
-            'div',
-            { class: 'retry' },
-            el('div', { class: 'row-title', text: title }),
-            el('ul', {}, ...lines.map(line => el('li', { text: line })))
-          )
-        : null;
+    return [button, note];
+  }
+
+  /* Something left to do: how it stands, what is left in plain words, and its button. */
+  function itemRow(item) {
+    const parts = [el('span', { text: item.text })];
+    if (item.todo) parts.push(el('small', { class: 'muted', text: item.todo }));
+    if (item.retry) parts.push(el('div', { class: 'row-inputs' }, ...retryButton(item.retry)));
+    return el('li', {}, ...parts);
+  }
+
+  /* A titled list of the finishing page's items (with a line under the title), or nothing. */
+  function itemList(title, items, under) {
+    if (!items?.length) return null;
+    const note = under ? el('small', { class: 'muted', text: under }) : null;
+    return el(
+      'div',
+      { class: 'retry' },
+      el('div', { class: 'row-title', text: title }),
+      note,
+      el('ul', {}, ...items.map(itemRow))
+    );
+  }
+
+  /* The finishing page: a card for each app, what is left, the backups, the dashboard,
+     and how to come back later. */
+  function buildFinish(page) {
+    const cards = page.apps.map(appCard);
+    const portal = page.portal
+      ? el(
+          'div',
+          { class: 'retry' },
+          el('div', { class: 'row-title', text: 'Your apps at home (the app menu)' }),
+          addressRow({ label: 'At home', ...page.portal })
+        )
+      : null;
+    const note = page.reach_note && cards.length ? el('small', { class: 'muted', text: page.reach_note }) : null;
+    // What needs fixing or waits for you comes first, above the apps' cards (1.1.0 review:
+    // "Setup needs attention" was followed by every app before the thing to fix).
+    const first = [itemList('Needs fixing', page.attention), itemList('Still waiting for you', page.waiting)];
     const more = [
-      list('Needs fixing', page.attention),
-      list('Still waiting for you', page.waiting),
+      portal,
       el(
         'div',
         { class: 'retry' },
         el('div', { class: 'row-title', text: 'Backups' }),
         el('div', { class: 'finish-states' }, ...page.backups.map(stateChip))
       ),
+      itemList('Optional', page.optional, 'Nothing else waits for these.'),
       page.tests.length
         ? el(
             'div',
@@ -1573,42 +2136,63 @@
         )
       );
     }
+    if ((page.later || []).length) {
+      more.push(
+        el(
+          'div',
+          { class: 'retry finish-later' },
+          el('div', { class: 'row-title', text: 'Coming back later' }),
+          ...page.later.map(line => el('small', { text: line }))
+        )
+      );
+    }
     const intro = page.subheading ? el('p', { class: 'muted', text: page.subheading }) : null;
-    $('finish-page').replaceChildren(...[intro].filter(Boolean), ...cards, ...more.filter(Boolean));
+    $('finish-page').replaceChildren(
+      ...[intro, ...first].filter(Boolean),
+      ...cards,
+      ...[note, ...more].filter(Boolean)
+    );
   }
 
   function renderFinished(state) {
     progress(state);
-    // Setup's own verdict (the first checkup included), as the terminal shows it.
-    const ready = state.complete === true;
+    // The run's one outcome (wizard.judge): the terminal's headline, this heading, the
+    // badge and the label all say it. Without it, setup's own verdict as before.
+    const outcome = state.outcome;
+    const ready = outcome ? outcome.outcome === 'ready' : state.complete === true;
     const title = state.title || (ready ? 'NekoServer is ready' : 'NekoServer is almost ready');
     // The finishing page's own heading (finish_page: what was checked) when setup made one,
     // on every render: the terminal's title is only for a setup without that page.
     $('finish-title').textContent = state.finish_page ? state.finish_page.heading : title;
     // Stopped before the steps began (a site that could not be reached, say): not "finished".
-    $('finish-label').textContent = state.stopped ? 'STOPPED' : 'FINISHED';
-    let word = 'Needs you';
-    if (ready) {
-      word = 'Ready';
-    } else if (state.stopped) {
+    let label = outcome?.label || (ready ? 'FINISHED' : 'NOT FINISHED YET');
+    let word = outcome?.badge || (ready ? 'Ready' : 'Needs you');
+    if (state.stopped) {
+      label = 'STOPPED';
       word = 'Stopped';
     }
-    badge(word, ready ? 'done' : 'waiting');
-    // The finishing page, when setup made one: cards and buttons, no command lines.
+    $('finish-label').textContent = label;
+    badge(word, ready && !state.stopped ? 'done' : 'waiting');
+    // The question setup waits on while the page is open ("Try this step again" answers it).
+    finishQuestion = state.question;
+    // The finishing page, when setup made one: cards and buttons, no command lines. Made
+    // again only when it is a new one (after a step tried again), so a login shown stays.
     const page = state.finish_page;
     $('finish-page').hidden = !page;
     $('finish-lines').hidden = !!page;
-    if (page && !finishBuilt) {
+    const built = page ? JSON.stringify(page) : null;
+    if (page && finishBuilt !== built) {
       buildFinish(page);
-      finishBuilt = true;
+      finishBuilt = built;
     }
     // The terminal's ruled lines and its own title are the card's title here.
     $('finish-lines').textContent = state.finish
       .filter(l => !/^=+$/.test(l.trim()) && l.trim().replace(/!$/, '') !== title.replace(/!$/, ''))
+      .filter(l => !l.trim() || plainLines([l]).length)
       .join('\n')
       .trim();
     $('steps-final').hidden = !state.steps.length;
-    stepList($('steps-final'), state.steps, null);
+    stepList($('steps-final'), state.steps, null, state.groups);
     finishedShown = true;
   }
 
@@ -1617,6 +2201,7 @@
     const phase = state.phase;
     for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== phase;
     $('progress').hidden = phase === 'choose' || !state.total;
+    showStages(state.stages);
     if (phase === 'choose') renderChoose(state);
     if (phase === 'running') renderRunning(state);
     if (phase === 'finished') renderFinished(state);
@@ -1637,6 +2222,7 @@
       badge('Setup closed', 'off');
       return;
     }
+    $('stages').hidden = true;
     const shown = why === 'moved' ? 'moved' : 'gone';
     for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== shown;
     badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off');

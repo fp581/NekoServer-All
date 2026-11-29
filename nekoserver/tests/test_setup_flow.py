@@ -126,6 +126,13 @@ class PreflightTests(unittest.TestCase):
         self.assertLess(second, script.index('exec python3 "$ROOT/installer.py"'))
 
 
+def wizard_badge(outcome):
+    """(the badge, the label) setup sends with an outcome (wizard.OUTCOME_BADGE)."""
+    import wizard
+
+    return wizard.OUTCOME_BADGE[outcome]
+
+
 class SetupWindowTests(unittest.TestCase):
     """setup.js run in Node against a stand-in page (skipped without Node)."""
 
@@ -618,7 +625,7 @@ class SetupWindowTests(unittest.TestCase):
         page = self.retry_page(steps, '')
         question = 'Retry one now? Type its number (Enter alone: finish): '
         seen = self.page([self.asked(question, page)])
-        self.assertEqual(seen['prompt'], 'These steps did not finish. Each can be tried again now.')
+        self.assertEqual(seen['prompt'], 'These steps are not finished. Each can be tried now.')
         self.assertEqual([card[0] for card in seen['retry']], ['Docker', 'Tailscale'])
         self.assertEqual(seen['retry'][1], ['Tailscale', 'Sign in to Tailscale', 'Retry this step'])  # no fix known
         self.assertEqual(seen['send'], 'Finish')
@@ -636,7 +643,7 @@ class SetupWindowTests(unittest.TestCase):
         page = {'form': 'logins', 'fields': {'answer': ''}, 'asking': 'answer', 'apps': apps}
         question = 'Show a login now? Type its number (Enter alone: go on): '
         fetched = 'fetched-' + 'x' * 12
-        login = {'ok': True, 'username': 'neko_ab12', 'password': fetched, 'qr': 'data:image/svg+xml;base64,QR'}
+        login = {'ok': True, 'username': 'neko_ab12', 'password': fetched}
         # Until the button is pressed nothing of the password is on the page.
         seen = self.page([self.asked(question, page, login=login)])
         self.assertEqual(seen['prompt'], 'Your login for this step is saved on this server.')
@@ -652,9 +659,10 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, page, login=login, showLogin=1)])
         self.assertEqual(seen['posts'], [['api/login', {'app': 'jellyfin'}]])
         shown = seen['logins'][0]
-        self.assertEqual(
-            (shown['hidden'], shown['password'], shown['qr'], shown['button']), (False, fetched, login['qr'], 'Hide')
-        )
+        self.assertEqual((shown['hidden'], shown['password'], shown['button']), (False, fetched, 'Hide'))
+        # 1.0.1: the username is shown too, with a space between it and the password for a
+        # phone's camera to copy one without the other, and no QR code of either.
+        self.assertEqual((shown['shownUser'], shown['apart'], shown['pictures']), ('neko_ab12', 'login-apart', 0))
         self.assertTrue(seen['logins'][1]['hidden'])
         # Pressed again it is hidden, and gone from the page.
         seen = self.page([self.asked(question, page, login=login, showLogin=[1, 1])])
@@ -755,7 +763,7 @@ class SetupWindowTests(unittest.TestCase):
         page = {
             'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': self.DRIVES, 'skippable': False,
             'what': 'Choose the drive for your apps, photos and music (the apps drive).',
-            'needs': 'It needs at least 20 GB free, so a drive of 22 GB or more (100 GB or more is recommended).',
+            'needs': 'It needs at least 20 GB free (a drive of 22 GB or more). 100 GB or more is recommended.',
             'names': names,
         }  # fmt: skip
         question = (
@@ -817,16 +825,17 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, page)])
         self.assertEqual((seen['prompt'], seen['send'], seen['skipHidden']), (page['title'], 'Save these logins', True))
         # Strong passwords made for you is chosen to begin with: Jellyfin's row only says so;
-        # Immich has data already, so its current login is typed in whatever the choice.
+        # Immich has data already, so its current login is typed in whatever the choice, and
+        # its row comes first (1.1.0 review: the rows to fill in stood below the others).
         self.assertEqual(
-            seen['accounts'], [['Jellyfin administrator', False, True], ['Immich administrator', True, False]]
+            seen['accounts'], [['Immich administrator', True, False], ['Jellyfin administrator', False, True]]
         )
         seen = self.page([self.asked(question, page, leave=True)])
         self.assertEqual((seen['posts'], seen['note']), ([], 'Immich administrator: fill in the email.'))
         # Your own logins: every row is typed in, and two passwords that differ are said.
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'])])
         self.assertEqual(
-            seen['accounts'], [['Jellyfin administrator', True, False], ['Immich administrator', True, False]]
+            seen['accounts'], [['Immich administrator', True, False], ['Jellyfin administrator', True, False]]
         )
         entries = {
             'ask-page-user:jellyfin': 'dana', 'ask-page-pass:jellyfin': typed, 'ask-page-again:jellyfin': typed + '!',
@@ -917,6 +926,21 @@ class SetupWindowTests(unittest.TestCase):
         # Nothing chosen for a line that needs a drive: said, not sent.
         seen = self.page([self.asked(question, page, leave=True)])
         self.assertEqual((seen['posts'], seen['note']), ([], 'Choose a drive for “Apps drive” first.'))
+        # 1.1.0: the drives looked at again (one formatted or plugged in while the page was
+        # open), where setup offers it: its own button, which sends nothing chosen on the page.
+        self.assertTrue(seen['againHidden'])
+        again = {**page, 'again': True}
+        seen = self.page([self.asked(question, again)])
+        self.assertFalse(seen['againHidden'])
+        seen = self.page([self.asked(question, again, lookAgain=True)])
+        self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'again': True}]])
+        self.assertEqual(seen['note'], 'Looking at the drives again…')
+        # A drive chosen before Back was pressed on the review is said as that.
+        before = {**page, 'roles': [{**page['roles'][0], 'recommended': '2', 'before': True}, *page['roles'][1:]]}
+        seen = self.page([self.asked(question, before)])
+        self.assertEqual(
+            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 466 GB SSD, named "apps" (chosen before)'
+        )
         # The apps and the backups on one drive: sent (setup says what that means).
         both = {'ask-page-data_ssd': '2', 'ask-page-media_hdd': '2'}
         seen = self.page([self.asked(question, page, fill=both)])
@@ -945,6 +969,30 @@ class SetupWindowTests(unittest.TestCase):
             {'id': 'away_from_home', 'title': 'Check it works away from home', 'lines': ['Turn off Wi-Fi.'], 'done': False},
         ],
     }  # fmt: skip
+
+    def test_a_step_of_a_part_has_a_code_for_its_app_in_each_phone_store(self):
+        """1.0.1: the codes on the page are for the phone's apps (and the address), never a password."""
+        stores = [
+            {'phone': 'iPhone', 'app': 'Streamyfin', 'url': 'https://apps.apple.com/app/x', 'qr': 'data:image/svg+xml;base64,A'},
+            {'phone': 'Android', 'app': 'Streamyfin', 'url': 'https://play.google.com/x', 'qr': 'data:image/svg+xml;base64,B'},
+        ]  # fmt: skip
+        steps = [{'id': 'jellyfin', 'title': 'Jellyfin: movies and shows', 'lines': ['Open it.'], 'done': False,
+                  'address': 'https://neko.ts.net:8443/', 'qr': 'data:image/svg+xml;base64,C', 'login': 'jellyfin',
+                  'stores': stores}]  # fmt: skip
+        page = {**self.PART, 'fields': {'show': '', 'answer': '', 'done': ''}, 'asking': 'show', 'steps': steps}
+        login = {'ok': True, 'username': 'neko_ab12', 'password': 'fetched-' + 'x' * 12}
+        seen = self.page([self.asked('Show a login now? Type its number (Enter alone: go on): ', page, login=login)])
+        # The step's login is on its card from the start: fetched as the page is drawn, nothing pressed.
+        self.assertEqual(seen['posts'], [['api/login', {'app': 'jellyfin'}]])
+        self.assertEqual(
+            seen['part'][0]['stores'],
+            [
+                ['iPhone: Streamyfin', 'data:image/svg+xml;base64,A', 'Streamyfin for iPhone as a QR code'],
+                ['Android: Streamyfin', 'data:image/svg+xml;base64,B', 'Streamyfin for Android as a QR code'],
+            ],
+        )
+        # The terminal's "Show a login now?" is on this same page: its prompt and button are the part's.
+        self.assertEqual((seen['prompt'], seen['send']), ('Set up your phone', 'Continue'))
 
     def test_a_part_shows_what_setup_checked_itself_above_its_steps(self):
         """0.50.0, the wizard (P08): passed, not yet, or not known (never shown as passed)."""
@@ -1199,7 +1247,65 @@ class SetupWindowTests(unittest.TestCase):
             'title': 'NekoServer is almost ready',
             'finish_page': page,
         }
-        self.assertEqual(self.page([done, done])['title'], 'Setup is incomplete. Review the remaining steps below.')
+        self.assertEqual(self.page([done, done])['title'], 'Not finished yet. What is left is listed below.')
+
+    def test_the_badge_and_the_label_say_the_runs_one_outcome(self):
+        """The badge came from the terminal's verdict and the heading from the finishing
+        page's: "Ready" stood beside "Setup is incomplete", and the label said FINISHED
+        whatever happened."""
+        done = {**self.choose(), 'phase': 'finished', 'steps': [], 'finish': ['x'], 'title': 'x', 'complete': True}
+        for outcome, badge, label in (
+            ('ready', 'Ready', 'FINISHED'),
+            ('pending', 'Needs you', 'NOT FINISHED YET'),
+            ('attention', 'Needs fixing', 'NEEDS ATTENTION'),
+        ):
+            with self.subTest(outcome):
+                said = dict(zip(('badge', 'label'), wizard_badge(outcome)))
+                seen = self.page([{**done, 'outcome': {'outcome': outcome, 'optional': 0, **said}}])
+                self.assertEqual((seen['badge'], seen['label']), (badge, label))
+        # A window of an older setup, without the outcome: the verdict, and never FINISHED unless ready.
+        seen = self.page([{**done, 'complete': False}])
+        self.assertEqual((seen['badge'], seen['label']), ('Needs you', 'NOT FINISHED YET'))
+        seen = self.page([{**done, 'stopped': True, 'complete': False}])
+        self.assertEqual((seen['badge'], seen['label']), ('Stopped', 'STOPPED'))
+
+    def test_the_finishing_page_says_what_is_left_and_tries_a_step_again(self):
+        import finish_page
+        import wizard
+        from test_finish_window import FULL, JUDGED
+
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            page = finish_page.page({'dashboard': {'port': 8787}, 'data_mount': '/srv'}, FULL, True, JUDGED, ['docker'])
+        waiting = {'seq': 41, 'text': '', 'secret': False, 'kind': 'text', 'context': [], 'page': None}
+        done = {
+            **self.choose(),
+            'phase': 'finished',
+            'steps': [],
+            'finish': ['x'],
+            'title': 'x',
+            'finish_page': page,
+            'question': waiting,
+            'outcome': {'outcome': 'attention', 'optional': 1, 'badge': 'Needs fixing', 'label': 'NEEDS ATTENTION'},
+        }
+        seen = self.page([done, {**done, 'finishRetry': True}])
+        self.assertIn(['api/answer', {'seq': 41, 'text': 'docker'}], seen['posts'])
+        text = seen['finishText']
+        for words in (
+            'Needs fixing',
+            finish_page.TODO_SAID['retry_step'],
+            finish_page.TODO_SAID['enter_login'],
+            'Optional',
+            'At home: ',
+            'https://192.168.1.20:8096/',
+            'not checked from here',
+            'Your apps at home (the app menu)',
+            'Coming back later',
+            finish_page.DEVICES_SAID,
+        ):
+            self.assertTrue([t for t in text if words in t], words)
+        # What is needed comes before the optional extras.
+        first = next(i for i, t in enumerate(text) if t == 'Still waiting for you')
+        self.assertLess(first, next(i for i, t in enumerate(text) if t == 'Optional'))
 
 
 class SavedSettingsTests(unittest.TestCase):
@@ -1284,7 +1390,7 @@ class BackupDriveMessageTests(unittest.TestCase):
         }
         with self.assertRaises(RuntimeError) as caught:
             photo_backup.select_external(config, inventory)
-        self.assertIn('connect it first', str(caught.exception))
+        self.assertIn('Plug one in first', str(caught.exception))
         self.assertNotIn('nvme1n1', str(caught.exception))
         self.assertNotIn('this erases it', str(caught.exception))
 

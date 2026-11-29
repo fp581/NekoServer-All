@@ -121,6 +121,8 @@ SYSTEM_PATHS = (
     '/var/lib/nekoserver-openrgb',
     '/var/lib/nekoserver-notifications',
     '/var/lib/nekoserver-dashboard',
+    '/var/lib/nekoserver-dashboard-prefs',
+    '/var/lib/private/nekoserver-dashboard-prefs',
     '/var/lib/nekoserver-control',
 )
 # systemd's record of when each NekoServer timer last ran goes too: left behind, a setup run

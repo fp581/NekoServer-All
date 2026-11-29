@@ -24,6 +24,7 @@ import capabilities
 import guided_setup
 import host
 import known_fixes
+import resume_checks
 from neko_common import (
     atomic_json,
     mount_path,
@@ -38,9 +39,11 @@ from neko_common import (
     NO_SETTINGS,
     BUNDLE_MANIFEST,
     MEDIA_APPS,
+    OPTIONAL_STEPS,
     readable_output,
     stopping_on_hangup,
 )
+from neko_common import mounted_here
 
 # The installer's own log lines (a step's status), as against a step's own words.
 MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ', 'Finished:')
@@ -567,7 +570,7 @@ def state_folders(args, config):
     if '\x00' in str(config['data_mount']):
         return given, given, False
     data = os.path.realpath(config['data_mount'])
-    if not data.startswith(os.sep) or not os.path.ismount(data):
+    if not data.startswith(os.sep) or not mounted_here(data):
         return given, given, False
     state_dir = Path(config['data_mount']) / 'installer' / 'state'
     # A mounted SSD named another way than its real path ("//srv/...", a link on the way)
@@ -593,9 +596,10 @@ def previous_states(state_path, args):
     return previous
 
 
-def selected_steps(args, config, previous, modules):
+def selected_steps(args, config, previous, modules, lost=()):
     """The steps asked for: a profile, one step, a step to retry with those that waited
-    for it, the failed ones again, or the ones switched on."""
+    for it, the failed ones again, or the ones switched on. `lost`: the finished steps
+    whose result is not there any more (looked_again): set up again with what needs them."""
     if args.profile:
         if args.profile not in config.get('profiles', {}):
             raise InstallerError('Unknown profile: ' + args.profile)
@@ -604,15 +608,34 @@ def selected_steps(args, config, previous, modules):
         return [args.module]
     if getattr(args, 'retry_step', None):
         # "Retry this step" at the end of a run: that step and the steps that waited for
-        # it, and nothing that is already done.
-        return retry_selection(args.retry_step, previous, modules)
+        # it, and nothing that is already done (unless what it made is gone).
+        return retry_selection(args.retry_step, previous, modules, lost)
     if args.retry_failed:
-        return [
+        left = [
             name
             for name in modules
             if previous.get(name, {}).get('status') in ('failed', 'blocked', 'needs_setup', 'running')
         ]
+        ran = {name for name, record in previous.items() if record.get('status') != UNAVAILABLE}
+        chosen = set(left + resume_checks.with_what_needs_them(lost, modules, ran))
+        # In the order a full run takes them, so the earliest one left is the first one done.
+        full = [name for name in config.get('profiles', {}).get('full', []) if name in modules]
+        return [name for name in dict.fromkeys(full + list(modules)) if name in chosen]
     return [k for k in modules if config.get('modules', {}).get(k, {}).get('enabled', False)]
+
+
+def looked_again(args, config, previous, modules):
+    """{step: the line that says so} for the finished steps that "Continue unfinished
+    setup" (--retry-failed) or "Retry this step" would skip, but whose result is not there
+    any more (resume_checks). Every other run runs its steps anyway: nothing is looked at."""
+    if getattr(args, 'retry_step', None) in modules:
+        steps = resume_checks.needs(args.retry_step, modules)
+    elif args.retry_failed and not (args.profile or args.module):
+        steps = set(modules)
+    else:
+        return {}
+    found = resume_checks.looked(config, previous, [name for name in modules if name in steps])
+    return {step: resume_checks.said(step, words) for step, words in resume_checks.gone(found).items()}
 
 
 def read_only_plan(args, plan, modules, added):
@@ -687,10 +710,33 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
             # Avoid tracebacks from providers that may contain sensitive arguments.
             # With a person at the terminal: the reason, the fix when it is a known
             # one, and "Retry this step now?", up to MOST_RETRIES times.
-            if apply and retry_now(name, reason, tried, log):
+            card = step_card(name, states, modules, ctx, log, tried)
+            if apply and retry_now(name, reason, tried, log, card=card):
                 tried += 1
                 continue
             return None
+
+
+def step_card(name, states, modules, ctx, log, tried):
+    """The failed step's card (failure_card.py): what failed, what still works, what to
+    do, whether a retry is safe. `tried`: the retries so far; at MOST_RETRIES the card
+    says it is not offered again now."""
+    import failure_card
+    from wizard import title
+
+    plan = getattr(ctx, 'plan', None)
+    plan = list(plan) if isinstance(plan, (list, tuple)) else list(states)
+    return failure_card.card(
+        name,
+        states.get(name),
+        states,
+        title,
+        needs={step: modules[step].get('deps', []) for step in plan if step in modules},
+        plan=plan,
+        log_path=str(log.path),
+        tried_out=tried if tried >= MOST_RETRIES else 0,
+        optional=name in OPTIONAL_STEPS,
+    )
 
 
 class Tally:
@@ -765,10 +811,10 @@ def finished(plan, tally, log):
     return WAITING if tally.failures else 0
 
 
-def checked_plan(args, config, modules, previous):
+def checked_plan(args, config, modules, previous, lost=()):
     """The steps of this run, in order, checked with the settings; and the lines about
     settings that look mistyped."""
-    selected = selected_steps(args, config, previous, modules)
+    selected = selected_steps(args, config, previous, modules, lost)
     plan = ordered(modules, selected)
     if getattr(args, 'retry_step', None):
         plan = [name for name in plan if name in selected]
@@ -781,14 +827,15 @@ def checked_plan(args, config, modules, previous):
     return plan, mistyped
 
 
-def opened_log(args, state_dir, plan, previous, mistyped):
-    """The run's log, opened, with the profile run (a full run with --apply) and the
-    mistyped settings written in it."""
+def opened_log(args, state_dir, plan, previous, lines):
+    """The run's log, opened, with the profile run (a full run with --apply) and `lines`
+    written in it (the settings that look mistyped, the steps set up again as their
+    result is gone)."""
     log = RunLog(safe_path(state_dir / (INSTALL_LOG if args.apply else 'inspection.log')))
     roll_log(log.path)
     if args.apply and not (args.module or args.retry_failed or getattr(args, 'retry_step', None)):
         record_profile(safe_path(state_dir / PROFILE_FILE), args.profile, plan, previous, log)
-    for line in mistyped:
+    for line in lines:
         log(line)
     return log
 
@@ -841,6 +888,7 @@ class Run:
         setup_progress.step(name, self.states[name]['status'], self.states[name].get('reason', ''))
         if moves_to_the_ssd(self.args, name, self.states):
             self.states, self.state_path = state_to_the_ssd(self.config, self.states, plan, name, log, self.state_path)
+            setup_progress.event('log', path=str(log.path))
         atomic_json_write(self.state_path, self.states)
 
 
@@ -877,9 +925,12 @@ def _execute(args, root=ROOT):
     state_path = safe_path(state_dir / 'state.json')
     safe_path(state_dir / INSTALL_LOG)
     previous = previous_states(state_path, args)
-    plan, mistyped = checked_plan(args, config, modules, previous)
+    lost = looked_again(args, config, previous, modules)
+    plan, mistyped = checked_plan(args, config, modules, previous, lost)
+    # Said once the log is open (and in the setup window), in the order they are set up.
+    lines = mistyped + [lost[name] for name in plan if name in lost]
     if args.check or args.dry_run:
-        for line in mistyped:
+        for line in lines:
             print(line)
     if args.apply and set(plan) & RUNTIME_STEPS:
         from native_runtime import payload
@@ -890,14 +941,16 @@ def _execute(args, root=ROOT):
     make_state_folder(on_the_ssd, state_dir, given, config)
     if not args.apply:
         state_path = safe_path(state_dir / 'inspection-state.json')
-    log = opened_log(args, state_dir, plan, previous, mistyped)
+    log = opened_log(args, state_dir, plan, previous, lines)
     ctx = run_context(args, config, log, as_read, plan, previous)
     save_profiles(ctx, added, profiles_changed, args.apply)
     review_retention(ctx, args.apply)
     # The steps this run goes through (with the ones they need), for the setup window and
     # the finishing screen to count the same steps as the log.
     if not getattr(args, 'retry_step', None):
-        setup_progress.event('plan', steps=list(plan))
+        # With the steps each one needs: a failed step's card names the ones that wait for it.
+        setup_progress.event('plan', steps=list(plan), needs={name: list(modules[name]['deps']) for name in plan})
+    setup_progress.event('log', path=str(log.path))  # where the window's details say the full log is
     run = Run(args, config, modules, ctx, dict(previous) if args.apply else {}, state_path)
     for name in plan:
         run.step(name, plan, log)
@@ -915,7 +968,7 @@ def note_unfinished(config, states, log):
     from wizard import title
 
     data = os.path.realpath(mount_path(config['data_mount']))
-    if not os.path.ismount(data):
+    if not mounted_here(data):
         return
     # The SSD's path comes from the settings file: the report is written only once its
     # folder is proved to lie on the SSD with every link followed.
@@ -957,7 +1010,7 @@ def keep_fewer_words(old, new, what):
 MOST_RETRIES = 3
 
 
-def retry_now(name, reason, tried, log, interactive=None, asked=None):
+def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None):
     """A step just failed: with a person at the terminal, the fix setup knows for that
     reason (known_fixes.py) and "Retry this step now?", in the setup window as a
     button. True when the step is to run again. After MOST_RETRIES tries it is no
@@ -969,17 +1022,22 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None):
             f'{name}: tried again {MOST_RETRIES} times and it still does not finish. Setup goes on with the '
             'steps that do not need it; run  sudo bash install.sh  again later for this one.'
         )
+        # The window says it too, on the step's card in the list (it is not asked again).
+        setup_progress.event('tried_out', name=name, times=MOST_RETRIES)
         return False
     from wizard import title
 
     row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason)}
+    if card is not None:
+        row['card'] = card
     return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
 
 
-def retry_selection(name, states, modules):
+def retry_selection(name, states, modules, lost=()):
     """What "Retry this step" runs at the end of a run: the step, then the steps that
     waited for it (a waiting step names the steps it waits for). Steps already done
-    are not among them."""
+    are not among them, unless one it needs is `lost` (its result gone): that one first,
+    with the steps between it and this one."""
     if name not in modules:
         raise InstallerError(f'Unknown step: {name}')
     waited = [
@@ -987,7 +1045,8 @@ def retry_selection(name, states, modules):
         for other, record in states.items()
         if other in modules and record.get('status') == 'blocked' and name in (record.get('waiting_for') or [])
     ]
-    return [name, *waited]
+    before = resume_checks.with_what_needs_them(lost, modules, resume_checks.needs(name, modules)) if lost else []
+    return list(dict.fromkeys([*before, name, *waited]))
 
 
 def waiting_for(name, modules, states, complete_status):
@@ -1020,7 +1079,11 @@ def outcome(result, complete_status):
     result (an optional extra this Linux can't have yet: neither done nor waiting), else
     done."""
     if isinstance(result, dict) and result.get('status') == 'needs_setup':
-        return {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
+        waiting = {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
+        # `later`: the step did everything a program can, and what is left is for the
+        # person whenever they like (their phone, a USB drive for the offline copy). The
+        # finishing screen lists it as something for later, not as an unfinished server.
+        return {**waiting, 'later': True} if result.get('later') is True else waiting
     if isinstance(result, dict) and result.get('status') == UNAVAILABLE:
         return {'status': UNAVAILABLE, 'reason': result.get('reason', 'Not available on this system')}
     return {'status': complete_status, 'timestamp': dt.datetime.now(dt.timezone.utc).isoformat()}
@@ -1033,7 +1096,7 @@ def tidy_old_releases(config, states, log):
         return
     # The SSD folder as the settings were checked to name it (under /srv or /mnt), and mounted.
     data = os.path.realpath(mount_path(config['data_mount']))
-    if not data.startswith(('/srv/', '/mnt/')) or not os.path.ismount(data):
+    if not data.startswith(('/srv/', '/mnt/')) or not mounted_here(data):
         return
     from native_runtime import retire_old
 

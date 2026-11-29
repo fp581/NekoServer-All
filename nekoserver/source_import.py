@@ -25,6 +25,7 @@ from neko_common import (
     checked_settings,
     default_settings,
 )
+from neko_common import mounted_here
 
 
 def digest(path):
@@ -1005,7 +1006,7 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
 def run(config, sources, apply=False, verify=None, again=False, progress=None):
     media = neko_common.mount_path(config['media_mount'])
     data = neko_common.mount_path(config['data_mount'])
-    if not os.path.ismount(media) or not os.path.ismount(data):
+    if not mounted_here(media) or not mounted_here(data):
         raise RuntimeError('Mounted data SSD and media HDD required')
     uid, gid = int(config['media'].get('uid', 1000)), int(config['media'].get('gid', 1000))
     if apply and (uid <= 0 or gid <= 0):

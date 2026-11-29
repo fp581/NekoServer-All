@@ -3,6 +3,13 @@
    status, {"fail": "gone"} as a server that is no longer there); argv[3] "start"
    presses Start setup on the choose screen. What the page did is printed as JSON. */
 import { setImmediate as settle } from 'node:timers/promises';
+// The first page's cards and part titles, the ones folded under "More options" too (1.1.0:
+// the optional and storage extras are in a closed <details> after the apps).
+function firstPageCards() {
+  return (elements.extras?.children ?? []).flatMap(node =>
+    node.className === 'more-options' ? node.children[1].children : [node]
+  );
+}
 
 const states = JSON.parse(process.argv[2]);
 const pressStart = process.argv[3] === 'start';
@@ -15,6 +22,7 @@ function element(id) {
     hidden: false,
     disabled: false,
     checked: false,
+    open: false,
     value: '',
     textContent: '',
     className: '',
@@ -62,7 +70,7 @@ globalThis.document = {
     elements[id] ??= element(id);
     return elements[id];
   },
-  createElement: tag => element(tag)
+  createElement: tag => Object.assign(element(tag), { tagName: tag })
 };
 let poll = 0;
 // {"refuseStart": "why"} in any state: Start setup is answered as the server's 409 is.
@@ -128,7 +136,7 @@ function pressTheStart(state) {
 // {"press": "a card's title"}: that card's own switch.
 function pressCard(state) {
   if (state.phase !== 'choose' || !state.press) return;
-  for (const card of elements.extras.children) {
+  for (const card of firstPageCards()) {
     if (card.children[0]?.textContent !== state.press) continue;
     const input = card.children[1].children[1].children[0];
     input.checked = !input.checked;
@@ -143,7 +151,7 @@ function pressCard(state) {
 // {"pressInside": "a card's title"}: the switch inside that card.
 function pressInsideCard(state) {
   if (state.phase !== 'choose' || !state.pressInside) return;
-  for (const card of elements.extras.children) {
+  for (const card of firstPageCards()) {
     if (card.children[0]?.textContent !== state.pressInside) continue;
     const sub = card.children.find(child => (child.className ?? '').startsWith('sub-switch'));
     const input = sub.children[2].children[0];
@@ -181,6 +189,10 @@ function fillPage(state) {
 }
 function skipPage(state) {
   if (state.skipPage) elements['ask-page-skip'].fire('click');
+}
+// {"lookAgain": true} presses the storage page's Look again.
+function lookAgain(state) {
+  if (state.lookAgain) elements['ask-page-again'].fire('click');
 }
 // A list to pick from: {"search": "rad"} types into its search box.
 function searchList(state) {
@@ -242,19 +254,35 @@ function chooseOption(state) {
   elements['ask-options'].children[state.choose - 1].fire('click');
   elements.ask.fire('submit');
 }
+// A step that sent you to a page: {"handoff": "open"} presses Open again, "check" Check again.
+function pressHandoff(state) {
+  if (state.handoff) elements['ask-handoff-' + state.handoff].fire('click');
+}
 const BEFORE_CONTINUE = [pressTheStart, pressCard, pressInsideCard, checkBoxes];
 const BEFORE_LOGIN = [
   backOnReview,
   fillPage,
   skipPage,
+  lookAgain,
   searchList,
   tickRecommended,
   tickRows,
   slideParts,
   continuePart,
-  pressChoice
+  pressChoice,
+  pressHandoff
 ];
-const AFTER_LOGIN = [retryCard, leaveCards, chooseOption];
+// Every element under `node`, itself first (a string child is text, not an element).
+const under = node =>
+  node ? [node, ...(node.children ?? []).filter(c => c && typeof c === 'object').flatMap(under)] : [];
+// The finishing page: {"finishRetry": true} presses its first "Try this step again".
+function finishRetry(state) {
+  if (!state.finishRetry) return;
+  under(elements['finish-page'])
+    .find(node => node.textContent === 'Try this step again')
+    ?.fire('click');
+}
+const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry];
 
 // One poll after another, in order: each step waits for the page to settle, does what the
 // state asks (the plain actions at once, as a person's clicks come; the two that wait for
@@ -279,7 +307,7 @@ const shown = ['choose', 'running', 'finished', 'gone', 'moved', 'finish-closed'
 );
 const marks = list =>
   (list?.children ?? []).map(li => [li.className, li.children[0].textContent, li.children[1].children[0]]);
-const cards = (elements.extras?.children ?? [])
+const cards = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
     card.className,
@@ -287,7 +315,7 @@ const cards = (elements.extras?.children ?? [])
     card.children[1].children[1].children[0].disabled
   ]);
 // The switches inside a card (finding and downloading): [the card's title, its class, yes or no, off].
-const subs = (elements.extras?.children ?? [])
+const subs = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .flatMap(card =>
     card.children
@@ -300,13 +328,15 @@ const subs = (elements.extras?.children ?? [])
       ])
   );
 // The small print each card shows now: [the card's title, its lines] (a greyed card says why).
-const smallPrint = (elements.extras?.children ?? [])
+const smallPrint = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
     card.children[0].textContent,
-    card.children.filter(child => (child.className ?? '').split(' ').includes('card-small') && !child.hidden).map(child => child.textContent)
+    card.children
+      .filter(child => (child.className ?? '').split(' ').includes('card-small') && !child.hidden)
+      .map(child => child.textContent)
   ]);
-const parts = (elements.extras?.children ?? [])
+const parts = firstPageCards()
   .filter(card => card.className === 'part-title')
   .map(title => title.textContent);
 const review = {
@@ -351,9 +381,73 @@ const accounts = (elements['ask-page-accounts']?.children ?? []).map(row => [
   !row.children[1].hidden,
   !row.children[2].hidden
 ]);
+// A step's page in the browser: each part's tag, its text, what a link in it points to
+// and the address in its box to copy.
+const nested = part => [part, ...(part.children ?? []).flatMap(nested)];
+const handoff = {
+  hidden: elements['ask-handoff']?.hidden ?? null,
+  parts: (elements['ask-handoff']?.children ?? []).map(part => [
+    part.tagName ?? '',
+    part.textContent || part.children.map(child => child.textContent).join(' | '),
+    nested(part).find(child => child.href)?.href ?? '',
+    nested(part).find(child => child.tagName === 'input')?.value ?? ''
+  ])
+};
+// A failed step's card: [label, text] for each of its lines, the fix's steps, the details.
+const cardOf = parts => {
+  const lines = parts.find(part => part.className === 'card-lines');
+  if (!lines) return null;
+  const fix = parts.find(part => part.className === 'retry-fix');
+  const details = parts.find(part => part.className === 'card-details');
+  return {
+    lines: lines.children.map(line => line.children.map(part => part.textContent)),
+    fix: fix ? fix.children.map(li => li.textContent) : null,
+    details: details.children.filter(Boolean).map(part => part.textContent)
+  };
+};
+// The steps under their headings: [its class, its title, its status, open, its steps' lines, their cards].
+const groupsOf = list =>
+  (list?.children ?? [])
+    .filter(row => row.className === 'group-row')
+    .map(row => {
+      const group = row.children[0];
+      const summary = group.children[0];
+      const steps = group.children[1].children;
+      return [
+        group.className,
+        summary.children[1].textContent,
+        summary.children[2].textContent,
+        group.open,
+        steps.map(li => li.children[1].children[0]),
+        steps.map(li => cardOf(li.children[1].children.slice(1))).filter(Boolean)
+      ];
+    });
 console.log(
   JSON.stringify({
+    handoff,
     posts,
+    stages: elements.stages?.hidden
+      ? null
+      : (elements.stages?.children ?? []).map(li => [li.className, li.children[1].textContent]),
+    groups: groupsOf(elements.steps),
+    groupsFinal: groupsOf(elements['steps-final']),
+    flatCards: (elements.steps?.children ?? [])
+      .filter(li => li.className !== 'group-row')
+      .map(li => cardOf(li.children[1].children.slice(1)))
+      .filter(Boolean),
+    nowDetails: [
+      elements['now-details']?.hidden ?? null,
+      elements['now-details']?.open ?? null,
+      (elements['now-notes']?.children ?? []).map(li => li.textContent),
+      elements['now-log']?.textContent ?? ''
+    ],
+    retryCards: (elements['ask-page']?.children ?? [])
+      .filter(card => card.className === 'retry')
+      .map(card => ({
+        title: card.children[0].textContent,
+        card: cardOf(card.children),
+        button: card.children[card.children.length - 1].textContent
+      })),
     savesAtOnce,
     parts,
     subs,
@@ -364,6 +458,10 @@ console.log(
     shown,
     badge: elements['phase-badge']?.textContent ?? '',
     label: elements['finish-label']?.textContent ?? '',
+    // Every text on the finishing page, in order (its strings too), for what it says.
+    finishText: under(elements['finish-page'])
+      .flatMap(node => [node.textContent, ...(node.children ?? []).filter(c => typeof c === 'string')])
+      .filter(Boolean),
     lines: elements['finish-lines']?.textContent ?? '',
     marks: marks(elements['steps-final']),
     progressHidden: elements.progress?.hidden ?? null,
@@ -406,8 +504,17 @@ console.log(
       .map(card => {
         const choice = card.children[card.children.length - 1];
         const input = choice.children[1].children[0];
+        // The phone's app in its store: a code for each kind of phone, its name under it.
+        const stores = card.children.find(part => part.className === 'step-stores');
         return {
           title: card.children[0].textContent,
+          ...(stores
+            ? {
+                stores: stores.children
+                  .filter(part => part.className === 'step-store')
+                  .map(tile => [tile.children[1].textContent, tile.children[0].src, tile.children[0].alt])
+              }
+            : {}),
           lines: card.children.length === 3 ? card.children[1].children.map(line => line.textContent) : [],
           caption: choice.children[0].textContent,
           on: input.checked,
@@ -438,6 +545,7 @@ console.log(
     advice: elements['ask-pick-advice']?.textContent ?? '',
     send: elements['ask-page-send']?.textContent ?? '',
     skipHidden: elements['ask-page-skip']?.hidden ?? null,
+    againHidden: elements['ask-page-again']?.hidden ?? null,
     placeholder: elements['ask-input']?.placeholder ?? '',
     yesnoHidden: elements['ask-yesno']?.hidden ?? null,
     retry: (elements['ask-page']?.children ?? [])
@@ -456,8 +564,11 @@ console.log(
         title: card.children[0].textContent,
         user: card.children[1].textContent,
         hidden: card.children[2].hidden,
-        password: card.children[2].children[0]?.children[0]?.value ?? null,
-        qr: card.children[2].children[1]?.src ?? null,
+        // What Show login put there: a line of help, the username, the space between, the password.
+        shownUser: card.children[2].children[1]?.children[1]?.children[0]?.value ?? null,
+        apart: card.children[2].children[2]?.className ?? null,
+        password: card.children[2].children[3]?.children[1]?.children[0]?.value ?? null,
+        pictures: card.children[2].children.filter(part => part.src).length,
         button: card.children[3].textContent,
         note: card.children[4].textContent
       })),

@@ -146,8 +146,8 @@ def no_backup_drive(config, inventory):
             'as exFAT or ext4 (this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again'
         )
     return (
-        'No eligible backup drive: it must be a formatted drive of its own, not a partition of the system disk, '
-        'the SSD or the media HDD; connect it first'
+        'No drive connected now can be the offline backup: it must be a formatted drive of its own (a USB drive, '
+        'say), not the disk Linux runs from, the apps drive or the media and backups drive. Plug one in first'
     )
 
 
@@ -274,6 +274,7 @@ def left_out_by_choice(ctx):
 
 NO_DRIVE_YET = {
     'status': 'needs_setup',
+    'later': True,  # optional, and nothing else waits for it (installer.outcome)
     'reason': 'No USB backup drive is chosen yet, so the weekly copy of your photos and Nextcloud files waits for one. '
     'Connect it and run  sudo bash install.sh  again to choose it',
 }
@@ -309,7 +310,15 @@ def chosen_drive(ctx, opts):
         return None
     from modules.storage import inventory_now
 
-    if select_external(ctx.config, inventory_now(), out_fn=ctx.log) is None:
+    inventory = inventory_now()
+    if not eligible(ctx.config, inventory):
+        # No drive connected that could be one: nothing to choose, so nothing is asked and
+        # nothing has failed (1.1.0). The step stopped setup here with "did not finish" and
+        # "Retry this step now?", on a server whose owner had just been told, on the page
+        # before, that no drive connected now can be the offline backup.
+        ctx.log('Offline backup drive: ' + no_backup_drive(ctx.config, inventory) + '. The weekly copy waits for it.')
+        return None
+    if select_external(ctx.config, inventory, out_fn=ctx.log) is None:
         return None
     if hasattr(ctx, 'persist_config'):
         ctx.persist_config()

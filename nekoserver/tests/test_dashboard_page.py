@@ -419,6 +419,112 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(raised, {'min': 40, 'value': 40, 'fixed': 40})
         self.assertEqual(kept, {'min': 40, 'value': 60, 'fixed': 60})
 
+    def test_a_point_is_added_where_the_chart_is_clicked_and_the_picked_one_is_removed(self):
+        # Before 1.1.0, "− Point" always took away the second-to-last point, whichever
+        # one you meant.
+        curve = [[30, 20], [60, 60], [80, 100]]
+        added, taken, same_temperature, full, picked, too_few, none = page(
+            ('insertPoint', [curve, [45, 30]]),
+            ('withoutPoint', [curve, 0]),
+            ('insertPoint', [curve, [60, 10]]),
+            ('insertPoint', [[[t, 50] for t in range(20, 100, 10)], [25, 50]]),
+            ('withoutPoint', [curve, 2]),
+            ('withoutPoint', [[[30, 20], [80, 100]], 0]),
+            ('withoutPoint', [curve, -1]),
+        )
+        self.assertEqual(added, {'points': [[30, 20], [45, 30], [60, 60], [80, 100]], 'index': 1})
+        self.assertEqual(taken, [[60, 60], [80, 100]])
+        self.assertEqual(picked, [[30, 20], [60, 60]])
+        self.assertEqual((same_temperature, full, too_few, none), (None, None, None, None))
+
+    def test_a_curve_follows_the_hottest_temperature_and_none_when_one_is_unread(self):
+        temps = [{'id': 'cpu', 'value': 55}, {'id': 'gpu', 'value': 71.5}, {'id': 'gone', 'value': None}]
+        hottest, unread, one = page(
+            ('curveTemperature', [['cpu', 'gpu'], temps]),
+            ('curveTemperature', [['cpu', 'gone'], temps]),
+            ('curveTemperature', [['cpu'], temps]),
+        )
+        self.assertEqual((hottest, unread, one), (71.5, None, 55))
+
+    def test_a_curve_from_before_keeps_its_sensor_and_a_save_never_sends_fan_links(self):
+        # A save used to send the fans Detect fans had linked when the card was drawn, so
+        # saving after a detection run put the old links back.
+        temps = [{'id': 'cpu', 'value': 50}, {'id': 'gpu', 'value': 60}]
+        old = {'mode': 'curve', 'sensor': 'gpu', 'points': [[30, 20], [80, 100]], 'fans': ['f1'], 'min': 30}
+        [draft, new] = page(('draftFrom', [old, temps]), ('draftFrom', [None, temps]))
+        self.assertEqual((draft['sensors'], draft['hysteresis']), (['gpu'], 0))
+        self.assertNotIn('fans', draft)
+        self.assertEqual((new['sensors'], new['hysteresis'], new['mode']), (['cpu'], 2, 'auto'))
+        draft['sensors'] = ['gpu', 'cpu']
+        [setting] = page(('settingFrom', draft))
+        self.assertEqual(setting['sensors'], ['gpu', 'cpu'])
+        self.assertEqual(setting['sensor'], 'gpu', 'a control service from before reads this one')
+        self.assertNotIn('fans', setting)
+
+    def fans(self):
+        return {
+            'inventory': {
+                'outputs': [
+                    {'id': 'a', 'label': 'pwm1', 'chip': 'nct'},
+                    {'id': 'b', 'label': 'pwm2', 'chip': 'nct'},
+                    {'id': 'c', 'label': 'pwm3', 'chip': 'nct'},
+                ],
+                'fans': [{'id': 'f1', 'label': 'fan1', 'value': 900}, {'id': 'f2', 'label': 'fan2', 'value': 1200}],
+                'temps': [{'id': 'cpu', 'value': 50}],
+            },
+            'settings': {'a': {'mode': 'fixed', 'fixed': 50, 'name': 'Front', 'fans': ['f1']}, 'c': {'name': 'Pump'}},
+            'groups': {'g1': {'name': 'Case', 'outputs': ['a', 'b'], 'setting': {'mode': 'fixed', 'fixed': 50}}},
+            'fan_names': {'f2': 'Rear exhaust'},
+        }
+
+    def test_groups_get_one_card_and_their_outputs_none_of_their_own(self):
+        fans = self.fans()
+        targets, free, own = page(
+            ('fanTargets', fans), ('groupableOutputs', [fans, None]), ('groupableOutputs', [fans, 'g1'])
+        )
+        self.assertEqual(targets, [{'kind': 'group', 'id': 'g1'}, {'kind': 'output', 'id': 'c'}])
+        self.assertEqual((free, own), (['c'], ['a', 'b', 'c']))
+        states = page(
+            ('groupState', ['auto', 'controlled']), ('groupState', ['controlled', 'stuck']), ('groupState', [])
+        )
+        self.assertEqual(states, ['controlled', 'stuck', 'auto'])
+
+    def test_a_group_saves_for_all_its_outputs_and_copies_keep_each_name(self):
+        fans = self.fans()
+        draft = {
+            'mode': 'fixed',
+            'fixed': 70,
+            'min': 25,
+            'name': ' Case fans ',
+            'sensors': ['cpu'],
+            'points': [],
+            'hysteresis': 2,
+        }
+        [[op, body]] = page(('saveRequest', [{'kind': 'group', 'id': 'g1'}, fans, draft]))
+        self.assertEqual(op, 'fan-group')
+        self.assertEqual((body['group'], body['name'], body['outputs']), ('g1', 'Case fans', ['a', 'b']))
+        self.assertEqual((body['setting']['fixed'], body['setting']['name']), (70, ''))
+        targets, requests = page(
+            ('copyTargets', [fans, {'kind': 'output', 'id': 'c'}]),
+            (
+                'copyRequests',
+                [fans, {'mode': 'fixed', 'fixed': 40, 'min': 20, 'name': 'Pump'}, ['group:g1', 'output:c']],
+            ),
+        )
+        self.assertEqual(targets, [['group:g1', 'Group: Case']], 'grouped outputs are copied to through their group')
+        self.assertEqual(requests[0][0], 'fan-group')
+        self.assertEqual((requests[0][1]['name'], requests[0][1]['setting']['name']), ('Case', ''))
+        self.assertEqual(
+            requests[1], ['fan', {'output': 'c', 'setting': {'mode': 'fixed', 'fixed': 40, 'min': 20, 'name': 'Pump'}}]
+        )
+
+    def test_every_fan_is_listed_with_its_name_and_its_output(self):
+        rows = page(('fanRows', {'fans': self.fans()}))[0]
+        self.assertEqual([r['name'] for r in rows], ['Fan 1', 'Rear exhaust'])
+        self.assertEqual(rows[0]['on'], 'On Front')
+        self.assertEqual(rows[1]['on'], 'Not linked to an output yet: use Detect fans')
+        self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
+
 
 HDD_AWAY = 'The Media HDD is missing, so this backup can’t run until it is back.'
 

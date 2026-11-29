@@ -28,9 +28,11 @@ import json
 import os
 import re
 import stat
+import shutil
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import account_store
@@ -198,6 +200,14 @@ def checked_make(raw, asked):
         raise Refusal('Should the music backup copy it too? Reload the page and try again.')
     if 'backup' in raw and asked['kind'] == 'music':
         asked['backup'] = raw['backup']
+    # "Add as extra room" (1.1.0): the folder takes new downloads once the place they go
+    # to now is full, not before.
+    if 'when_full' in raw and type(raw['when_full']) is not bool:
+        raise Refusal('How should the drive be used? Reload the page and try again.')
+    if raw.get('when_full'):
+        if asked['downloads']:
+            raise Refusal('Choose one: new downloads go there now, or once the drive they go to is full.')
+        asked['when_full'] = True
     return asked
 
 
@@ -213,6 +223,8 @@ def checked_slot_change(raw, asked):
         if wanted != LIBRARY and not existing_media.is_slot(asked['kind'], wanted):
             raise Refusal('Where should new downloads go? Reload the page and try again.')
         asked['target'] = wanted
+        if raw.get('full') is True:
+            asked['full'] = True  # the job's own switch, when the place they went to is full (overflow)
     # The folder the page showed under that slot (a slot is given again to a folder added
     # after one was taken away): checked against the settings by shown_there.
     if 'path' in raw:
@@ -307,6 +319,8 @@ def kind_state(config, kind, rows):
                 'backup': backup.get(row['slot']),
                 'backup_said': existing_page.BACKED_UP.get(backup.get(row['slot'])),
                 'made': (saved.get(row['slot']) or {}).get('made'),
+                # Extra room: it takes new downloads once the place they go to now is full.
+                'when_full': (saved.get(row['slot']) or {}).get(WHEN_FULL) is True,
             }
             for row in mine
         ],
@@ -378,6 +392,12 @@ def answered(config, kind):
     config[existing_page.ANSWERED] = [name for name, _, _ in existing_page.KINDS if name in done]
 
 
+WHEN_FULL = 'when_full'
+FULL_BELOW = int(FACTS.get('full_below_gb', 10)) * 1024**3
+EXTRA_ROOM = ' It takes new {words} by itself once the drive they are saved on now is full; until then they go on being saved in {now}.'
+NOW_FULL = 'The drive your new {words} were saved on is full (less than {gb} GB free), so they go to the next one. '
+
+
 def kept_flags(entry, old):
     """A remade entry keeps what was chosen for it before (the music backup's answer, the
     Extra drive NekoServer made it on)."""
@@ -441,7 +461,11 @@ def kept_by_the_app(config, kind, old, out):
     if new == old or ARR[kind] not in media_services(config):
         return
     app, things, example = APP_KEEPS[kind]
-    closed = '' if old == existing_media.new_files_folder({}, kind) else CLOSED.format(app=app)
+    stays_open = old == existing_media.new_files_folder({}, kind) or any(
+        existing_media.open_to_the_apps(e) and existing_media.container_path(e['holds'], e['slot']) == old
+        for e in existing_media.extras(config)
+    )
+    closed = '' if stays_open else CLOSED.format(app=app)
     said = KEPT_BY_APP.format(app=app, things=things, old=old, example=example, closed=closed, new=new)
     out['notes'].append(said)
 
@@ -614,7 +638,10 @@ def target(config, asked, out):
         out['notes'].append(found['new_files']['note'])
         entry = kept_flags(existing_media.entry_for(kind, found, new_files=True), old)
         config['placement'] = existing_media.with_choice(config, entry)['placement']
+        mark(config, kind, entry['path'], False)  # it has the new downloads now: no longer waiting for them
         out['message'] = f'New {words} {are(kind)} saved in {entry["path"]} now.'
+        if asked.get('full'):
+            out['message'] = NOW_FULL.format(words=words, gb=FULL_BELOW // 1024**3) + out['message']
     if staying:
         out['notes'].append(existing_media.stays_words(staying))
     kept_by_the_app(config, kind, before, out)
@@ -626,7 +653,7 @@ def make_refusal(config, asked):
     kind, words, drive = asked['kind'], WORDS[asked['kind']], asked['drive']
     if not media_group(config, GROUP[kind]):
         raise Refusal(NOT_ON.format(words=words))
-    if asked['downloads'] and not existing_page.downloads(config, kind):
+    if (asked['downloads'] or asked.get('when_full')) and not existing_page.downloads(config, kind):
         raise Refusal(NO_DOWNLOADS.format(words=words))
     if drive not in extra_drives(config):
         raise Refusal(NOT_EXTRA.format(drive=drive))
@@ -650,19 +677,101 @@ def make(config, asked, out):
     One made before (then taken away) is used as it is."""
     kind, words, drive = asked['kind'], WORDS[asked['kind']], asked['drive']
     path = make_refusal(config, asked)
-    if path.is_dir() and any(path.iterdir()):
-        kinds = add(config, {**asked, 'path': str(path), 'how': 'in_place'}, out)
+    theirs = path.is_dir() and any(path.iterdir())
+    if not theirs:
+        uid, gid = existing_media.app_user(config)
+        ensure_directory(path.parent, 0o755)
+        ensure_directory(path, 0o2775, uid, gid)
+    kinds = add(config, {**asked, 'path': str(path), 'how': 'in_place'}, out, made=None if theirs else drive)
+    if theirs:
         out['notes'].insert(0, THEIRS.format(path=path))
-        return kinds
-    uid, gid = existing_media.app_user(config)
-    ensure_directory(path.parent, 0o755)
-    ensure_directory(path, 0o2775, uid, gid)
-    kinds = add(config, {**asked, 'path': str(path), 'how': 'in_place'}, out, made=drive)
-    saved = entries_of(config, kind)
-    out['message'] = MADE.format(words=words, drive=drive, path=path)
-    if any(e['new_files'] and e['path'] == str(path) for e in saved.values()):
-        out['message'] += f' New {words} {are(kind)} saved there from now on.'
+    else:
+        out['message'] = MADE.format(words=words, drive=drive, path=path)
+        if any(e['new_files'] and e['path'] == str(path) for e in entries_of(config, kind).values()):
+            out['message'] += f' New {words} {are(kind)} saved there from now on.'
+    # "Add as extra room" holds for a folder that had files in it too: until 1.1.0's
+    # review it was connected as theirs and the choice was dropped, so the drive was
+    # never switched to once the other one was full, and nothing said so.
+    if asked.get('when_full'):
+        mark(config, kind, str(path), True)
+        out['message'] += EXTRA_ROOM.format(words=words, now=new_files_place(config, kind))
     return kinds
+
+
+def mark(config, kind, path, waiting):
+    """A connected folder marked as extra room (it takes new downloads once the place they
+    go to is full), or the mark taken off. Nothing else of its entry changes."""
+    table = config.get('placement') if isinstance(config.get('placement'), dict) else {}
+    for row in table.values():
+        for entry in row.get('extra', []) if isinstance(row, dict) else []:
+            if isinstance(entry, dict) and entry.get('holds') == kind and entry.get('path') == path:
+                if waiting:
+                    entry[WHEN_FULL] = True
+                else:
+                    entry.pop(WHEN_FULL, None)
+
+
+def new_files_place(config, kind):
+    """The folder on this PC new downloads of a kind are saved in now: one of the person's
+    folders, or NekoServer's library."""
+    now = next((e for e in entries_of(config, kind).values() if e['new_files']), None)
+    return now['path'] if now else str(library_folder(config, kind))
+
+
+def free_bytes(path):
+    """The room left on the drive a folder is on; None when it can not be read (away)."""
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def overflow_due(config, free=free_bytes):
+    """[(kind, slot)]: for each kind, the extra-room folder that takes over now, because
+    the drive new downloads go to has less than FULL_BELOW free. The first one, in the
+    order they were connected, whose own drive is there and has that much room: a full or
+    absent one is passed over (and nothing changes when none has room)."""
+    due = []
+    for kind, _ in existing_page.kinds(config):
+        if not existing_page.downloads(config, kind):
+            continue
+        left = free(new_files_place(config, kind))
+        if left is None or left >= FULL_BELOW:
+            continue
+        slot = extra_room_with_space(config, kind, free)
+        if slot is not None:
+            due.append((kind, slot))
+    return due
+
+
+def extra_room_with_space(config, kind, free):
+    """The first extra-room folder of `kind` (in the order they were connected) whose
+    drive is there and has FULL_BELOW free, or None."""
+    for slot, entry in entries_of(config, kind).items():
+        if not entry.get(WHEN_FULL) or entry['new_files']:
+            continue
+        room = free(entry['path'])
+        if room is not None and room >= FULL_BELOW:
+            return slot
+    return None
+
+
+def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_change=None):
+    """The timer's run: each kind whose drive is full is switched to its extra room, as
+    "Send new downloads here" on the page does it (the same change, told to the apps the
+    same way, its end shown on the page). Nothing is done, and nothing written, while no
+    drive is full. Never fails the timer's unit: what went wrong is printed for its log."""
+    try:
+        waiting = due(read_settings(settings_path))
+    except (RuntimeError, OSError, ValueError, KeyError) as exc:
+        print(f'Media folders: extra room not looked at ({exc})')
+        return
+    for kind, slot in waiting:
+        request = Path(folder) / FACTS.get('overflow_request', 'overflow-request.json')
+        asked = {'change': 'target', 'id': os.urandom(8).hex(), 'kind': kind, 'target': slot, 'full': True}
+        Path(folder).mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_json(request, asked)
+        (run_change or run)(settings_path, str(request), also, quiet=True)
 
 
 DO = {'add': add, 'remove': remove, 'target': target, 'make': make}
@@ -792,8 +901,57 @@ def app_rows(rows, out, label, step):
             failed(out, step, reason)
 
 
+# How long an app restarted for a folder is waited for before it is told about the folder.
+ANSWER_WAIT = 180
+
+
+def answering_again(out, apps, wait=None):
+    """The apps of `apps` that this change restarted (restart_apps), waited for until they
+    answer: the step that calls this talks to them next (1.1.0, seen on a real server:
+    Jellyfin was asked for its libraries while it was still starting, and the change ended
+    "Partly done: Jellyfin's library was not updated", though nothing was wrong). One
+    that still does not answer is left to the step itself, which says so."""
+    restarted = [app for app in apps if app in (out.get('restarted') or [])]
+    if not restarted:
+        return
+    if wait is None:
+        import onboard
+
+        restarted = [app for app in restarted if app in onboard.PORTS]
+        wait = lambda waited_for, seconds: onboard.wait_ready(waited_for, seconds, probe=really_answers)
+    wait(restarted, ANSWER_WAIT)
+
+
+# A page that answers only once the app itself has started. Jellyfin's own first page
+# answers at once while Jellyfin is still starting behind it (and its API says 503), so
+# it is asked for what its API gives (seen on a real server: 503 nine seconds after the
+# restart, with the first page already there).
+STARTED = {'jellyfin': '/System/Info/Public'}
+
+
+def really_answers(app, opener=None):
+    """The app answers as one that has started: its page of STARTED with 200, any other
+    app's first page with anything but a server error (a sign-in redirect is an answer)."""
+    import urllib.error
+
+    import onboard
+
+    page = f'http://127.0.0.1:{onboard.PORTS[app]}{STARTED.get(app, "/")}'
+    try:
+        with (opener or onboard.OPENER).open(page, timeout=3) as response:
+            return response.status == 200 if app in STARTED else response.status < 500
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        exc.close()
+        return app not in STARTED and code < 500
+    except (OSError, ValueError):
+        return False
+
+
 def jellyfin(config, out):
     import media_libraries
+
+    answering_again(out, ['jellyfin'])
 
     root = Path(config['data_mount'])
     if not account_store.get(config, 'jellyfin', verified=True):
@@ -817,11 +975,13 @@ def jellyfin(config, out):
 
 
 def navidrome(config, out):
+    answering_again(out, ['navidrome'])
     app_rows(existing_page.music_libraries(config, True), out, 'Navidrome', 'navidrome')
 
 
 def root_folders(config, settings, out, run=subprocess.run):
     """Sonarr's, Radarr's and Lidarr's folders, as setup's connecting step makes them."""
+    answering_again(out, list(ARR.values()))
     script = Path(__file__).with_name('media-connect.py')
     argv = [sys.executable, '-Es', str(script), '--config', str(settings), '--root-folders', '--apply']
     try:
@@ -837,6 +997,8 @@ def root_folders(config, settings, out, run=subprocess.run):
 def seerr(config, out):
     import seerr_providers
 
+    answering_again(out, ['seerr', 'sonarr', 'radarr'])
+
     apps = media_services(config)
     rows = seerr_providers.configure(
         Path(config['data_mount']), True, apps, folders=seerr_providers.request_folders(config)
@@ -851,7 +1013,7 @@ def jobs(config, out):
     music backup did not copy a music folder it was told to back up, and the apps were
     not stopped while a new folder's share was away."""
     import native_runtime
-    from modules import app_backup, host_backup, media_monitor, server_os
+    from modules import app_backup, dashboard, host_backup, media_monitor, server_os
     from neko_common import refresh_settings
 
     log = out['log'].append
@@ -867,6 +1029,51 @@ def jobs(config, out):
     # The hourly check of the apps compares their download folders with its own copy:
     # the old one reported a folder changed here as wrong until setup ran (review of 0.52).
     media_monitor.refresh(config, log)
+    # The dashboard's own copy: a folder made on an Extra drive makes that drive one it
+    # watches (1.1.0; it was written by setup alone).
+    # Each on its own: one that can not be done never keeps the next from being done; the
+    # first trouble is still said (the step shows as not finished).
+    trouble = []
+    for refresh in (
+        lambda: dashboard.refresh(config, log),
+        lambda: server_os.refresh_drive_unit(config, log),
+        lambda: music_schedule(config, log),
+    ):
+        try:
+            refresh()
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            trouble.append(exc)
+    if trouble:
+        raise trouble[0]
+
+
+MUSIC_TIMER = 'nekoserver-music-backup.timer'
+
+
+def timer_on(unit, run=subprocess.run):
+    """Whether systemd starts this timer (enabled), as it says itself."""
+    done = run(['systemctl', 'is-enabled', unit], capture_output=True, text=True, timeout=30, check=False)
+    return done.returncode == 0 and done.stdout.strip() == 'enabled'
+
+
+def music_schedule(config, log, on=timer_on, setup_step=None):
+    """The nightly music copy switched on, or off, when the settings say otherwise than
+    systemd has it: setup's own step for it (modules/music_backup.py), as a setup run
+    takes it. 1.1.0, seen on a real server whose music backup was off (its music is on
+    the backups' drive): a folder for music made on an Extra drive, "Yes, back it up"
+    answered, and the page said "copied each night with the music backup" while no copy
+    was scheduled until setup happened to run again. Nothing is done when it is as the
+    settings say already."""
+    from neko_common import music_backed_up
+
+    if music_backed_up(config) == on(MUSIC_TIMER):
+        return
+    if setup_step is None:
+        from modules import music_backup
+
+        setup_step = music_backup.run
+    setup_step(types.SimpleNamespace(config=config, apply=True, log=log))
+    log('Music backup: ' + ('switched on, each night' if music_backed_up(config) else 'switched off'))
 
 
 def tell_apps(ctx, kinds, settings, out, steps=None):
@@ -1057,13 +1264,25 @@ def put_back(before):
     return changed
 
 
+def leaving(config, asked):
+    """The settings the drives are checked with before a change. For "Take away": as they
+    will be without that folder, so the drive it is on need not be there. Until 1.1.0 a
+    folder on an Extra drive that died could not be taken away ("Drive check failed:
+    … nothing is mounted there"), and so the drive could never be given up either: the
+    way out was shut by the very thing it was the way out of (found by taking a drive out
+    of a real server). Every other drive is checked as always."""
+    if asked.get('change') != 'remove' or asked.get('slot') not in entries_of(config, asked.get('kind')):
+        return config
+    return {**config, **existing_media.without_choice(config, asked['kind'], asked['slot'])}
+
+
 def change(settings, asked, folder, out, steps=None, lock=apps_lock):
     """One change, made and told to the apps. `out`: the answer, filled in."""
     config = settings.config
     if asked['change'] == 'look':
         out['message'] = 'Your folders as they are now.'
         return
-    verify_storage(config)
+    verify_storage(leaving(config, asked))
     before = copy.deepcopy(config)
     with lock(config):
         kinds = DO[asked['change']](config, asked, out)
@@ -1086,9 +1305,25 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
             out['message'] += ' ' + PARTLY
 
 
-def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None):
+def change_or_refuse(settings, asked, folder, out, steps, lock):
+    """change(), with a setup step that stopped said as the page's refusal."""
+    try:
+        change(settings, asked, folder, out, steps, lock)
+    except Refusal:
+        raise
+    except RuntimeError as exc:
+        raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
+
+
+def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None, quiet=False):
     """The unit's run: the request read, the change made, the answer written. Returns
-    the exit code (0 also for a refusal: it is an answer, not a failure of the unit)."""
+    the exit code (0 also for a refusal: it is an answer, not a failure of the unit).
+
+    `quiet`: a change nobody pressed for (the extra-room timer, overflow). Its refusal
+    (a backup at work, setup running) is only logged, and nothing is written before the
+    change is under way: the page shows the last answer, and it was the person's answer
+    that was replaced by "Try again once it has finished", for a change they never asked
+    for, every ten minutes of a backup night."""
     # Every file this run touches is beside the request: its path (from the command
     # line) is taken only as the real path of a .json file, and the folder from it.
     real = os.path.realpath(request)
@@ -1100,32 +1335,31 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         with one_at_a_time(folder):
             asked = read_request(request)
             out['id'], out['asked'] = asked['id'], asked
-            write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
+            if not quiet:
+                write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(request)  # taken: the control service may accept the next one once this ends
             reason = not_now()
             if reason and asked['change'] != 'look':
                 raise Refusal(reason)
             settings = Settings(settings_path, also)
-            try:
-                change(settings, asked, folder, out, steps, lock)
-            except RuntimeError as exc:
-                if isinstance(exc, Refusal):
-                    raise
-                raise Refusal(
-                    BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)
-                ) from None
+            change_or_refuse(settings, asked, folder, out, steps, lock)
             out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
         out.update(state='refused', message=str(refused))
-        if str(refused) == BUSY:
-            return 0  # the run at work writes the answer; this one leaves it alone
+        if str(refused) == BUSY or quiet:
+            # The run at work writes the answer (or, for a quiet one, the person's last
+            # answer stays shown): this one leaves it alone.
+            print(f'Media folders: refused: {refused}')
+            return 0
         with contextlib.suppress(RuntimeError, OSError):
             out['kinds'] = page_state(read_settings(settings_path), available)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         out.update(state='failed', message=f'Something went wrong: {exc}. Nothing more was changed. Run setup again.')
     out['log'] = out['log'][-40:]
     write_result(folder, out)
+    if out.get('asked', {}).get('change') != 'look' and os.geteuid() == 0:
+        neko_common.fresh_readings()  # the Drives page shows the folders made on its drives
     print(f'Media folders: {out["state"]}: {out["message"]}')
     return 0
 
@@ -1145,7 +1379,7 @@ def look(settings_path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('action', choices=('run', 'look'))
+    parser.add_argument('action', choices=('run', 'look', 'overflow'))
     parser.add_argument(
         '--config',
         type=lambda v: Path(checked_settings(v)),
@@ -1163,6 +1397,9 @@ def main(argv=None):
         except RuntimeError as exc:
             print(f'Media folders: {exc}', file=sys.stderr)
             return 1
+    if args.action == 'overflow':
+        overflow(args.config, args.also)
+        return 0
     return run(args.config, args.request, args.also)
 
 

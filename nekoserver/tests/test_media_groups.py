@@ -378,12 +378,13 @@ class StepTests(unittest.TestCase):
         by_hand['media']['services'] = ['navidrome']
         with tempfile.TemporaryDirectory() as folder:
             by_hand['data_mount'] = folder
-            asked = mock.Mock(side_effect=AssertionError('the playback question was asked'))
-            onboarding.witness_playback(context(by_hand), checkpoint=asked)
-            # With Jellyfin it is asked, as before.
-            asked = mock.Mock(return_value=False)
-            onboarding.witness_playback(context({**settings(folder), 'media_apps': only('movies')}), checkpoint=asked)
-            asked.assert_called_once()
+            quiet = context(by_hand)
+            onboarding.witness_playback(quiet)
+            self.assertNotIn(onboarding.PLAYBACK_LATER, quiet.logs)
+            # With Jellyfin it is noted as still to try (never asked during the run, 1.1.0).
+            with_jellyfin = context({**settings(folder), 'media_apps': only('movies')})
+            onboarding.witness_playback(with_jellyfin)
+            self.assertIn(onboarding.PLAYBACK_LATER, with_jellyfin.logs)
 
     def test_the_music_steps_follow_the_music_group(self):
         off = settings(**only('photos', 'movies'))

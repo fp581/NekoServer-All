@@ -23,39 +23,71 @@ Setup's first page asks one thing: *What would you like this server to do?* Each
 | 🐈 **Ask Neko** | A local AI assistant in the dashboard (off unless you switch it on) |
 | 💾 **Backup cards** | A copy of your photos and Nextcloud files on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in; each card can be read on any Linux computer with nothing installed (off unless you switch it on) |
 
-Always set up, whatever you choose: the **dashboard** (with a PIN, in two themes: Moonlit Neko with its cat, or a quiet Professional one, each light or dark), **backups**, weekly app updates and a monthly backup check, **private access from your own devices** through Tailscale, and **shared folders** on your home network when there is something to share (photos, films and shows, or music).
+Always set up, whatever you choose: the **dashboard** (with a PIN, and five themes to choose from on its Themes page: a quiet Professional one, which it starts with, Moonlit Neko with its cat, High contrast, Ocean and Rose, each light or dark), **backups**, weekly app updates and a monthly backup check, **private access from your own devices** through Tailscale, and **shared folders** on your home network when there is something to share (photos, films and shows, or music).
 
 Any combination works, including none of the apps. Switching something off later stops it and keeps its data.
 
 ## What you need
 
-- A 64-bit Intel or AMD PC (x86_64; a Raspberry Pi or another ARM board will not do) with **Arch Linux, Nyarch, Debian 12+, Ubuntu 24.04+, Fedora 42+, RHEL 10+ or openSUSE Leap 16+ / Tumbleweed** (also Rocky Linux, AlmaLinux, CentOS Stream 10+, and systems built on Arch, Debian or Ubuntu, such as Linux Mint). Fedora, RHEL and openSUSE support is new and was tried only in a test setup without SELinux. NekoServer has not been proven on many real installs yet, so try it on a spare PC or a virtual machine first.
-- **Somewhere to keep things. One drive is enough.** Setup shows every drive connected to the PC and you choose, line by line, where the apps, your media and the backups go:
-  - One drive can hold everything: a drive of its own, or the disk Linux runs from (about 70 GB free). Setup says what that means before you choose it: if that one drive fails, your files and their backups are lost together.
-  - With more drives, put the apps on the fastest and the media and backups on the biggest. Immich's photos, the films and shows, the music and Nextcloud's files can each be kept on a drive of their own. The apps themselves are installed together, on one drive.
-  - Drives must already be formatted (ext4 is the safe choice). Setup never formats one.
-- **A network storage box (NAS) is optional.** Your media and the backups can be on a NAS, as a disk of its own (iSCSI) or as a folder it shares (NFS). The apps always stay on a drive in or on this PC. NAS storage is experimental; folders shared the Windows way (SMB) are not supported yet. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested.
-- **A removable drive for an offline backup is optional.** A weekly copy of your photos and Nextcloud files onto a drive of 16 GB or more that you can take away. "None for now" is an answer; run setup again to add one later.
+- **A PC:** a 64-bit Intel or AMD PC (x86_64). A Raspberry Pi or another ARM board will not do.
+- **Linux on it**, one of:
+  - Arch Linux or Nyarch
+  - Debian 12 or newer
+  - Ubuntu 24.04 or newer (also Linux Mint and others built on Debian, Ubuntu or Arch)
+  - Fedora 42 or newer, RHEL 10 or newer (also Rocky Linux, AlmaLinux, CentOS Stream 10)
+  - openSUSE Leap 16 or newer, or Tumbleweed
 
-How much room each line needs is shown on the storage page, for your own choices, before anything is installed.
+Fedora, RHEL and openSUSE support is new and was tried only in a test setup without SELinux. NekoServer has not been proven on many real installs yet, so try it on a spare PC or a virtual machine first.
+
+**Somewhere to keep things. One drive is enough.** Setup shows every drive connected to the PC, and you choose where the apps, your media and the backups go.
+
+- **One drive** can hold everything: a drive of its own, or the disk Linux runs from (about 70 GB free). Setup says what that means before you choose it: if that one drive fails, your files and their backups are lost together.
+- **With more drives**, put the apps on the fastest and the media and backups on the biggest. Photos, films and shows, music and Nextcloud's files can each have a drive of their own. The apps themselves are installed together, on one drive.
+- **Drives must already be formatted** (ext4 is the safe choice). Setup never formats one.
+
+How much room each choice needs is shown on the storage page, before anything is installed.
+
+**Optional:**
+
+- **A removable drive for an offline backup:** a weekly copy of your photos and Nextcloud files onto a drive of 16 GB or more that you can take away. "None for now" is an answer; run setup again to add one later.
+- **A network storage box (NAS):** your media and the backups can be on a NAS, as a disk of its own (iSCSI) or as a folder it shares (NFS). The apps always stay on a drive in or on this PC. NAS storage is experimental; folders shared the Windows way (SMB) are not supported yet. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested.
 
 ## Install
 
-Open a terminal (Ctrl+Alt+T on most desktops).
+1. **Open a terminal** (Ctrl+Alt+T on most desktops).
+2. **Check that `sudo` works.** Type `sudo true` and press Enter. It asks for your own login password (nothing appears while you type it; that is normal). If it then says nothing, go on to step 3.
 
-**Does `sudo` say `command not found`, or that you are `not in the sudoers file`?** Debian does this when a root password was set during its installation. Become root with `su -` (it asks for that root password), then run `apt install sudo` and `usermod -aG sudo yourname` (your own login name), type `exit`, log out, log in again, and go on below. On Arch, also as root: `pacman -S sudo`, `usermod -aG wheel yourname` and `echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel`, then `exit`, log out and log in again. On another Linux, install sudo with its package manager and let your account use it.
+   If it says `command not found`, or that you are `not in the sudoers file` (Debian does this when a root password was set during its installation):
 
-Then run:
+   - Become root: type `su -` and give the root password.
+   - On Debian: `apt install sudo`, then `usermod -aG sudo yourname` (your own login name).
+   - On Arch: `pacman -S sudo`, then `usermod -aG wheel yourname`, then `echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel`.
+   - On another Linux: install sudo with its package manager and let your account use it.
+   - Type `exit`, log out, log in again, and start again at step 1.
+3. **Copy these three lines into the terminal**, pressing Enter after each:
 
-```bash
-git clone https://github.com/fp581/NekoServer-All.git
-cd NekoServer-All/nekoserver
-sudo bash install.sh
-```
+   ```bash
+   git clone https://github.com/fp581/NekoServer-All.git
+   cd NekoServer-All/nekoserver
+   sudo bash install.sh
+   ```
 
-`git: command not found`? Install it first (`sudo apt update && sudo apt install git`; Fedora and RHEL: `sudo dnf install git`; openSUSE: `sudo zypper install git`; Arch: `sudo pacman -S git`), then run the three lines again.
+4. **Answer setup's questions.** On a PC with a desktop a **setup window** opens in your browser beside the terminal. Both show the same pages; answer in whichever you like. Nothing is installed until you approve the review page.
 
-On a PC with a desktop a **setup window** opens in your browser beside the terminal. Both show the same pages; answer in whichever you like. The walk through every page is in **[nekoserver/GUIDED-SETUP.md](nekoserver/GUIDED-SETUP.md)**.
+Every page is walked through in **[nekoserver/GUIDED-SETUP.md](nekoserver/GUIDED-SETUP.md)**.
+
+### If git is missing
+
+`git: command not found`? Install git, then run the three lines again:
+
+| Your Linux | Type this |
+| --- | --- |
+| Debian, Ubuntu, Mint | `sudo apt update && sudo apt install git` |
+| Fedora, RHEL | `sudo dnf install git` |
+| openSUSE | `sudo zypper install git` |
+| Arch | `sudo pacman -S git` |
+
+### One exact release
 
 To install one exact release instead of the newest, name its tag when you clone, for example `git clone --branch v1.0.0 https://github.com/fp581/NekoServer-All.git`.
 
@@ -75,16 +107,20 @@ Without a desktop, the same pages are asked in the terminal:
 
 ## What setup asks, once
 
-1. **What this server should do** (the switches above).
-2. **Where things go**: a drive for each line, chosen from a list. Nothing is typed, and choosing changes nothing on a drive.
-3. **Films, shows or music you already have** (optional): use a folder where it is, save new ones there too, or copy it into the library. A music folder on a network share can be backed up with the music.
-4. **Your backups**: when they run and how many are kept.
-5. **Your app accounts**: strong passwords made for you (Enter takes this), or your own logins, on one page, with the dashboard PIN and the shared folders' password. **Show login** shows any of them later, in the window and in the terminal.
-6. **Review and install**: one page lists everything that will happen, and one button starts it.
+Setup has six stages. It shows which one you are in at the top of its window, and as a heading in the terminal.
 
-Then setup works on its own. After the approval only these stop it: signing in to Tailscale, a drive that is short of room, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them; Torrentio is in the list too, not ticked, and finds only what Sonarr and Radarr search for), the phone page, Ask Neko's model if you switched it on, and, on a first install, choosing a password to encrypt your saved app logins (entered twice). The alerts and outage addresses, if you switched those on, are asked when setup reaches them. If a step does not finish it says why, what usually fixes it, and offers **Retry this step**.
+1. **Choose what you want.** The four apps, each with a switch. The extras (a TV, phone alerts, an outage warning, an AI assistant, a NAS, backup cards) are under **More options**.
+2. **Choose storage.** A drive for each line, chosen from a list, with a recommended one already chosen. Nothing is typed, and choosing changes nothing on a drive. A drive with less free space than recommended is said right then, and you choose whether to go on with it. If you already have films, shows or music, you can use their folders where they are or copy them into the library.
+3. **Set up access.** One question about the backups: setup says when they run and how many are kept, and Enter keeps that. Then your app logins: strong passwords made for you (Enter takes this), or your own. On a first install you also choose a **backup password**, typed twice. You need it to open your saved app logins on a new or rebuilt server, and it cannot be recovered, so write it down.
+4. **Review.** One page lists everything that will happen, and one button starts it.
+5. **Install.** Setup works on its own and shows its steps under a few headings. After the approval only these stop it: signing in to Tailscale, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them), and, if you switched them on, Ask Neko's model and the addresses for phone alerts and outage warnings.
+6. **Ready.** The last page shows each app with its address at home and its address away from home, which backups have run, and what still waits for you.
 
-Afterwards one page helps you **connect your phone**, and the last page says what is ready, what a program checked, what you tried yourself and what is still waiting for you.
+**When setup stops for you**, the page has everything in one place: what to do, why, the link, **Open again** and **Check again**. Setup opens a page in your browser once, not every time you answer "Not yet".
+
+**When a step does not finish**, setup says what failed, what still works, what you can do, and whether it is safe to try again, with **Retry this step**.
+
+**What can wait.** Setting up your phone and choosing a USB drive for the offline copy can be left for later; the server is ready without them. Playing a film in Jellyfin is not asked during the run: the last page lists it under the things to try.
 
 Run `sudo bash install.sh` again at any time: it keeps your answers and asks only about what is new. On a server that is set up it says so: nothing changes until you approve.
 
@@ -119,7 +155,7 @@ One page on the server and on your phone shows how everything is: the apps, the 
 
 ## Two looks
 
-The dashboard has two looks, each light or dark: **Moonlit Neko**, with its cat (dark: Neko night, light: Lamplight), and a quiet **Professional** one with no cat, where only the status has colour. Choose in **Settings → Theme** (in Moonlit Neko the Settings window is called *Make yourself at home*); each browser remembers its own choice. The setup window has its own light and dark switch.
+The dashboard has two looks, each light or dark: a quiet **Professional** one with no cat, where only the status has colour, which is the one it starts with, and **Moonlit Neko**, with its cat (dark: Neko night, light: Lamplight). Professional's layout also comes in three more sets of colours: **High contrast**, **Ocean** and **Rose**. Choose on the **Themes** page, which shows a small picture of each, or in **Settings → Theme** (in Moonlit Neko the Settings window is called *Make yourself at home*). Your choice follows you: the server keeps it for who Tailscale says you are, on every device, and for the browser on the server itself; on the home network, where it does not know who you are, each browser remembers its own. The setup window starts in Professional as well, with a button for the cat's colours beside its light and dark switch.
 
 <p align="center">
   <img src="docs/media/looks-side-by-side.gif" alt="The two looks side by side, Moonlit Neko on the left and Professional on the right, walking the same pages together: Home, Your apps, Backups, Hardware, Ask Neko and Settings, first dark, then light." width="100%">

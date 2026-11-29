@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -313,6 +314,36 @@ class DriveTests(Jobs):
         self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 0)
         self.assertEqual(self.saved()['storage']['d4'], {'uuid': 'u-new', 'fstype': 'ext4', 'added': True})
         self.assertEqual(len(self.setups), 1)
+        # Nothing is mounted in this test: as with a disk unplugged while setup ran, the
+        # job says so, not "ready to use" (1.1.0, tried on a real server).
+        self.assertIn('was set up, but it is not connected now', last_result(self.root)['message'])
+
+    def test_the_new_look_is_written_before_the_job_says_it_ended(self):
+        """1.1.0, on a real server: the page takes the look that is there when it sees the
+        job's end. The look was written after the result, so after a move the page showed
+        no "Move back" or "Delete the old copy" until Look again was pressed."""
+        order = []
+        real_result, real_write = storage_jobs.Job.result, storage_jobs.write_state
+
+        def result(job, state, *more, **how):
+            order.append('result ' + state)
+            return real_result(job, state, *more, **how)
+
+        def write(name, *more, **how):
+            if name == storage_jobs.LOOK:
+                order.append('look')
+            return real_write(name, *more, **how)
+
+        with (
+            mock.patch.object(storage_jobs.Job, 'result', result),
+            mock.patch.object(storage_jobs, 'write_state', write),
+        ):
+            self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 0)
+        self.assertEqual(order[-2:], ['look', 'result done'])
+        # A look that can not be made never costs the job its result.
+        with mock.patch.object(storage_jobs, 'look', side_effect=OSError('no lsblk')):
+            self.assertEqual(self.run_job('release', drive='d4'), 0)
+        self.assertEqual(last_result(self.root)['state'], 'done')
 
     def test_an_erase_needs_the_words_of_the_disk(self):
         with mock.patch.object(storage_jobs, 'erase') as erase:
@@ -356,10 +387,52 @@ class DriveTests(Jobs):
             mock.patch('modules.storage.FSTAB', fstab),
             mock.patch('modules.storage.own_line', lambda f: 'd3' in f[1]),
             mock.patch.object(storage_jobs, 'run', mock.Mock()),
+            # Connected when the job looks, unmounted by it (the stand-in `run`) afterwards.
+            mock.patch.object(storage_jobs.os.path, 'ismount', mock.Mock(side_effect=[True] + [False] * 20)),
         ):
+            mount = self.root / 'drives' / 'd3'
+            mount.mkdir(parents=True, exist_ok=True)
+            for left in mount.iterdir():
+                left.rmdir()
             self.assertEqual(self.run_job('release', drive='d3'), 0)
-        self.assertEqual(fstab.read_text(), 'UUID=x / ext4 defaults 0 1\n')
-        self.assertNotIn('d3', self.saved()['storage'])
+            self.assertFalse(mount.exists())  # its empty mount folder goes: the name is free again
+            self.assertEqual(fstab.read_text(), 'UUID=x / ext4 defaults 0 1\n')
+            self.assertNotIn('d3', self.saved()['storage'])
+            # 1.1.0: setup runs again, without the drive, so the dashboard, the backups and
+            # the checks forget it too (each keeps its own copy of the drives).
+            self.assertEqual(['d3' in setup['storage'] for setup in self.setups], [False])
+            self.assertEqual(last_result(self.root)['message'], 'Extra drive d3 is no longer used. You can unplug it.')
+            # Setup's trouble is said; the drive is given up all the same.
+            self.config['storage']['d3'] = {'uuid': 'd3-uuid', 'fstype': 'ext4', 'added': True}
+            fstab.write_text('UUID=x / ext4 defaults 0 1\n' + line)
+
+            def no_setup(job):
+                raise RuntimeError('setup did not finish')
+
+            with mock.patch.object(storage_jobs, 'setup_again', no_setup):
+                self.assertEqual(self.run_job('release', drive='d3'), 0)
+            said = last_result(self.root)['message']
+            self.assertIn(
+                'is no longer used. NekoServer has forgotten it; nothing on the drive was changed. Setup could not be run again',
+                said,
+            )  # not connected here
+            self.assertIn('sudo bash install.sh', said)
+            self.assertNotIn('d3', self.saved()['storage'])
+
+    def test_only_the_newest_setup_logs_are_kept(self):
+        folder = self.root / 'logs'
+        folder.mkdir()
+        for n in range(25):
+            log = folder / f'setup-{n:02d}.log'
+            log.write_text('x')
+            os.utime(log, (1_800_000_000 + n, 1_800_000_000 + n))
+        (folder / 'result.json').write_text('{}')
+        storage_jobs.old_setup_logs_gone(folder)
+        left = sorted(p.name for p in folder.iterdir())
+        self.assertEqual(len(left), storage_jobs.SETUP_LOGS_KEPT + 1)
+        self.assertIn('result.json', left)
+        self.assertIn('setup-24.log', left)
+        self.assertNotIn('setup-04.log', left)
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
@@ -485,6 +558,56 @@ class OutOfTheWayTests(unittest.TestCase):
 class WhatTheToolReadsTests(unittest.TestCase):
     """The unit's arguments and the settings name the files the root tool reads: only the
     control service's own request file, and the cards' catalogue inside the apps drive."""
+
+    def test_a_request_is_taken_away_when_its_job_ends_and_never_a_newer_one(self):
+        """1.1.0: the request file stayed after the job, and the control service counts a
+        young one as a job on its way: the page said "Working on it…" for up to a minute
+        after a look that took a second."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'request.json'
+            mine = {'format': storage_jobs.FORMAT, 'id': 'a' * 16, 'job': 'look'}
+            path.write_text(json.dumps(mine))
+            storage_jobs.request_done(str(path), mine)
+            self.assertFalse(path.exists())
+            storage_jobs.request_done(str(path), mine)  # gone already: nothing to do
+            newer = {**mine, 'id': 'b' * 16}
+            path.write_text(json.dumps(newer))
+            storage_jobs.request_done(str(path), mine)
+            self.assertEqual(json.loads(path.read_text()), newer)
+            # However the job ends, a refusal and a failure too.
+            path.write_text(json.dumps(mine))
+            with (
+                mock.patch.object(storage_jobs, 'REQUEST', path),
+                mock.patch('neko_common.read_settings', return_value={}),
+                mock.patch('neko_common.take_places'),
+                mock.patch.object(storage_jobs, 'run_request', side_effect=RuntimeError('cut off')),
+                self.assertRaises(RuntimeError),
+            ):
+                storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)])
+            self.assertFalse(path.exists())
+
+    def test_a_job_that_ends_asks_for_fresh_readings_for_the_page(self):
+        """1.1.0: the page showed the drives as they were before the job for up to a minute."""
+        import neko_common
+
+        ran = []
+        neko_common.fresh_readings(lambda argv, **more: ran.append((argv, more)))
+        self.assertEqual(ran[0][0], ['systemctl', 'start', '--no-block', 'nekoserver-dashboard-collect.service'])
+        # Never a failure of the job: systemctl missing, or taking too long.
+        for error in (OSError('no systemctl'), subprocess.TimeoutExpired('systemctl', 15)):
+            neko_common.fresh_readings(mock.Mock(side_effect=error))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'request.json'
+            path.write_text(json.dumps({'format': storage_jobs.FORMAT, 'id': 'a' * 16, 'job': 'look'}))
+            with (
+                mock.patch.object(storage_jobs, 'REQUEST', path),
+                mock.patch('neko_common.read_settings', return_value={}),
+                mock.patch('neko_common.take_places'),
+                mock.patch.object(storage_jobs, 'run_request', return_value=0),
+                mock.patch('neko_common.fresh_readings') as asked,
+            ):
+                self.assertEqual(storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)]), 0)
+            asked.assert_called_once_with()
 
     def test_only_the_control_services_request_file_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:

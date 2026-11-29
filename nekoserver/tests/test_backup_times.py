@@ -18,6 +18,19 @@ from modules import app_backup, host_backup, maintenance, music_backup, photo_ba
 from neko_common import job_times, minutes_later  # noqa: E402
 
 BIN = '/usr/local/lib/nekoserver-runtime/v1/nekoserver-runtime'
+KEEP_OR_CHANGE = 'Press Enter to keep these'  # the one question before the times and counts (1.1.0)
+
+
+def changing(prompt):
+    """`prompt`, with "change" answered to the one question before the times and counts, so
+    that each of them is asked as these tests expect (and that question is not passed on)."""
+
+    def asked(question=''):
+        return 'change' if question.startswith(KEEP_OR_CHANGE) else prompt(question)
+
+    return asked
+
+
 GUARD = Path('/etc/nekoserver-backups/x.json')
 
 
@@ -259,10 +272,69 @@ class SetupQuestionTests(unittest.TestCase):
         # With Immich, so the weekly USB copy is on this server and its day and time are asked.
         return {'data_mount': self.dir.name, 'timezone': 'UTC', 'photos': {'deploy_immich': True}, **extra}
 
-    def ask(self, ctx, *typed):
+    def ask(self, ctx, *typed, first='change'):
+        """`typed`: the answers to each question. `first`: what is answered to the one
+        question that comes before them since 1.1.0 ("Press Enter to keep these, or type
+        change"); "change" asks each as before, which is what these tests are about."""
         printed = []
-        guided_setup.choose_backup_times(ctx, prompt=answers(*typed), output=printed.append)
+        each = answers(*typed)
+
+        def prompt(question=''):
+            return first if question.startswith(KEEP_OR_CHANGE) else each(question)
+
+        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
         return printed
+
+    def test_one_question_and_enter_keeps_every_time_and_count(self):
+        """1.1.0, a first install: five questions in a row, each answered with Enter. Now
+        one, which says what is offered; Enter keeps it all and nothing else is asked."""
+        ctx = Ctx(self.config())
+        asked = []
+
+        def prompt(question=''):
+            asked.append(question)
+            return ''
+
+        printed = []
+        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(asked[0].startswith(KEEP_OR_CHANGE))
+        self.assertEqual(
+            ctx.config['backup_times'], {'daily': '04:15', 'weekly_day': 'Sun', 'weekly': '03:00', 'monthly': '02:30'}
+        )
+        said = next(line for line in printed if line.startswith('The backups run'))
+        self.assertIn('every night at 04:15', said)
+        self.assertIn('the weekly USB copy on Sun at 03:00', said)
+        self.assertIn('the monthly check on the 1st at 02:30', said)
+
+    def test_enter_at_the_one_question_still_says_how_the_backups_run_and_how_to_change_them(self):
+        """1.1.0's review: the quiet output given to the questions after "keep these" was
+        also used for what is said once they are answered, so "Backups run ... To change
+        this later, run sudo bash install.sh again" was never shown."""
+        ctx = Ctx(self.config())
+        printed = []
+        guided_setup.choose_backup_times(ctx, prompt=lambda question='': '', output=printed.append)
+        self.assertTrue(any(line.startswith('Backups run ') for line in printed), printed)
+
+    def test_a_time_the_clocks_skip_is_never_kept_by_the_one_question(self):
+        """With Enter to keep them all, the warning that a night the clocks go forward skips
+        the weekly copy was not shown: each time is asked instead, the warning with it."""
+        times = {'daily': '04:15', 'weekly_day': 'Sun', 'weekly': '02:30', 'monthly': '02:30'}
+        ctx = Ctx(self.config(timezone='Europe/Berlin', backup_times=times))
+        asked, printed = [], []
+
+        def prompt(question=''):
+            asked.append(question)
+            return ''
+
+        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        self.assertFalse(any(question.startswith(KEEP_OR_CHANGE) for question in asked), asked)
+        self.assertTrue(any('that night has no 02:30: the weekly USB copy' in line for line in printed), printed)
+
+    def test_a_time_typed_at_the_one_question_is_the_daily_time_and_the_rest_is_asked(self):
+        ctx = Ctx(self.config())
+        self.ask(ctx, '', '', '', first='05:30')
+        self.assertEqual(ctx.config['backup_times']['daily'], '05:30')
 
     def test_enter_keeps_the_times_shown_and_the_answer_is_kept(self):
         ctx = Ctx(self.config())
@@ -301,7 +373,7 @@ class SetupQuestionTests(unittest.TestCase):
             }.get(len(asked), '')
 
         printed = []
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertEqual(
             ctx.config['backup_times'], {'daily': '23:30', 'weekly_day': 'Sat', 'weekly': '21:00', 'monthly': '01:00'}
         )
@@ -374,7 +446,7 @@ class SetupQuestionTests(unittest.TestCase):
             self.assertEqual((shown['asking'], shown['weekdays'][-1], shown['night_end']), ('daily', 'Sun', 6))
             return self.window_prompt('23:30', {**page, 'keep_host_backup': '5'})(question)
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertEqual(ctx.config['backup_times'], page)
         # How many settings backups are kept came with the page too (0.50.0: 1 to 7).
         self.assertEqual(ctx.config['host_backup']['keep_snapshots'], 5)
@@ -402,7 +474,7 @@ class SetupQuestionTests(unittest.TestCase):
         def prompt(question=''):
             return next(prompts, later)(question)
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertEqual(
             ctx.config['backup_times'], {'daily': '23:30', 'weekly_day': 'Sat', 'weekly': '21:00', 'monthly': '01:15'}
         )
@@ -427,7 +499,7 @@ class SetupQuestionTests(unittest.TestCase):
         later = answers('21:15')
         prompts = iter([first])
         guided_setup.choose_backup_times(
-            ctx, prompt=lambda question='': next(prompts, later)(question), output=printed.append
+            ctx, prompt=changing(lambda question='': next(prompts, later)(question)), output=printed.append
         )
         self.assertEqual(
             ctx.config['backup_times'], {'daily': '23:30', 'weekly_day': 'Sat', 'weekly': '21:15', 'monthly': '01:00'}
@@ -446,7 +518,7 @@ class SetupQuestionTests(unittest.TestCase):
         def prompt(question):
             raise EOFError
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=lambda *_: None)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=lambda *_: None)
         self.assertEqual(ctx.config['backup_times']['monthly'], '02:30')
         self.assertEqual(ctx.saved, 1)
 
@@ -464,7 +536,7 @@ class SetupQuestionTests(unittest.TestCase):
             asked.append(question)
             return ''
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=lambda *_: None)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=lambda *_: None)
         self.assertIn('Enter for 23:00', asked[0])
         self.assertIn('Enter for Fri', asked[1])
         self.assertIn('Enter for 22:00', asked[2])
@@ -501,7 +573,7 @@ class SetupQuestionTests(unittest.TestCase):
             asked.append(question)
             return 'yes' if 'yes or no' in question else ''
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=lambda *_: None)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=lambda *_: None)
         self.assertIs(ctx.ask_optional_again, True)
         self.assertIn('Enter for 22:00', asked[1])
         self.assertIn('Enter for Sat', asked[2])
@@ -552,7 +624,7 @@ class SetupQuestionTests(unittest.TestCase):
             return {1: '02:30', 2: '03:30'}.get(len(asked), '')
 
         ctx = Ctx(self.config(timezone='Europe/Berlin'))
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=lambda *_: None)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=lambda *_: None)
         self.assertEqual(asked[1], 'Type another time (for example 03:30), or press Enter to keep 02:30: ')
         self.assertEqual(ctx.config['backup_times']['daily'], '03:30')
         # Sent whole by the setup window: asked once more, like a field it sent wrong.
@@ -565,7 +637,7 @@ class SetupQuestionTests(unittest.TestCase):
         def prompt(question=''):
             return next(prompts, lambda question: again.append(question) or '')(question)
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertEqual(again[0], 'Type another time (for example 03:30), or press Enter to keep 02:30: ')
         self.assertEqual(ctx.config['backup_times'], {'daily': '02:30', **page})
         # London moves its clocks an hour earlier: 02:30 is there, 01:30 is not.
@@ -638,7 +710,7 @@ class SetupQuestionTests(unittest.TestCase):
             return '22:00' if question.startswith('When should the daily') else ''
 
         printed = []
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertFalse(any('yes or no' in question for question in asked), 'not offered to keep')
         self.assertEqual(len(asked), 5)  # the three times, the day, and how many are kept
         self.assertIn(
@@ -686,7 +758,7 @@ class SetupQuestionTests(unittest.TestCase):
                 self.assertEqual(setup_progress.page_shown()['fields']['monthly'], '01:30', 'the page shows it too')
             return ''
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=lambda *_: None)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=lambda *_: None)
         self.assertEqual(
             asked[3],
             'At what time should the monthly check start? (HH:MM before 02:00, Enter for 01:30; '
@@ -758,7 +830,7 @@ class SetupQuestionTests(unittest.TestCase):
                 asked.append(question)
                 return ''
 
-            guided_setup.choose_backup_times(ctx, prompt=prompt, output=lambda *_: None)
+            guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=lambda *_: None)
             self.assertEqual(len(asked), 5, plan)
         self.assertTrue(guided_setup.revisits_every_job(Ctx({})), 'no plan known: asked')
 
@@ -835,7 +907,7 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
             asked.append(question)
             return ''
 
-        guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
+        guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertFalse([q for q in asked if 'weekly USB copy' in q or 'on that day' in q], asked)
         self.assertFalse([line for line in printed if 'USB copy' in line or 'music copy' in line], printed)
         # The weekly times stay what they were.

@@ -352,7 +352,7 @@ class DownloadOnlyStaysTests(unittest.TestCase):
                 ('/mnt/tank/kids', 'in_place', True, 'movies-2'),
             ],
         )
-        self.assertIn(existing_media.STAYS.format(path='/mnt/big/new-films', what='movies'), said)
+        self.assertIn(existing_media.STAYS.format(path='/mnt/big/new-films', what='films'), said)
 
 
 class CopyTests(unittest.TestCase):
@@ -658,8 +658,10 @@ class SetupTests(unittest.TestCase):
                 ('jellyfin',),
                 factory=lambda app: client,
                 more=lambda jf: ['MORE'],
+                streamyfin=False,  # its plugin's row is its own test's (test_streamyfin_plugin.py)
             )
-        self.assertEqual(rows, [{'check': 'jellyfin', 'status': 'pass'}, 'MORE'])
+        self.assertEqual(rows[:2], [{'check': 'jellyfin', 'status': 'pass'}, 'MORE'])
+        self.assertEqual([row['check'] for row in rows[2:]], ['jellyfin:streamyfin'])
 
 
 if __name__ == '__main__':

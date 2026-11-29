@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-neko-theme="dark">
+<html lang="en" data-neko-theme="dark" data-neko-look="professional">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#16131b" />
+    <meta name="theme-color" content="#161a19" />
     <meta name="color-scheme" content="dark light" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -66,6 +66,9 @@
           >
           <a class="nav" href="#cards" data-route="cards" id="nav-cards" hidden
             ><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-text">Backup cards</span></a
+          >
+          <a class="nav" href="#themes" data-route="themes"
+            ><span class="nav-icon" aria-hidden="true">◐</span><span class="nav-text">Themes</span></a
           >
           <a class="nav" href="#attention" data-route="attention"
             ><span class="nav-icon" aria-hidden="true">◇</span><span class="nav-text">Needs attention</span
@@ -467,6 +470,19 @@
           </header>
           <div id="media-folders"></div>
           <div id="media-add"></div>
+        </section>
+
+        <!-- THEMES -->
+        <section class="panel" data-page="themes">
+          <header class="section-head">
+            <div>
+              <span class="eyebrow">HOW THE DASHBOARD LOOKS</span>
+              <h2>Themes</h2>
+              <p>Choose how the dashboard looks to you. Press a picture to use that theme, dark or light.</p>
+            </div>
+          </header>
+          <div class="theme-cards" id="themes-list"></div>
+          <div id="themes-more"></div>
         </section>
 
         <!-- DRIVES -->

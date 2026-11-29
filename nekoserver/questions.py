@@ -68,7 +68,7 @@ Q = {
     'ask_again': {
         'screen': 'Setup run again',
         'title': 'Change any of these answers?',
-        'hint': 'Your answers from last time are listed above. "Keep them" goes straight on.',
+        'hint': 'Your answers from last time are listed above. "Keep them" (in the terminal: no) goes straight on.',
         'kind': 'yesno',
         'above': True,
         'yes': 'Ask me again',
@@ -205,7 +205,7 @@ Q = {
     'app_signed_in': {
         'screen': LOGINS,
         'title': 'Could you sign in to {app}?',
-        'hint': '{app} opened in your browser. "Show login" gives you its user name and password.',
+        'hint': 'Sign in to {app} on its page in your browser. "Show login" on this page gives you its user name and password.',
         'kind': 'yesno',
         'yes': 'Yes, I am in',
         'no': NOT_YET,
@@ -223,7 +223,7 @@ Q = {
     'tailscale_https': {
         'screen': PHONE,
         'title': 'Did you switch on both settings in Tailscale?',
-        'hint': 'On the page that opened, "MagicDNS" and "HTTPS Certificates" must both be on. They give each app a safe address.',
+        'hint': 'On the Tailscale DNS page, "MagicDNS" and "HTTPS Certificates" must both be on. They give each app a safe address.',
         'kind': 'yesno',
         'yes': 'Yes, both are on',
         'no': NOT_YET,
@@ -237,14 +237,6 @@ Q = {
         'no': NOT_YET,
     },
     # ---- connecting the media apps
-    'played': {
-        'screen': CONNECTING,
-        'title': 'Did a film or show play in Jellyfin?',
-        'hint': 'Add something you are allowed to watch, wait for it to arrive, and press play. You can also do this later.',
-        'kind': 'yesno',
-        'yes': 'Yes, it played',
-        'no': NOT_YET,
-    },
     'source_filter': {
         'screen': CONNECTING,
         'title': 'Looking for a download source by name?',
@@ -533,6 +525,8 @@ def window(key, choices=None, **values):
         'above': bool(Q[key].get('above')),
         'skip': asked['skip'],
         'skip_label': asked['skip_label'] or SKIP,
+        # Enter alone takes the first in the terminal: the window shows it as the main button.
+        'first': asked['how'] == FIRST_OF_TWO,
     }
     if asked['kind'] == 'yesno':
         page['choices'] = [{'answer': 'yes', 'label': asked['yes']}, {'answer': 'no', 'label': asked['no']}]
@@ -540,11 +534,12 @@ def window(key, choices=None, **values):
 
 
 @contextlib.contextmanager
-def shown(key, choices=None, leave=False, **values):
+def shown(key, choices=None, leave=False, extra=None, **values):
     """While this is active the setup window shows the question in its own words, whatever
     the terminal is asked with. `leave`: the question may be left for later (a step the
-    person confirms): the window has "Skip for now", which does what Ctrl+D does."""
-    with setup_progress.page('ask', {'answer': ''}, leave=leave, **window(key, choices, **values)):
+    person confirms): the window has "Skip for now", which does what Ctrl+D does.
+    `extra`: more the page shows (a step's links and its "Open again": guided_setup.handoff)."""
+    with setup_progress.page('ask', {'answer': ''}, leave=leave, **window(key, choices, **values), **(extra or {})):
         setup_progress.page_asks('answer')
         yield
 
@@ -559,11 +554,12 @@ def ask(key, prompt=None, choices=None, **values):
         return prompt(terminal(key, choices, **values))
 
 
-def yes_no(key, prompt=None, output=None, leave=False, **values):
-    """A yes/no question: True, False, or None when it was left (Ctrl+D)."""
+def yes_no(key, prompt=None, output=None, leave=False, others=(), extra=None, **values):
+    """A yes/no question: True, False, or None when it was left (Ctrl+D). `others`: more
+    words it takes, returned as they are (guided_setup.yes_no); `extra`: as for shown."""
     import guided_setup
 
     asked = words(key, **values)
     text = '\n' + asked['title'] + ('\n' + asked['hint'] if asked['hint'] else '')
-    with shown(key, leave=leave, **values):
-        return guided_setup.yes_no(text, prompt, output, how='\n' + asked['how'] + ' ')
+    with shown(key, leave=leave, extra=extra, **values):
+        return guided_setup.yes_no(text, prompt, output, how='\n' + asked['how'] + ' ', others=others)

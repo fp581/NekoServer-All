@@ -366,7 +366,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual([row['answer'] for row in rows], ['1', '2'])
         self.assertEqual(rows[0]['fix']['id'], 'docker_down')
         self.assertIsNone(rows[1]['fix'])
-        self.assertEqual(said[0], '\nThese steps did not finish. Each can be tried again now:')
+        self.assertEqual(said[0], '\nThese steps are not finished. Each can be tried now:')
 
     def test_enter_alone_finishes_and_the_code_stays(self):
         code, retried, _ = self.end([self.FAILED], [''])

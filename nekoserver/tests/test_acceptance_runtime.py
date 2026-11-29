@@ -115,6 +115,36 @@ class JobStatesTests(unittest.TestCase):
             self.assertFalse(hasattr(status_checks, name), name)
 
 
+class MonthlyJobCheckTests(unittest.TestCase):
+    def test_the_monthly_jobs_settings_are_compared_with_what_setup_writes(self):
+        """Seen on a real server (1.1.0): the check compared the job's settings file with
+        the settings as they are, and setup writes them with the monthly time resolved and
+        the folders it decided, so the check could not pass on any server."""
+        import native_runtime
+        from modules import maintenance
+
+        config = {'data_mount': '/srv/x', 'maintenance': {'update_day': 'Wed'}}
+        written = {**config, 'maintenance': {'update_day': 'Wed', 'time': '02:30'}, 'paths': {'music': '/m'}}
+        private = mock.Mock()
+        private.stat.return_value = mock.Mock(st_uid=0, st_mode=0o100600)
+        binary = '/opt/x/nekoserver-runtime'
+        loaded = ' --config ' + str(private)
+        health = mock.Mock()
+        health.read_json.return_value = written
+        health.run.return_value = (0, f'{binary} maintenance-resume --config {private}')
+        job = ('nekoserver-maintenance.service', binary, 'maintenance', False)
+        with (
+            mock.patch.object(native_runtime, 'safe_path', return_value=private),
+            mock.patch.object(maintenance, 'guard_settings', return_value=written),
+        ):
+            self.assertTrue(native_runtime.maintenance_ok(True, job, loaded, config, health))
+            # Another settings file than setup would write now: not passed.
+            health.read_json.return_value = {**written, 'paths': {'music': '/elsewhere'}}
+            self.assertFalse(native_runtime.maintenance_ok(True, job, loaded, config, health))
+            health.read_json.return_value = config
+            self.assertFalse(native_runtime.maintenance_ok(True, job, loaded, config, health))
+
+
 class DriveCheckTests(unittest.TestCase):
     def test_no_backup_report_is_read_past_a_refused_drive(self):
         """The review of 0.47.2: the SSD's identity was refused, yet its backup reports

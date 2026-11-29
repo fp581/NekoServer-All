@@ -154,7 +154,9 @@ def fix_for(fstype, uid, gid):
     return (FIX_WINDOWS if fstype in WINDOWS_STYLE else FIX_LOCAL).format(uid=uid, gid=gid)
 
 
-WHAT = {'movies': 'movies', 'tv': 'shows', 'music': 'music'}
+# As the pages that ask about them say it (existing_page.KINDS): "films", not "movies" (1.1.0:
+# one message said "New films are saved there" and "New movies are downloaded to").
+WHAT = {'movies': 'films', 'tv': 'shows', 'music': 'music'}
 
 
 def app_user(config):
@@ -814,7 +816,7 @@ def backed_up(config):
 # hard link is never promised here; the room is needed twice until then.
 
 COPIED_TWICE = (
-    'New {what} are downloaded to {downloads} first and then copied into {path}. The download is removed from '
+    'New {what} {are} downloaded to {downloads} first and then copied into {path}. The download is removed from '
     'there once qBittorrent has finished sharing it (after up to 7 days), so each one needs room in both places '
     'until then, and the copy takes as long as the file is big.'
 )
@@ -829,7 +831,9 @@ def downloads_folder(config, category):
 
 def new_files_note(config, category, path):
     """What to say when new files are to be saved in a folder of the person's."""
-    return COPIED_TWICE.format(what=WHAT[category], downloads=downloads_folder(config, category), path=path)
+    # ("New music is ...", "New films are ...".)
+    are = 'is' if category_of(category)[0] == 'music' else 'are'
+    return COPIED_TWICE.format(what=WHAT[category], are=are, downloads=downloads_folder(config, category), path=path)
 
 
 def new_files_ready(config, category, **how):
@@ -848,6 +852,17 @@ def new_files_ready(config, category, **how):
 # ---- mounting it ---------------------------------------------------------------------------
 
 
+def open_to_the_apps(entry):
+    """Whether the apps may write in a connected folder. One of the person's own is
+    read-only unless new files are saved there: what is in it is theirs, and no app
+    changes it. A folder NekoServer made on an Extra drive ("made", 1.1.0) holds only what
+    the apps saved, so it stays open when new downloads move on to the next drive: Sonarr
+    saves a new episode in the folder its show is in already, and replaces or deletes a
+    file there (seen on a real server: after "Continue on this drive" on a second Extra
+    drive, the shows on the first could take no new episode until moved by hand)."""
+    return bool(entry['new_files'] or entry.get('made'))
+
+
 def fstab_lines(config):
     """The /etc/fstab lines that bind each of the person's folders onto its mount point:
     read-only unless new files go there; `nofail`, and only once the folder's own drive
@@ -856,7 +871,7 @@ def fstab_lines(config):
     lines = []
     for entry in extras(config):
         point = mount_point(config, entry['holds'], entry['slot'])
-        mode = 'rw' if entry['new_files'] else 'ro'
+        mode = 'rw' if open_to_the_apps(entry) else 'ro'
         source, root = escaped(entry['path']), escaped(point.parents[2])
         needs = f'x-systemd.requires-mounts-for={source},x-systemd.requires-mounts-for={root}'
         lines.append(f'{source} {escaped(point)} none bind,{mode},nofail,{needs} 0 0')
@@ -1053,7 +1068,7 @@ def mounted_row(config, entry, tools, log):
         row['reason'] = away_words(entry)
         log(row['reason'])
         return row
-    mode = 'rw' if entry['new_files'] else 'ro'
+    mode = 'rw' if open_to_the_apps(entry) else 'ro'
     # The folder was changed: what is connected there is the one chosen before. A remount
     # would only change its options and leave the old folder in the library (review of
     # 0.51.2: the settings and the checks named the new folder, the apps saw the old one).
@@ -1147,15 +1162,26 @@ TOO_OLD = (
 )
 
 
+YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
+# A folder NekoServer made on an Extra drive (1.1.0) is not "your folder": its library says
+# where it is, as the dashboard names that drive.
+ON_A_DRIVE = '(Extra drive {drive})'
+
+
 def library_name(entry):
     """What the library for one of the person's folders is called in the app, after its
     slot (so it never changes): "Movies (your folder)", "Movies (new, your folder)" for
-    the folder 0.51 made for new files only, "Movies (your folder 2)" for a second one."""
+    the folder 0.51 made for new files only, "Movies (your folder 2)" for a second one.
+    A folder NekoServer made on an Extra drive: "Movies (Extra drive d4)" (a kind has one
+    folder on a drive, so no two are called the same). A library made before under the
+    other name is found by its folder and keeps its name."""
     name = category_of(entry['holds'])[1]
+    if isinstance(entry.get('made'), str) and entry['made']:
+        return name.replace(YOUR_FOLDER, ON_A_DRIVE.format(drive=entry['made']))
     number = entry['slot'][len(entry['holds']) + 1 :]
     if number == 'new':
-        return name.replace('(your folder)', '(new, your folder)')
-    return name.replace('(your folder)', f'(your folder {number})') if number else name
+        return name.replace(YOUR_FOLDER, '(new, your folder)')
+    return name.replace(YOUR_FOLDER, f'(your folder {number})') if number else name
 
 
 def ready_row(config, entry, how):
@@ -1256,7 +1282,7 @@ def jellyfin_libraries(client, config, apply=False, **how):
             )
         )
     try:
-        rows += jellyfin_left_over(client, config)
+        rows += jellyfin_left_over(client, config, apply)
     except (RuntimeError, ValueError, TypeError, KeyError):
         rows.append(media_libraries.row('jellyfin:existing', 'fail', API_FAILED))
     return rows
@@ -1269,13 +1295,14 @@ LEFT_OVER = (
 )
 
 
-def jellyfin_left_over(client, config):
+def jellyfin_left_over(client, config, apply=False):
     """A row for each library Jellyfin still has at a place under /data/existing where
     no folder of the settings is connected any more. Setup disconnects the folder, and
     Jellyfin keeps the library: it goes on listing the films (it never forgets a library
     whose folder it cannot open), none of them plays, and after "copy instead" every film
     is listed twice. The library is the person's to remove (it holds what they watched),
-    so it is said, with where."""
+    so it is said, with where. One that lists nothing holds nothing of theirs: when
+    NekoServer made it, it is removed here (empty_library_removed), and nothing is said."""
     used = {container_path(entry['holds'], entry['slot']) for entry in extras(config)}
     rows = []
     for value in media_libraries.folders(client):
@@ -1286,9 +1313,44 @@ def jellyfin_left_over(client, config):
                 and place not in used
                 and any(is_slot(kind, slot_name) for kind in CATEGORIES)
             ):
+                if apply and empty_library_removed(client, value, place, slot_name):
+                    continue
                 said = LEFT_OVER.format(name=value.get('Name', ''))
                 rows.append(media_libraries.row(f'jellyfin:existing:{slot_name}', 'needs_setup', said))
     return rows
+
+
+def made_on_a_drive(kind, name):
+    """Whether `name` is what library_name calls a folder of this kind that NekoServer
+    made on an Extra drive, whichever drive: "Movies (Extra drive d4)"."""
+    pattern = category_of(kind)[1].replace(YOUR_FOLDER, ON_A_DRIVE)
+    return bool(re.fullmatch(re.escape(pattern).replace(r'\{drive\}', r'd\d+'), name))
+
+
+def empty_library_removed(client, library, place, slot_name):
+    """True when a library left over was removed from Jellyfin: one NekoServer made for
+    that place (its name, and no other folder in it) in which Jellyfin lists nothing, so
+    nothing watched goes with it (1.1.0, seen on a real server: a folder made on an Extra
+    drive and taken away again a minute later left "TV Shows (your folder 2)" in Jellyfin,
+    and the page sent the person to Jellyfin's settings and to setup for an empty library).
+    Removing a library deletes no files. Anything not exactly so, or not answered: False,
+    and the library is said as before."""
+    kind = next((kind for kind in CATEGORIES if is_slot(kind, slot_name)), None)
+    name, ident = str(library.get('Name', '')), library.get('ItemId')
+    ours = kind is not None and (
+        name == library_name({'holds': kind, 'slot': slot_name}) or made_on_a_drive(kind, name)
+    )
+    if not ours or not ident or [str(x).rstrip('/') for x in library['Locations']] != [place]:
+        return False
+    asked = urllib.parse.urlencode({'ParentId': ident, 'Recursive': 'true', 'Limit': 0})
+    try:
+        listed = client.call('/Items?' + asked)
+        if not isinstance(listed, dict) or listed.get('TotalRecordCount') != 0 or listed.get('Items'):
+            return False
+        client.call('/Library/VirtualFolders?' + urllib.parse.urlencode({'name': name}), 'DELETE')
+        return not any(str(x.get('Name', '')) == name for x in media_libraries.folders(client))
+    except (RuntimeError, ValueError, TypeError, KeyError):
+        return False
 
 
 def navidrome_listed(call, endpoint=NAVIDROME_LIBRARIES):

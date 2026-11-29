@@ -1548,6 +1548,146 @@ p.fan-now {
   flex-wrap: wrap;
   margin-top: 4px;
 }
+/* 1.1.0: the picked curve point, several temperatures per curve, groups and the fan list. */
+.curve .handle.selected {
+  fill: var(--purple);
+}
+.curve-sensors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.curve-sensor-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  width: 100%;
+}
+.curve-sensor-row .field {
+  flex: 1;
+  min-width: 0;
+}
+.curve-sensor-row .field select {
+  width: 100%;
+}
+.curve-point {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.curve-point .hint {
+  margin: 0;
+}
+.curve-point-fields {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.curve-point-fields[hidden] {
+  display: none;
+}
+.field.number {
+  flex: 1;
+  min-width: 110px;
+}
+.number-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.number-row input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+  min-height: 44px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.number-row .unit {
+  color: var(--muted);
+}
+.fan-group {
+  border-color: color-mix(in srgb, var(--purple) 40%, var(--line));
+}
+.group-members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.group-member,
+.fan-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+.group-member strong {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.member-now {
+  flex: 1 1 auto;
+}
+.member-now,
+.fan-speed {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.fan-list-title {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.fan-list {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
+.fan-item-words {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.fan-item-words .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+}
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.choice input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--purple);
+}
 .light {
   display: flex;
   flex-direction: column;
@@ -1963,6 +2103,62 @@ body.tv {
   height: 20px;
   accent-color: var(--purple);
   flex-shrink: 0;
+}
+/* a choice with its (i): the choice, then a small button that opens what it means. The box
+   is placed under the whole row, never wider than it: beside the small (i) it ran out of
+   a phone's window on one side or the other. */
+.media-way {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.media-ways[hidden] {
+  display: none;
+}
+.info-tip {
+  display: inline-flex;
+  align-items: center;
+}
+.info-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  background: transparent;
+  color: var(--muted);
+  font:
+    italic 700 14px/1 Georgia,
+    'Times New Roman',
+    serif;
+  cursor: help;
+  padding: 0;
+  flex-shrink: 0;
+}
+.info-button:hover,
+.info-button:focus-visible,
+.info-button[aria-expanded='true'] {
+  border-color: var(--purple);
+  color: var(--purple);
+}
+.info-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% - 2px);
+  left: 0;
+  right: 0;
+  max-width: 360px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+}
+.info-pop[hidden] {
+  display: none;
 }
 .media-list {
   list-style: none;
@@ -2576,4 +2772,116 @@ body.tv {
 .ask-repair .button,
 .ask-bug .button {
   justify-self: start;
+}
+/* ---------- Themes (1.1.0): each theme as a card with a small picture of it, dark and
+ * light. A picture takes its theme's colours from theme.css ([data-neko-preview]) and
+ * its scheme from its own color-scheme, so it shows the theme whatever the page wears. */
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.theme-card.chosen {
+  border-color: var(--purple);
+}
+.theme-pictures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+.theme-picture {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr;
+  grid-template-rows: 1fr auto;
+  gap: 0;
+  padding: 0;
+  min-height: 6.5rem;
+  border: 2px solid var(--line);
+  border-radius: 0.6rem;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.theme-picture:hover {
+  border-color: var(--muted);
+}
+.theme-picture:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.theme-picture.chosen {
+  border-color: var(--purple);
+  box-shadow: 0 0 0 2px var(--purple);
+}
+.theme-picture-side {
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.45rem 0.35rem;
+  background: var(--side);
+  border-right: 1px solid var(--line);
+}
+.theme-picture-side i {
+  display: block;
+  height: 0.3rem;
+  border-radius: 0.2rem;
+  background: var(--muted);
+}
+.theme-picture-side i:first-child {
+  background: var(--purple);
+}
+.theme-picture-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.45rem;
+  padding: 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+.theme-picture-panel b {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.theme-picture-line {
+  height: 0.3rem;
+  width: 80%;
+  border-radius: 0.2rem;
+  background: var(--muted);
+}
+.theme-picture-statuses {
+  display: flex;
+  gap: 0.3rem;
+}
+.theme-picture-statuses i {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--mint);
+}
+.theme-picture-statuses i.warning {
+  background: var(--amber);
+}
+.theme-picture-statuses i.fail {
+  background: var(--red);
+  border-radius: 0.1rem;
+}
+.theme-picture-button {
+  align-self: flex-start;
+  width: 2.2rem;
+  height: 0.6rem;
+  border-radius: 0.3rem;
+  background: var(--purple);
+}
+.theme-picture-name {
+  padding: 0 0.45rem 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
 }

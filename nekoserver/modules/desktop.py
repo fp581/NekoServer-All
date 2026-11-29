@@ -5,23 +5,34 @@ Nothing starts by itself when you log in. A shortcut NekoServer made earlier is 
 up to date; one you made or changed yourself is left alone.
 """
 
+import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
+import account_store
+import browser_signin
 from modules import tv
 from modules.dashboard import LAUNCHER
 from neko_common import (
+    MANAGED_UNIT,
     APPS,
     MEDIA_APPS,
+    SYSTEMD_UNITS,
+    VERSION,
+    atomic_json,
     atomic_write,
     dashboard_port,
     find_program,
     immich_wanted,
     media_services,
+    navidrome_login,
     nextcloud_enabled,
     safe_path,
+    check_units,
+    write_units,
 )
 
 DEPENDENCIES = ['dashboard']
@@ -96,12 +107,224 @@ def shortcuts(config, which=find_program, launcher=LAUNCHER):
     steam = which('steam')
     if steam:
         files['nekoserver-steam-desktop.desktop'] = entry('Steam', steam, 'steam', 'Your games')
+    # The apps open in Firefox when it is here: it is the browser setup signs in to them
+    # (browser_signin), which may not be the one this desktop opens links with.
+    opener = next((which(b) for b in browser_signin.FIREFOXES if which(b)), None) or 'xdg-open'
     for app in installed_apps(config):
         name, purpose, app_port = APPS[app]
         files[f'nekoserver-{app}.desktop'] = entry(
-            name, f'xdg-open http://127.0.0.1:{app_port}/', 'applications-multimedia', purpose
+            name, f'{opener} http://127.0.0.1:{app_port}/', 'applications-multimedia', purpose
         )
     return files
+
+
+# What the browser sign-in found, per app: kept apart from the account step's "verified"
+# (the login works) because a working login says nothing about this PC's browser.
+SIGNIN_REPORT = 'reports/browser-signin.json'
+# Firefox's settings folder can be used by one Firefox at a time, and during setup
+# Firefox is open (the setup window is in it). What could not be done then is done by
+# this job: a few minutes after the PC starts, and from then on, it watches for Firefox
+# being closed (looking every two seconds; the person is asked on the desktop to close it
+# for a minute), signs in, and takes itself away once every app is signed in.
+SIGNIN = 'nekoserver-browser-signin'
+SIGNIN_TIMER = SIGNIN + '.timer'
+SIGNIN_SERVICE = SIGNIN + '.service'
+# How often the job may start Firefox and still find an app not signed in (an app that
+# is down, a login changed in the app) before it stops trying; setup's next run starts it again.
+SIGNIN_TRIES = 12
+LATER = (
+    'It is done by itself as soon as Firefox is closed for a minute (a message on the desktop asks for that, and '
+    'says when it is done), and when this PC next starts; until then an app asks for its login once.'
+)
+
+
+def signin_units(data, release):
+    """{name: text} of the job's service and timer."""
+    return {
+        SIGNIN_SERVICE: '[Unit]\nDescription=NekoServer signs this PC\'s browser in to the apps\n'
+        f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
+        f'ExecStart=/usr/bin/python3 -Es {release}/browser_signin.py run --config {release}/config.json\n',
+        SIGNIN_TIMER: '[Unit]\nDescription=NekoServer signs this PC\'s browser in to the apps\n'
+        f'[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=30s\nUnit={SIGNIN_SERVICE}\n'
+        '[Install]\nWantedBy=timers.target\n',
+    }
+
+
+def finish_later(config, report, log, run=subprocess.run, own_job=False):
+    """The job switched on while an app is still not signed in, and taken away once all
+    are (or nothing is to sign in). Returns whether it is on."""
+    units = [SYSTEMD_UNITS / name for name in (SIGNIN_TIMER, SIGNIN_SERVICE)]
+    pending = bool(report) and 'not_signed_in' in report.get('apps', {}).values()
+    if pending and report.get('tries', 0) >= SIGNIN_TRIES:
+        log(
+            'Browser sign-in: still not signed in to every app after several tries (the report says why: '
+            f'{SIGNIN_REPORT} on the app SSD); setup tries again when it next runs'
+        )
+        pending = False
+    if not pending:
+        # Said first: taking the job away may end the program that says it (below).
+        told_done(config, report)
+        if own_job:
+            # The job taking itself away (`own_job`) must not stop its own service: that
+            # ended it on the spot, before its files were removed (seen on a real PC: the
+            # job "failed" each time it finished, its units stayed, and the person was
+            # never told that Firefox could be opened again). The timer goes, the files
+            # go, and the service ends by itself as this program does.
+            there = [path for path in units if own_unit_file(path)]
+            if there:
+                run(
+                    ['systemctl', 'disable', '--now', SIGNIN_TIMER],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                for path in there:
+                    path.unlink()
+                run(['systemctl', 'daemon-reload'], check=False, capture_output=True, text=True, timeout=60)
+            return False
+        from modules._schedules import remove
+
+        remove(units, run, lambda line: None)
+        # Taken away while it was at work (setup ran meanwhile), the job ends "failed" in
+        # systemd's list though nothing is wrong (seen on a real server): forgotten there.
+        run(['systemctl', 'reset-failed', SIGNIN_SERVICE], check=False, capture_output=True, text=True, timeout=60)
+        return False
+    data = safe_path(config['data_mount'])
+    definitions = signin_units(data, data / 'installer' / 'releases' / ('v' + VERSION))
+    check_units(definitions, 'browser sign-in')
+    write_units(definitions)
+    for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', SIGNIN_TIMER]):
+        run(command, check=True, capture_output=True, text=True, timeout=60)
+    # The job stopped while at work (its unit written again) is no failure to show.
+    run(['systemctl', 'reset-failed', SIGNIN_SERVICE], check=False, capture_output=True, text=True, timeout=60)
+    return True
+
+
+def told_done(config, report, tell=None):
+    """The person who was asked to close Firefox is told that it can be opened again, by
+    whichever finished the sign-in: the job, or setup run meanwhile (1.1.0, a real PC:
+    setup did it and said nothing, and the person waited with Firefox closed). Once."""
+    stamp = safe_path(Path(config['data_mount']) / browser_signin.ASKED_STAMP)
+    signed = bool(report) and bool(report.get('apps')) and 'not_signed_in' not in report['apps'].values()
+    if not signed or not stamp.is_file():
+        return False
+    try:
+        import pwd
+
+        user = pwd.getpwnam(report.get('user', ''))
+    except (KeyError, TypeError):
+        return False
+    (tell or browser_signin.tell)(user, *browser_signin.DONE_SAID)
+    stamp.unlink(missing_ok=True)
+    return True
+
+
+def signed_in_before(config, user):
+    """The apps the last report says this person's browser is signed in to."""
+    try:
+        earlier = json.loads(safe_path(Path(config['data_mount']) / SIGNIN_REPORT).read_text())
+    except (OSError, ValueError):
+        return set()
+    if (
+        not isinstance(earlier, dict)
+        or earlier.get('user') != user.pw_name
+        or not isinstance(earlier.get('apps'), dict)
+    ):
+        return set()
+    return {app for app, state in earlier['apps'].items() if state == 'signed_in'}
+
+
+def own_unit_file(path):
+    """A unit file that is there and NekoServer's own (never one someone else wrote)."""
+    try:
+        return path.is_file() and path.read_text().startswith(MANAGED_UNIT)
+    except OSError:
+        return False
+
+
+def tries_before(config):
+    try:
+        earlier = json.loads(safe_path(Path(config['data_mount']) / SIGNIN_REPORT).read_text())
+    except (OSError, ValueError):
+        return 0
+    tries = earlier.get('tries') if isinstance(earlier, dict) else 0
+    return tries if type(tries) is int and tries >= 0 else 0
+
+
+def browser_logins(config):
+    """[(app, its name, its port, username, password)] of every installed app whose saved
+    login the account step has verified. Navidrome: the login that is the person's own."""
+    logins = []
+    for app in installed_apps(config):
+        account = navidrome_login(config) if app == 'navidrome' else app
+        saved = account_store.get(config, account, verified=True)
+        if saved:
+            logins.append((app, APPS[app][0], APPS[app][2], saved['username'], saved['password']))
+    return logins
+
+
+def sign_in_or_say_why(ctx, logins, user, home, sign_in_all):
+    """{app: what signing in found}: sign_in_all's answer, or for every app why nothing
+    was tried (said in the log too)."""
+    try:
+        return sign_in_all(logins, user, home, output=ctx.log)
+    except browser_signin.Refused as exc:
+        if str(exc) == 'Firefox is open':
+            ctx.log(
+                'Browser sign-in: Firefox is open on this PC (the setup window is in it), so the apps could '
+                'not be signed in to in it yet. ' + LATER
+            )
+        else:
+            ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
+        return dict.fromkeys((app for app, *_ in logins), str(exc))
+    except (OSError, ValueError) as exc:
+        ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
+        return dict.fromkeys((app for app, *_ in logins), 'the browser could not be started')
+
+
+def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
+    """Sign the desktop's own browser in to every app, so its shortcut opens the app
+    signed in. Never fails setup: what could not be done is said, and tried again by the
+    job (finish_later). `from_setup`: setup itself is asking (a new count of tries), not
+    the job."""
+    sign_in_all = sign_in_all or browser_signin.sign_in_all
+    if not account_store.enabled(ctx.config):
+        return None
+    try:
+        logins = browser_logins(ctx.config)
+    except (RuntimeError, OSError, ValueError, KeyError) as exc:
+        ctx.log(f'Browser sign-in skipped: the saved logins could not be read ({exc})')
+        return None
+    if not logins:
+        ctx.log('Browser sign-in: no app has a verified saved login yet; it is done by the run that verifies them')
+        return None
+    results = sign_in_or_say_why(ctx, logins, user, home, sign_in_all)
+    waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
+    # The apps the browser was seen signed in to now. One carried over from an earlier run
+    # below is not among them: the finishing page says "signed in earlier, not checked now".
+    checked = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
+    if waited:
+        # Nothing was looked at, so what an earlier run found still stands (1.1.0, seen on a
+        # real PC: setup run with Firefox open marked every app "not signed in" though all
+        # were, and the person was asked to close Firefox once more for nothing).
+        earlier = signed_in_before(ctx.config, user)
+        results = {app: ('already' if app in earlier else result) for app, result in results.items()}
+    done = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
+    report = {
+        'user': user.pw_name,
+        'browser': 'firefox',
+        'apps': {app: ('signed_in' if app in done else 'not_signed_in') for app in results},
+        'reasons': {app: result for app, result in results.items() if app not in done},
+        'tries': (0 if from_setup else tries_before(ctx.config)) + (0 if waited else 1),
+        'checked': checked,
+        'at': time.time(),
+    }
+    atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
+    if done and not waited:
+        ctx.log('Browser sign-in: signed in on this PC to ' + ', '.join(APPS[app][0] for app in done))
+    return report
 
 
 def ours(path):
@@ -187,6 +410,11 @@ def run(ctx):
     # Said once per app, though its shortcut is in the menu and on the Desktop (sweep J05).
     for app in taken:
         ctx.log(f'Desktop: took away the {APPS[app][0]} shortcut (it is switched off in setup)')
+    report = sign_browser_in(ctx, user, home)
+    try:
+        finish_later(ctx.config, report, ctx.log)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        ctx.log(f'Browser sign-in: the job that finishes it later could not be set up ({type(exc).__name__})')
     ctx.log(
         'Desktop shortcuts: ' + ', '.join(sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values()))
     )

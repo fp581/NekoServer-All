@@ -8,7 +8,10 @@
  * it sits on, in both themes (WCAG AA asks 4.5:1): Lamplight's accents keep the night's
  * hues, only darker (OKLCH lightness). The cat's box stays warm in both, so its dark fur
  * is always easy to see. */
-:root {
+/* [data-neko-preview]: a small picture of a theme on the Themes page takes the theme's
+ * colours the same way, in the scheme its own color-scheme says. */
+:root,
+[data-neko-preview='neko'] {
   color-scheme: dark;
   --bg: light-dark(#ece3d8, #16131b);
   --side: light-dark(#e4d9cc, #1a161f);
@@ -37,7 +40,8 @@
  * schemes, and the three status colours differ in lightness, not only in hue
  * (tests/test_professional_theme.py measures them). Peach and pink, decoration in
  * Moonlit Neko, become a quiet slate: nothing but the status calls for attention. */
-:root[data-neko-look='professional'] {
+:root[data-neko-look='professional'],
+[data-neko-preview='professional'] {
   --bg: light-dark(#eef1ef, #161a19);
   --side: light-dark(#e7ebe9, #131716);
   --surface: light-dark(#fbfcfb, #1e2322);
@@ -53,4 +57,66 @@
   --amber: light-dark(#8a5400, #efcb8f);
   --red: light-dark(#a2252c, #f28d87);
   --cat-box: light-dark(#e7ebe9, #262c2a);
+}
+
+/* More colours for the Professional layout (1.1.0, the Themes page): the root says
+ * data-neko-look="professional" for the layout and data-neko-colours for these. Each is
+ * measured as Professional's own are (tests/test_theme_colours.py). */
+/* High contrast: black on white and white on black, strong lines, for eyes that
+ * need more than 4.5:1 (most text here is 12:1 or more). */
+:root[data-neko-colours='contrast'],
+[data-neko-preview='contrast'] {
+  --bg: light-dark(#ffffff, #000000);
+  --side: light-dark(#f2f2f2, #0a0a0a);
+  --surface: light-dark(#ffffff, #0d0d0d);
+  --raised: light-dark(#ededed, #1a1a1a);
+  --line: light-dark(#5c5c5c, #8c8c8c);
+  --text: light-dark(#000000, #ffffff);
+  --muted: light-dark(#333333, #d6d6d6);
+  --purple: light-dark(#0b3d91, #9cc4ff);
+  --purple-soft: light-dark(#dbe7ff, #10264d);
+  --peach: light-dark(#333333, #d6d6d6);
+  --pink: light-dark(#333333, #d6d6d6);
+  --mint: light-dark(#053d1a, #5ee08f);
+  --amber: light-dark(#7d4a00, #ffdf8a);
+  --red: light-dark(#8a0c16, #ff9d97);
+  --cat-box: light-dark(#ededed, #1a1a1a);
+}
+/* Ocean: the same quiet panel in deep blue-greens. */
+:root[data-neko-colours='ocean'],
+[data-neko-preview='ocean'] {
+  --bg: light-dark(#e9f1f5, #0f1a22);
+  --side: light-dark(#e0eaef, #0c161d);
+  --surface: light-dark(#f7fbfc, #16242e);
+  --raised: light-dark(#edf4f7, #1d2e3a);
+  --line: light-dark(#c3d3db, #2f4553);
+  --text: light-dark(#10222c, #e3eef3);
+  --muted: light-dark(#3f5562, #9fb4c0);
+  --purple: light-dark(#0d5c75, #7fd0e8);
+  --purple-soft: light-dark(#d6ebf1, #173a47);
+  --peach: light-dark(#4a5f6b, #a9bcc7);
+  --pink: light-dark(#4a5f6b, #a9bcc7);
+  --mint: light-dark(#195737, #80cc9f);
+  --amber: light-dark(#8a5400, #efcb8f);
+  --red: light-dark(#a2252c, #f28d87);
+  --cat-box: light-dark(#e0eaef, #1d2e3a);
+}
+/* Rose: the same quiet panel in warm greys with a rose accent. */
+:root[data-neko-colours='rose'],
+[data-neko-preview='rose'] {
+  --bg: light-dark(#f4eeef, #1b1517);
+  --side: light-dark(#ece4e6, #171113);
+  --surface: light-dark(#fdf9fa, #241c1f);
+  --raised: light-dark(#f6eff1, #2d2327);
+  --line: light-dark(#dccdd1, #40333a);
+  --text: light-dark(#261a1e, #efe6e9);
+  --muted: light-dark(#5a474e, #b5a5ab);
+  --purple: light-dark(#8a2f55, #f0a8c4);
+  --purple-soft: light-dark(#f3dde6, #3d2230);
+  --peach: light-dark(#5f5560, #bdb3bd);
+  --pink: light-dark(#5f5560, #bdb3bd);
+  --mint: light-dark(#195737, #80cc9f);
+  --amber: light-dark(#8a5400, #efcb8f);
+  --red: light-dark(#a2252c, #f28d87);
+  --cat-box: light-dark(#ece4e6, #2d2327);
 }

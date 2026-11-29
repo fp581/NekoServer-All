@@ -28,6 +28,20 @@ class NameTests(Jobs):
     def name(self):
         return storage_jobs.next_drive(self.config, fstab=self.fstab, record=self.record)
 
+    def test_a_job_made_by_another_job_writes_the_servers_own_record(self):
+        """1.1.0, on a real server: a job given up (or finished after a cut) is made by
+        another job, which handed it the server's state folder. That counted as "a test's
+        own folder", so the record was written beside the journal and the real one kept the
+        drive given up: the next setup put it back and stopped at "Drive UUID … not found"."""
+        request = {'id': '0123456789abcdef', 'job': 'look'}
+        first = storage_jobs.Job(request, {}, [])
+        self.assertIsNone(first.record)  # None: the record on the OS disk (neko_common.PLACES_RECORD)
+        made_by_it = storage_jobs.Job(request, {}, [], first.state, first.folder)
+        self.assertIsNone(made_by_it.record)
+        own = storage_jobs.Job(request, {}, [], self.root / 'state')
+        self.assertEqual(own.record, self.root / 'state/places.json')
+        self.assertEqual(storage_jobs.Job(request, {}, [], own.state).record, own.record)
+
     def test_the_next_name_after_the_drives_of_the_settings(self):
         self.assertEqual(self.name(), 'd4')
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-neko-theme="dark">
+<html lang="en" data-neko-theme="dark" data-neko-look="professional">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -31,8 +31,19 @@
         >
           <span class="moon" aria-hidden="true">☾</span><span class="sun" aria-hidden="true">☀</span>
         </button>
+        <button
+          class="icon-button look-toggle"
+          id="look-toggle"
+          type="button"
+          title="Switch to the cat's colours (Moonlit Neko)"
+          aria-label="Switch to the Moonlit Neko look"
+        >
+          <span aria-hidden="true">◐</span>
+        </button>
       </div>
     </header>
+    <!-- Where you are: the six stages of setup, on every page (setup_stages.py) -->
+    <ol class="stages" id="stages" aria-label="Where you are in setup" hidden></ol>
 
     <!-- While setup runs, one of these three shows, all in the same place and at the same
          height, so the page below never moves when a question comes or goes. -->
@@ -97,14 +108,23 @@
           <h1 id="now-title">Starting…</h1>
           <p id="now-text"></p>
           <div class="packages" id="now-packages"></div>
-          <ul class="notes" id="now-notes"></ul>
+          <!-- The step's own last log lines: folded away, so the card says in plain words what is happening -->
+          <details class="now-details" id="now-details" hidden>
+            <summary>Show details</summary>
+            <ul class="notes" id="now-notes"></ul>
+            <p class="muted small" id="now-log"></p>
+          </details>
         </div>
         <form class="now ask" id="ask" hidden>
           <div class="eyebrow" id="ask-label">A QUESTION</div>
           <pre class="context" id="ask-context"></pre>
+          <!-- What setup said back to the last answer (why it was not taken, say), above the question -->
+          <output class="setup-reply" id="ask-said" hidden></output>
           <label class="prompt" for="ask-input" id="ask-prompt">Your answer</label>
           <!-- The numbered lines of the terminal as buttons, for a question that asks for a number -->
           <div class="options" id="ask-options" hidden></div>
+          <!-- A step that sends you to a page in your browser: what to do, its link, Open again, Check again -->
+          <div class="rows" id="ask-handoff" hidden></div>
           <div class="answer" id="ask-answer">
             <input id="ask-input" autocomplete="off" spellcheck="false" />
             <button class="primary" type="submit" id="ask-send">Send</button>
@@ -120,6 +140,8 @@
           <div class="answer" id="ask-page-actions" hidden>
             <button class="primary" type="submit" id="ask-page-send">Save these times</button>
             <button class="secondary" type="button" id="ask-page-skip">Skip for now</button>
+            <!-- The storage page: the drives looked at again (one formatted or plugged in just now) -->
+            <button class="secondary" type="button" id="ask-page-again" hidden>Look again</button>
           </div>
           <p class="muted small" id="ask-note"></p>
         </form>

@@ -163,13 +163,24 @@ class WizardFlowTests(unittest.TestCase):
     def test_saying_no_changes_nothing(self):
         execute = mock.Mock()
         out = []
-        code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        # A PC with no server yet (this test ran on a real server and was told "Nothing was changed").
+        with mock.patch.object(wizard.neko_common, 'server_exists', return_value=False):
+            code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
         execute.assert_not_called()
         said = next(line for line in out if 'No apps were set up' in line)
         # Only Arch updates the whole system before setup (said on Ubuntu, where it never ran).
         self.assertNotIn('The system update and', said)
         self.assertIn('on Arch the whole system was updated first', said)
+
+    def test_saying_no_on_a_server_that_has_its_apps_says_nothing_was_changed(self):
+        # 1.1.0, a first install in a VM: "no" at the review of a running server was told
+        # "No apps were set up. Only the packages NekoServer needs were installed".
+        out = []
+        with mock.patch.object(wizard.neko_common, 'server_exists', return_value=True):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
+        self.assertFalse(any('No apps were set up' in line for line in out))
 
     def test_yes_runs_the_full_install_with_the_settings_file(self):
         execute = mock.Mock(return_value=0)
@@ -437,6 +448,20 @@ class FirstCheckupTests(unittest.TestCase):
         self.assertIn('journalctl -u nekoserver-host-backup.service', text)
         self.assertIn('Needs a look: Drive space', text)
 
+    def test_a_check_that_waits_for_something_to_be_set_up_is_not_a_fault(self):
+        # 1.1.0, a real run: 80 passed, six "still to set up", and the server read "needs attention".
+        run, _ = self.systemctl(set())  # no backup is switched on here: the checks alone decide
+        out = []
+        waits = ['Check after a real reboot' + first_checkup.STILL]
+        ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, waits))
+        self.assertTrue(ok)
+        text = '\n'.join(out)
+        self.assertNotIn('Needs a look', text)
+        self.assertIn('Nothing is wrong with these', text)
+        self.assertIn('      Check after a real reboot', text)
+        ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, [*waits, 'Drive space']))
+        self.assertFalse(ok)
+
     def test_a_partial_backup_is_not_called_done(self):
         # systemctl says it finished fine; its own report says part was left out.
         self.report('host', 'partial', missing={'source': 'Steam was open'})
@@ -539,8 +564,8 @@ class FirstCheckupTests(unittest.TestCase):
         config = {'data_mount': self.tmp.name}
         self.assertFalse(wizard.finishing_screen(config, states, None, out.append, checkup=False))
         text = '\n'.join(out)
-        self.assertIn('almost ready', text)
-        self.assertNotIn('NekoServer is ready!', text)
+        self.assertIn('Setup needs attention', text)  # a failed checkup is the run's one outcome too
+        self.assertNotIn('NekoServer is ready', text)
         self.assertIn('First checkup and backup: something needs a look', text)
         self.assertTrue(wizard.finishing_screen(config, states, None, lambda s: None, checkup=True))
 

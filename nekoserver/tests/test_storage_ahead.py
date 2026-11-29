@@ -30,6 +30,20 @@ def settings(**more):
 
 
 class ChangesTests(unittest.TestCase):
+    def test_the_windows_drives_page_has_no_terminal_text_above_it(self):
+        """1.1.0, from the person: the window's drives page stood under "A QUESTION" with
+        the terminal's whole drive list above its own lists ("there is no question there").
+        The page has its own heading, and says itself which drives cannot be used and how
+        to make them usable (the one thing only the terminal's text had said)."""
+        page = (ROOT / 'setup-gui/setup.js').read_text()
+        self.assertIn(
+            "['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form)",
+            page,
+        )
+        self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
+        self.assertIn('rows.push(...unusableDrives(page), ', page)
+        self.assertIn("text: 'Cannot be used yet:'", page)
+
     def test_only_what_the_page_changed_is_kept(self):
         before = settings(photos={'deploy_immich': True, 'external_backup_network': 'old'})
         after = copy.deepcopy(before)
@@ -175,6 +189,90 @@ class AskedAheadTests(unittest.TestCase):
             ],
         )
 
+    def test_the_page_is_made_again_from_the_drives_as_they_are_when_asked_to_look_again(self):
+        """1.1.0, a real install: a drive formatted while the storage page was open was not
+        seen until the whole of setup was run again. r in the terminal (Look again in the
+        window) drops what the page had asked and makes it again from a new look."""
+        import setup_progress
+
+        config = settings()
+        looks = [{'blockdevices': []}, {'blockdevices': [{'name': 'sdb'}]}]
+        seen, pages = [], []
+
+        def roles(draft, inventory, **how):
+            seen.append((inventory, copy.deepcopy(draft['storage'])))
+            draft['storage']['data_ssd'] = {'uuid': 'u-first-look' if len(seen) == 1 else 'u1', 'fstype': 'ext4'}
+            if len(seen) == 1:
+                raise setup_progress.LookAgain
+
+        def page(context, inventory, again=False):
+            pages.append((inventory, again))
+            return mock.MagicMock()
+
+        said = []
+        with (
+            mock.patch.object(storage.sys.stdin, 'isatty', return_value=True),
+            mock.patch.object(storage, 'inventory_now', side_effect=looks),
+            mock.patch.object(storage, 'storage_page', side_effect=page),
+            mock.patch.object(storage, 'resolve_storage_identity', side_effect=roles),
+            mock.patch.object(storage, 'wished_places', return_value={}),
+            mock.patch.object(storage, 'choose_usb'),
+            mock.patch.object(existing_page, 'ask', return_value=False),
+            mock.patch.object(drive_table, 'forget_shown') as forgotten,
+        ):
+            chosen = storage.choose_ahead(config, said.append)
+        # Asked twice: the second time from the new look, and from the settings as they
+        # were (nothing the first page had chosen is left in them).
+        self.assertEqual(seen, [(looks[0], {}), (looks[1], {})])
+        self.assertEqual(pages, [(looks[0], True), (looks[1], True)])
+        self.assertEqual(chosen['settings']['storage'], ({'data_ssd': {'uuid': 'u1', 'fstype': 'ext4'}}, []))
+        forgotten.assert_called_once()  # the list is printed again
+        self.assertIn(drive_table.LOOK_AGAIN_SAID, said)
+        self.assertIn('\nLooking at the drives again...', said)
+
+    def test_the_drives_chosen_before_back_are_kept_for_the_page_asked_again(self):
+        """1.1.0: Back on the review started the storage page over with setup's own choices."""
+        self.addCleanup(drive_table.BEFORE_BACK.clear)
+        chosen = {
+            'settings': {
+                'storage': ({'data_ssd': {'uuid': 'u1', 'fstype': 'ext4'}, 'media_hdd': {'uuid': ' u2 '}}, []),
+                'photos': ({'external_backup_uuid': 'u9', 'external_backup_fstype': 'ext4'}, []),
+            },
+            'places': {},
+        }
+        storage.chosen_before(chosen)
+        self.assertEqual(drive_table.BEFORE_BACK, {'data_ssd': 'u1', 'media_hdd': 'u2', 'usb': 'u9'})
+        # Where each app keeps its files is kept too, and is what Enter takes when asked again.
+        row = {'number': 7, 'uuid': 'u7'}
+        storage.chosen_before({**chosen, 'places': {'photos': 'ssd', 'music': row, 'cloud': {'number': 1}}})
+        self.assertEqual(drive_table.BEFORE_BACK['places'], {'photos': 'ssd', 'music': {'uuid': 'u7'}})
+        self.assertEqual(storage.place_before('photos', ['media', 'ssd'], [row]), (2, 'ssd'))
+        self.assertEqual(storage.place_before('music', ['media', 'ssd'], [row]), (3, row))
+        self.assertIsNone(storage.place_before('music', ['media', 'ssd'], []))  # that drive is gone
+        self.assertIsNone(storage.place_before('movies', ['media', 'ssd'], [row]))
+        self.assertEqual(storage.window_place_before('music', [row]), 'drive:7')
+        self.assertEqual(storage.window_place_before('photos', []), 'ssd')
+        context = mock.Mock()
+        with mock.patch.object(drive_table, 'field', return_value='') as asked:
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos'), 'ssd')
+            self.assertEqual(asked.call_args.args[2], 'Number (Enter for 2, as you chose before): ')
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'cloud'), 'media')
+        with mock.patch.object(drive_table, 'field', return_value='1'):
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos'), 'media')
+        # r looks again at a place's question too, where the page offers it; elsewhere it is no number.
+        import setup_progress
+
+        with mock.patch.object(drive_table, 'field', return_value=' R '):
+            with setup_progress.page('storage', {'photos': ''}, again=True):
+                with self.assertRaises(setup_progress.LookAgain):
+                    storage.place_asked(context, (['media', 'ssd'], [row]), None, 'photos')
+            self.assertEqual(storage.place_asked(context, (['media', 'ssd'], []), None, 'cloud'), 'media')
+        # Setup starts or stops: forgotten. A page that chose nothing leaves nothing.
+        storage.chosen_before(None)
+        self.assertEqual(drive_table.BEFORE_BACK, {})
+        storage.chosen_before({'settings': {'photos': ({'external_backup_wanted': False}, [])}, 'places': {}})
+        self.assertEqual(drive_table.BEFORE_BACK, {})
+
     def test_on_one_drive_the_review_names_that_drive_not_the_drive_of_the_backups(self):
         """Deep check plan 199: with the apps and the backups on one drive, the page offered
         the photos "the drive of this server, with the apps", and the review said "on the
@@ -217,7 +315,7 @@ class AskedAheadTests(unittest.TestCase):
         self.assertEqual(
             lines[-3:],
             [
-                'Your movies in /mnt/tank/films: used where they are, and new ones are saved there',
+                'Your films in /mnt/tank/films: used where they are, and new ones are saved there',
                 'New shows are saved in /mnt/big/shows',
                 'Your music in /mnt/tank/music: copied into the NekoServer library; your folder is kept as it is',
             ],

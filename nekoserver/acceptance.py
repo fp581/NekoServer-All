@@ -1440,8 +1440,8 @@ def guided_manual(config, report):
                 'cannot operate a different phone/PC or prove hardware behavior.',
                 'Do not perform destructive storage/restore tests on your only live data. '
                 'Use the documented isolated recovery workflow and independent copies.',
-                'Answer yes only after witnessing this specific result. No repeats the instructions '
-                'and reopens any relevant local pages/apps; Ctrl+D leaves it pending.',
+                'Answer yes only after witnessing this specific result. No repeats the instructions; '
+                'open opens the relevant pages/apps again; Ctrl+D leaves it pending.',
             ],
             targets,
             ask='test_passed',

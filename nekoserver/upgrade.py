@@ -60,6 +60,7 @@ from neko_common import (
     safe_path,
     settings_path,
 )
+from neko_common import mounted_here
 
 JOURNAL = RECOVERY['upgrade'][0]
 ROOT = Path(__file__).resolve().parent
@@ -920,7 +921,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
 
 
 def keep_report(path, row):
-    if not os.path.ismount(path.parents[2]):
+    if not mounted_here(path.parents[2]):
         return
     try:
         ensure_directory(path.parent)

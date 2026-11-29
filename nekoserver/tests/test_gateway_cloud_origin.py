@@ -106,6 +106,29 @@ class CloudOriginTests(unittest.TestCase):
         sets = [c for c in fake.calls if 'overwrite.cli.url' in c and 'config:system:set' in c]
         self.assertEqual(len(sets), 1)
 
+    def test_a_new_home_address_takes_the_old_ones_place_in_the_links(self):
+        """1.1.0, a real server moved to another home: the old address stayed a trusted
+        host, so the links Nextcloud's background jobs make named it for good."""
+        fake = FakeNextcloud()
+        self.run_gateways(fake, '192.168.1.35', 'neko.tail1234.ts.net', '192.168.31.11')
+        self.assertEqual(fake.system['overwrite.cli.url'], 'https://192.168.31.11:8447')
+        # The Tailscale gateway run again leaves it; so does the home one, at the same address.
+        self.run_gateways(fake, 'neko.tail1234.ts.net', '192.168.31.11')
+        self.assertEqual(fake.system['overwrite.cli.url'], 'https://192.168.31.11:8447')
+        # A Tailscale name chosen as the link address is no home address: kept.
+        named = FakeNextcloud()
+        self.run_gateways(named, 'neko.tail1234.ts.net', '192.168.1.35', '192.168.31.11')
+        self.assertEqual(named.system['overwrite.cli.url'], 'https://neko.tail1234.ts.net:8447')
+        for host, home in (
+            ('192.168.1.2', True),
+            ('10.0.0.9', True),
+            ('127.0.0.1', False),
+            ('8.8.8.8', False),
+            ('neko.ts.net', False),
+            (None, False),
+        ):
+            self.assertEqual(gateway_tools.home_address(host), home, host)
+
     def test_removes_overwritehost_left_by_v0210(self):
         fake = FakeNextcloud({'trusted_domains': ['localhost'], 'overwritehost': '192.168.1.20:8447'})
         self.run_gateways(fake, 'neko.tail1234.ts.net')

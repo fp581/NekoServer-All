@@ -345,7 +345,8 @@ ASKED_DURING = {
 
 
 SOURCES_ASKED = 'which download sources to add (the recommended ones are ticked), once Prowlarr runs'
-# The monthly-backup step asks for it on a first install (modules/maintenance.py).
+# The monthly-backup step asks for it on a first install (modules/maintenance.py), unless
+# it was chosen on the accounts page before the review (account_store.ask_ahead).
 BACKUP_PASSWORD_ASKED = 'choose a password to encrypt your saved app logins. Enter it twice'
 
 
@@ -389,7 +390,7 @@ def review(config):
     if neko_common.media_group(config, 'downloads'):
         # Once Prowlarr runs (the user's decision after the gate: it needs Prowlarr).
         asked.append(SOURCES_ASKED)
-    if not again:
+    if not again and not backup_chosen_ahead():
         asked.append(BACKUP_PASSWORD_ASKED)
     sections = [('Apps on this server' if again else 'Apps to install', apps or ['None: only what is always set up'])]
     if extras:
@@ -401,6 +402,13 @@ def review(config):
     sections += kept_or_made(again)
     sections.append(('Setup stops to ask you', [words[0].upper() + words[1:] for words in asked]))
     return sections
+
+
+def backup_chosen_ahead():
+    """The backup password was typed on the accounts page, before this review."""
+    import account_store
+
+    return bool(account_store.AHEAD.get('backup'))
 
 
 # What the review says is always set up and what happens next: a first install's words,

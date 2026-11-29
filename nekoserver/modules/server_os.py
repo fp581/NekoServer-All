@@ -297,10 +297,12 @@ def drive_devices(config, run=subprocess.run):
     is placed on (0.50.0), by their IDs: drive-return runs when one of them appears, and
     starts the apps Docker could not start while it was away (drive_return.rs)."""
     import nfs_exports
-    from neko_common import drives_in_use
+    from neko_common import drives_watched
 
     names = []
-    for key in ('data_ssd', 'media_hdd', *drives_in_use(config)):
+    # Watched, not only in use: a drive that holds only a folder the Media folders page made
+    # comes back the same way (1.1.0; the runtime watched it, and nothing started it).
+    for key in ('data_ssd', 'media_hdd', *drives_watched(config)):
         if nfs_exports.export_of(config['storage'][key]):
             # A folder the NAS shares has no device systemd could see return: the NAS
             # check starts drive-return once the NAS answers again (nas_watch.rs).
@@ -390,6 +392,29 @@ def switch_mirror_start(mdadm, run):
         unit = SYSTEMD_UNITS / name
         if own_unit(unit):
             unit.unlink()
+
+
+def refresh_drive_unit(config, log, run=subprocess.run, unit=None):
+    """After a change made on the dashboard (a folder made on an Extra drive, or taken
+    away): the drives drive-return waits for are the ones watched now. Until 1.1.0 only
+    setup wrote the unit, so a drive that got its first folder on the Media folders page
+    was not one of them: pulled and plugged in again, it was not mounted again and its
+    apps were not restarted (seen on a real server). True when the unit was written."""
+    unit = unit or SYSTEMD_UNITS / DRIVE_UNIT
+    if not own_unit(unit):
+        return False
+    current = unit.read_text()
+    started = re.search(r'^ExecStart=(\S+) drive-return ', current, re.MULTILINE)
+    if not started:
+        return False
+    wanted = drive_unit(started.group(1), drive_devices(config, run))
+    if wanted == current:
+        return False
+    atomic_write(unit, wanted, 0o644)
+    run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
+    run(['systemctl', 'reenable', DRIVE_UNIT], check=True, capture_output=True, timeout=30)
+    log('Drive return: the drives it waits for brought up to date')
+    return True
 
 
 def install_drive_return(config, project, run=subprocess.run):

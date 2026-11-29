@@ -654,14 +654,15 @@ def verify_project(config, app, quarantined=False):
     return int(given[0]['HostPort'])
 
 
-def signs_in(config, app, client_factory=Client):
+def signs_in(config, app, client_factory=Client, seconds=60):
     """Whether `app` takes its saved login now, for the weekly update (before and after it
     installs a new version). Read-only: with `allow_create` off the app checks below never
     make or change an account, and nothing is written to the saved logins. Returns None
     when there is no saved login to try, or it could not be tried (Nextcloud with
     two-factor sign-in on, Seerr with password sign-in off, qBittorrent letting this PC
     in without one); raises with the reason
-    (never a password) when the app refuses it."""
+    (never a password) when the app refuses it. `seconds`: how long to wait for the app
+    to answer (a short look before "Continue unfinished setup" waits only a few)."""
     entry = store.get(config, app)
     if not entry:
         return None
@@ -669,7 +670,7 @@ def signs_in(config, app, client_factory=Client):
     # The port is the one proved to be the app's (the held-back one during an update).
     client = client_factory(app, verify_project(config, app, quarantined=True))
     try:
-        wait(app, client, 60)
+        wait(app, client, seconds)
         if app in ARR:
             arr(client, entry, config, app)
         elif app == 'seerr':
@@ -713,6 +714,13 @@ def what_to_do(config, app, entry, answered=True):
 
 
 ODD_ANSWER = 'the app answered in a form setup does not know'
+# No reply at all (0: nothing came in time, or the connection was refused), or the reply
+# of something in front of an app that is not ready (502, 503).
+NO_ANSWER = (0, 502, 503)
+STOPPED_ANSWERING = (
+    'it stopped answering part-way through (it may be starting again, or this PC or its drive is very busy); '
+    'nothing was changed'
+)
 
 
 def running(config, app):
@@ -801,7 +809,15 @@ def not_verified(config, app, entry, exc, output, pending):
     # (A reply of another shape, a list where a record was expected, reaches here
     # as AttributeError: said in words.)
     reason = ODD_ANSWER if isinstance(exc, AttributeError) else str(exc) or type(exc).__name__
-    advice = what_to_do(config, app, entry, answered=not isinstance(exc, (NotAnswering, NotRunning)))
+    # An app that stopped answering part-way through its step (no reply in time, or its
+    # own "not ready" while it restarts) refused nothing either: said as that, and tried
+    # again, never "has an account of its own" (1.1.0: seen on a slow drive, where every
+    # app's step timed out and each was told to re-type a login that was right).
+    silent = isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+    if silent:
+        # (The answer's number stays in the line, for whoever reads the log.)
+        reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
+    advice = what_to_do(config, app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')

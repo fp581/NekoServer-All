@@ -3,6 +3,7 @@
 import guided_setup
 import gateway_tools
 import phone_guide
+import setup_progress
 from neko_common import atomic_json
 from pathlib import Path
 import json
@@ -37,7 +38,10 @@ def phone_steps(ctx, result, done=()):
         page = phone_guide.write_page(ctx.config, links)
         page_target = [('page', str(page))]
         first = (
-            'A page with QR codes opened on this PC. Keep it open: every app below has a code '
+            'The setup window has every code on this one page: for each app, a code that opens it in the '
+            'phone\'s app store, and a code of its address, to scan with the phone camera instead of typing.'
+            if setup_progress.has_window()
+            else 'A page with QR codes opened on this PC. Keep it open: every app below has a code '
             'you can scan with the phone camera instead of typing the address.'
         )
     except (OSError, RuntimeError) as exc:
@@ -59,6 +63,14 @@ def phone_steps(ctx, result, done=()):
                 'Turn Tailscale on. It must be on whenever you use your apps, at home or away.',
                 'Done when the Tailscale app on the phone shows "Connected".',
             ],
+            'window': {
+                'lines': [
+                    'Install Tailscale on the phone: scan the code for your phone below.',
+                    'Open it, allow it to add a VPN, and sign in with the SAME account you used for this server.',
+                    'Turn Tailscale on, and leave it on whenever you use your apps. Done when it shows "Connected".',
+                ],
+                'stores': phone_guide.stores_shown(phone_guide.TAILSCALE_STORES),
+            },
         }
     ]
     for app in phone_guide.APPS:
@@ -243,6 +255,18 @@ def updated_with_https_on(ctx, configure_routes, latest):
         return {'status': 'needs_setup', 'reason': 'Secure addresses not set up: ' + str(exc)}
 
 
+# The setup window's page for the two Tailscale settings: everything on it, without the terminal.
+SECURE_ADDRESSES_PAGE = {
+    'why': 'These two settings give each app a safe address that only your own devices can open.',
+    'steps': [
+        'Open the Tailscale DNS page below. Turn on "MagicDNS" (press "Enable MagicDNS" if you see it).',
+        'Further down, under "HTTPS Certificates", press "Enable HTTPS" and accept. Tailscale says this '
+        "server's name becomes publicly listed; your files and apps do not.",
+        'Come back here and press "Check again".',
+    ],
+}
+
+
 def secure_addresses(ctx):
     """Turn on Tailscale HTTPS addresses for the apps; asks only if HTTPS is not on yet."""
     result = {}
@@ -268,7 +292,7 @@ def secure_addresses(ctx):
         ctx,
         'Tailscale: turn on secure addresses',
         [
-            'A Tailscale settings page (DNS) opened in the browser.',
+            'Setup opens a Tailscale settings page (DNS) in the browser (its address is below).',
             'Find "MagicDNS" and make sure it is ON (click "Enable MagicDNS" if you see it).',
             'Scroll to "HTTPS Certificates" and click "Enable HTTPS". Tailscale explains '
             'that your server\'s name becomes visible in public certificate logs; your '
@@ -281,6 +305,7 @@ def secure_addresses(ctx):
         [('url', gateway_tools.DNS_PAGE)],
         verify=configure_routes,
         ask='tailscale_https',
+        window=SECURE_ADDRESSES_PAGE,
     ):
         return answering(result)
     return {'status': 'needs_setup', 'reason': 'Private HTTPS configuration pending; reapply to resume'}
@@ -332,6 +357,10 @@ def run(ctx):
         keep_confirmed(ctx.config, earlier)
         return result
     ctx.log('Private application links saved in reports/gateway-tailnet.json')
+    # Seerr has its address for phones now: Streamyfin's plugin hands it to every phone.
+    import streamyfin_plugin
+
+    streamyfin_plugin.give_address(ctx.config, ctx.log)
     confirmed = phone_confirmed(ctx, earlier, result)
     result['client_acceptance'] = 'user_confirmed' if confirmed else 'needs_setup'
     result['client_acceptance_evidence'] = 'Confirmed by you in the terminal; no independent phone probe'
@@ -339,6 +368,9 @@ def run(ctx):
     if not confirmed:
         return {
             'status': 'needs_setup',
-            'reason': 'Private routes configured; actual phone setup/mobile-data test remains pending',
+            # The server's side is done: this is for the person, when they like (installer.outcome).
+            'later': True,
+            'reason': 'The addresses for using your apps away from home are set up. Setting up your phone is '
+            'left for when you want it',
         }
     return result

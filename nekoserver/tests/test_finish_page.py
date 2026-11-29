@@ -56,7 +56,7 @@ SUMMARY = {
 class FinishPageTests(unittest.TestCase):
     def test_each_apps_states_are_said_apart(self):
         lines = wizard.states_lines(SUMMARY)
-        self.assertIn('How things stand: Setup is incomplete. Review the remaining steps below.', lines)
+        self.assertIn('How things stand: Not finished yet. What is left is listed below.', lines)
         self.assertIn(
             '  Jellyfin. Installed: done. Login verified: done. Opens: done. Tried by you: not tried yet (your library is '
             'empty: add a video or a song you own, or leave this test for later).',
@@ -132,6 +132,82 @@ class FinishPageTests(unittest.TestCase):
             mock.patch.object(finish_states, 'collect', side_effect=OSError('no app drive')),
         ):
             self.assertIsNone(wizard.read_states({'data_mount': '/nonexistent/neko-test'}, ['system']))
+
+
+def left(**groups):
+    """The run's steps by how they ended (wizard.step_groups), every step done but these."""
+    return {'plan': ['system', 'docker'], 'broken': [], 'waiting': [], 'blocked': [], 'optional': [], **groups}
+
+
+class OneOutcomeTests(unittest.TestCase):
+    """The terminal's headline, the window's heading, its badge and its label say one
+    outcome: they said "Ready" beside "Setup is incomplete", and "FINISHED" whatever happened."""
+
+    READY = {'outcome': 'ready', 'pending': [], 'scheduled': True}
+    OPTIONAL = {
+        'outcome': 'ready',
+        'pending': [{'id': 'step:assistant', 'optional': True, **state('failed', 'step_did_not_finish')}],
+    }
+    CASES = (
+        # (what, the steps, the first checkup, the summary, the outcome, optional left)
+        ('every check passed', left(), True, READY, 'ready', 0),
+        ('an optional extra failed', left(optional=['assistant']), True, OPTIONAL, 'ready', 1),
+        ('a needed step failed', left(broken=['docker']), None, {'outcome': 'attention'}, 'attention', 0),
+        ('a needed step waits', left(waiting=['tailscale']), None, {'outcome': 'pending'}, 'pending', 0),
+        ('a step waits for another', left(blocked=['gateway_tailnet']), None, READY, 'pending', 0),
+        ('the first checkup failed', left(), False, READY, 'attention', 0),
+        ('a check of the server is still to come', left(), True, {'outcome': 'pending'}, 'pending', 0),
+        ('a check of the server failed', left(), True, {'outcome': 'attention'}, 'attention', 0),
+        ('nothing is known of the steps', left(plan=[]), None, None, 'attention', 0),
+        ('every step done, nothing read', left(), True, None, 'ready', 0),
+    )
+
+    def test_one_outcome_for_each_case(self):
+        for what, steps, checkup, summary, outcome, optional in self.CASES:
+            with self.subTest(what):
+                self.assertEqual(wizard.judge(steps, checkup, summary), {'outcome': outcome, 'optional': optional})
+
+    def test_every_part_of_the_screen_says_that_outcome(self):
+        for what, steps, checkup, summary, outcome, _ in self.CASES:
+            with self.subTest(what):
+                judged = wizard.judge(steps, checkup, summary)
+                said = wizard.headline(judged, 9, 10, len(steps['broken']) + len(steps['waiting']))
+                heading = wizard.finish_heading(summary or {}, judged)[0]
+                badge, label = wizard.OUTCOME_BADGE[outcome]
+                ready = outcome == 'ready'
+                self.assertEqual('is ready' in said, ready, said)
+                self.assertEqual('ready' in heading or 'Installation complete' in heading, ready, heading)
+                self.assertEqual((badge == 'Ready', label == 'FINISHED'), (ready, ready))
+        self.assertEqual(wizard.OUTCOME_BADGE['attention'], ('Needs fixing', 'NEEDS ATTENTION'))
+
+    def test_an_optional_extra_left_is_said_and_counted(self):
+        judged = wizard.judge(left(optional=['assistant']), True, self.OPTIONAL)
+        self.assertEqual(wizard.headline(judged, 9, 10, 0), 'NekoServer is ready, with 1 optional thing left')
+        self.assertEqual(
+            wizard.finish_heading(self.OPTIONAL, judged)[0], 'NekoServer is ready, with 1 optional thing left.'
+        )
+        two = wizard.judge(left(optional=['assistant', 'tv']), True, self.READY)
+        self.assertEqual(wizard.headline(two, 9, 10, 0), 'NekoServer is ready, with 2 optional things left')
+        # Without the run's outcome the page says the summary's own, as before.
+        self.assertEqual(wizard.finish_heading({'outcome': 'pending'})[0], wizard.OUTCOMES['pending'])
+
+    def test_the_screen_says_the_summarys_outcome_too(self):
+        """Every step finished and the checkup passed, but a saved login was refused: the
+        terminal said "NekoServer is ready!" and "Installation complete" under it."""
+        said = []
+        with (
+            mock.patch.object(wizard, 'show_end'),
+            mock.patch.object(wizard, 'planned', return_value=(['system'], {'system': {'status': 'success'}})),
+        ):
+            complete = wizard.finishing_screen(
+                {'data_mount': '/srv/nekoserver'}, {}, output=said.append, checkup=True, summary=SUMMARY
+            )
+        text = '\n'.join(said)
+        self.assertTrue(complete)  # every step finished: the exit code is as before
+        self.assertIn('NekoServer is almost ready', text)
+        self.assertNotIn('NekoServer is ready', text)
+        self.assertNotIn('Installation complete', text)
+        self.assertIn('Look at "How things stand" above', text)
 
 
 if __name__ == '__main__':

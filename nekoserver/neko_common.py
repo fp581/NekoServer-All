@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '1.0.1'
+VERSION = '1.1.0'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -351,6 +351,26 @@ def hold_operation(lock=None, wait=False):
         held.close()
         return None
     return held
+
+
+COLLECT_UNIT = 'nekoserver-dashboard-collect.service'
+
+
+def fresh_readings(run=None):
+    """The dashboard's readings taken now, not at the next minute: asked for by a job of the
+    Drives or Media folders page as it ends (1.1.0). The page shows what the last reading
+    found, so for up to a minute after a job it showed the drives as they were before it:
+    a disk just connected was not there after "Look again", and "Delete the old copy" was
+    offered for a copy "Move back" had just used again (seen on a real server; the server
+    refused it). Not waited for, and nothing is wrong when it can not be asked."""
+    import subprocess
+
+    try:
+        (run or subprocess.run)(
+            ['systemctl', 'start', '--no-block', COLLECT_UNIT], capture_output=True, timeout=15, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def read_journal(journal, expected_format):
@@ -1293,12 +1313,31 @@ KIND_NAMES = {
 }
 
 
+def folders_of(config):
+    """The person's own folders of films, shows and music the settings connect ({row of the
+    placement table: its folders}): the ones setup asked about, and the ones the Media
+    folders page connected or made on an Extra drive."""
+    table = config.get('placement')
+    if not isinstance(table, dict):
+        return {}
+    return {
+        row: json.loads(json.dumps(entry['extra']))
+        for row, entry in sorted(table.items())
+        if isinstance(entry, dict) and isinstance(entry.get('extra'), list) and entry['extra']
+    }
+
+
 def places_of(config):
-    """The part of the settings the record holds."""
+    """The part of the settings the record holds. The folders too since 1.1.0: a folder
+    connected or made on the dashboard's Media folders page was in the settings files
+    alone, so setup run from a settings file without it (an older copy, or one a job
+    could not write) disconnected it without a word (seen on a real server: a folder
+    made on an Extra drive for new films was gone after setup ran again)."""
     locations = config.get('locations')
     return {
         'storage': json.loads(json.dumps(extra_drives(config))),
         'locations': json.loads(json.dumps(locations)) if isinstance(locations, dict) else {},
+        'folders': folders_of(config),
     }
 
 
@@ -1331,14 +1370,46 @@ def read_places(record=None):
     return value
 
 
+def with_folders(config, folders):
+    """`config` (changed in place) with exactly these folders in its placement table. The
+    rest of the table follows the settings and is worked out again by setup
+    (existing_page.keep_table), which carries the folders over."""
+    table = config.get('placement') if isinstance(config.get('placement'), dict) else {}
+    for row, entry in table.items():
+        if isinstance(entry, dict) and row not in folders:
+            entry.pop('extra', None)
+    for row, kept in folders.items():
+        entry = table.get(row) if isinstance(table.get(row), dict) else {}
+        table[row] = {**entry, 'extra': json.loads(json.dumps(kept))}
+    if table:
+        config['placement'] = table
+
+
 def current_places(config, record=None):
-    """(settings, line): the settings with the record's Extra drives and places when they
-    differ from these, and the line that says so; (the same settings, None) otherwise."""
+    """(settings, line): the settings with the record's Extra drives, places and folders
+    when they differ from these, and the line that says so; (the same settings, None)
+    otherwise. A record from before 1.1.0 names no folders: the settings' own are kept."""
     record = Path(record or PLACES_RECORD)
     saved = read_places(record)
-    if saved is None or places_of(config) == {'storage': saved['storage'], 'locations': saved['locations']}:
+    if saved is None:
+        return config, None
+    now = places_of(config)
+    folders = saved.get('folders') if isinstance(saved.get('folders'), dict) else None
+    same_places = (now['storage'], now['locations']) == (saved['storage'], saved['locations'])
+    same_folders = folders is None or now['folders'] == folders
+    if same_places and same_folders:
         return config, None
     new = json.loads(json.dumps(config))
+    if not same_folders:
+        with_folders(new, folders)
+    if same_places:
+        # Only the folders differ: said as that, the places left as they are.
+        count = sum(len(kept) for kept in folders.values())
+        line = (
+            "This server's folders of films, shows and music were changed on the dashboard; using them as they "
+            f'are there: {count} of yours connected' + f' (from {record}).'
+        )
+        return new, line
     storage = new['storage'] if isinstance(new.get('storage'), dict) else {}
     for name in extra_drives(new):
         del storage[name]
@@ -1559,6 +1630,31 @@ def drives_watched(config):
             name = entry.get('made') if isinstance(entry, dict) else None
             if isinstance(name, str) and name in extra_drives(config) and name not in found:
                 found.append(name)
+    return found
+
+
+def made_folders(config):
+    """The folders the Media folders page made on Extra drives, as the runtime's jobs and
+    the dashboard read them ("placement": {row: {"extra": [{"path", "made"}]}}; common.rs
+    made_on and drives_watched): {} with none. Until 1.1.0 no job was told of them: the
+    runtime knew how to watch such a drive, and its settings never named one (seen on a
+    real server: a drive holding only the films' folder was pulled and plugged in again,
+    and it was not mounted again, its apps not restarted, and nothing on the dashboard
+    said it was away)."""
+    found = {}
+    placement = config.get('placement')
+    for row, entry in sorted(placement.items()) if isinstance(placement, dict) else ():
+        extra = entry.get('extra') if isinstance(entry, dict) else None
+        made = [
+            {'path': e['path'], 'made': e['made']}
+            for e in (extra if isinstance(extra, list) else ())
+            if isinstance(e, dict)
+            and isinstance(e.get('path'), str)
+            and isinstance(e.get('made'), str)
+            and e['made'] in extra_drives(config)
+        ]
+        if made:
+            found[row] = {'extra': made}
     return found
 
 
@@ -2079,6 +2175,17 @@ def is_mount_point(path, table=None):
     return os.path.normpath(str(path)) in {point for point, _ in mounts}
 
 
+def mounted_here(path):
+    """A drive, or a folder of one, is mounted at `path`: what the folder itself says
+    (os.path.ismount) or what the kernel's mount table says. The apps kept in a folder of
+    the disk Linux runs from are a folder bound in place on the same filesystem, which
+    os.path.ismount does not call a mount: on ext4 (Debian, Ubuntu) a first install with
+    the apps on the Linux disk stopped at its sixth step, "Mounted data SSD required"
+    (1.1.0, found by a first install in a VM; on Btrfs the folder is a subvolume, which
+    is one, so the test server never showed it)."""
+    return os.path.ismount(path) or is_mount_point(path)
+
+
 def on_a_share(path, table=None):
     """`path` is at or under a network mount (or that can't be told): a look at it may wait."""
     mounts = network_mounts(table)
@@ -2449,7 +2556,7 @@ def nextcloud_enabled(config):
 OPTIONAL_QUESTIONS = {
     MEDIA_SECTION: 'Media apps',
     'backup_times': 'Backup times',
-    'indexers': 'Indexers (Prowlarr)',
+    'indexers': 'Download sources (Prowlarr)',
     'playback': 'Playback test',
 }
 

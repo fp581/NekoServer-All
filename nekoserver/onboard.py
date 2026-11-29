@@ -31,6 +31,7 @@ from neko_common import (
     music_library,
     safe_path,
 )
+from neko_common import mounted_here
 
 # The apps on this computer: no proxy (sudo can keep http_proxy), no redirects.
 OPENER = local_opener()
@@ -49,7 +50,7 @@ def mount_ok(path):
     real = os.path.realpath(path)
     if not real.startswith(os.sep) or real != os.path.abspath(path):
         return False
-    return os.path.isdir(real) and not os.path.islink(real) and os.path.ismount(real)
+    return os.path.isdir(real) and not os.path.islink(real) and mounted_here(real)
 
 
 def report(root, media, check_http=True, apps=APPS, music=None):
@@ -253,6 +254,7 @@ def library_step(a, config, root, films, apps):
         apps,
         more=existing_page.libraries(config, a.apply),
         search_and_request=config.get('onboarding', {}).get('search_and_request_in_jellyfin', True),
+        streamyfin=config.get('onboarding', {}).get('streamyfin', True),
     )
     # Navidrome's library for the person's own music folder is the Music step's
     # (modules/music.py): it must not wait for Jellyfin's libraries.

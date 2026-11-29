@@ -7,7 +7,6 @@ import subprocess
 import native_runtime
 from neko_common import (
     VERSION,
-    media_group,
     verify_storage,
     host_timezone,
     check_units,

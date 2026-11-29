@@ -27,6 +27,7 @@ mod nextcloud_nightly;
 mod notify;
 mod openrgb;
 mod os_policy;
+mod preferences;
 mod serve;
 mod shared_folders;
 mod startup;
@@ -136,7 +137,14 @@ fn entry() -> Result<()> {
         "job-states" => vec!["config"],
         "notify" => vec!["config", "snapshot", "state", "runtime", "test"],
         "media-health" => vec!["config", "output", "checking"],
-        "serve" => vec!["assets", "status", "port", "public-host", "control"],
+        "serve" => vec![
+            "assets",
+            "status",
+            "port",
+            "public-host",
+            "control",
+            "prefs",
+        ],
         "control" => vec!["restore", "set-pin", "no-lights", "no-fans", "config"],
         "collect" => vec!["config", "output", "state"],
         "archive" => vec!["source", "archive", "min-age", "apply"],

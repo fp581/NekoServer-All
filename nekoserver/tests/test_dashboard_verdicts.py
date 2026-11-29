@@ -160,9 +160,9 @@ class ServerCheckIssueTests(unittest.TestCase):
 class FanSliderTests(unittest.TestCase):
     def test_a_fixed_speed_is_never_shown_below_the_floor(self):
         code = pieces(
-            consts=('numeric', 'list', 'values', 'object', 'text'),
+            consts=('numeric', 'list', 'values', 'object', 'text', 'MAX_CURVE_SENSORS'),
             objects=('PRESETS',),
-            functions=('firstOf', 'draftFrom'),
+            functions=('firstOf', 'clamp', 'curveSensors', 'savedHysteresis', 'draftFrom'),
         )
         result = run(code + "\nconsole.log(JSON.stringify(draftFrom({mode: 'fixed', fixed: 5}, []).fixed));")
         self.assertEqual(result, 20)

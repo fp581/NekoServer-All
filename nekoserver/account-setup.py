@@ -114,6 +114,8 @@ def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
     if entry['state'] != 'verified':
         output('  (Setup has not confirmed this login yet: it may not work until setup has finished.)')
     output('  Username: ' + entry['username'])
+    # Far apart, for a phone's camera to copy one without the other (1.0.1).
+    output('\n' * 4)
     output('  Password: ' + entry['password'])
     code = qr(entry['password'])
     if code:

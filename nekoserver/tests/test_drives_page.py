@@ -26,6 +26,18 @@ class DrivesPageTests(unittest.TestCase):
                 'driveOutcome',
                 {'working': False, 'result': {'state': 'resumed', 'message': 'Moved.', 'power_cut': True}},
             ),
+            # The job's own words already name the power cut: it is said once.
+            (
+                'driveOutcome',
+                {
+                    'working': False,
+                    'result': {
+                        'state': 'resumed',
+                        'message': 'The power went off during the job; it was finished at the start.',
+                        'power_cut': True,
+                    },
+                },
+            ),
             ('driveOutcome', {'working': False, 'unfinished': True, 'result': {'state': 'working'}}),
             ('driveOutcome', {'working': False, 'result': {'state': 'working', 'message': 'Copying'}}),
             ('driveOutcome', {'working': False, 'result': None}),
@@ -40,6 +52,11 @@ class DrivesPageTests(unittest.TestCase):
                 ['fail', 'Not done', 'Not enough room.'],
                 ['warning', 'Put back as it was', 'Put back.' + cut],
                 ['pass', 'Finished after a restart', 'Moved.' + cut],
+                [
+                    'pass',
+                    'Finished after a restart',
+                    'The power went off during the job; it was finished at the start.',
+                ],
                 [
                     'warning',
                     'Not finished yet',
@@ -63,6 +80,121 @@ class DrivesPageTests(unittest.TestCase):
             ('confirmMatches', ['Delete photos', 'delete photos']),
         )
         self.assertEqual(said, [True, True, False, False, False, False, True])
+
+    def test_the_page_looks_again_by_itself_when_its_look_is_not_of_these_disks(self):
+        """1.1.0, a real server: a disk plugged in while the server was off was offered as
+        the look of hours before had found it ("Use this drive", nothing erased) though
+        it was blank by then; the server refused the press. The page asks for a look itself
+        when the disks shown are not the ones looked at, and when the look is from before
+        the server started; once for each reason."""
+        hdd = {'by_id': 'ata-HDD_1', 'serial': 'S1', 'size_bytes': 4000}
+        new = {'by_id': 'usb-NEW_2', 'serial': 'S2', 'size_bytes': 8000}
+        now = 1_800_000_000
+
+        def shown(disks, uptime=3600):
+            return {'generated_at': now, 'metrics': {'uptime_seconds': uptime}, 'disks': disks}
+
+        def look(disks, at=now - 60):
+            return {'ok': True, 'looked_at': at, 'look': {'disks': disks}}
+
+        said = page(
+            ('drivesLookStale', [shown([hdd]), look([dict(hdd, offer=None)])]),  # the same disks, a fresh look
+            ('drivesLookStale', [shown([hdd, new]), look([hdd])]),  # one plugged in since
+            ('drivesLookStale', [shown([hdd]), look([hdd, new])]),  # one taken out since
+            ('drivesLookStale', [shown([dict(hdd, size_bytes=9000)]), look([hdd])]),  # another disk in its place
+            ('drivesLookStale', [shown([hdd], uptime=30), look([hdd])]),  # looked at before this start
+            ('drivesLookStale', [shown([hdd]), {'ok': True, 'looked_at': None}]),  # never: the first look's own rule
+            ('drivesLookStale', [shown([]), look([hdd])]),  # no status yet says nothing about the disks
+            ('drivesLookStale', [{}, look([hdd])]),
+        )
+        self.assertEqual([bool(why) for why in said], [False, True, True, True, True, False, False, False])
+        self.assertTrue(said[1].startswith('disks:') and said[4].startswith('start:'))
+        self.assertNotEqual(said[1], said[2])  # each its own reason, so each is looked at once
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn('stale !== DRIVES.lookedFor', source)
+
+    def test_the_media_folders_are_looked_at_again_each_time_their_page_is_come_to(self):
+        """1.1.0, a real server: films and shows moved on the Drives page were shown in
+        their old place on Media folders until the page was loaded again."""
+        source = (ROOT / 'dashboard/app.js').read_text()
+        route = source[source.index('function route() {') :]
+        route = route[: route.index('\n}\n')]
+        self.assertRegex(route, r"state\.route === 'media' && before !== 'media'\) \{[^}]*MEDIA\.asked = false;")
+
+    def test_a_drives_own_button_opens_the_form_for_that_drive(self):
+        """1.1.0: "Use for films, shows or music" on a drive's card kept the form's kind, and
+        when that kind had a folder on the drive already the form chose another drive
+        without a word (or "Use it where it is" when no drive was left)."""
+        d4, d5 = {'drive': 'd4', 'words': 'Extra drive d4'}, {'drive': 'd5', 'words': 'Extra drive d5'}
+        kinds = [
+            {'kind': 'movies', 'drives': [d5]},  # d4 has a films folder already
+            {'kind': 'tv', 'drives': [d4, d5]},
+            {'kind': 'music', 'drives': [d4]},
+        ]
+        form = {'kind': 'movies', 'how': 'in_place', 'drive': 'd4', 'asked': 'd4', 'path': ''}
+        (said, left), (kept, music), (none, other), (nothing, untouched) = page(
+            ('mediaAskedDrive', [kinds, form]),
+            # A kind the drive can take is kept as it was chosen.
+            ('mediaAskedDrive', [kinds, {**form, 'kind': 'music'}]),
+            # Nothing more to make on it: said, and never another drive in its place.
+            ('mediaAskedDrive', [[{'kind': 'movies', 'drives': [d5]}], form]),
+            # The form opened from the menu: left as it is.
+            ('mediaAskedDrive', [kinds, {**form, 'asked': ''}]),
+        )
+        # A drive made a minute ago is in no earlier look: the form waits for the look the
+        # button asked for, and what was asked is kept (seen on a real server).
+        ((waiting, kept_form),) = page(('mediaAskedDrive', [[{'kind': 'movies', 'drives': []}], form, False]))
+        self.assertEqual((waiting, kept_form['asked']), ('Looking at what that drive can be used for…', 'd4'))
+        self.assertEqual((said, left['kind'], left['how'], left['drive'], left['asked']), ('', 'tv', 'made', 'd4', ''))
+        self.assertEqual((kept, music['kind'], music['drive']), ('', 'music', 'd4'))
+        self.assertIn('can take no new folder for films, shows or music now', none)
+        self.assertEqual((other['how'], other['drive']), ('in_place', 'd4'))
+        self.assertEqual((nothing, untouched['kind'], untouched['how']), ('', 'movies', 'in_place'))
+        # The button is off while a change of the drives is at work, as the others are.
+        app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
+        self.assertIn('media.disabled = busy;', app)
+
+    def test_a_new_drive_is_used_one_of_three_ways_each_with_what_it_means(self):
+        """1.1.0: extra room (the old drive is filled first), continue on this drive (new ones
+        there from now on, the old ones stay), or replace the old drive (everything is
+        copied). Each choice has an (i) that says what it means."""
+        films, music, none = page(
+            ('mediaWays', [{'kind': 'movies', 'words': 'films', 'downloads': True}]),
+            ('mediaWays', [{'kind': 'music', 'words': 'music', 'downloads': True}]),
+            ('mediaWays', [{'kind': 'tv', 'words': 'shows', 'downloads': False}]),
+        )
+        self.assertEqual(
+            [(way, label) for way, label, _ in films],
+            [
+                ('room', 'Add as extra room'),
+                ('continue', 'Continue on this drive'),
+                ('replace', 'Replace the old drive'),
+            ],
+        )
+        room, on, replace = (means for _, _, means in films)
+        self.assertIn('until it is nearly full (less than 10 GB free)', room)
+        self.assertIn('Nothing is moved', room)
+        self.assertIn('saved on this drive from now on', on)
+        self.assertIn('stays on the old drive and keeps playing', on)
+        self.assertIn('All your films and shows are copied to this drive', replace)  # kept together
+        self.assertIn('stays until you delete it', replace)
+        self.assertIn('All your music is copied to this drive, and the apps use it there', music[2][2])
+        # A server that downloads none of that kind has no "new ones" to send anywhere.
+        self.assertEqual([way for way, _, _ in none], ['own', 'replace'])
+        self.assertIn('does not download new shows', none[0][2])
+        app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
+        # The (i): opened by a press, and by the pointer resting on it for three seconds.
+        self.assertIn('const INFO_HOVER = 3000;', app)
+        self.assertIn("press.setAttribute('aria-describedby', box.id);", app)
+        self.assertIn("box.setAttribute('role', 'tooltip');", app)
+        # Extra room is sent as its own choice, never together with "from now on".
+        self.assertIn("downloads: f.way === 'continue'", app)
+        self.assertIn('body.when_full = true;', app)
+        # The 10 GB the words name is the server's own number.
+        import json
+
+        shared = json.loads((ROOT / 'runtime/src/shared.json').read_text())
+        self.assertEqual(shared['media_folders']['full_below_gb'], 10)
 
     def test_a_disk_is_one_line_of_what_it_is(self):
         said = page(

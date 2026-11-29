@@ -28,8 +28,14 @@ class NoAppsTests(unittest.TestCase):
             step = importlib.import_module(name)
             said = []
             ctx = types.SimpleNamespace(config=NONE, apply=True, log=said.append)
-            with mock.patch.object(gateway_tools, 'configure', side_effect=AssertionError('configured')):
+            forget = mock.patch.object(step, 'forget_moves', create=True)
+            with (
+                mock.patch.object(gateway_tools, 'configure', side_effect=AssertionError('configured')),
+                forget as gone,
+            ):
                 self.assertIsNone(step.run(ctx))
+            if name.endswith('gateway_lan'):
+                gone.assert_called_once()  # no home addresses: nothing follows a change of them
             self.assertIn('no app is set up', said[0])
 
     def test_one_app_or_a_list_of_ones_own_is_not_skipped(self):

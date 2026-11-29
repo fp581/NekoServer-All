@@ -8,6 +8,7 @@ import shutil
 import time
 from pathlib import Path
 from neko_common import VERSION, safe_path, atomic_write, atomic_json, plain_folder
+from neko_common import mounted_here
 
 DEPENDENCIES = ['storage', 'capacity']
 DESCRIPTION = 'Preserve installer, templates and current configuration on the application SSD'
@@ -131,7 +132,7 @@ def preserve(data, project, config, log=print):
     version); one someone changed is never overwritten, and setup says so."""
     data = safe_path(data)
     project = safe_path(project)
-    if not os.path.ismount(data):
+    if not mounted_here(data):
         raise RuntimeError('Mounted data SSD required for installer preservation')
     dest = safe_path(data / 'installer' / 'releases' / ('v' + VERSION))
     if not (project / 'runtime/bin/nekoserver-runtime').is_file() or not (project / 'runtime/build.json').is_file():

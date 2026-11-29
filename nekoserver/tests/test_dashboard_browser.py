@@ -153,6 +153,43 @@ def drives_snapshot():
     return {**snapshot(), 'data_kinds': kinds, 'storage_job': {'working': False, 'unfinished': False}}
 
 
+def drives_to_press():
+    """The snapshot and the look for a Drives page with every button on it: a disk whose
+    files can be kept, one that must be erased, an Extra drive that holds nothing, and
+    music moved to the Apps drive with its old copy still on the media drive."""
+    disk = lambda dev, by_id, role, **more: {
+        'dev': dev, 'by_id': by_id, 'role': role, 'role_words': 'Not in use', 'drive': None, 'drive_words': None,
+        'model': 'WDC WD5000', 'serial': 'S-' + dev, 'size_bytes': 5e11, 'transport': 'sata', 'rotational': True,
+        **more,
+    }  # fmt: skip
+    disks = [
+        disk('sdc', 'ata-KEEP_0001', 'none'),
+        disk('sdd', 'ata-ERASE_0002', 'none', model='Windows disk'),
+        disk('sde', 'ata-EXTRA_0004', 'extra', drive='d4', drive_words='Extra drive d4', role_words='Extra drive'),
+    ]
+    look = [
+        {'by_id': 'ata-KEEP_0001', 'offer': 'take_over', 'model': 'WDC WD5000', 'serial': 'S-sdc', 'size_bytes': 5e11},
+        {'by_id': 'ata-ERASE_0002', 'offer': 'erase', 'model': 'Windows disk', 'serial': 'S-0002', 'size_bytes': 5e11,
+         'on_it': 'an NTFS filesystem', 'fs': {'type': 'ntfs', 'label': 'DATA', 'used_bytes': 1e9},
+         'confirm_words': '500 GB 0002'},
+        {'by_id': 'ata-EXTRA_0004', 'can_release': True},
+    ]  # fmt: skip
+    music = {
+        'kind': 'music', 'words': 'Music', 'place': 'ssd', 'place_words': 'Apps drive', 'bytes': 3e10,
+        'measured_at': time.time() - 600, 'same_drive': False, 'targets': [],
+        'old_copy': {'copy': 'nekoserver-old-music-70d5306d30f68726', 'place': 'media',
+                     'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
+                     'delete_words': 'delete music'},
+    }  # fmt: skip
+    status = {
+        **snapshot(),
+        'disks': disks,
+        'data_kinds': [music],
+        'storage_job': {'working': False, 'unfinished': False},
+    }
+    return status, look
+
+
 class StandInControl(threading.Thread):
     """The control service, signed in, answering the Media folders page; every request
     it was given is kept in `asked`."""
@@ -184,6 +221,8 @@ class StandInControl(threading.Thread):
         self.signed_out = False
         # The Drives page's job, as storage-state answers it (None: nothing at work).
         self.storage_job = None
+        # What the last look found for each disk (storage-state's look.disks).
+        self.look_disks = []
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(path))
         self.server.listen(16)
@@ -207,7 +246,8 @@ class StandInControl(threading.Thread):
             return media_answer()
         if op == 'app_storage_state':
             job = self.storage_job or {'working': False, 'unfinished': False, 'result': None}
-            return {'ok': True, 'looked_at': time.time() - 60, 'look': {'at': time.time() - 60}, 'storage_job': job}
+            look = {'at': time.time() - 60, 'disks': self.look_disks}
+            return {'ok': True, 'looked_at': time.time() - 60, 'look': look, 'storage_job': job}
         if op == 'app_media_browse':
             return self.BROWSE.get(request.get('path') or '', {'ok': False, 'error': 'E42', 'message': 'No.'})
         return {'ok': True, 'id': 'abc', 'message': 'Working on it.'}
@@ -376,13 +416,25 @@ class MediaFoldersInBrowserTests(unittest.TestCase):
             },
         )
         sent = [r for r in self.control.asked if r.get('op') == 'app_media_change' and r.get('change') == 'make']
+        # 1.1.0: the drive is used one of three ways, each with an (i) that says what it means.
+        ways = answer['ways']
+        self.assertEqual(ways['labels'], ['Add as extra room', 'Continue on this drive', 'Replace the old drive'])
+        self.assertEqual(ways['chosen'], 1)  # "Continue on this drive" until another is chosen
+        self.assertTrue(ways['open'] and ways['closed'] and ways['inside'], ways)
+        self.assertIn('until it is nearly full (less than 10 GB free)', ways['means'])
+        self.assertTrue(ways['oldBox'], 'the one tick it had is the three choices now')
+        # "Add as extra room" was chosen and sent: not "from now on", and marked as waiting.
         self.assertEqual(
-            {k: sent[-1].get(k) for k in ('change', 'kind', 'drive', 'downloads', 'path', 'how', 'backup')},
+            {
+                k: sent[-1].get(k)
+                for k in ('change', 'kind', 'drive', 'downloads', 'when_full', 'path', 'how', 'backup')
+            },
             {
                 'change': 'make',
                 'kind': 'movies',
                 'drive': 'd4',
-                'downloads': True,
+                'downloads': False,
+                'when_full': True,
                 'path': None,
                 'how': None,
                 'backup': None,
@@ -498,6 +550,58 @@ STUCK_JOB = {
 
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
+class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
+    """1.1.0: every button of the Drives page pressed in a real browser (none was before:
+    the tests pressed "Move here" and "Give it up" only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        status_file = Path(cls.folder.name) / 'status.json'
+        status, look = drives_to_press()
+        status_file.write_text(json.dumps(status))
+        cls.control = StandInControl(Path(cls.folder.name) / 'control.sock')
+        cls.control.look_disks = look
+        cls.control.start()
+        cls.server, cls.address = serve(status_file, Path(cls.folder.name) / 'control.sock')
+
+    def test_a_move_beside_the_backups_is_ticked_first_in_both_looks_at_phone_width(self):
+        """Not here: this page's music has no drive to move to."""
+
+    def test_every_button_opens_its_dialog_and_sends_its_change(self):
+        for look, width in (('professional', 1280), ('neko', 390)):
+            with self.subTest(look=look, width=width):
+                self.control.asked.clear()
+                (answer,) = self.browse(('drivesButtons', {'width': width, 'look': look}))
+                self.assertEqual(answer['errors'], [])
+                for name in ('Use this drive', 'Erase and prepare', 'Use for films, shows or music',
+                             'Stop using this drive', 'Move back', 'Delete the old copy'):  # fmt: skip
+                    self.assertIn(name, answer['buttons'])
+                self.assertEqual(answer['use'], {'title': 'Use WDC WD5000?', 'typed': False, 'wide': False})
+                self.assertEqual(answer['erase'], {'title': 'Erase Windows disk?', 'typed': True, 'wide': False})
+                self.assertIn('S-0002', answer['eraseFacts'])
+                # The button waits for the server's own words; case and runs of spaces do not matter.
+                self.assertEqual((answer['eraseOffWrong'], answer['eraseOffRight']), (True, False))
+                self.assertEqual(answer['release']['title'], 'Stop using Extra drive d4?')
+                self.assertEqual(answer['back']['title'], 'Move your music back to the Media and backups drive?')
+                self.assertEqual(
+                    answer['remove'], {'title': 'Delete the old copy of your music?', 'typed': True, 'wide': False}
+                )
+                sent = {r['op']: r for r in self.control.asked if r.get('op', '').startswith(('app_drive', 'app_data'))}
+                self.assertEqual(
+                    sorted(sent), ['app_data_delete_old', 'app_data_move_back', 'app_drive_release', 'app_drive_use']
+                )
+                asked = [r for r in self.control.asked if r.get('op') == 'app_drive_use']
+                self.assertEqual([r.get('how') for r in asked], ['take_over', 'erase'])
+                self.assertEqual((asked[0].get('disk'), asked[1].get('disk')), ('ata-KEEP_0001', 'ata-ERASE_0002'))
+                self.assertEqual((asked[1].get('pin'), sent['app_data_delete_old'].get('pin')), ('2468', '2468'))
+                self.assertEqual(sent['app_drive_release'].get('drive'), 'd4')
+                self.assertEqual(sent['app_data_move_back'].get('copy'), 'nekoserver-old-music-70d5306d30f68726')
+                # The Extra drive's own button lands on the form for that drive.
+                self.assertEqual(answer['media']['route'], '#media')
+                self.assertEqual((answer['media']['how'], answer['media']['drive']), (True, 'd4'))
+
+
 class DrivesStuckInBrowserTests(DrivesInBrowserTests):
     """The Drives page with a job a journal waits with, its drive away (T1-18)."""
 

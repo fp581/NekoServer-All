@@ -20,6 +20,8 @@ from test_drive_table import FOLDERS, INVENTORY, Conversation, DriveListCase  # 
 SYSTEM = INVENTORY['blockdevices'][2]  # the disk Linux runs from
 SSD = INVENTORY['blockdevices'][3]  # sda: 466 GB SSD
 HDD = INVENTORY['blockdevices'][4]  # sdb: 1.8 TB HDD
+# The same drive as one that does not spin: no slower than the SSD Linux runs from.
+ONE = {**HDD, 'rota': False}
 APPS, MEDIA = storage.SHARED_FOLDERS['data_ssd'], storage.SHARED_FOLDERS['media_hdd']
 
 
@@ -36,11 +38,16 @@ class OneDriveTests(DriveListCase):
         return config, talk
 
     def test_one_drive_of_its_own_holds_both_and_is_recommended_before_the_system_disk(self):
-        table = self.table(dict(FOLDERS), inventory(SYSTEM, HDD))
+        table = self.table(dict(FOLDERS), inventory(SYSTEM, ONE))
         best = drive_table.recommended(table, dict(FOLDERS))
         self.assertEqual((best['data_ssd']['name'], best['media_hdd']['name']), ('sdb1', 'sdb1'))
+        # A hard disk is the media's and the backups' alone when Linux runs from an SSD
+        # (1.1.0): the apps' databases stay on the SSD (test_drive_table.py has the cases).
+        slow = drive_table.recommended(self.table(dict(FOLDERS), inventory(SYSTEM, HDD)), dict(FOLDERS))
+        self.assertEqual(slow['media_hdd']['name'], 'sdb1')
+        self.assertIn(slow['data_ssd']['name'], ('nvme0n1', 'sdb1'))  # Linux's SSD where it has the room
         # Enter at both lines: both are folders of that drive.
-        config, talk = self.resolve((SYSTEM, HDD), ['', ''])
+        config, talk = self.resolve((SYSTEM, ONE), ['', ''])
         self.assertEqual(
             config['storage'],
             {

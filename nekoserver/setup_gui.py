@@ -26,6 +26,7 @@ from pathlib import Path
 import explanations
 import guided_setup
 import setup_progress
+import setup_stages
 import neko_common
 from neko_common import VERSION, atomic_json, find_program, settings_path
 
@@ -101,7 +102,11 @@ APP_BROWSERS = (
     'microsoft-edge-stable',
     'microsoft-edge',
 )
-WINDOW = ('1180', '480')  # the small window's size; it is placed low on the screen
+WINDOW = ('1180', '480')  # the smallest the window is opened at; it is placed low on the screen
+# As tall as this where the screen has room (1.1.0 review: at 480 rows, after the header,
+# the stages and the notice, a page was a box of 150 to 270 rows to scroll in). The window
+# still leaves the top of the screen, and the terminal there, in sight.
+TALLEST = 820
 LARGEST_BODY = 40_000  # a page of fields, each up to setup_progress.LONGEST_ANSWER
 # Seconds a connection may stay silent while its request comes in. Without a limit, a
 # connection that sent half a request held a thread of setup's own process for good,
@@ -142,6 +147,12 @@ def save_choices(path, config, changes, settle=False):
     atomic_json(path, config)
     if owner is not None and os.geteuid() == 0:
         os.chown(path, *owner, follow_symlinks=False)
+
+
+def log_file():
+    """Where the installer writes its full log now (it moves onto the SSD once the drives
+    are set up); '' before the steps begin."""
+    return (setup_progress.last('log') or {}).get('path', '')
 
 
 def step_title(name):
@@ -247,12 +258,24 @@ class Window:
     """The server behind the setup window, running in a thread of setup's own process."""
 
     def __init__(
-        self, config_path, config, titles, plan, version=VERSION, owners=None, tables=TCP_TABLES, session=None
+        self,
+        config_path,
+        config,
+        titles,
+        plan,
+        version=VERSION,
+        owners=None,
+        tables=TCP_TABLES,
+        session=None,
+        groups=(),
     ):
         # `session`: the name of a menu of its own the window follows instead of setup's
         # steps (the recovery menu, the uninstaller): it shows what the terminal says and
         # asks the menu's questions; there are no switches and no step list.
         self.menu = session
+        # The headings the steps are shown under (wizard.STEP_GROUPS); none: one list.
+        self.groups = tuple(groups)
+        self.seen = set()  # the stages shown so far (setup_stages.stage_rows)
         self.config_path = Path(config_path)
         self.config = config
         self.titles = dict(titles)
@@ -339,29 +362,59 @@ class Window:
         """Every step of the plan with its latest state, packages and notes. Once the
         installer has said which steps it runs (its plan, with the steps the others need,
         such as the music backup), those are the list: the same steps the terminal and
-        the log count."""
-        latest, packages, notes = {}, {}, {}
+        the log count. A step that did not finish has its card (failure_card.py)."""
+        latest, packages, notes, tried_out = {}, {}, {}, {}
         for record in setup_progress.events():
             if record['kind'] == 'step':
                 latest[record['name']] = record
+                if record['status'] == 'running':
+                    tried_out.pop(record['name'], None)  # tried again at the end: offered anew
             elif record['kind'] == 'packages' and record.get('step'):
                 packages.setdefault(record['step'], []).extend(record['wanted'])
             elif record['kind'] == 'note' and record.get('step'):
                 notes.setdefault(record['step'], []).append(record['text'])
+            elif record['kind'] == 'tried_out':
+                tried_out[record['name']] = record.get('times', 0)
         ran = setup_progress.last('plan')
         plan = list(dict.fromkeys([*(ran['steps'] if ran else ()), *self.plan]))
-        return [
+        states = {name: latest.get(name, {'status': 'pending'}) for name in plan}
+        steps = [
             {
                 'id': name,
-                'title': self.titles.get(name) or step_title(name),
+                'title': self.title(name),
                 'explanation': explanations.STEP_EXPLANATIONS.get(name, ''),
-                'status': latest.get(name, {}).get('status', 'pending'),
-                'reason': latest.get(name, {}).get('reason', ''),
+                'status': states[name].get('status', 'pending'),
+                'reason': states[name].get('reason', ''),
                 'packages': _package_rows(packages.get(name, [])),
                 'notes': notes.get(name, [])[-6:],
+                'optional': name in neko_common.OPTIONAL_STEPS,
             }
             for name in plan
         ]
+        for step in steps:
+            if step['status'] in ('failed', 'needs_setup'):
+                step['card'] = self._card(step, states, ran, plan, tried_out.get(step['id'], 0))
+        return steps
+
+    def title(self, name):
+        return self.titles.get(name) or step_title(name)
+
+    def _card(self, step, states, ran, plan, tried_out):
+        """What a step that did not finish says: what failed, what still works, what you
+        can do, whether a retry is safe (failure_card.card), and the log file."""
+        import failure_card
+
+        return failure_card.card(
+            step['id'],
+            states[step['id']],
+            states,
+            self.title,
+            needs=(ran or {}).get('needs') or {},
+            plan=plan,
+            log_path=log_file(),
+            tried_out=tried_out,
+            optional=step['optional'],
+        )
 
     def _extras(self):
         with self.lock:
@@ -390,10 +443,14 @@ class Window:
                 'button': explanations.APPLY if again else explanations.INSTALL,
                 'intro': explanations.REVIEW_INTRO_AGAIN if again else explanations.REVIEW_INTRO,
                 'note': explanations.CHOOSE_NOTE_AGAIN if again else explanations.CHOOSE_NOTE,
-                'sections': [{'title': title, 'lines': lines} for title, lines in explanations.review(self.config)]
-                + (
-                    [{'title': explanations.STORAGE_HEADING, 'lines': self.storage_lines}] if self.storage_lines else []
-                ),
+                # Where the files go first: the one choice on the review that is about the
+                # person's own drives (1.1.0 review: it was the last card, below the fold).
+                'sections': (
+                    [{'title': explanations.STORAGE_HEADING, 'lines': self.storage_lines, 'wide': True}]
+                    if self.storage_lines
+                    else []
+                )
+                + [{'title': title, 'lines': lines} for title, lines in explanations.review(self.config)],
             }
 
     def _installs(self, extra):
@@ -425,12 +482,36 @@ class Window:
             return 'running'  # its questions are asked as a step's are
         return 'choose'
 
+    def _stages(self, phase, finished, asked):
+        """The six stages for the indicator at the top (setup_stages), None for a menu of
+        its own. `asked`: the question waiting, as setup_progress records it."""
+        if self.menu:
+            return None
+        page = None if (self.frozen or phase != 'choose') and not self._ahead() else self.stage
+        now = setup_stages.stage_of(
+            page=page,
+            form=((asked or {}).get('page') or {}).get('form'),
+            step=(asked or {}).get('step'),
+            finished=phase == 'finished',
+            stopped=bool(finished and finished.get('stopped') is True),
+        )
+        with self.lock:
+            if now:
+                self.seen.add(now)
+            seen = set(self.seen)
+        return setup_stages.stage_rows(now, seen)
+
+    def _ahead(self):
+        """The storage page before setup starts (its questions are asked as a step's are)."""
+        return self.stage == 'storage' and not self.frozen
+
     def state(self):
         steps = self._steps()
-        finished = setup_progress.last('finished')
+        finished = last_finished()
         phase = self._phase(finished, steps)
         current = next((s for s in steps if s['status'] == 'running'), None)
-        question = question_shown(setup_progress.pending_question())
+        asked = setup_progress.pending_question()
+        question = question_shown(asked)
         if phase == 'finished':
             self.delivered.set()
         # Counted as the terminal's summary and the log count them: steps done, out of the
@@ -449,24 +530,24 @@ class Window:
             'review': self._review() if phase == 'choose' else None,
             'revision': self.revision,
             'steps': steps,
+            'groups': setup_stages.grouped(self.groups, steps, (asked or {}).get('step')) if self.groups else [],
+            'stages': self._stages(phase, finished, asked),
+            'log': log_file(),
             'current': current['id'] if current else None,
             'done': sum(1 for s in here if s['status'] == 'success'),
             'total': len(here),
             'question': question,
             # A menu of its own: its name and the terminal's last lines.
             'session': {'title': session, 'lines': setup_progress.recent_lines(30)} if session else None,
-            'finish': finished['lines'] if finished else [],
-            # The finishing page (finish_page.py); without one the window shows the lines.
-            'finish_page': finished.get('page') if finished else None,
-            'title': (finished.get('title') or '') if finished else '',
-            'stopped': bool(finished and finished.get('stopped') is True),
-            'complete': bool(finished and finished.get('complete') is True),
+            **finished_fields(finished),
         }
 
     def show(self, stage, storage_lines=()):
         """The page the window shows before setup starts, as the wizard goes through them."""
         with self.lock:
             self.stage = stage
+            if stage == 'apps':
+                self.seen = set()  # back to the start (Back on the review): the stages after it are to come again
             self.storage_lines = list(storage_lines)
             self.button = None
             # A page shown anew is a new review: its drives may be others (Back, then the
@@ -597,6 +678,7 @@ class Window:
                 body['text'],
                 skip=body.get('skip') is True,
                 fields=fields if isinstance(fields, dict) else None,
+                again=body.get('again') is True,
             )
         )
 
@@ -612,6 +694,10 @@ class Window:
         if page.get('form') == 'part':
             # A step of a part (the phone's): the login its own Show login button names.
             offered = [step.get('login') for step in page.get('steps', []) if step.get('login')]
+        # A step's own question (an app's sign-in check): the logins on its page
+        # (guided_setup.handoff), so the login is there where it is asked for.
+        handoff = page.get('handoff') if isinstance(page.get('handoff'), dict) else {}
+        offered += [row.get('id') for row in handoff.get('logins') or [] if isinstance(row, dict)]
         offered = [*offered, *self._finish_offers()[0]]  # the finishing page's cards
         if not isinstance(app, str) or app not in offered:
             return 403, b'{"ok": false, "reason": "No sign-in step is asking for that login now."}', JSON
@@ -623,12 +709,10 @@ class Window:
             entry = None
         if not entry:
             return 404, b'{"ok": false, "reason": "That login is not saved on this server."}', JSON
-        shown = {
-            'ok': True,
-            'username': entry['username'],
-            'password': entry['password'],
-            'qr': guided_setup.qr_image(entry['password']),
-        }
+        # No QR code of the password (1.0.1): the codes on the page are for the phone's
+        # apps and the server's address; the name and the password are shown far apart,
+        # for the phone's camera to copy one at a time.
+        shown = {'ok': True, 'username': entry['username'], 'password': entry['password']}
         return 200, json.dumps(shown).encode(), JSON
 
     def _finish_offers(self):
@@ -775,6 +859,41 @@ def screen_size(config, run=subprocess.run):
     return (int(match[1]), int(match[2])) if match and result.returncode == 0 else None
 
 
+def last_finished():
+    """setup_progress's last "finished" event, unless a step the finishing page chose to
+    try again runs now (None then, and while setup runs)."""
+    finished = setup_progress.last('finished')
+    again = setup_progress.last('again')
+    if finished and again and again['seq'] > finished['seq']:
+        return None
+    return finished
+
+
+def finished_fields(finished):
+    """The window's state fields about the finished run (empty ones while it runs)."""
+    finished = finished or {}
+    return {
+        'finish': finished.get('lines', []),
+        # The finishing page (finish_page.py); without one the window shows the lines.
+        'finish_page': finished.get('page'),
+        'title': finished.get('title') or '',
+        'stopped': finished.get('stopped') is True,
+        'complete': finished.get('complete') is True,
+        # The run's one outcome (wizard.judge): the badge and the label say it.
+        'outcome': finished.get('outcome') or None,
+    }
+
+
+def window_size(screen, margin=60):
+    """The window's (width, height): taller on a screen that has room for it, never more
+    than the screen less a margin above and below, never less than WINDOW. Without the
+    screen's size, a height most screens have (768 rows less the desktop's bars)."""
+    if not screen:
+        return (WINDOW[0], '640')
+    height = max(int(WINDOW[1]), min(TALLEST, screen[1] - 2 * margin))
+    return (WINDOW[0], str(height))
+
+
 def window_position(screen, size=WINDOW, margin=60):
     """Where the small window goes: low on the screen, a little in from the left, and
     always wholly on the screen (a laptop's 768 rows are not a monitor's 1080)."""
@@ -788,19 +907,20 @@ def open_window(config, url):
     """Open the page as a small window of the desktop user's browser. False when there is
     no desktop or no browser to open it with (setup goes on in the terminal alone)."""
     browser = next((found for found in (find_program(name) for name in APP_BROWSERS) if found), None)
+    screen = screen_size(config) if browser or find_program('firefox') else None
+    size = window_size(screen)
     if browser:
         argv = [
             browser,
             '--app=' + url,
-            '--window-size=' + ','.join(WINDOW),
+            '--window-size=' + ','.join(size),
             '--no-first-run',
             '--no-default-browser-check',
         ]
-        screen = screen_size(config)
         if screen:
-            argv.append('--window-position=' + window_position(screen))
+            argv.append('--window-position=' + window_position(screen, size))
     elif find_program('firefox'):
-        argv = [find_program('firefox'), '--new-window', url, '--width', WINDOW[0], '--height', WINDOW[1]]
+        argv = [find_program('firefox'), '--new-window', url, '--width', size[0], '--height', size[1]]
     elif find_program('xdg-open'):
         argv = [find_program('xdg-open'), url]
     else:
@@ -824,6 +944,7 @@ def session(title, config, output=print, opener=None):
     try:
         window = Window(Path('/nonexistent/no-settings-to-change.json'), config, {}, [], session=title)
         if (opener or open_window)(config, window.url):
+            setup_progress.window_shown()
             output('A window opened in your browser with the same questions: answer there or here, as you like.')
         else:
             window.stop()

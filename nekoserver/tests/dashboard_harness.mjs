@@ -60,6 +60,11 @@ const CALLS = new Set([
   'driveOutcome',
   'diskLine',
   'confirmMatches',
+  'mediaAskedDrive',
+  'drivesLookStale',
+  'takePreferences',
+  'themesRemembered',
+  'mediaWays',
   'moveWords',
   'kindPlace',
   'besideTick',
@@ -67,12 +72,26 @@ const CALLS = new Set([
   'stuckNeeds',
   'stuckWords',
   'drivesReach',
-  'isOrAre'
+  'isOrAre',
+  // Fans & lights (1.1.0): curve points, several temperatures, groups, Copy to…, names.
+  'insertPoint',
+  'withoutPoint',
+  'curveTemperature',
+  'draftFrom',
+  'settingFrom',
+  'saveRequest',
+  'copyTargets',
+  'copyRequests',
+  'fanTargets',
+  'groupState',
+  'fanRows',
+  'groupableOutputs'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
 const DETAILED = new Set([
   'issueDetails',
+  'themesKept',
   'askFlow',
   'approveFlow',
   'bugBoxCopy',
@@ -204,8 +223,30 @@ const SPECIAL = {
   backupSummary: argument => app.backupSummary(app.validStatus(argument)),
   jobLine: ([label, job]) => app.jobLine(label, job),
   confirmMatches: ([typed, wanted]) => app.confirmMatches(typed, wanted),
+  mediaWays: ([kind]) => app.mediaWays(kind),
+  // The media form opened from a drive's own button: [what is said, the form as it is left].
+  mediaAskedDrive: ([kinds, form, fresh = true]) => {
+    const said = app.mediaAskedDrive(kinds, form, fresh);
+    return [said, form];
+  },
   moveWords: ([words, result]) => app.moveWords(words, result),
+  // The Themes page: what the server keeps for this person is taken, and who it is
+  // remembered for is said. [whether anything changed, the sentence].
+  themesKept: ([answer]) => [app.takePreferences(answer), app.themesRemembered()],
+  // Why the Drives page takes a look by itself: the status it shows, and storage-state's answer.
+  drivesLookStale: ([status, answer]) => {
+    app.state.status = status;
+    return app.drivesLookStale(answer);
+  },
   drivesReach: ([signed, controlError, working]) => app.drivesReach(signed, controlError, working),
+  insertPoint: ([points, point]) => app.insertPoint(points, point),
+  withoutPoint: ([points, i]) => app.withoutPoint(points, i),
+  curveTemperature: ([sensors, temps]) => app.curveTemperature(sensors, temps),
+  draftFrom: ([setting, temps]) => app.draftFrom(setting, temps),
+  saveRequest: ([target, fans, draft]) => app.saveRequest(target, fans, draft),
+  copyTargets: ([fans, from]) => app.copyTargets(fans, from),
+  copyRequests: ([fans, setting, chosen]) => app.copyRequests(fans, setting, chosen),
+  groupableOutputs: ([fans, group]) => app.groupableOutputs(fans, group).map(o => o.id),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),
   companionWords: ([mood, s, issues]) => app.companionWords(mood, app.validStatus(s), issues),

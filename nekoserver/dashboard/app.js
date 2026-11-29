@@ -247,6 +247,7 @@ const ROUTES = {
   media: 'Media folders',
   drives: 'Drives',
   cards: 'Backup cards',
+  themes: 'Themes',
   attention: 'Needs attention',
   help: 'Help'
 };
@@ -3124,7 +3125,9 @@ const FAN_MODES = [
   ['curve', 'Curve'],
   ['fixed', 'Fixed']
 ];
-const cooling = { outputsKey: '', lightsKey: '', outputs: new Map(), lights: new Map() };
+// The most temperatures one curve follows (fans.rs MAX_SENSORS).
+const MAX_CURVE_SENSORS = 4;
+const cooling = { outputsKey: '', fansKey: '', lightsKey: '', outputs: new Map(), lights: new Map() };
 
 function controlToken() {
   try {
@@ -3332,19 +3335,42 @@ function curveGrid(svg) {
 function curvePoint(svg, event) {
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
   const t = CURVE.tMin + ((point.x - CURVE.left) / (CURVE.right - CURVE.left)) * (CURVE.tMax - CURVE.tMin);
-  return [Math.round(t), Math.round(clamp(((CURVE.bottom - point.y) / (CURVE.bottom - CURVE.top)) * 100))];
+  return [
+    Math.round(clamp(t, CURVE.tMin, CURVE.tMax)),
+    Math.round(clamp(((CURVE.bottom - point.y) / (CURVE.bottom - CURVE.top)) * 100))
+  ];
 }
 /* Keep a moved point between its neighbours, inside the chart. */
 function placePoint(points, i, [t, d]) {
   const low = i > 0 ? points[i - 1][0] + 1 : CURVE.tMin;
   const high = i < points.length - 1 ? points[i + 1][0] - 1 : CURVE.tMax;
-  points[i] = [clamp(t, low, high), clamp(d)];
+  points[i] = [clamp(Math.round(t), low, high), clamp(Math.round(d))];
+}
+/* A point added where the chart was clicked: the curve's points with it, and where it
+ * went; null when there are 8 points already or one at that temperature. */
+function insertPoint(points, [t, d]) {
+  if (points.length >= 8 || points.some(p => p[0] === t)) {
+    return null;
+  }
+  const next = [...points.map(p => [...p]), [t, d]].sort((a, b) => a[0] - b[0]);
+  return { points: next, index: next.findIndex(p => p[0] === t) };
+}
+/* The curve without point i; null when that would leave fewer than 2 (or there is no i). */
+function withoutPoint(points, i) {
+  if (points.length <= 2 || !Number.isInteger(i) || i < 0 || i >= points.length) {
+    return null;
+  }
+  return points.filter((_, j) => j !== i).map(p => [...p]);
 }
 const ARROWS = { ArrowUp: [0, 5], ArrowDown: [0, -5], ArrowRight: [1, 0], ArrowLeft: [-1, 0] };
-function placeHandle(handle, i, [t, d]) {
+function placeHandle(handle, i, [t, d], selected) {
   handle.setAttribute('cx', curveX(t));
   handle.setAttribute('cy', curveY(d));
-  handle.setAttribute('aria-label', 'Point ' + (i + 1) + ': ' + t + ' °C, ' + d + '% (arrow keys move it)');
+  handle.setAttribute('class', 'handle' + (selected ? ' selected' : ''));
+  handle.setAttribute(
+    'aria-label',
+    'Point ' + (i + 1) + ': ' + t + ' °C, ' + d + '% (arrow keys move it, Delete removes it)'
+  );
 }
 function curveHandle(editor, i) {
   const handle = svgNode('circle', { r: 9, class: 'handle', tabindex: 0, role: 'slider' });
@@ -3355,6 +3381,12 @@ function curveHandle(editor, i) {
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     editor.dragging = i;
+    editor.select(i);
+  });
+  handle.addEventListener('focus', () => {
+    if (editor.selected !== i) {
+      editor.select(i);
+    }
   });
   handle.addEventListener('pointermove', e => {
     if (editor.dragging !== i) {
@@ -3369,8 +3401,16 @@ function curveHandle(editor, i) {
   handle.addEventListener('pointerup', stop);
   handle.addEventListener('pointercancel', stop);
   handle.addEventListener('keydown', e => {
+    if (!editor.enabled()) {
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      editor.remove(i);
+      return;
+    }
     const move = ARROWS[e.key];
-    if (!move || !editor.enabled()) {
+    if (!move) {
       return;
     }
     e.preventDefault();
@@ -3380,16 +3420,18 @@ function curveHandle(editor, i) {
   });
   return handle;
 }
-/* points(): the draft's points (edited in place); changed(): after an edit. */
+/* points(): the draft's points (edited in place); changed(): after an edit. A click on
+ * the chart adds a point there; a point is picked by pressing or focusing it. */
 function curveEditor(points, enabled, changed) {
   const svg = svgNode('svg', { viewBox: '0 0 330 196', class: 'curve' });
-  svg.setAttribute('aria-label', 'Fan curve: speed by temperature');
+  svg.setAttribute('aria-label', 'Fan curve: speed by temperature. Click the chart to add a point.');
   curveGrid(svg);
   const area = svgNode('path', { class: 'curve-area' }, svg);
   const line = svgNode('path', { class: 'curve-line' }, svg);
   const now = svgNode('g', { class: 'curve-now' }, svg);
   const handles = svgNode('g', {}, svg);
-  const editor = { svg, points, enabled, dragging: -1 };
+  const editor = { svg, points, enabled, dragging: -1, selected: -1, onDraw: () => {} };
+  const replace = next => points().splice(0, points().length, ...next);
   editor.draw = () => {
     const p = points(),
       path = p.map(([t, d], i) => (i ? 'L' : 'M') + curveX(t).toFixed(1) + ' ' + curveY(d).toFixed(1)).join(' ');
@@ -3401,16 +3443,48 @@ function curveEditor(points, enabled, changed) {
       'd',
       line.getAttribute('d') + ' L' + CURVE.right + ' ' + CURVE.bottom + ' L' + CURVE.left + ' ' + CURVE.bottom + ' Z'
     );
+    if (editor.selected >= p.length) {
+      editor.selected = -1;
+    }
     // Handles are moved, not replaced, so a drag or keyboard focus carries on.
     if (handles.children.length !== p.length) {
       handles.replaceChildren(...p.map((_, i) => curveHandle(editor, i)));
     }
-    p.forEach((point, i) => placeHandle(handles.children[i], i, point));
+    p.forEach((point, i) => placeHandle(handles.children[i], i, point, i === editor.selected));
+    editor.onDraw();
   };
   editor.changed = () => {
     changed();
     editor.draw();
   };
+  editor.select = i => {
+    editor.selected = i;
+    editor.draw();
+  };
+  editor.remove = i => {
+    const next = withoutPoint(points(), i);
+    if (!next) {
+      toast(points().length <= 2 ? 'A curve needs at least 2 points.' : 'Pick a point on the curve first.');
+      return;
+    }
+    replace(next);
+    editor.selected = Math.min(i, next.length - 1);
+    editor.changed();
+    handles.children[editor.selected]?.focus();
+  };
+  svg.addEventListener('click', e => {
+    if (!enabled() || e.target.closest?.('.handle')) {
+      return;
+    }
+    const at = insertPoint(points(), curvePoint(svg, e));
+    if (!at) {
+      toast(points().length >= 8 ? 'A curve has at most 8 points.' : 'There is a point at that temperature already.');
+      return;
+    }
+    replace(at.points);
+    editor.selected = at.index;
+    editor.changed();
+  });
   editor.marker = (temperature, duty) => {
     now.replaceChildren();
     if (!numeric(temperature)) {
@@ -3422,17 +3496,109 @@ function curveEditor(points, enabled, changed) {
   editor.draw();
   return editor;
 }
+/* The picked point's temperature and speed as numbers to type, and Remove. */
+function pointFields(card) {
+  const box = el('div', 'curve-point'),
+    said = el('p', 'hint', 'Click the chart to add a point, or pick a point to type its values or remove it.');
+  const field = (label, unit) => {
+    const wrap = el('label', 'field number', label),
+      input = el('input');
+    Object.assign(input, { type: 'number', step: 1, inputMode: 'numeric' });
+    const row = el('span', 'number-row');
+    row.append(input, el('span', 'unit', unit));
+    wrap.append(row);
+    return [wrap, input];
+  };
+  const [tWrap, tInput] = field('Temperature', '°C'),
+    [dWrap, dInput] = field('Speed', '%');
+  const remove = button('Remove point', () => card.editor.remove(card.editor.selected), 'button small secondary');
+  const fields = el('div', 'curve-point-fields');
+  fields.append(tWrap, dWrap, remove);
+  box.append(said, fields);
+  const typed = () => {
+    const i = card.editor.selected,
+      p = card.draft.points;
+    if (i < 0 || i >= p.length || tInput.value === '' || dInput.value === '') {
+      return;
+    }
+    placePoint(p, i, [Number(tInput.value), Number(dInput.value)]);
+    card.editor.changed();
+  };
+  tInput.addEventListener('change', typed);
+  dInput.addEventListener('change', typed);
+  box.show = () => {
+    const i = card.editor.selected,
+      p = card.draft.points;
+    fields.hidden = i < 0 || i >= p.length;
+    if (fields.hidden) {
+      return;
+    }
+    tInput.min = i > 0 ? p[i - 1][0] + 1 : CURVE.tMin;
+    tInput.max = i < p.length - 1 ? p[i + 1][0] - 1 : CURVE.tMax;
+    if (document.activeElement !== tInput) {
+      tInput.value = p[i][0];
+    }
+    if (document.activeElement !== dInput) {
+      dInput.value = p[i][1];
+    }
+    tWrap.firstChild.textContent = 'Point ' + (i + 1) + ': temperature';
+    remove.disabled = p.length <= 2 || !canChange();
+  };
+  return box;
+}
 
-/* ---------- fan outputs ---------- */
+/* ---------- fan outputs and groups ---------- */
+function fanNames() {
+  return object(state.control?.fans?.fan_names);
+}
 function outputName(out, setting) {
   return text(setting?.name) || 'Output ' + text(out.label).replace(/^pwm/, '') + ' · ' + text(out.chip);
 }
-function fanName(fan) {
-  return text(fan.label).replace(/^fan/, 'Fan ');
+function fanName(fan, names = fanNames()) {
+  return text(names[fan.id]) || text(fan.label).replace(/^fan/, 'Fan ');
 }
 function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
+/* How far a curve's temperature must fall before its fan slows down: a curve saved before
+   1.1.0 had none (0); a new curve starts at 2 °C. */
+function savedHysteresis(s) {
+  if (numeric(s.hysteresis)) {
+    return clamp(s.hysteresis, 0, 10);
+  }
+  return s.mode === 'curve' ? 0 : 2;
+}
+/* The words before a curve's i-th temperature: "Follows", "Follows the hottest of", "and". */
+function sensorLabel(i, count) {
+  if (i) {
+    return 'and';
+  }
+  return count > 1 ? 'Follows the hottest of' : 'Follows';
+}
+/* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
+function curveSensors(s, temps) {
+  const given = values(s.sensors).filter(id => typeof id === 'string' && id);
+  if (given.length) {
+    return [...new Set(given)].slice(0, MAX_CURVE_SENSORS);
+  }
+  return [text(s.sensor, (temps.find(t => numeric(t.value)) || temps[0])?.id || '')];
+}
+/* What a curve follows now: the hottest of its temperatures, none when any can't be
+ * read (the control service runs the fan at full speed then). */
+function curveTemperature(sensors, temps) {
+  let hottest = null;
+  for (const id of sensors) {
+    const t = temps.find(x => x.id === id)?.value;
+    if (!numeric(t)) {
+      return null;
+    }
+    hottest = hottest === null ? t : Math.max(hottest, t);
+  }
+  return hottest;
+}
+/* A setting as the card edits it. Which fans an output drives is not part of it: only
+ * Detect fans finds that out, and a save never sends it (an old copy would undo what a
+ * detection run meanwhile found). */
 function draftFrom(setting, temps) {
   const s = object(setting);
   return {
@@ -3444,32 +3610,38 @@ function draftFrom(setting, temps) {
       'auto'
     ),
     fixed: numeric(s.fixed) ? Math.max(20, s.fixed) : 60, // never below the 20 % floor
-    sensor: text(s.sensor, (temps.find(t => numeric(t.value)) || temps[0])?.id || ''),
+    sensors: curveSensors(s, temps),
+    hysteresis: savedHysteresis(s),
     points: list(s.points).length ? s.points.map(p => [...p]) : PRESETS.Balanced.map(p => [...p]),
     min: numeric(s.min) ? s.min : 20,
-    name: text(s.name),
-    fans: values(s.fans)
+    name: text(s.name)
   };
 }
 function settingFrom(draft) {
-  const setting = { mode: draft.mode, min: draft.min, name: draft.name.trim(), fans: draft.fans };
+  const setting = { mode: draft.mode, min: draft.min, name: draft.name.trim() };
   if (draft.mode === 'fixed') {
     setting.fixed = draft.fixed;
   }
   if (draft.mode === 'curve') {
-    Object.assign(setting, { sensor: draft.sensor, points: draft.points });
+    Object.assign(setting, {
+      sensors: [...draft.sensors],
+      sensor: draft.sensors[0],
+      points: draft.points.map(p => [...p]),
+      hysteresis: draft.hysteresis
+    });
   }
   return setting;
 }
-function rangeField(label, min, max, value, onInput) {
+function rangeField(label, min, max, value, onInput, unit = '%') {
   const wrap = el('label', 'field range'),
     input = el('input'),
-    shown = el('output', '', value + '%');
+    shown = el('output', '', value + unit);
   Object.assign(input, { type: 'range', min, max, step: 1, value });
   input.addEventListener('input', () => {
-    shown.textContent = input.value + '%';
+    shown.textContent = input.value + unit;
     onInput(Number(input.value));
   });
+  wrap.dataset.unit = unit;
   const head = el('span', 'range-head', label);
   head.append(shown);
   wrap.append(head, input);
@@ -3507,21 +3679,56 @@ function modeChips(card) {
   }
   return chips;
 }
-function sensorSelect(card, temps) {
-  const wrap = el('label', 'field', 'Follows'),
-    select = el('select');
-  for (const t of temps) {
-    const option = el('option', '', temperatureName(t));
-    option.value = t.id;
-    select.append(option);
-  }
-  select.value = card.draft.sensor;
-  select.addEventListener('change', () => {
-    card.draft.sensor = select.value;
-    card.edited();
-  });
-  wrap.append(select);
-  return wrap;
+/* One menu per temperature the curve follows (it follows the hottest), each but the
+ * first with Remove, and "+ Temperature" for up to four. */
+function sensorPicker(card, temps) {
+  const box = el('div', 'curve-sensors');
+  box.render = () => {
+    const rows = card.draft.sensors.map((id, i) => {
+      const wrap = el('label', 'field', sensorLabel(i, card.draft.sensors.length)),
+        select = el('select');
+      for (const t of temps) {
+        const option = el('option', '', temperatureName(t));
+        option.value = t.id;
+        // A temperature another menu has already chosen is not offered twice.
+        option.disabled = t.id !== id && card.draft.sensors.includes(t.id);
+        select.append(option);
+      }
+      select.value = id;
+      // Not drawn again (that would take the focus away while choosing with the keys):
+      // only which temperatures the other menus may offer changes.
+      select.addEventListener('change', () => {
+        card.draft.sensors[i] = select.value;
+        for (const [j, other] of [...box.querySelectorAll('select')].entries()) {
+          for (const option of other.options) {
+            option.disabled = option.value !== card.draft.sensors[j] && card.draft.sensors.includes(option.value);
+          }
+        }
+        card.touch();
+      });
+      const row = el('div', 'curve-sensor-row');
+      wrap.append(select);
+      row.append(wrap);
+      if (i) {
+        row.append(
+          button('Remove', () => {
+            card.draft.sensors.splice(i, 1);
+            card.edited();
+          })
+        );
+      }
+      return row;
+    });
+    const unused = temps.filter(t => !card.draft.sensors.includes(t.id));
+    const add = button('+ Temperature', () => {
+      card.draft.sensors.push((unused.find(t => numeric(t.value)) || unused[0]).id);
+      card.edited();
+    });
+    add.hidden = !unused.length || card.draft.sensors.length >= MAX_CURVE_SENSORS;
+    box.replaceChildren(...rows, add);
+  };
+  box.render();
+  return box;
 }
 function presetRow(card) {
   const row = el('div', 'chips presets');
@@ -3531,19 +3738,17 @@ function presetRow(card) {
         name,
         () => {
           card.draft.points = points.map(p => [...p]);
+          card.editor.selected = -1;
           card.edited();
         },
         'button small secondary'
       )
     );
   }
-  row.append(
-    button('+ Point', () => addPoint(card), 'button small secondary'),
-    button('− Point', () => removePoint(card), 'button small secondary')
-  );
+  row.append(button('+ Point', () => addPoint(card), 'button small secondary'));
   return row;
 }
-/* A new point halfway along the widest gap; the last point can't go below two. */
+/* A new point halfway along the widest gap (a click on the chart puts one where it is). */
 function addPoint(card) {
   const p = card.draft.points;
   if (p.length >= 8) {
@@ -3562,20 +3767,13 @@ function addPoint(card) {
     return;
   }
   p.splice(at, 0, [t, Math.round(curveDuty(p, t))]);
+  card.editor.selected = at;
   card.edited();
 }
-function removePoint(card) {
-  if (card.draft.points.length <= 2) {
-    toast('A curve needs at least 2 points.');
-    return;
-  }
-  card.draft.points.splice(-2, 1);
-  card.edited();
-}
-function nameField(card) {
-  const wrap = el('label', 'field', 'Name (optional)'),
+function nameField(card, label, placeholder) {
+  const wrap = el('label', 'field', label),
     input = el('input');
-  Object.assign(input, { type: 'text', maxLength: 40, placeholder: 'e.g. Processor fan', value: card.draft.name });
+  Object.assign(input, { type: 'text', maxLength: 40, placeholder, value: card.draft.name });
   input.addEventListener('input', () => {
     card.draft.name = input.value;
     card.touch();
@@ -3583,42 +3781,291 @@ function nameField(card) {
   wrap.append(input);
   return wrap;
 }
+/* The setting a card shows, as the server has it: an output's own, or its group's (with
+ * the group's name as the card's name). */
+function savedSetting(target, fans) {
+  if (target.kind === 'group') {
+    const g = object(fans.groups?.[target.id]);
+    return { ...object(g.setting), name: text(g.name) };
+  }
+  return fans.settings?.[target.id];
+}
+function groupOf(fans, outputId) {
+  return Object.entries(object(fans.groups)).find(([, g]) => values(g?.outputs).includes(outputId))?.[0] ?? null;
+}
+/* What Save sends for a card. A group's name is its own, never an output's. */
+function saveRequest(target, fans, draft) {
+  const setting = structuredClone(settingFrom(draft));
+  if (target.kind === 'group') {
+    const g = object(fans.groups?.[target.id]);
+    return [
+      'fan-group',
+      {
+        group: target.id,
+        name: setting.name || text(g.name),
+        outputs: values(g.outputs),
+        setting: { ...setting, name: '' }
+      }
+    ];
+  }
+  return ['fan', { output: target.id, setting }];
+}
 async function saveOutput(card) {
   const version = card.version,
-    setting = structuredClone(settingFrom(card.draft)); // what is sent, as it is now
+    [op, body] = saveRequest(card.target, object(state.control?.fans), card.draft); // what is sent, as it is now
+  if (card.target.kind === 'group' && !body.name) {
+    toast('Give the group a name.');
+    return;
+  }
   card.saving = true;
   card.refreshButtons();
-  const ok = await change('fan', { output: card.id, setting });
+  const ok = await change(op, body);
   card.saving = false;
   if (ok) {
     card.savedAt = Date.now(); // readings asked before this are older than the save
-    card.acknowledged = setting; // what the server now has: Undo goes back to this
+    card.acknowledged = card.target.kind === 'group' ? { ...body.setting, name: body.name } : body.setting; // Undo goes back to this
   }
   if (ok && card.version === version) {
     card.dirty = false;
-    toast('Saved. The fan follows it now.');
+    toast(
+      card.target.kind === 'group' ? 'Saved. Every fan in the group follows it now.' : 'Saved. The fan follows it now.'
+    );
   } else if (ok) {
     toast('Saved, but you changed it while saving: press Save again to keep your latest change.');
   }
   card.refreshButtons();
 }
-function outputCard(out, c) {
+/* ---------- dialogs: groups, Copy to…, names ---------- */
+/* Checkboxes, one per choice ([value, label]); the chosen values. */
+function choiceList(choices, chosen = []) {
+  const box = el('fieldset', 'choices');
+  for (const [value, label] of choices) {
+    const wrap = el('label', 'choice'),
+      input = el('input');
+    Object.assign(input, { type: 'checkbox', value, checked: chosen.includes(value) });
+    wrap.append(input, el('span', '', label));
+    box.append(wrap);
+  }
+  box.chosen = () => [...box.querySelectorAll('input:checked')].map(i => i.value);
+  return box;
+}
+function dialogError() {
+  const said = el('p', 'dialog-error');
+  said.setAttribute('role', 'alert');
+  said.hidden = true;
+  said.say = message => {
+    said.textContent = message;
+    said.hidden = false;
+  };
+  return said;
+}
+/* Outputs a group may have: its own members and every output in no group. */
+function groupableOutputs(fans, group = null) {
+  return list(fans.inventory?.outputs).filter(o => {
+    const g = groupOf(fans, o.id);
+    return g === null || g === group;
+  });
+}
+function textInput(value, placeholder) {
+  const input = el('input');
+  Object.assign(input, { type: 'text', maxLength: 40, value, placeholder, required: true });
+  return input;
+}
+/* New group, or a group's name and members. A new group starts with the setting of the
+ * first output chosen that NekoServer runs (a curve or a fixed speed), else the
+ * motherboard's: outputs that had another setting change to it. */
+function groupStart(fans, members) {
+  const settings = object(fans.settings);
+  const from = members.find(id => ['curve', 'fixed'].includes(settings[id]?.mode)) ?? members[0];
+  return settingFrom(draftFrom(settings[from], list(fans.inventory?.temps)));
+}
+function groupDialog(groupId = null) {
+  const fans = object(state.control?.fans),
+    g = groupId ? object(fans.groups?.[groupId]) : {};
+  const outputs = groupableOutputs(fans, groupId);
+  const name = textInput(text(g.name), 'e.g. Case fans'),
+    label = el('label', 'field', 'Group name');
+  label.append(name);
+  const choices = choiceList(
+    outputs.map(o => [o.id, outputName(o, fans.settings?.[o.id])]),
+    values(g.outputs)
+  );
+  const said = dialogError();
+  const save = button(
+    groupId ? 'Save group' : 'Make group',
+    async () => {
+      const members = choices.chosen();
+      if (!name.value.trim()) {
+        said.say('Give the group a name.');
+        return;
+      }
+      if (members.length < 2) {
+        said.say('Choose at least 2 fan outputs.');
+        return;
+      }
+      const setting = groupId ? object(g.setting) : groupStart(fans, members);
+      save.disabled = true;
+      const answer = await postControl('fan-group', {
+        ...(groupId ? { group: groupId } : {}),
+        name: name.value.trim(),
+        outputs: members,
+        setting: { ...setting, name: '' }
+      });
+      save.disabled = false;
+      if (!answer.ok) {
+        said.say(controlMessage(answer));
+        return;
+      }
+      $('dialog').close();
+      toast(groupId ? 'Group saved.' : 'Group made. Its fans share one setting now.');
+      void load('control');
+    },
+    'button'
+  );
+  openDialog('FANS', groupId ? 'Edit group' : 'New fan group', [
+    el(
+      'p',
+      '',
+      groupId
+        ? 'An output you take out keeps the speed it has now, so it can be set on its own again.'
+        : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the curve or speed of the first output you choose that has one, and you can change it after.'
+    ),
+    label,
+    choices,
+    said,
+    save
+  ]);
+  requestAnimationFrame(() => name.focus());
+}
+async function ungroup(groupId) {
+  if (await change('fan-group', { group: groupId, delete: true })) {
+    toast('Group removed. Each fan keeps its speed, and can be set on its own again.');
+  }
+}
+/* Where a card's setting can be copied: every other output not in a group, and every
+ * other group. */
+function copyTargets(fans, from) {
+  const outputs = list(fans.inventory?.outputs)
+    .filter(o => groupOf(fans, o.id) === null && !(from.kind === 'output' && from.id === o.id))
+    .map(o => ['output:' + o.id, outputName(o, fans.settings?.[o.id])]);
+  const groups = Object.entries(object(fans.groups))
+    .filter(([id]) => !(from.kind === 'group' && from.id === id))
+    .map(([id, g]) => ['group:' + id, 'Group: ' + text(g.name)]);
+  return [...outputs, ...groups];
+}
+/* The requests that copy a setting to the chosen outputs and groups; each keeps its own
+ * name. */
+function copyRequests(fans, setting, chosen) {
+  return chosen.map(choice => {
+    const [kind, ...rest] = choice.split(':'),
+      id = rest.join(':');
+    const copied = structuredClone(setting);
+    if (kind === 'group') {
+      const g = object(fans.groups?.[id]);
+      return [
+        'fan-group',
+        { group: id, name: text(g.name), outputs: values(g.outputs), setting: { ...copied, name: '' } }
+      ];
+    }
+    return ['fan', { output: id, setting: { ...copied, name: text(fans.settings?.[id]?.name) } }];
+  });
+}
+function copyDialog(card) {
+  const fans = object(state.control?.fans),
+    targets = copyTargets(fans, card.target);
+  if (!targets.length) {
+    toast('There is no other fan output or group to copy to.');
+    return;
+  }
+  const choices = choiceList(targets),
+    said = dialogError();
+  const go = button(
+    'Copy',
+    async () => {
+      const chosen = choices.chosen();
+      if (!chosen.length) {
+        said.say('Choose where to copy it.');
+        return;
+      }
+      go.disabled = true;
+      const requests = copyRequests(fans, settingFrom(card.draft), chosen);
+      const answers = await Promise.all(requests.map(([op, body]) => postControl(op, body)));
+      const failed = answers.filter(answer => !answer.ok).map(controlMessage);
+      go.disabled = false;
+      void load('control');
+      if (failed.length) {
+        said.say(failed.join(' '));
+        return;
+      }
+      $('dialog').close();
+      toast('Copied to ' + plural(chosen.length, 'place') + '.');
+    },
+    'button'
+  );
+  openDialog('FANS', 'Copy to…', [
+    el(
+      'p',
+      '',
+      'Copies what this card shows now (saved or not): the mode, the curve or speed, and “Never slower than”. Names stay as they are.'
+    ),
+    choices,
+    said,
+    go
+  ]);
+}
+/* Name a fan output or a fan (an empty name gives back the board's own). */
+function renameDialog(kind, id, current, fallback) {
+  const input = textInput(current, fallback),
+    label = el('label', 'field', 'Name');
+  input.required = false;
+  label.append(input);
+  const said = dialogError();
+  const form = el('form', 'unlock');
+  const save = el('button', 'button', 'Save name');
+  save.type = 'submit';
+  form.append(label, save);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    save.disabled = true;
+    const answer = await postControl('fan-name', { kind, id, name: input.value.trim() });
+    save.disabled = false;
+    if (!answer.ok) {
+      said.say(controlMessage(answer));
+      return;
+    }
+    $('dialog').close();
+    toast(input.value.trim() ? 'Name saved.' : 'Name removed.');
+    void load('control');
+  });
+  openDialog('FANS', kind === 'fan' ? 'Name this fan' : 'Name this output', [
+    el('p', '', 'Leave it empty to use the name the board gives it (' + fallback + ').'),
+    form,
+    said
+  ]);
+  requestAnimationFrame(() => input.focus());
+}
+
+/* ---------- a card: one output, or one group ---------- */
+function outputCard(target, c) {
   const fans = object(c.fans),
-    temps = list(fans.inventory?.temps);
+    temps = list(fans.inventory?.temps),
+    isGroup = target.kind === 'group';
   const card = {
-    id: out.id,
-    draft: draftFrom(fans.settings?.[out.id], temps),
+    id: target.id,
+    target,
+    draft: draftFrom(savedSetting(target, fans), temps),
     dirty: false,
     saving: false,
     version: 0,
     savedAt: 0,
-    acknowledged: fans.settings?.[out.id],
-    root: el('article', 'card fan-control')
+    acknowledged: savedSetting(target, fans),
+    root: el('article', 'card fan-control' + (isGroup ? ' fan-group' : ''))
   };
   const title = el('h3'),
     badgeNode = el('span', 'badge neutral'),
     now = el('p', 'fan-now'),
-    note = el('p', 'hint');
+    note = el('p', 'hint'),
+    members = el('div', 'group-members');
   const head = el('div', 'card-heading');
   head.append(title, badgeNode);
   const chips = modeChips(card);
@@ -3635,12 +4082,26 @@ function outputCard(out, c) {
     }
   );
   const curve = el('div', 'curve-box');
-  const editor = curveEditor(
+  card.editor = curveEditor(
     () => card.draft.points,
     canChange,
     () => card.touch()
   );
-  curve.append(sensorSelect(card, temps), editor.svg, presetRow(card));
+  const sensors = sensorPicker(card, temps),
+    point = pointFields(card);
+  card.editor.onDraw = () => point.show();
+  const hysteresis = rangeField(
+    'Slow down only after it cools by',
+    0,
+    10,
+    card.draft.hysteresis,
+    v => {
+      card.draft.hysteresis = v;
+      card.touch();
+    },
+    ' °C'
+  );
+  curve.append(sensors, card.editor.svg, point, presetRow(card), hysteresis);
   const minimum = rangeField('Never slower than', 20, 100, card.draft.min, v => {
     card.draft.min = v;
     raiseFixed(fixed, card.draft);
@@ -3650,20 +4111,42 @@ function outputCard(out, c) {
   const undo = button('Undo changes', () => {
     card.draft = draftFrom(card.acknowledged, temps);
     card.dirty = false;
+    card.editor.selected = -1;
     card.rebuild();
   });
+  const copy = button('Copy to…', () => copyDialog(card));
   const actions = el('div', 'fan-actions');
-  actions.append(save, undo);
+  actions.append(save, undo, copy);
+  const extra = [copy];
+  if (isGroup) {
+    const edit = button('Members…', () => groupDialog(target.id)),
+      split = button('Ungroup', () => ungroup(target.id));
+    actions.append(edit, split);
+    extra.push(edit, split);
+  }
   const naming = el('details', 'more');
-  naming.append(el('summary', '', 'Name this output'), nameField(card));
-  card.root.append(head, now, note, chips, fixed, curve, minimum, naming, actions);
+  naming.append(
+    el('summary', '', isGroup ? 'Rename this group' : 'Name this output'),
+    nameField(card, isGroup ? 'Group name' : 'Name (optional)', isGroup ? 'e.g. Case fans' : 'e.g. Processor fan')
+  );
+  card.root.append(head, now, note);
+  if (isGroup) {
+    card.root.append(members);
+  }
+  card.root.append(chips, fixed, curve, minimum, naming, actions);
   card.refreshButtons = () => {
     const allowed = canChange();
     save.disabled = !card.dirty || card.saving || !allowed;
     undo.disabled = !card.dirty || card.saving;
-    for (const n of card.root.querySelectorAll('input, select, .chips button')) {
+    for (const n of card.root.querySelectorAll(
+      'input, select, .chips button, .curve-sensors button, .curve-point button'
+    )) {
       n.disabled = !allowed;
     }
+    for (const b of [...extra, ...members.querySelectorAll('button')]) {
+      b.disabled = !allowed || card.saving;
+    }
+    point.show();
   };
   card.rebuild = () => {
     for (const b of chips.children) {
@@ -3675,14 +4158,15 @@ function outputCard(out, c) {
     // Every control and label shows the draft (after Undo, or a change elsewhere).
     for (const [field, value] of [
       [fixed, card.draft.fixed],
-      [minimum, card.draft.min]
+      [minimum, card.draft.min],
+      [hysteresis, card.draft.hysteresis]
     ]) {
       field.querySelector('input').value = value;
-      field.querySelector('output').textContent = value + '%';
+      field.querySelector('output').textContent = value + field.dataset.unit;
     }
     naming.querySelector('input').value = card.draft.name;
-    curve.querySelector('select').value = card.draft.sensor;
-    editor.draw();
+    sensors.render();
+    card.editor.draw();
     card.refreshButtons();
   };
   // Every edit has a number, so a save only clears the edits it actually sent.
@@ -3695,7 +4179,7 @@ function outputCard(out, c) {
     card.touch();
     card.rebuild();
   };
-  card.update = data => updateOutput(card, data, { title, badgeNode, now, note, editor });
+  card.update = data => updateOutput(card, data, { title, badgeNode, now, note, members });
   card.rebuild();
   card.update(c);
   return card;
@@ -3705,46 +4189,98 @@ const OUTPUT_STATES = {
   auto: ['neutral', 'Motherboard'],
   stuck: ['warning', 'Not handed back']
 };
+/* A group's badge: the most serious of its outputs' states. */
+function groupState(modes) {
+  return ['stuck', 'controlled', 'auto'].find(m => modes.includes(m)) || 'auto';
+}
 function linkedFans(setting, inventory) {
   const ids = values(setting?.fans);
   return list(inventory.fans).filter(f => ids.includes(f.id));
 }
+function memberLine(out, fans, inventory, names) {
+  const saved = fans.settings?.[out.id],
+    live = object(fans.state?.[out.id]);
+  return joined([
+    pct(firstOf([[numeric(live.percent), live.percent]], out.value)),
+    ...linkedFans(saved, inventory).map(f => fanName(f, names) + ' ' + rpm(f.value))
+  ]);
+}
 function updateOutput(card, c, parts) {
   const fans = object(c.fans),
     inventory = object(fans.inventory),
-    saved = fans.settings?.[card.id];
-  const out = list(inventory.outputs).find(o => o.id === card.id) || {};
-  const live = object(fans.state?.[card.id]);
-  const fresh = draftFrom(saved, list(inventory.temps));
+    names = object(fans.fan_names),
+    saved = savedSetting(card.target, fans);
+  adoptSaved(card, draftFrom(saved, list(inventory.temps)), saved);
+  if (card.target.kind === 'group') {
+    updateGroupCard(card, fans, inventory, names, parts);
+  } else {
+    updateOutputCard(card, fans, inventory, names, parts, saved);
+  }
+  const temperature = curveTemperature(card.draft.sensors, list(inventory.temps));
+  card.editor.marker(temperature, Math.max(card.draft.min, curveDuty(card.draft.points, temperature)));
+  card.refreshButtons();
+}
+/* The server's setting taken by a card that is not being edited (changed on another device). */
+function adoptSaved(card, fresh, saved) {
   // A reading asked for before the last save shows the old setting: never adopt it.
-  const current = (state.controlAsked ?? 0) >= card.savedAt;
-  if (current) {
-    card.acknowledged = saved;
-  } // the server's setting (also from another device)
-  if (
-    current &&
-    !card.dirty &&
-    !card.saving &&
-    parts.editor.dragging < 0 &&
-    JSON.stringify(fresh) !== JSON.stringify(card.draft)
-  ) {
+  if ((state.controlAsked ?? 0) < card.savedAt) {
+    return;
+  }
+  card.acknowledged = saved; // the server's setting (also from another device)
+  const idle = !card.dirty && !card.saving && card.editor.dragging < 0;
+  if (idle && JSON.stringify(fresh) !== JSON.stringify(card.draft)) {
     card.draft = fresh; // changed elsewhere (another device)
     card.rebuild();
   }
+}
+/* A group's card: its name, its members' state and one line for each member. */
+function updateGroupCard(card, fans, inventory, names, parts) {
+  const g = object(fans.groups?.[card.id]),
+    outs = values(g.outputs)
+      .map(id => list(inventory.outputs).find(o => o.id === id))
+      .filter(Boolean);
+  parts.title.textContent = text(g.name, 'Fan group');
+  const [look, label] = OUTPUT_STATES[groupState(outs.map(o => object(fans.state?.[o.id]).mode))];
+  parts.badgeNode.className = 'badge ' + look;
+  parts.badgeNode.textContent = label;
+  parts.now.textContent = plural(outs.length, 'fan output') + ' share this setting';
+  const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
+  const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
+  parts.note.textContent =
+    notes.join(' ') || (unknown ? 'Which fans some outputs drive is unknown: use Detect fans.' : '');
+  const key = outs.map(o => o.id + '=' + text(fans.settings?.[o.id]?.name)).join('|');
+  if (parts.members.dataset.key !== key) {
+    parts.members.dataset.key = key;
+    parts.members.replaceChildren(
+      ...outs.map(o => {
+        const row = el('div', 'group-member');
+        const name = outputName(o, fans.settings?.[o.id]);
+        row.append(
+          el('strong', '', name),
+          el('span', 'member-now'),
+          button('Rename', () => renameDialog('output', o.id, text(fans.settings?.[o.id]?.name), outputName(o, {})))
+        );
+        row.dataset.output = o.id;
+        return row;
+      })
+    );
+  }
+  for (const row of parts.members.children) {
+    const o = outs.find(x => x.id === row.dataset.output);
+    row.querySelector('.member-now').textContent = o ? memberLine(o, fans, inventory, names) : '';
+  }
+}
+/* One fan output's card: its name, its state and what it drives now. */
+function updateOutputCard(card, fans, inventory, names, parts, saved) {
+  const out = list(inventory.outputs).find(o => o.id === card.id) || {};
+  const live = object(fans.state?.[card.id]);
   parts.title.textContent = outputName(out, saved);
   const [look, label] = OUTPUT_STATES[live.mode] || OUTPUT_STATES.auto;
   parts.badgeNode.className = 'badge ' + look;
   parts.badgeNode.textContent = label;
   const linked = linkedFans(saved, inventory);
-  parts.now.textContent = joined([
-    'Now ' + pct(firstOf([[numeric(live.percent), live.percent]], out.value)),
-    ...linked.map(f => fanName(f) + ' ' + rpm(f.value))
-  ]);
+  parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
   parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
-  const sensor = list(inventory.temps).find(t => t.id === card.draft.sensor);
-  const temperature = sensor?.value;
-  parts.editor.marker(temperature, Math.max(card.draft.min, curveDuty(card.draft.points, temperature)));
-  card.refreshButtons();
 }
 
 /* ---------- detect ---------- */
@@ -3782,6 +4318,12 @@ function detectRow(fans) {
     return [row];
   }
   const parts = [button('Detect fans', startDetect, 'button small')];
+  // A group needs two outputs that are in no group yet.
+  if (groupableOutputs(fans).length >= 2) {
+    const make = button('New group', () => groupDialog(), 'button small secondary');
+    make.disabled = !canChange();
+    parts.push(make);
+  }
   if (fans.recovery) {
     parts.unshift(el('p', 'hint reason', text(fans.recovery)));
   }
@@ -3806,20 +4348,34 @@ function outputsBadge(c) {
   const outputs = list(c.fans?.inventory?.outputs);
   return outputs.length ? ['neutral', plural(outputs.length, 'output')] : ['unknown', 'None found'];
 }
+/* The cards the page shows, in order: each group (its outputs are inside it), then each
+ * output in no group. */
+function fanTargets(fans) {
+  const groups = Object.keys(object(fans.groups)).map(id => ({ kind: 'group', id }));
+  const outputs = list(fans.inventory?.outputs)
+    .filter(o => groupOf(fans, o.id) === null)
+    .map(o => ({ kind: 'output', id: o.id }));
+  return [...groups, ...outputs];
+}
 function renderOutputs(c) {
-  const outputs = list(c.fans?.inventory?.outputs);
+  const fans = object(c.fans),
+    targets = fanTargets(fans);
   const key =
-    outputs.map(o => o.id).join('|') +
+    targets.map(t => t.kind + ':' + t.id).join('|') +
     '#' +
-    list(c.fans?.inventory?.temps)
+    Object.values(object(fans.groups))
+      .map(g => values(g?.outputs).join(','))
+      .join('|') +
+    '#' +
+    list(fans.inventory?.temps)
       .map(t => t.id)
       .join('|');
   if (key !== cooling.outputsKey) {
     cooling.outputsKey = key;
-    cooling.outputs = new Map(outputs.map(o => [o.id, outputCard(o, c)]));
+    cooling.outputs = new Map(targets.map(t => [t.kind + ':' + t.id, outputCard(t, c)]));
     put(
       'fan-outputs',
-      outputs.length
+      targets.length
         ? [...cooling.outputs.values()].map(card => card.root)
         : [
             empty(
@@ -3833,10 +4389,54 @@ function renderOutputs(c) {
     card.update(c);
   }
 }
-function unlinkedFans(c) {
-  const settings = object(c.fans?.settings);
-  const linked = new Set(Object.values(settings).flatMap(s => values(s?.fans)));
-  return list(c.fans?.inventory?.fans).filter(f => !linked.has(f.id));
+/* Every fan (speed sensor), with its name and the output that drives it. */
+function fanRows(c) {
+  const fans = object(c.fans),
+    inventory = object(fans.inventory),
+    names = object(fans.fan_names);
+  return list(inventory.fans).map(f => {
+    const output = list(inventory.outputs).find(o => values(fans.settings?.[o.id]?.fans).includes(f.id));
+    return {
+      id: f.id,
+      name: fanName(f, names),
+      own: text(names[f.id]),
+      board: fanName(f, {}),
+      speed: rpm(f.value),
+      on: output
+        ? 'On ' + outputName(output, fans.settings?.[output.id])
+        : 'Not linked to an output yet: use Detect fans'
+    };
+  });
+}
+function renderFanList(c) {
+  const rows = fanRows(c);
+  const key = rows.map(r => r.id + '=' + r.name + '=' + r.on).join('|');
+  if (key === cooling.fansKey) {
+    for (const node of $('fan-loose').querySelectorAll('[data-fan]')) {
+      node.querySelector('.fan-speed').textContent = rows.find(r => r.id === node.dataset.fan)?.speed || '—';
+    }
+  } else {
+    cooling.fansKey = key;
+    const cards = rows.map(r => {
+      const card = el('div', 'fan-item');
+      card.dataset.fan = r.id;
+      const words = el('div', 'fan-item-words');
+      words.append(el('strong', '', r.name), el('span', 'hint', r.on));
+      card.append(
+        words,
+        el('span', 'fan-speed', r.speed),
+        button('Rename', () => renameDialog('fan', r.id, r.own, r.board))
+      );
+      return card;
+    });
+    put('fan-loose', rows.length ? [el('h3', 'fan-list-title', 'Fans'), el('div', 'fan-list', '')] : []);
+    $('fan-loose')
+      .querySelector('.fan-list')
+      ?.replaceChildren(...cards);
+  }
+  for (const b of $('fan-loose').querySelectorAll('button')) {
+    b.disabled = !canChange();
+  }
 }
 
 /* ---------- lighting ---------- */
@@ -4040,7 +4640,7 @@ function renderCooling() {
     const waiting = state.controlError ? codeLine(state.controlError) : 'Looking for fans and lights…';
     put('fan-outputs', [empty(waiting)]);
     put('lights', [empty(waiting)]);
-    cooling.outputsKey = cooling.lightsKey = '';
+    cooling.outputsKey = cooling.fansKey = cooling.lightsKey = '';
     return;
   }
   put('control-access', accessRow(object(c.access)));
@@ -4052,18 +4652,13 @@ function renderCooling() {
         'Fan control is switched off in setup ("fan_control": false), so the motherboard runs every fan. Turn it on there and run setup again to set curves here.'
       )
     ]);
-    cooling.outputsKey = '';
+    cooling.outputsKey = cooling.fansKey = '';
+    put('fan-loose', []);
   } else {
     put('fan-detect', detectRow(object(c.fans)));
     renderOutputs(c);
+    renderFanList(c);
   }
-  const loose = unlinkedFans(c);
-  put(
-    'fan-loose',
-    loose.length
-      ? [hint('Fans not linked to an output: ' + loose.map(f => fanName(f) + ' (' + rpm(f.value) + ')').join(', '))]
-      : []
-  );
   renderLights(c);
 }
 
@@ -5538,19 +6133,65 @@ function diagnostics() {
 function systemTheme() {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
-/* The two themes (DASHBOARD.md, "Themes"), each light and dark: Moonlit Neko, with the cat,
- * and Professional, a calm panel where only the status has colour (professional.css). The
- * names its light and dark are given in the switch and in Settings. */
+/* The two themes (DASHBOARD.md, "Themes"), each light and dark: Professional, a calm panel
+ * where only the status has colour (professional.css), and Moonlit Neko, with the cat. The
+ * names its light and dark are given in the switch and in Settings. Professional is the
+ * one a browser starts with (1.1.0; index.html names it too, so the first paint is its
+ * colours); the cat is a choice in Settings, kept by a browser that made it. */
 const LOOKS = {
-  neko: { name: 'Moonlit Neko (with the cat)', dark: 'Neko night', light: 'Lamplight' },
-  professional: { name: 'Professional (quiet, no cat)', dark: 'Dark', light: 'Light' }
+  professional: {
+    name: 'Professional (quiet, no cat)',
+    short: 'Professional',
+    base: 'professional',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'A calm panel where only the status has colour. The one a new browser starts with.'
+  },
+  neko: {
+    name: 'Moonlit Neko (with the cat)',
+    short: 'Moonlit Neko',
+    base: 'neko',
+    dark: 'Neko night',
+    light: 'Lamplight',
+    words: 'Purple and peach, the cat on every page, and friendly words.'
+  },
+  // More colours for the Professional layout (1.1.0, the Themes page; theme.css).
+  'high-contrast': {
+    name: 'High contrast',
+    short: 'High contrast',
+    base: 'professional',
+    colours: 'contrast',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'Black on white, or white on black, with strong lines: for eyes that want more contrast.'
+  },
+  ocean: {
+    name: 'Ocean',
+    short: 'Ocean',
+    base: 'professional',
+    colours: 'ocean',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'The same quiet panel in deep blue-greens.'
+  },
+  rose: {
+    name: 'Rose',
+    short: 'Rose',
+    base: 'professional',
+    colours: 'rose',
+    dark: 'Dark',
+    light: 'Light',
+    words: 'The same quiet panel in warm greys, with a rose accent.'
+  }
 };
+const FIRST_LOOK = 'professional';
 function look() {
-  const chosen = readStore('look', 'neko');
-  return Object.hasOwn(LOOKS, chosen) ? chosen : 'neko';
+  const chosen = readStore('look', FIRST_LOOK);
+  return Object.hasOwn(LOOKS, chosen) ? chosen : FIRST_LOOK;
 }
+/* The layout without the cat (Professional's own colours, or another set of them). */
 function professional() {
-  return look() === 'professional';
+  return LOOKS[look()].base === 'professional';
 }
 let themeChoice = null; // the switch's choice, for when this browser cannot store it
 function applyPreferences() {
@@ -5559,7 +6200,13 @@ function applyPreferences() {
     theme = 'dark';
   }
   const shown = theme === 'system' ? systemTheme() : theme;
-  document.documentElement.dataset.nekoLook = look();
+  const chosen = LOOKS[look()];
+  document.documentElement.dataset.nekoLook = chosen.base;
+  if (chosen.colours) {
+    document.documentElement.dataset.nekoColours = chosen.colours;
+  } else {
+    delete document.documentElement.dataset.nekoColours;
+  }
   document.documentElement.dataset.nekoTheme = shown;
   // On the root itself too: no stylesheet (of a page this one is shown in) outranks it.
   document.documentElement.style.colorScheme = shown;
@@ -5574,6 +6221,7 @@ function applyPreferences() {
   document.body.classList.toggle('tv', size === 'tv');
   if (state.routed) {
     renderCats(); // a new motion setting; before the first route, route() draws them
+    themesShown(); // the Themes page marks what is chosen now, however it was chosen
   }
 }
 /* The toggle at the top right: night or Lamplight, whichever is not showing (a "Same as
@@ -5596,6 +6244,7 @@ function labelThemeToggle() {
 function toggleTheme() {
   themeChoice = shownTheme() === 'dark' ? 'light' : 'dark';
   saveStore('theme', themeChoice);
+  void keepPreferences(['theme']);
   const root = document.documentElement;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     applyPreferences();
@@ -5608,6 +6257,237 @@ function toggleTheme() {
   root.classList.add('theme-easing');
   applyPreferences();
   setTimeout(() => root.classList.remove('theme-easing'), 500);
+}
+/* ---------- each person's theme, kept on the server (1.1.0, the Themes page) ----------
+ * The choices (theme, light or dark, text size, the cat's motion) were kept in each
+ * browser alone. The server now keeps them for the person Tailscale names, and for the
+ * server's own browser, so they follow that person to every device; someone on the home
+ * network has no name there, and their choice stays in their browser (the page says
+ * which). The browser's own copy is still what the page starts with, so nothing flashes. */
+const KEPT = ['look', 'theme', 'size', 'motion'];
+const KEPT_FIRST = { look: FIRST_LOOK, theme: 'dark', size: 'normal', motion: 'system' };
+// What each may be, as the server takes it (preferences.rs): anything else a browser kept
+// (from an older release, say) is said as the first one, or the whole request is refused.
+const KEPT_VALUES = {
+  theme: ['light', 'dark', 'system'],
+  size: ['normal', 'large', 'tv'],
+  motion: ['system', 'on', 'off']
+};
+// edits: how many times a choice was made here (an answer asked for before one is old).
+const PREFS = { who: null, kept: false, asked: false, asking: false, edits: 0 };
+function preferencesNow() {
+  const kept = key => {
+    const value = readStore(key, KEPT_FIRST[key]);
+    return KEPT_VALUES[key].includes(value) ? value : KEPT_FIRST[key];
+  };
+  // The theme: one this release has, whatever the browser kept.
+  return { look: look(), theme: kept('theme'), size: kept('size'), motion: kept('motion') };
+}
+/* Whether this browser keeps anything (a private window may not). One that does not has
+ * only the choices it started with: they are never sent to the server over what the
+ * person chose elsewhere, and the server's are not taken (they could not be kept here). */
+function browserKeeps() {
+  return saveStore('keeps', true) && readStore('keeps', false) === true;
+}
+async function askPreferences(body) {
+  try {
+    const response = await fetch('/api/preferences', {
+      method: body ? 'POST' : 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return object(await response.json());
+  } catch {
+    return {};
+  }
+}
+/* Who the server says is asking, and whether it keeps choices for them. */
+function whoIsAsking(answer) {
+  PREFS.asked = true;
+  PREFS.who = typeof answer.who === 'string' ? answer.who : null;
+  PREFS.kept = answer.kept === true;
+}
+/* What the server keeps for this person, taken over what this browser had (they chose
+ * it on another device since). A theme this release does not have is left alone. */
+function takePreferences(answer) {
+  whoIsAsking(answer);
+  const theirs = object(answer.preferences);
+  let changed = false;
+  for (const key of KEPT) {
+    const value = theirs[key];
+    const known = typeof value === 'string' && (key !== 'look' || Object.hasOwn(LOOKS, value));
+    if (known && value !== readStore(key, KEPT_FIRST[key])) {
+      saveStore(key, value);
+      changed = true;
+    }
+  }
+  return changed;
+}
+async function loadPreferences() {
+  const edits = PREFS.edits;
+  const answer = await askPreferences(null);
+  PREFS.asking = false; // asked: one that got no answer is asked again when Themes is next opened
+  if (answer.ok !== true) {
+    return;
+  }
+  const onServer = object(answer.preferences);
+  const unsent = words(readStore('unsent', []));
+  if (edits !== PREFS.edits || !browserKeeps()) {
+    // A choice made here while the server was being asked is the newer one (and is on its
+    // way there); a browser that keeps nothing shows who it is, and stays as it is.
+    takePreferences({ ...answer, preferences: null });
+  } else if (unsent.length) {
+    // Chosen here while the server could not be reached: sent now, and never undone by
+    // what the server still has. The rest is taken from the server as always.
+    const notChosenHere = Object.fromEntries(Object.entries(onServer).filter(([key]) => !unsent.includes(key)));
+    if (takePreferences({ ...answer, preferences: notChosenHere })) {
+      themeChoice = null;
+      applyPreferences();
+    }
+    void keepPreferences(unsent);
+  } else if (takePreferences(answer)) {
+    themeChoice = null;
+    applyPreferences();
+  } else if (PREFS.kept && !KEPT.some(key => typeof onServer[key] === 'string')) {
+    void keepPreferences(KEPT); // nothing kept for them yet: what this browser has is the start
+  }
+  if (state.route === 'themes') {
+    withFocus(renderThemes);
+  }
+}
+/* The choices just made (`keys`) sent to the server: only those, so a device that switches
+ * to light does not send its own theme over the one chosen on another. One that could not
+ * be sent is remembered ("unsent") and sent at the next start. */
+async function keepPreferences(keys) {
+  PREFS.edits += 1;
+  if (!browserKeeps()) {
+    return;
+  }
+  const waiting = words(readStore('unsent', []));
+  const sending = [...new Set([...waiting, ...keys])].filter(key => KEPT.includes(key));
+  saveStore('unsent', sending);
+  const now = preferencesNow();
+  const answer = await askPreferences(Object.fromEntries(sending.map(key => [key, now[key]])));
+  if (answer.ok === true) {
+    whoIsAsking(answer);
+  }
+  if (typeof answer.ok === 'boolean') {
+    // Answered, kept or refused: these are no longer waiting (one the server refuses is not
+    // sent for ever). What another save added meanwhile stays on the list.
+    saveStore(
+      'unsent',
+      words(readStore('unsent', [])).filter(key => !sending.includes(key))
+    );
+  }
+}
+/* Who the choice is remembered for, in a sentence. */
+function themesRemembered() {
+  if (!PREFS.asked) {
+    return 'Remembered in this browser.';
+  }
+  if (PREFS.kept && PREFS.who === 'this server') {
+    return 'Remembered for the browser on the server itself.';
+  }
+  if (PREFS.kept && PREFS.who) {
+    return 'Remembered for ' + PREFS.who + ', on every device you open the dashboard on through Tailscale.';
+  }
+  return 'Remembered in this browser only: on the home network the dashboard does not know who you are. Open it through Tailscale and your theme follows you to every device.';
+}
+/* `from`: the control pressed (a picture's id, the checkbox's), which is drawn anew with
+ * the page: the keyboard stays on it. */
+function chooseTheme(key, scheme, from) {
+  saveStore('look', key);
+  if (scheme) {
+    themeChoice = scheme;
+    saveStore('theme', scheme);
+  }
+  const done = () => {
+    applyPreferences();
+    renderThemes();
+    if (from) {
+      $(from)?.focus();
+    }
+  };
+  if (typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.startViewTransition(done);
+  } else {
+    done();
+  }
+  void keepPreferences(scheme ? ['look', 'theme'] : ['look']);
+}
+/* A small picture of a theme in one scheme: a strip of the side bar, a panel with a
+ * heading, a line of text, the three statuses and a button, all in the theme's own
+ * colours (theme.css gives them to [data-neko-preview]). Pressing it chooses that. */
+function themePicture(key, scheme, chosen) {
+  const names = LOOKS[key];
+  const schemeName = scheme === 'dark' ? names.dark : names.light;
+  const picture = el('button', 'theme-picture' + (chosen ? ' chosen' : ''));
+  picture.type = 'button';
+  picture.dataset.nekoPreview = names.colours || names.base;
+  picture.style.colorScheme = scheme;
+  picture.id = 'theme-' + key + '-' + scheme;
+  // Chosen or not is said by aria-pressed alone (in the name too, it was read out twice).
+  picture.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+  picture.setAttribute('aria-label', names.short + ', ' + schemeName);
+  const side = el('span', 'theme-picture-side');
+  side.append(el('i'), el('i'), el('i'));
+  const panel = el('span', 'theme-picture-panel');
+  const statuses = el('span', 'theme-picture-statuses');
+  for (const status of ['pass', 'warning', 'fail']) {
+    statuses.append(el('i', status));
+  }
+  panel.append(el('b', '', 'Aa'), el('span', 'theme-picture-line'), statuses, el('span', 'theme-picture-button'));
+  picture.append(side, panel, el('span', 'theme-picture-name', schemeName));
+  picture.addEventListener('click', () => chooseTheme(key, scheme, picture.id));
+  return picture;
+}
+/* Settings' way to the page that shows every theme. */
+function themesLink() {
+  const link = el('a', 'text-link', 'See every theme →');
+  link.href = '#themes';
+  link.addEventListener('click', () => $('dialog').close?.());
+  return link;
+}
+/* The Themes page drawn again when it is the one shown (a choice made in Settings or with
+ * the switch at the top is its choice too). */
+function themesShown() {
+  if (state.route === 'themes') {
+    const held = document.activeElement?.id || ''; // the page's own controls keep their ids
+    renderThemes();
+    if (held.startsWith('theme')) {
+      $(held)?.focus();
+    }
+  }
+}
+function renderThemes() {
+  if (!PREFS.asked && !PREFS.asking) {
+    PREFS.asking = true;
+    void loadPreferences();
+  }
+  const now = look(),
+    setting = text(themeChoice ?? readStore('theme', 'dark'), 'dark'),
+    shown = shownTheme();
+  const cards = Object.entries(LOOKS).map(([key, names]) => {
+    const card = el('article', 'card theme-card' + (key === now ? ' chosen' : ''));
+    card.append(cardHeading(names.short, key === now ? badge('pass', 'Chosen') : el('span')), el('p', '', names.words));
+    const pictures = el('div', 'theme-pictures');
+    for (const scheme of ['dark', 'light']) {
+      pictures.append(themePicture(key, scheme, key === now && shown === scheme));
+    }
+    card.append(pictures);
+    return card;
+  });
+  const follow = el('label', 'media-choice'),
+    box = el('input');
+  Object.assign(box, { type: 'checkbox', id: 'themes-follow', checked: setting === 'system' });
+  // As things are when it is pressed, not when the page was drawn: the theme may have been
+  // changed in Settings or with the switch at the top since (the page then put the old one back).
+  box.addEventListener('change', () => chooseTheme(look(), box.checked ? 'system' : shownTheme(), box.id));
+  follow.append(box, el('span', '', 'Light or dark as this device is set'));
+  put('themes-list', cards);
+  put('themes-more', [follow, hint(themesRemembered()), hint('Text size and the cat’s motion are in Settings (⚙).')]);
 }
 function choice(label, key, options, fallback) {
   const wrap = el('label', 'field', label),
@@ -5624,6 +6504,7 @@ function choice(label, key, options, fallback) {
     }
     saveStore(key, select.value);
     applyPreferences();
+    void keepPreferences([key]);
     if (key === 'look') {
       preferences(); // again, so the light and dark choices carry the theme's own names
       $('dialog').querySelector('select')?.focus();
@@ -5657,12 +6538,13 @@ function alertsOn() {
 function preferences() {
   const names = LOOKS[look()];
   openDialog('SETTINGS', professional() ? 'Settings' : 'Make yourself at home', [
-    el('p', '', 'Saved in this browser only. Nothing on the server changes.'),
+    el('p', '', themesRemembered() + ' Nothing else on the server changes.'),
+    themesLink(),
     choice(
       'Theme',
       'look',
       Object.entries(LOOKS).map(([key, l]) => [key, l.name]),
-      'neko'
+      FIRST_LOOK
     ),
     choice(
       'Appearance',
@@ -5774,8 +6656,13 @@ const MEDIA = {
   path: null, // the form's folder box and the list to pick from (made with the form)
   box: null,
   // how: 'in_place', 'copy', or 'made' (a new folder on the Extra drive `drive`, part C).
-  form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '' },
-  formKey: ''
+  // asked: the Extra drive whose "Use for films, shows or music" was pressed on the Drives
+  // page, until the form has been drawn for it.
+  // way: how a new folder on an Extra drive is used ('room', 'continue', 'replace', 'own').
+  form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '', asked: '', way: '' },
+  formKey: '',
+  looks: 0, // how many looks have been sent and answered (a look asked for a drive just made)
+  askedAt: 0 // `looks` when a drive's own button was pressed: the form waits for a look after it
 };
 const MEDIA_POLL = 2000; // how often the page looks while a change is at work
 const MEDIA_KIND = { movies: 'Films', tv: 'Shows', music: 'Music' };
@@ -5834,6 +6721,9 @@ async function mediaState() {
 /* A change sent (or a look): refused at once with its words, else followed until it ends. */
 async function mediaChange(body, starting) {
   const answer = await postControl('media-change', body);
+  if (body.change === 'look') {
+    MEDIA.looks += 1; // sent and answered: what the page shows next is from after it
+  }
   if (body.change === 'look' && answer.error !== 'E43') {
     // Said on the page until a look goes through: a look refused (the app SSD away) left
     // the page saying "This server plays no films, shows or music", or showing the last
@@ -5875,6 +6765,9 @@ function mediaFolderRow(kind, f) {
   }
   if (f.made) {
     info.append(el('p', '', 'Made by NekoServer on Extra drive ' + f.made));
+  }
+  if (f.when_full) {
+    info.append(el('p', 'media-target', 'Extra room: new downloads go here once the drive they go to now is full'));
   }
   if (f.backup_said) {
     info.append(el('p', '', 'Backup: ' + text(f.backup_said)));
@@ -6071,11 +6964,172 @@ function renderMedia() {
   nodes.push(button('Look again', mediaLook, 'button small secondary'));
   put('media-folders', nodes);
   // The form is drawn again only when what it offers changes: typing in it is never undone.
-  const key = JSON.stringify(kinds.map(k => [k.kind, k.downloads, k.room, list(k.drives).map(d => d.drive)]));
+  // (And again when the look a drive's own button asked for has ended.)
+  const key = JSON.stringify([
+    kinds.map(k => [k.kind, k.downloads, k.room, list(k.drives).map(d => d.drive)]),
+    MEDIA.form.asked && mediaLookedSince()
+  ]);
   if (kinds.length && key !== MEDIA.formKey) {
     MEDIA.formKey = key;
     withFocus(() => put('media-add', [mediaForm(kinds)]));
   }
+}
+/* A small (i) after a choice: what the choice means, in a box that floats beside it. It
+ * opens when the (i) is pressed (and stays until it is pressed again, Escape, or a press
+ * anywhere else), and by itself when the pointer has rested on the (i) for three seconds
+ * (and closes when it leaves). One box at a time. For the keyboard the (i) is a button,
+ * and the box is what it describes. */
+const INFO_HOVER = 3000;
+let infoOpen = null; // the box shown now: {close}
+function infoTip(label, words) {
+  const wrap = el('span', 'info-tip'),
+    press = el('button', 'info-button', 'i'),
+    box = el('span', 'info-pop', words);
+  let pinned = false,
+    timer = 0;
+  box.id = 'info-' + Math.random().toString(36).slice(2, 10);
+  box.setAttribute('role', 'tooltip');
+  box.hidden = true;
+  Object.assign(press, { type: 'button' });
+  press.setAttribute('aria-label', 'What “' + label + '” means');
+  press.setAttribute('aria-describedby', box.id);
+  press.setAttribute('aria-expanded', 'false');
+  const close = () => {
+    clearTimeout(timer);
+    pinned = false;
+    box.hidden = true;
+    press.setAttribute('aria-expanded', 'false');
+    if (infoOpen?.close === close) {
+      infoOpen = null;
+    }
+  };
+  const open = pin => {
+    if (infoOpen && infoOpen.close !== close) {
+      infoOpen.close();
+    }
+    pinned = pin;
+    box.hidden = false;
+    press.setAttribute('aria-expanded', 'true');
+    infoOpen = { close };
+  };
+  press.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation(); // a press on the (i) is not a press on the choice beside it
+    clearTimeout(timer);
+    if (box.hidden || !pinned) {
+      open(true);
+    } else {
+      close();
+    }
+  });
+  wrap.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    if (box.hidden) {
+      timer = setTimeout(() => open(false), INFO_HOVER);
+    }
+  });
+  wrap.addEventListener('mouseleave', () => {
+    clearTimeout(timer);
+    if (!pinned) {
+      close();
+    }
+  });
+  press.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !box.hidden) {
+      e.stopPropagation();
+      close();
+    }
+  });
+  wrap.append(press, box);
+  return wrap;
+}
+document.addEventListener('click', e => {
+  if (infoOpen && !e.target.closest?.('.info-tip')) {
+    infoOpen.close();
+  }
+});
+/* The three ways to use a new drive for a kind (1.1.0), and a fourth where this server
+ * downloads none of that kind. [value, the choice, what it means]. `all`: what is moved by
+ * "Replace the old drive" (films and shows are kept together, so both go). */
+function mediaWays(kind) {
+  const words = text(kind.words, 'files'),
+    all = kind.kind === 'music' ? 'music' : 'films and shows';
+  const replace = [
+    'replace',
+    'Replace the old drive',
+    'All your ' +
+      all +
+      (all === 'music' ? ' is' : ' are') +
+      ' copied to this drive, and the apps use ' +
+      (all === 'music' ? 'it' : 'them') +
+      ' there from then on. The apps pause for the last step and start again by themselves. The copy on the old drive stays until you delete it on the Drives page, so nothing is lost if you change your mind.'
+  ];
+  if (!kind.downloads) {
+    return [
+      [
+        'own',
+        'Keep your own ' + words + ' there',
+        'NekoServer makes a folder for your ' +
+          words +
+          ' on this drive, and the apps play what you put in it. This server does not download new ' +
+          words +
+          ', so nothing is saved there by itself.'
+      ],
+      replace
+    ];
+  }
+  return [
+    [
+      'room',
+      'Add as extra room',
+      'New ' +
+        words +
+        ' keep being saved on the drive they are saved on now until it is nearly full (less than 10 GB free). From then on they are saved on this drive, by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
+    ],
+    [
+      'continue',
+      'Continue on this drive',
+      'New ' +
+        words +
+        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing: nothing is copied or moved.'
+    ],
+    replace
+  ];
+}
+/* "Replace the old drive": the Drives page's own move of that kind onto the drive, asked
+ * for from here. A drive it cannot go to (no room, the backups beside it) is said in the
+ * server's words, as "Move to…" says it. */
+function mediaReplace(kind, drive) {
+  const moved = kind.kind === 'music' ? 'music' : 'movies';
+  const k = list(state.status?.data_kinds).find(x => x.kind === moved);
+  const t = list(k?.targets).find(x => x.to === drive);
+  if (!k || !t) {
+    toast('That drive cannot take them now. The Drives page says why, under Move to….');
+    location.hash = '#drives';
+    return;
+  }
+  if (!t.ok) {
+    toast(text(t.why_not, 'That drive cannot take them now.'));
+    return;
+  }
+  if (besideTick(t)) {
+    besideDialog(k, t);
+    return;
+  }
+  const words = text(k.words, 'files').toLowerCase();
+  confirmDialog(
+    'REPLACE THE OLD DRIVE',
+    'Move all your ' + words + ' to the ' + text(t.words, drive) + '?',
+    moveWords(words, storageJob().result) +
+      ' The copy on the ' +
+      text(k.place_words, 'old drive') +
+      ' stays there until you delete it.',
+    'Move everything',
+    () => {
+      void drivesChange('data-move', { kind: k.kind, to: t.to }, 'Moving your ' + words + '…');
+      location.hash = '#drives'; // where the move is followed
+    }
+  );
 }
 function mediaRadio(name, value, label, checked, onChange) {
   const wrap = el('label', 'media-choice'),
@@ -6086,11 +7140,42 @@ function mediaRadio(name, value, label, checked, onChange) {
   wrap.radio = input; // the choice itself, for a form that sets it again
   return wrap;
 }
+/* The form opened from a drive's own "Use for films, shows or music" (the Drives page) is
+ * about that drive: the first kind it can still take a folder of is chosen. Before 1.1.0
+ * the form kept its kind, and when that kind had a folder on the drive already it chose
+ * another drive without a word (or "Use it where it is" when no drive was left).
+ * Returns what to say when that drive can take nothing more (said under the form).
+ * `fresh`: the folders were looked at since the button was pressed. A drive made a minute
+ * ago is in no earlier look (seen on a real server: the form opened with "Use it where
+ * it is", and the drive appeared in it a moment later, unchosen): until a look has ended
+ * the form waits, and what was asked for is kept. */
+function mediaAskedDrive(kinds, f, fresh = true) {
+  const drive = f.asked;
+  if (!drive) {
+    return '';
+  }
+  const offers = k => list(k.drives).some(d => d.drive === drive);
+  const kind = kinds.find(k => k.kind === f.kind && offers(k)) || kinds.find(offers);
+  if (kind) {
+    Object.assign(f, { kind: kind.kind, how: 'made', drive, asked: '' });
+    return '';
+  }
+  if (!fresh) {
+    return 'Looking at what that drive can be used for…';
+  }
+  Object.assign(f, { how: 'in_place', asked: '' });
+  return 'That drive can take no new folder for films, shows or music now: it has one of each already, or it is not connected. Its folders are in the lists above.';
+}
+/* Whether the folders were looked at since a drive's own button was pressed. */
+function mediaLookedSince() {
+  return MEDIA.looks > MEDIA.askedAt && !object(MEDIA.answer).working;
+}
 function mediaForm(kinds) {
   const f = MEDIA.form;
   if (!kinds.some(k => k.kind === f.kind)) {
     f.kind = kinds[0].kind;
   }
+  const askedSaid = mediaAskedDrive(kinds, f, mediaLookedSince());
   const form = el('form', 'card media-form');
   form.append(el('h3', '', 'Add a folder'));
   const kindField = el('label', 'field', 'What is in it'),
@@ -6133,6 +7218,28 @@ function mediaForm(kinds) {
   downloadsField.append(downloadsBox, el('span', '', 'New downloads go there'));
   const note = el('p', 'hint');
   const backup = mediaBackupField(kinds.find(k => k.backup_question)?.backup_question);
+  // How a new folder on an Extra drive is used (mediaWays): one of them, each with its (i).
+  const ways = el('fieldset', 'media-how media-ways');
+  ways.id = 'media-ways';
+  const drawWays = kind => {
+    const offered = mediaWays(kind);
+    if (!offered.some(w => w[0] === f.way)) {
+      f.way = offered[0][0] === 'own' ? 'own' : 'continue';
+    }
+    ways.replaceChildren(
+      el('legend', '', 'How should this drive be used?'),
+      ...offered.map(([value, label, means]) => {
+        const row = el('div', 'media-way');
+        const choice = mediaRadio('media-way', value, label, f.way === value, () => {
+          f.way = value;
+          fit();
+        });
+        choice.radio.id = 'media-way-' + value;
+        row.append(choice, infoTip(label, means));
+        return row;
+      })
+    );
+  };
   const fit = () => {
     const kind = kinds.find(k => k.kind === f.kind) || kinds[0];
     const drives = list(kind.drives);
@@ -6159,11 +7266,27 @@ function mediaForm(kinds) {
     for (const node of [pathField, pick, browse]) {
       node.hidden = made;
     }
-    go.textContent = made ? 'Make the folder' : 'Connect folder';
+    // A folder made on a drive is used one of three ways; a folder of the person's is
+    // asked the one question it always was.
+    ways.hidden = !made;
+    downloadsField.hidden = made;
+    if (made) {
+      drawWays(kind);
+    }
+    const replacing = made && f.way === 'replace';
+    go.textContent = firstOf(
+      [
+        [replacing, 'Move everything here'],
+        [made, 'Make the folder']
+      ],
+      'Connect folder'
+    );
     const copying = f.how === 'copy';
     // Setup's "Back this up too?": music used where it is (the server asks it only of a
     // NAS's, and of a folder it makes on an Extra drive).
-    backup.hidden = !(kind.backup_question && !copying);
+    // Not asked for "Replace the old drive": that is a move, and the backups go on as they are.
+    backup.hidden = !(kind.backup_question && !copying && !replacing);
+    backup.said?.(made);
     downloadsBox.disabled = copying || !kind.downloads;
     if (downloadsBox.disabled) {
       downloadsBox.checked = f.downloads = false;
@@ -6175,6 +7298,7 @@ function mediaForm(kinds) {
         [!kind.downloads && !made, 'This server does not download new ' + kind.words + '.'],
         // The server's words (shared.json media_folders.full), as setup says them.
         [!kind.room, text(kind.full)],
+        [replacing, 'Nothing is changed until you have seen what moves and pressed Move everything.'],
         [
           made,
           'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive is changed.'
@@ -6208,12 +7332,22 @@ function mediaForm(kinds) {
   const go = el('button', 'button', 'Connect folder');
   go.type = 'submit';
   fit();
+  if (askedSaid) {
+    note.textContent = askedSaid;
+  }
   form.addEventListener('submit', e => {
     e.preventDefault();
     if (f.how === 'made') {
       const kind = kinds.find(k => k.kind === f.kind) || kinds[0];
       const where = list(kind.drives).find(d => d.drive === f.drive);
-      const body = { change: 'make', kind: f.kind, drive: f.drive, downloads: !downloadsBox.disabled && f.downloads };
+      if (f.way === 'replace') {
+        mediaReplace(kind, f.drive);
+        return;
+      }
+      const body = { change: 'make', kind: f.kind, drive: f.drive, downloads: f.way === 'continue' };
+      if (f.way === 'room') {
+        body.when_full = true; // new downloads go there once the drive they go to now is full
+      }
       if (!backup.hidden) {
         body.backup = f.backup;
       }
@@ -6236,7 +7370,7 @@ function mediaForm(kinds) {
     }
     void mediaChange(body, 'Checking ' + body.path + ' as the apps would see it…');
   });
-  form.append(kindField, pathField, pick, browse, driveField, how, backup, go);
+  form.append(kindField, pathField, pick, browse, driveField, how, ways, backup, go);
   return form;
 }
 // The characters JavaScript's "." does not match: \n, \r, the line and the paragraph separator.
@@ -6261,7 +7395,13 @@ function mediaBackupField(asked) {
     box.hidden = true;
     return box;
   }
-  box.append(el('legend', '', text(asked.title)), el('p', 'hint', text(asked.hint)));
+  // The question's words name a network share (setup asks it of a NAS only); for a folder
+  // made on an Extra drive the form says that folder instead (box.said).
+  const said = el('p', 'hint', text(asked.hint));
+  box.said = made => {
+    said.textContent = made ? text(asked.hint).replace('on the network share', 'in the new folder') : text(asked.hint);
+  };
+  box.append(el('legend', '', text(asked.title)), said);
   for (const choice of list(asked.choices)) {
     box.append(
       mediaRadio('media-backup', String(choice.backup), text(choice.label), MEDIA.form.backup === choice.backup, () => {
@@ -6366,6 +7506,7 @@ const DRIVES = {
   looking: 0, // when a look was asked for (ms), 0: none at work
   lookedBefore: null, // look.json's time before that look
   lookTried: false, // the first look was asked for since the page was opened
+  lookedFor: '', // the reason the page last asked for a look by itself (drivesLookStale)
   refused: null, // the server's refusal of the last look, or null
   timer: 0
 };
@@ -6415,7 +7556,10 @@ function driveOutcome(job) {
       text(r.message, 'A change was cut off. It is finished or put back at the next start, or now with Try again.')
     ];
   }
-  const cut = r.power_cut === true ? ' The power went off during it.' : '';
+  // Said once: the job's own words name the power cut for most ends (the page read "The power
+  // went off during the job; it was finished at the start. The power went off during it.").
+  const cut =
+    r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off during it.' : '';
   return firstOf(
     [
       [!j.result, null],
@@ -6429,25 +7573,31 @@ function driveOutcome(job) {
     null
   );
 }
+/* The Drives page's answer taken: a look that ended is over, and a first or a stale look is asked for. */
+function drivesAnswered(answer) {
+  DRIVES.answer = answer;
+  DRIVES.refused = null;
+  const working = object(answer.storage_job).working === true;
+  // A look ends when look.json is newer than before it was asked (or after a minute).
+  const lookEnded = answer.looked_at !== DRIVES.lookedBefore || Date.now() - DRIVES.looking > 60000;
+  if (DRIVES.looking && !working && lookEnded) {
+    DRIVES.looking = 0;
+  }
+  if (answer.looked_at === null && !DRIVES.looking && !DRIVES.lookTried && !working) {
+    void drivesLookNow(); // never looked at: the page asks for the first look itself
+  }
+  const stale = working || DRIVES.looking ? '' : drivesLookStale(answer);
+  if (stale && stale !== DRIVES.lookedFor) {
+    DRIVES.lookedFor = stale; // once for each reason, so a look that changes nothing is not asked for again
+    void drivesLookNow();
+  }
+}
 async function drivesState() {
   DRIVES.asked = Date.now();
   const answer = await postControl('storage-state');
   clearTimeout(DRIVES.timer);
   if (answer.ok) {
-    DRIVES.answer = answer;
-    DRIVES.refused = null;
-    const working = object(answer.storage_job).working === true;
-    // A look ends when look.json is newer than before it was asked (or after a minute).
-    if (
-      DRIVES.looking &&
-      !working &&
-      (answer.looked_at !== DRIVES.lookedBefore || Date.now() - DRIVES.looking > 60000)
-    ) {
-      DRIVES.looking = 0;
-    }
-    if (answer.looked_at === null && !DRIVES.looking && !DRIVES.lookTried && !working) {
-      void drivesLookNow(); // never looked at: the page asks for the first look itself
-    }
+    drivesAnswered(answer);
   } else if (answer.error === 'E43') {
     DRIVES.answer = null;
   } else if (!DRIVES.answer) {
@@ -6460,6 +7610,43 @@ async function drivesState() {
     withFocus(renderDrives);
   }
   return answer;
+}
+/* Why the last look can no longer be trusted, or '' (1.1.0). Seen on a real server: a
+ * drive plugged in while the server was off was offered as the look of hours before had
+ * found it ("Use this drive", nothing erased) though it was blank by then, and the server
+ * refused the press. The page asks for a look itself when the disks it shows are not the
+ * ones looked at (one plugged in, taken out, or of another size), and when the look was
+ * made before the server last started. The words are the reason, asked for once each. */
+function drivesLookStale(answer) {
+  if (typeof answer.looked_at !== 'number') {
+    return '';
+  }
+  // The disks in one line: the same disks give the same line, in whatever order.
+  const disksLine = disks =>
+    list(disks)
+      .map(disk => [text(disk.by_id), text(disk.serial), Number(disk.size_bytes) || 0].join('|'))
+      .sort((a, b) => a.localeCompare(b))
+      .join(',');
+  const connected = list(state.status?.disks);
+  const connectedLine = disksLine(connected);
+  if (connected.length && connectedLine !== disksLine(object(answer.look).disks)) {
+    return 'disks:' + connectedLine;
+  }
+  // The same disk with other contents than the look found: emptied or formatted on another
+  // PC and plugged back in (1.1.0, seen on a real server: a disk that was blank by then was
+  // still offered as "Use this drive", which the job then refused).
+  const looked = list(object(answer.look).disks);
+  const changed = connected.filter(disk => {
+    const row = object(looked.find(found => found.by_id === disk.by_id));
+    const blankNow = !text(disk.fstype),
+      blankThen = text(row.on_it).startsWith('Nothing');
+    return (blankNow && !!row.fs) || (!blankNow && blankThen);
+  });
+  if (changed.length) {
+    return 'contents:' + changed.map(disk => text(disk.by_id) + '=' + text(disk.fstype)).join(',');
+  }
+  const serverStarted = Number(state.status?.generated_at) - Number(object(state.status?.metrics).uptime_seconds);
+  return answer.looked_at < serverStarted ? 'start:' + answer.looked_at : '';
 }
 async function drivesLookNow() {
   DRIVES.lookTried = true;
@@ -6615,8 +7802,11 @@ function useDisk(row) {
 /* "Use for films, shows or music" on an Extra drive: the Media folders page, with "A new
  * folder on an Extra drive" chosen for this drive (part C). */
 function useDriveForMedia(drive) {
-  Object.assign(MEDIA.form, { how: 'made', drive });
+  Object.assign(MEDIA.form, { how: 'made', drive, asked: drive });
   MEDIA.formKey = '';
+  // A look of its own: the drive may have been made since the folders were last looked at.
+  MEDIA.askedAt = MEDIA.looks;
+  MEDIA.asked = false;
   location.hash = '#media';
 }
 function releaseDisk(d) {
@@ -6634,6 +7824,7 @@ function extraDriveActions(d, row, busy, actions, nodes) {
   if (d.drive) {
     const media = button('Use for films, shows or music', () => useDriveForMedia(d.drive), 'button small secondary');
     media.setAttribute('aria-label', 'Use ' + text(d.drive_words, d.drive) + ' for films, shows or music');
+    media.disabled = busy; // as every other change of the drives, while one is at work
     actions.append(media);
   }
   if (row.can_release) {
@@ -6643,6 +7834,32 @@ function extraDriveActions(d, row, busy, actions, nodes) {
   } else if (row.why_not) {
     nodes.push(hint(text(row.why_not)));
   }
+}
+/* An Extra drive of the settings that is not connected (the last look found no disk that is
+ * it): said, with the way to plug it back in or to stop using it. Until 1.1.0 the page showed
+ * nothing of it, and a drive that died could never be taken out of the settings. */
+function awayDriveCard(row, busy) {
+  const card = el('article', 'card drive-disk'),
+    name = text(row.drive_words, 'Extra drive');
+  card.append(cardHeading(name, badge('warning', 'Not connected')));
+  card.append(
+    el(
+      'p',
+      '',
+      'This drive is not connected. Plug it in and press Look again, and it is used as before. If you no longer have it, stop using it here: NekoServer then forgets it, and nothing on the drive is changed.'
+    )
+  );
+  if (row.can_release) {
+    const stop = button('Stop using this drive', () => releaseDisk({ drive: row.drive, drive_words: name }));
+    stop.setAttribute('aria-label', 'Stop using ' + name);
+    stop.disabled = busy;
+    const actions = el('div', 'update-actions');
+    actions.append(stop);
+    card.append(actions);
+  } else if (row.why_not) {
+    card.append(hint(text(row.why_not)));
+  }
+  return card;
 }
 /* What can be done with a disk, from the root tool's last look (never worked out here). */
 function diskActions(d, row, busy) {
@@ -6662,7 +7879,14 @@ function diskActions(d, row, busy) {
     go.disabled = busy;
     actions.append(go);
     if (row.offer === 'erase') {
-      nodes.push(hint('NekoServer cannot use it as it is (' + text(row.on_it, 'nothing readable on it') + ').'));
+      // A blank disk read "NekoServer cannot use it as it is (Nothing: the disk is blank.)."
+      nodes.push(
+        hint(
+          text(row.on_it).startsWith('Nothing')
+            ? 'This disk is blank. NekoServer prepares it before it is used.'
+            : 'NekoServer cannot use it as it is (' + text(row.on_it, 'nothing readable on it') + ').'
+        )
+      );
     }
   } else if (row.refused && d.role === 'none') {
     nodes.push(hint(text(object(row.refused).words, 'It cannot be used now.')));
@@ -7166,6 +8390,10 @@ function renderDrives() {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));
   }
   nodes.push(drivesGrid(list(s.disks), d => driveDiskCard(d, look, busy, signed), 'Disks', 'No disks reported yet.'));
+  const away = list(look?.away).filter(row => typeof object(row).drive === 'string');
+  if (away.length) {
+    nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));
+  }
   // The last job's end is said on its kind's card too.
   const outcome = job.working ? null : driveOutcome(job),
     lastKind = text(object(job.result).kind);
@@ -7209,9 +8437,16 @@ function route() {
     return;
   }
   const errors = hash === 'help-errors';
+  const before = state.route;
   state.route = errors ? 'help' : hash;
   if (!Object.hasOwn(ROUTES, state.route)) {
     state.route = 'home';
+  }
+  if (state.route === 'media' && before !== 'media') {
+    // Looked at again each time the page is come to (1.1.0, a real server: films and shows
+    // moved to another drive on the Drives page were still shown in their old place here,
+    // until the page was loaded again).
+    MEDIA.asked = false;
   }
   state.routed = true; // the other pages are hidden from here on: only this page's cats load
   $('page-title').textContent = ROUTES[state.route];
@@ -7244,6 +8479,7 @@ const PAGES = {
   media: renderMedia,
   drives: renderDrives,
   cards: renderCards,
+  themes: renderThemes,
   help: renderHelp
 };
 function render() {
@@ -7377,8 +8613,15 @@ setInterval(() => {
   } // "x min ago" and staleness move on their own
 }, 30000);
 
-applyPreferences();
-route();
+/* The page's start: the theme this browser knows at once, this person's own from the
+   server when it answers, then the page the address names. */
+function start() {
+  applyPreferences();
+  PREFS.asking = true;
+  void loadPreferences(); // this person's own theme, when the server keeps one for them
+  route();
+}
+start();
 // Back online: the animations that could not be fetched are asked for again.
 window.addEventListener('online', () => {
   for (const img of document.querySelectorAll('.cat-box img')) {

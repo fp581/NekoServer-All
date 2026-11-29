@@ -5,6 +5,8 @@ import builtins
 import contextlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -276,6 +278,52 @@ class ProgressTests(unittest.TestCase):
                 setup_progress.page_field('again', ask, 'Same PIN again: ')
         # Off a page, a field is simply asked.
         self.assertEqual(setup_progress.page_field('password', lambda prompt: 'typed', 'PIN: '), 'typed')
+
+    def test_look_again_from_the_window_makes_the_page_again_and_only_where_it_is_offered(self):
+        """1.1.0: the storage page's "Look again" (a drive formatted or plugged in while the
+        page was open). The question waiting is answered empty, and the page's next look at
+        an answer raises LookAgain, whatever field it is; nothing sent with it is kept."""
+        setup_progress.enable()
+        self.addCleanup(setup_progress.disable)
+        with setup_progress.page('storage', {'data_ssd': '', 'photos': ''}, again=True):
+            self.assertTrue(setup_progress.page_looks_again())
+            self.assertIs(setup_progress.page_shown()['again'], True)  # the window shows the button
+            record = setup_progress.question('Number of the drive: ')
+            taken = setup_progress.answer_from_window(record['seq'], '3', fields={'photos': 'ssd'}, again=True)
+            self.assertTrue(taken)
+            setup_progress.answered()
+            for field in ('data_ssd', 'photos'):
+                with self.assertRaises(setup_progress.LookAgain):
+                    setup_progress.page_answer(field)
+        # Pressed while a question that is no field of the page waited: seen as the page ends.
+        with setup_progress.page('storage', {'data_ssd': ''}, again=True):
+            setup_progress.page_looked_at_again()  # not asked for: nothing
+            record = setup_progress.question('Is this the right NAS disk? [yes/no]: ')
+            setup_progress.answer_from_window(record['seq'], '', again=True)
+            setup_progress.answered()
+            with self.assertRaises(setup_progress.LookAgain):
+                setup_progress.page_looked_at_again()
+        setup_progress.page_looked_at_again()  # off a page: nothing
+        # The page made again starts clean.
+        with setup_progress.page('storage', {'data_ssd': ''}, again=True):
+            self.assertIsNone(setup_progress.page_answer('data_ssd'))
+        # A page that does not offer it (and a question on no page) refuses it: still waiting.
+        with setup_progress.password_page('Dashboard PIN'):
+            self.assertFalse(setup_progress.page_looks_again())
+            record = setup_progress.question('PIN: ', secret=True)
+            self.assertFalse(setup_progress.answer_from_window(record['seq'], '', again=True))
+            self.assertTrue(setup_progress.answer_from_window(record['seq'], '1234'))
+            setup_progress.answered()
+        record = setup_progress.question('Go on? [yes/no]: ')
+        self.assertFalse(setup_progress.answer_from_window(record['seq'], '', again=True))
+        setup_progress.answer_from_window(record['seq'], 'yes')
+        setup_progress.answered()
+        self.assertFalse(setup_progress.page_looks_again())
+        # The window's request carries it (setup_gui passes it on), and the page shows its button.
+        self.assertIn("again=body.get('again') is True", (ROOT / 'setup_gui.py').read_text())
+        script = (ROOT / 'setup-gui/setup.js').read_text()
+        self.assertIn("$('ask-page-again').hidden = page.again !== true;", script)
+        self.assertIn("body = { seq, text: '', again: true }", script)
 
     def test_the_short_yes_or_no_gets_buttons_too(self):
         for text in ('Ready to start? [yes/no]: ', 'Does the NAS ask for a CHAP login? [y/N]: ', 'Go on? [Y/n] '):
@@ -596,7 +644,7 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(self.window.started.is_set())
         # The review as the window shows it now: setup starts.
         state = self.state()
-        self.assertEqual(state['review']['sections'][-1]['lines'], ['Apps and their data: the drive ending in BBBB'])
+        self.assertEqual(state['review']['sections'][0]['lines'], ['Apps and their data: the drive ending in BBBB'])
         self.assertEqual(self.post('api/start', {'choices': {}, 'reviewed': state['revision']}), {'ok': True})
         self.assertTrue(self.window.started.is_set())
 
@@ -1185,6 +1233,16 @@ class WindowPlacementTests(unittest.TestCase):
         self.assertEqual(setup_gui.window_position((1024, 600)), '0,60')  # narrow and short: as far up as needed
         self.assertEqual(setup_gui.window_position((800, 480)), '0,0')
 
+    def test_taller_where_the_screen_has_room(self):
+        """1.1.0 review: at 480 rows a page was a small box to scroll in. The window is as
+        tall as 820 rows where the screen allows, and never taller than the screen."""
+        self.assertEqual(setup_gui.window_size((1920, 1080)), ('1180', '820'))
+        self.assertEqual(setup_gui.window_position((1920, 1080), ('1180', '820')), '60,200')
+        self.assertEqual(setup_gui.window_size((1366, 768)), ('1180', '648'))
+        self.assertEqual(setup_gui.window_position((1366, 768), ('1180', '648')), '60,60')
+        self.assertEqual(setup_gui.window_size((800, 480)), ('1180', '480'))  # never smaller than before
+        self.assertEqual(setup_gui.window_size(None), ('1180', '640'))
+
     def test_the_screen_size_comes_from_xrandr_or_is_unknown(self):
         xrandr_says = 'Screen 0: minimum 320 x 200, current 2560 x 1440, maximum 16384 x 16384\n'
         with (
@@ -1314,3 +1372,73 @@ class WindowAddressTests(unittest.TestCase):
                     self.assertIn(window.url, '\n'.join(shown), opened)
                 finally:
                     window.stop()
+
+
+class NoTerminalWordsTests(unittest.TestCase):
+    """setup.js in Node (skipped without Node): the window says the terminal's questions and
+    lines in its own words, without the keys to press or the lines it shows as buttons."""
+
+    SCRIPT = """
+    const src = require('fs').readFileSync(process.argv[1], 'utf8');
+    const words = src.slice(src.indexOf('  const ECHO'), src.indexOf('  function showSaid'));
+    const plain = new Function(words + '; return { plainPrompt, plainLines };')();
+    const asked = JSON.parse(process.argv[2]);
+    console.log(JSON.stringify({
+      prompts: asked.prompts.map(text => plain.plainPrompt(text)),
+      lines: plain.plainLines(asked.lines, true),
+    }));
+    """
+
+    def plain(self, prompts, lines=()):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('Node is not installed')
+        script = Path(__file__).resolve().parent.parent / 'setup-gui' / 'setup.js'
+        result = subprocess.run(
+            [node, '-e', self.SCRIPT, str(script), json.dumps({'prompts': prompts, 'lines': list(lines)})],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        )
+        return json.loads(result.stdout)
+
+    def test_the_question_has_no_keys_to_press(self):
+        said = self.plain(
+            [
+                'Go on? [yes/no]: ',
+                'Continue with these drives anyway? [yes/no, Enter = no]: ',
+                'Number of the HDD (Enter alone stops setup here): ',
+                'Remove everything listed above? Type yes to go on, anything else to stop: ',
+                'When should the daily backups run? (HH:MM, Enter for 04:15): ',
+                'Press Enter when the drive is ready and setup looks again (type stop to end setup): ',
+                'Type a number to show that login (press Enter to stop): ',
+            ]
+        )['prompts']
+        self.assertEqual(
+            said,
+            [
+                'Go on?',
+                'Continue with these drives anyway?',
+                'Number of the HDD',
+                'Remove everything listed above?',
+                'When should the daily backups run?',
+                'Press Send when the drive is ready and setup looks again',
+                'Type a number to show that login',
+            ],
+        )
+
+    def test_only_what_setup_said_is_kept_of_the_terminals_lines(self):
+        lines = self.plain(
+            [],
+            [
+                '=== When the backups run ===',
+                'The backups run every night at 04:15.',
+                'Type the folder, then press Enter. Enter alone when you have none.',
+                '  1) sda 932 GB',
+                '       Details: sda; ext4',
+                'Sun  (from the setup window)',
+                'D:/Movies is not a folder on this PC.',
+            ],
+        )['lines']
+        self.assertEqual(lines, ['The backups run every night at 04:15.', 'D:/Movies is not a folder on this PC.'])

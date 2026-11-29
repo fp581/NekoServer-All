@@ -22,6 +22,8 @@ import termios
 import threading
 import time
 
+import setup_stages
+
 _events = []
 _lock = threading.Lock()
 _path = None
@@ -57,6 +59,22 @@ def disable():
         _step = None
         _pending = None
         _page = None
+    window_shown(False)
+
+
+_window = False
+
+
+def window_shown(shown=True):
+    """Said by whoever opened the setup window in a browser on this PC (or closed it)."""
+    global _window
+    _window = bool(shown)
+
+
+def has_window():
+    """Whether the setup window is open on this PC: it then shows a part's QR codes and
+    logins itself, and no other page is opened for them."""
+    return _window
 
 
 def event(kind, **fields):
@@ -217,19 +235,30 @@ def pending_question():
     return None
 
 
-def answer_from_window(seq, text, skip=False, fields=None):
+class LookAgain(Exception):
+    """The page being asked is to be made again from what is there now (the window's
+    "Look again" on the storage page, r in the terminal): nothing answered on it counts."""
+
+
+def answer_from_window(seq, text, skip=False, fields=None, again=False):
     """The window's answer to the question with this sequence number. True when it was
     the one waiting (and not answered already). `skip` is the window's "Skip for now":
     the question is left unanswered, as Ctrl+D in the terminal leaves it. `fields` are
-    the answers to the other questions of the page this one is on (page())."""
+    the answers to the other questions of the page this one is on (page()). `again`: the
+    window's "Look again", on a page that offers it (page(..., again=True)): the page's
+    next look at an answer (page_answer) raises LookAgain."""
     with _lock:
         if _pending is None or _pending['seq'] != seq or _pending['event'].is_set():
             return False
-        _pending['answer'] = str(text)
-        _pending['skip'] = bool(skip)
+        if again and (_page is None or not _page['options'].get('again')):
+            return False
+        _pending['answer'] = '' if again else str(text)
+        _pending['skip'] = bool(skip) and not again
         _pending['event'].set()
         if _page is not None:
-            if skip:
+            if again:
+                _page['looking_again'] = True
+            elif skip:
                 _page['skipped'] = True
             elif isinstance(fields, dict):
                 _page['answers'].update(
@@ -249,6 +278,9 @@ def page(form, fields, **options):
     Before each prompt, page_asks names the field; page_answer gives what the window
     sent for a field, so that prompt is not asked."""
     global _page
+    # A password or the backup times begin the access stage: its heading, in the terminal
+    # alone (in no question's context in the window, which shows the stage at its top).
+    setup_stages.page_opened(form, lambda line: screen_only(line + '\n'))
     with _lock:
         _page = {
             'form': form,
@@ -257,6 +289,7 @@ def page(form, fields, **options):
             'asking': None,
             'answers': {},
             'skipped': False,
+            'looking_again': False,
         }
     try:
         yield
@@ -272,6 +305,20 @@ def page_shown():
         if _page is None:
             return None
         return {'form': _page['form'], 'fields': dict(_page['fields']), 'asking': _page['asking'], **_page['options']}
+
+
+def page_looks_again():
+    """The page being asked offers "Look again" (page(..., again=True))."""
+    with _lock:
+        return _page is not None and bool(_page['options'].get('again'))
+
+
+def page_looked_at_again():
+    """LookAgain when the window asked for it and no field of the page has been looked at
+    since (its button pressed while a question that is no field of the page waited)."""
+    with _lock:
+        if _page is not None and _page['looking_again']:
+            raise LookAgain
 
 
 def page_asks(key):
@@ -295,6 +342,8 @@ def page_answer(key):
     with _lock:
         if _page is None:
             return None
+        if _page['looking_again']:
+            raise LookAgain
         if _page['skipped']:
             return ('skip', None)
         if key in _page['answers']:

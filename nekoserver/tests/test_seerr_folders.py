@@ -21,8 +21,18 @@ class Seerr:
 
     def __init__(self, saved=(), roots=(OWN, '/data/movies')):
         self.saved, self.roots, self.posted = list(saved), roots, []
+        self.put, self.keeps = [], True
 
     def call(self, endpoint, method='GET', payload=None):
+        if endpoint.startswith('/settings/radarr/') and method == 'PUT':
+            # As Seerr itself: a body that names the provider's own number is refused.
+            if 'id' in payload:
+                raise RuntimeError('seerr: HTTP 400')
+            number = int(endpoint.rsplit('/', 1)[1])
+            self.put.append(payload)
+            if self.keeps:
+                self.saved = [{**payload, 'id': number} if x['id'] == number else x for x in self.saved]
+            return None
         if endpoint == '/settings/radarr' and method == 'POST':
             self.posted.append(payload)
             self.saved.append({**payload, 'id': 0})
@@ -97,11 +107,46 @@ class FolderTests(unittest.TestCase):
             provider(seerr, OWN)
         self.assertIn('Requests are still saved in /data/movies', str(stopped.exception))
         self.assertIn(f'choose the root folder {OWN}', str(stopped.exception))
-        self.assertEqual(seerr.posted, [])
+        self.assertEqual((seerr.posted, seerr.put), ([], []))  # a provider the person made is theirs
         # One that saves there already is verified and kept.
         seerr = Seerr([made(OWN)])
         self.assertEqual(provider(seerr, OWN)['status'], 'pass')
         self.assertEqual(seerr.posted, [])
+
+    def test_nekoservers_own_provider_follows_the_folder_new_films_are_saved_in(self):
+        """1.1.0, seen on a real server: a folder made on an Extra drive took new downloads,
+        the page said "New films are saved there from now on", and a film asked for in
+        Seerr was still saved in the library."""
+        ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
+        seerr = Seerr([ours])
+        row = provider(seerr, OWN)
+        self.assertEqual(
+            (row['status'], row['reason']), ('pass', f'Requests are saved in {OWN} from now on; nothing else changed')
+        )
+        self.assertEqual(seerr.saved, [{**ours, 'activeDirectory': OWN}])  # its folder, and nothing else
+        self.assertEqual(len(seerr.put), 1)
+        # Run again: verified and kept, nothing written.
+        self.assertIn('settings preserved', provider(seerr, OWN)['reason'])
+        self.assertEqual(len(seerr.put), 1)
+        # Back to the library when the choice is taken back, and from one folder of the person's to another.
+        self.assertEqual(provider(seerr, '/data/movies')['status'], 'pass')
+        self.assertEqual(seerr.saved[0]['activeDirectory'], '/data/movies')
+        # A check alone, and a look without --apply, change nothing.
+        for apply, verify_only in ((False, False), (False, True)):
+            seerr = Seerr([ours])
+            with self.assertRaises(sp.SetupRequired):
+                provider(seerr, OWN, apply=apply, verify_only=verify_only)
+            self.assertEqual(seerr.put, [])
+        # A folder NekoServer does not know is the person's own choice: kept, and said.
+        seerr = Seerr([{**ours, 'activeDirectory': '/mnt/elsewhere'}], roots=(OWN, '/mnt/elsewhere'))
+        with self.assertRaisesRegex(sp.SetupRequired, 'settings preserved'):
+            provider(seerr, OWN)
+        self.assertEqual(seerr.put, [])
+        # Seerr not keeping it is a failure said, never a pass.
+        seerr = Seerr([ours])
+        seerr.keeps = False
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the folder'):
+            provider(seerr, OWN)
 
     def test_an_api_key_made_again_in_the_app_is_said_with_where_to_paste_it(self):
         # Deep check 188: Radarr's key made again by hand. Seerr's provider still holds
@@ -128,6 +173,45 @@ class FolderTests(unittest.TestCase):
         seerr = Seerr([made('/mnt/elsewhere')], roots=('/mnt/elsewhere', '/data/movies'))
         with self.assertRaises(sp.SetupRequired):
             provider(seerr, apply=False, verify_only=True)
+
+
+class SeerrAnswersFromBeforeTests(unittest.TestCase):
+    """Seerr answers a test from what the app told it earlier, once more, while it asks
+    the app again behind that answer (1.1.0, a real server: a folder just added to Sonarr
+    was "not seen" by Seerr, and requests stayed on a folder that had become read-only)."""
+
+    def stale_then_fresh(self, stale_answers):
+        ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
+        seerr = Seerr([ours], roots=('/data/movies',))
+        answer, asked = seerr.call, []
+
+        def call(endpoint, method='GET', payload=None):
+            if endpoint.endswith('/test'):
+                asked.append(endpoint)
+                if len(asked) > stale_answers:
+                    seerr.roots = (OWN, '/data/movies')
+            return answer(endpoint, method, payload)
+
+        seerr.call = call
+        return seerr, asked
+
+    def test_the_test_is_asked_again_until_seerr_has_the_new_folder(self):
+        seerr, asked = self.stale_then_fresh(stale_answers=1)
+        waited = []
+        with mock.patch.object(sp.time, 'sleep', waited.append), mock.patch.object(sp, 'app_key', return_value='key'):
+            row = sp.provider(seerr, radarr(), '/srv', 'radarr', True, False, OWN)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(seerr.saved[0]['activeDirectory'], OWN)
+        self.assertEqual((len(asked), waited), (2, [sp.SEERR_WAIT]))
+
+    def test_a_folder_seerr_never_sees_is_still_said_and_the_tries_end(self):
+        seerr, asked = self.stale_then_fresh(stale_answers=99)
+        with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):
+            arr = radarr()
+            with self.assertRaisesRegex(sp.SetupRequired, 'cannot see the expected Arr root folder'):
+                sp.provider(seerr, arr, '/srv', 'radarr', True, False, OWN)
+        self.assertEqual(len(asked), sp.SEERR_TRIES)
+        self.assertEqual(seerr.saved[0]['activeDirectory'], '/data/movies')
 
 
 class ChoiceTakenBackTests(unittest.TestCase):

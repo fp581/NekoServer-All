@@ -320,6 +320,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         found.update(lighting_units(proxyd or socket_proxyd() or PROXYD_PLACES[0]))
     if data:
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
+        found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
 
@@ -334,28 +335,54 @@ def unit_word(value):
     return '"' + str(value).replace('%', '%%') + '"'
 
 
-def media_folders_unit(data, settings=None):
-    """The one-off service that makes a change of the Media folders page: this release's
-    media_locations.py, kept on the SSD with the settings, the code setup uses for the
-    same choice. `settings`: the settings file setup was run from, saved too, so the
+def media_folders_command(data, settings=None):
+    """(the program, its --config, its --also) for media_locations.py, as both of its units
+    run it: this release's copy, kept on the SSD with the settings, the code setup uses for
+    the same choice. `settings`: the settings file setup was run from, saved too, so the
     next setup run has the same folders (left out when its name can't be one word of a
     unit: a quote, a backslash or a control character in it)."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    facts = SHARED['media_folders']
-    request = Path(facts['folder']) / facts['request']
     also = ''
     settings = settings if isinstance(settings, (str, Path)) else None
     plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
     if plain and Path(settings) != bundle / 'config.json':
         also = ' --also ' + unit_word(settings)
+    return f'/usr/bin/python3 -Es {bundle}/media_locations.py', f'--config {bundle}/config.json', also
+
+
+def media_folders_unit(data, settings=None):
+    """The one-off service that makes a change of the Media folders page
+    (media_folders_command)."""
+    facts = SHARED['media_folders']
+    request = Path(facts['folder']) / facts['request']
+    program, config, also = media_folders_command(data, settings)
     return (
         '[Unit]\nDescription=NekoServer change your media folders (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
         # A copy into the library takes as long as the files are big: never cut off.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/media_locations.py run --config {bundle}/config.json '
-        + f'--request {request}{also}\n'
+        + f'ExecStart={program} run {config} --request {request}{also}\n'
     )
+
+
+MEDIA_OVERFLOW = SHARED['media_folders']['overflow_unit']
+MEDIA_OVERFLOW_TIMER = SHARED['media_folders']['overflow_timer']
+
+
+def media_overflow_units(data, settings=None):
+    """Extra room (1.1.0): every ten minutes, a kind whose drive for new downloads is full
+    is switched to the folder made as its extra room on another drive
+    (media_locations.overflow; nothing is done while no drive is full)."""
+    program, config, also = media_folders_command(data, settings)
+    return {
+        MEDIA_OVERFLOW: '[Unit]\nDescription=NekoServer send new downloads to the extra room when a drive is full\n'
+        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + f'ExecStart={program} overflow {config}{also}\n',
+        MEDIA_OVERFLOW_TIMER: '[Unit]\nDescription=NekoServer send new downloads to the extra room when a drive is full\n'
+        + f'[Timer]\nOnBootSec=5min\nOnUnitInactiveSec=10min\nUnit={MEDIA_OVERFLOW}\n'
+        + '[Install]\nWantedBy=timers.target\n',
+    }
 
 
 # The dashboard's Drives page (1.0.1, storage_jobs.py): its jobs run as root in this
@@ -440,6 +467,9 @@ def lighting_units(proxyd):
     }
 
 
+PREFS = 'nekoserver-dashboard-prefs'  # where the dashboard keeps each person's theme
+
+
 def units(data, code, config, port, interval, public=None, control=False):
     serve = str(code / "nekoserver-runtime") + " serve"
     collect = str(code / "nekoserver-runtime") + " collect"
@@ -471,8 +501,14 @@ def units(data, code, config, port, interval, public=None, control=False):
         + serve
         + ' --assets '
         + str(code / 'dashboard')
+        # Each person's theme (1.1.0, the Themes page; preferences.rs): the one folder this
+        # service may write in, systemd's own for it (under DynamicUser it is in
+        # /var/lib/private, and the name in /var/lib is a link to it). Before --port: the
+        # line ends with the port and the phone's address, which setup reads back.
+        + f' --prefs /var/lib/private/{PREFS}'
         + f' --status /run/nekoserver-dashboard/status.json --port {port}'
         + (' --public-host ' + public if public else '')
+        + f'\nStateDirectory={PREFS}\nStateDirectoryMode=0700'
         + '\nRestart=always\nRestartSec=3\n'
         + common
         + 'PrivateDevices=yes\nRestrictAddressFamilies=AF_INET AF_UNIX\nInaccessiblePaths=-/run/docker.sock -/var/run/docker.sock '
@@ -514,6 +550,13 @@ def install_openrgb(log):
     return True
 
 
+# Said when the PIN was left empty on the accounts page before the approval.
+NO_PIN_AHEAD = (
+    'Dashboard: no PIN, as chosen on the accounts page, so fans and lights change on the server only and apps '
+    "can't be changed from it. To choose one later, run setup again"
+)
+
+
 def choose_pin(binary, log, ask=getpass.getpass):
     """Phones and tablets need a PIN to change fans and lights (the server itself
     doesn't), and app changes (restart or close, updates, Ask Neko, media folders, backup
@@ -523,10 +566,16 @@ def choose_pin(binary, log, ask=getpass.getpass):
         return False
     import account_store
 
-    chosen = account_store.AHEAD.get('others', {}).get('dashboard_pin')
+    ahead = account_store.AHEAD.get('others', {})
+    chosen = ahead.get('dashboard_pin')
     if chosen:
         # Chosen on the accounts page before the approval: set, nothing is asked.
         return save_pin(binary, log, chosen)
+    if 'dashboard_pin' in ahead:
+        # Left empty on the accounts page (no PIN is an answer there): not asked again in
+        # the same setup. The next setup run offers it again on that page.
+        log(NO_PIN_AHEAD)
+        return False
     if not sys.stdin.isatty():
         log(
             'Dashboard: no PIN chosen, so fans and lights change on the server only and apps can\'t be changed from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to choose one)'
@@ -655,6 +704,13 @@ def collector_settings(cfg, smart, interval=60):
     places = {k: v for k, v in (cfg.get('locations') or {}).items() if isinstance(v, str)}
     if places:
         clean['locations'] = places
+    from neko_common import made_folders
+
+    made = made_folders(cfg)
+    if made:
+        # A drive holding only a folder the Media folders page made has a card of its own
+        # too, and is said when it is away (collect.rs: common::drives_watched).
+        clean['placement'] = made
     clean['media'] = {'services': media_services(cfg)}
     # Whether any media group is on, and each group once one has an answer of its own (a
     # server with none keeps the file it had: "wanted" alone says it all).
@@ -971,6 +1027,8 @@ def start_services(definitions, code, control, log, fans=True):
     systemctl('restart', SOCKET)
     for unit in ('nekoserver-dashboard-collect.timer', SERVICE):
         systemctl('enable', '--now', unit)
+    if MEDIA_OVERFLOW_TIMER in definitions:
+        systemctl('enable', '--now', MEDIA_OVERFLOW_TIMER)
     if started:
         start_control(started, log)
     resume = SHARED.get('storage_jobs', {}).get('resume')

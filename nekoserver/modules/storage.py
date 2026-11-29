@@ -766,7 +766,13 @@ def choose_new(config, table, key, input_fn, out_fn):
     import drive_table
 
     if not drive_table.usable(table, key, config):
-        raise RuntimeError(drive_table.none_usable(table, key, config))
+        why = drive_table.none_usable(table, key, config)
+        import setup_progress
+
+        if setup_progress.page_looks_again():
+            drive_table.show_once(table, config, out_fn)
+            drive_table.wait_to_look_again(why, input_fn, out_fn)
+        raise RuntimeError(why)
     drive_table.show_once(table, config, out_fn)
     return drive_table.ask(table, key, config, input_fn, out_fn)
 
@@ -1841,24 +1847,102 @@ def drives_ahead(draft, chosen, log):
     import drive_table
     import existing_page
 
+    import setup_progress
+    from modules import capacity
+
     context = types.SimpleNamespace(config=draft, log=log, apply=True, config_path=None)
     inventory = inventory_now()
     log(disk_line(inventory))
     lost_ahead(draft, chosen, log)
-    with storage_page(context, inventory):
-        resolve_storage_identity(draft, inventory, apply=True, interactive=True, out_fn=log)
-        chosen['places'] = wished_places(context, inventory)
-        installs = wished_installs(context, inventory)
-        if installs:
-            chosen['installs'] = installs
-        # A drive just chosen for files or installs is not the offline copy too (gate run C).
-        drive_table.TAKEN_AHEAD[:] = taken_rows(chosen['places'], installs)
+    # The page can be made again from the drives as they are now (1.1.0: r in the terminal,
+    # Look again in the window; a drive formatted or plugged in while the page was open was
+    # not seen until the whole of setup was run again). What it had asked so far is dropped.
+    start, asked_before = copy.deepcopy(draft), copy.deepcopy(chosen)
+    if page_fields(draft) and sys.stdin.isatty():
+        log(drive_table.LOOK_AGAIN_SAID)
+    while True:
         try:
-            choose_usb(context)
-        finally:
-            drive_table.TAKEN_AHEAD.clear()
-        existing_page.ask(context, output=log)
+            with storage_page(context, inventory, again=True):
+                resolve_storage_identity(draft, inventory, apply=True, interactive=True, out_fn=log)
+                chosen['places'] = wished_places(context, inventory)
+                installs = wished_installs(context, inventory)
+                if installs:
+                    chosen['installs'] = installs
+                # A drive just chosen for files or installs is not the offline copy too (gate run C).
+                drive_table.TAKEN_AHEAD[:] = taken_rows(chosen['places'], installs)
+                try:
+                    choose_usb(context)
+                finally:
+                    drive_table.TAKEN_AHEAD.clear()
+                existing_page.ask(context, output=log)
+                setup_progress.page_looked_at_again()  # the window's button, pressed at a question of no field
+            # Less room than recommended on a drive just chosen: asked now, not after the
+            # approval; "Stop, I will change the drive" shows the drives again.
+            if not capacity.ask_ahead(draft, output=log):
+                raise setup_progress.LookAgain
+            break
+        except setup_progress.LookAgain:
+            draft.clear()
+            draft.update(copy.deepcopy(start))
+            chosen.clear()
+            chosen.update(copy.deepcopy(asked_before))
+            drive_table.forget_shown()
+            log('\nLooking at the drives again...')
+            settled()
+            inventory = inventory_now()
+            log(disk_line(inventory))
     chosen['lines'] = ahead_lines(draft, inventory, chosen['places'], chosen.get('installs') or {})
+
+
+def settled(run=subprocess.run):
+    """Wait until Linux has taken in what just changed on the drives (udev's queue is
+    empty), at most ten seconds: the drive list is read from what udev knows, and a drive
+    formatted a moment ago is still "without a filesystem" there until it has caught up
+    (seen on a real PC, 1.1.0: r typed right after mkfs showed the drive as before)."""
+    try:
+        run(['udevadm', 'settle', '--timeout=10'], capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def uuid_chosen(added, name, key):
+    """The UUID of the drive chosen for `name` in a settings section's additions (`key`:
+    the one setting it is kept under, None for a record with its own "uuid"), or None."""
+    record = added.get(name) if key is None else {'uuid': added.get(key)}
+    uuid = record.get('uuid') if isinstance(record, dict) else None
+    return (uuid.strip() or None) if isinstance(uuid, str) else None
+
+
+def places_chosen(places):
+    """Where each app keeps its files: "ssd", "media", or {"uuid": …} of a drive of their own."""
+    return {
+        what: place if isinstance(place, str) else {'uuid': place.get('uuid')}
+        for what, place in places.items()
+        if isinstance(place, str) or (isinstance(place, dict) and place.get('uuid'))
+    }
+
+
+def chosen_before(chosen):
+    """The drives of a storage page gone back from (Back on the review), kept for the page
+    asked again (drive_table.BEFORE_BACK); `chosen`: what choose_ahead returned, None to
+    forget them (setup starts, or stops)."""
+    import drive_table
+
+    drive_table.BEFORE_BACK.clear()
+    settings = (chosen or {}).get('settings') or {}
+    for section, key, names in (
+        ('storage', None, ('data_ssd', 'media_hdd')),
+        ('photos', 'external_backup_uuid', ('usb',)),
+    ):
+        change = settings.get(section)
+        added = change[0] if isinstance(change, tuple) and isinstance(change[0], dict) else {}
+        for name in names:
+            uuid = uuid_chosen(added, name, key)
+            if uuid:
+                drive_table.BEFORE_BACK[name] = uuid
+    places = places_chosen((chosen or {}).get('places') or {})
+    if places:
+        drive_table.BEFORE_BACK['places'] = places
 
 
 def taken_rows(places, installs):
@@ -2263,7 +2347,7 @@ def place_options(best, others):
 
 
 @contextlib.contextmanager
-def storage_page(context, inventory):
+def storage_page(context, inventory, again=False):
     """While this is active, the drive questions of this step are one page in the setup
     window: a line for each role with the drives to choose from (each with why it cannot
     be that one, when it cannot), a line for where each app keeps your files, and the
@@ -2279,6 +2363,7 @@ def storage_page(context, inventory):
     config = context.config
     table = drive_table.rows(inventory, config, discover_filesystems(inventory))
     best = drive_table.recommended(table, config)
+    before = drive_table.chosen_before_back(table, config)
     roles = [
         {
             'key': key,
@@ -2289,6 +2374,8 @@ def storage_page(context, inventory):
             'rows': drive_table.for_window(table, key, config),
             # Chosen already when the page opens: change it only if you want another.
             'recommended': str(best[key]['number']) if best.get(key) else '',
+            # ... and said as "chosen before" when it is the one chosen before Back was pressed.
+            'before': best.get(key) is not None and before.get(key) is best[key],
         }
         for key in ('data_ssd', 'media_hdd', 'usb')
         if key in asked
@@ -2311,7 +2398,8 @@ def storage_page(context, inventory):
             'title': words[0].upper() + words[1:],
             'options': place_options(recommended(ssd_room, threshold), others),
             # Chosen already when the page opens, and named: nothing is left for setup to decide unseen.
-            'recommended': recommended(ssd_room, threshold),
+            'recommended': window_place_before(what, data_drives(config, inventory))
+            or recommended(ssd_room, threshold),
             # Said under the line while the backups' drive is chosen for it.
             'beside_backup': SAME_DRIVE_AS_BACKUP + '.' if what in backed_up_beside(config) else '',
             **(
@@ -2333,6 +2421,7 @@ def storage_page(context, inventory):
         places=places,
         names=drive_table.NAMES_CHANGE,
         network=SMB_SAID,
+        again=again,  # the page can be made again from the drives as they are now (Look again)
     ):
         yield
 
@@ -2895,14 +2984,31 @@ def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, 
     return place_asked(context, (options, others), input_fn, key, taken)
 
 
+def look_again_if_asked(answer):
+    """r, as at a drive's number: the page looks at the drives again (setup_progress.LookAgain)."""
+    import drive_table
+    import setup_progress
+
+    if answer.strip().lower() == drive_table.LOOK_AGAIN and setup_progress.page_looks_again():
+        raise setup_progress.LookAgain
+
+
 def place_asked(context, offered, input_fn, key, taken=None):
     """The place the person names among `offered` (the drives, the drives of their own),
     asked three times at most; the recommended one (the first) after that."""
     import drive_table
 
     options, others = offered
+    before = place_before(key, options, others)
+    prompt = 'Number (Enter for the recommended one): '
+    if before is not None:
+        # Chosen on this page before Back was pressed on the review (1.1.0): Enter takes it.
+        prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
-        answer = drive_table.field(key or 'place', input_fn or input, 'Number (Enter for the recommended one): ')
+        answer = drive_table.field(key or 'place', input_fn or input, prompt)
+        look_again_if_asked(answer)
+        if not answer and before is not None:
+            return before[1]
         if len(options) == 1 and answer.isdecimal() and int(answer) >= 2:
             # Numbered from 2 here: the place_answered numbers count two drives first.
             answer = str(int(answer) + 1)
@@ -2911,6 +3017,36 @@ def place_asked(context, offered, input_fn, key, taken=None):
             return place
         context.log(f'Type a number from 1 to {len(options) + len(others)}, or press Enter.')
     return options[0]
+
+
+def place_before(key, options, others):
+    """(its number in the list as printed, the place) of what was chosen for this line
+    before Back was pressed on the review, while it is still offered; None otherwise."""
+    import drive_table
+
+    chosen = (drive_table.BEFORE_BACK.get('places') or {}).get(key)
+    if isinstance(chosen, str) and chosen in options:
+        return options.index(chosen) + 1, chosen
+    if isinstance(chosen, dict):
+        for number, row in enumerate(others, len(options) + 1):
+            if row.get('uuid') and row['uuid'] == chosen.get('uuid'):
+                return number, row
+    return None
+
+
+def window_place_before(key, rows):
+    """What the window's list has chosen for a line when the page opens after Back: "ssd",
+    "media" or "drive:<number>" (`rows`: the drives of their own offered); None when
+    nothing was chosen before, or that drive is gone."""
+    import drive_table
+
+    chosen = (drive_table.BEFORE_BACK.get('places') or {}).get(key)
+    if isinstance(chosen, str):
+        return chosen
+    if isinstance(chosen, dict):
+        row = next((row for row in rows if row.get('uuid') and row['uuid'] == chosen.get('uuid')), None)
+        return f"drive:{row['number']}" if row else None
+    return None
 
 
 def place_answered(answer, options, others, taken=None):
@@ -2947,7 +3083,7 @@ def choose_usb(context):
     try:
         chosen = select_external(context.config, inventory, out_fn=context.log)
     except RuntimeError as exc:
-        context.log(f'Offline backup drive not chosen yet ({exc}); you will be asked again at the weekly backup step')
+        context.log(f'No offline backup drive yet. {exc}. Setup asks again at the weekly backup step.')
         return
     if chosen is None:
         # "None for now" is an answer: the weekly copy is left out, and nothing asks again.

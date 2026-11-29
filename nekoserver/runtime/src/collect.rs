@@ -793,6 +793,27 @@ fn extra_drive_name(cfg: &Value, drive: &str) -> String {
     if !apps.is_empty() {
         holds.push(format!("apps: {}", apps.join(", ")));
     }
+    // A drive that holds only a folder the Media folders page made (1.1.0: it read
+    // "Drive d10 ()", seen on a real server with such a drive pulled out).
+    let folders = common::made_on(cfg, drive);
+    if !folders.is_empty() {
+        holds.push(format!(
+            "a folder of your {}",
+            folders
+                .iter()
+                .map(|kind| match kind.as_str() {
+                    // As the pages say them, not as the settings name them.
+                    "movies" => "films".to_string(),
+                    "tv" => "shows".to_string(),
+                    _ => chars(kind, 20),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if holds.is_empty() {
+        return format!("Drive {drive}");
+    }
     format!("Drive {drive} ({})", holds.join("; "))
 }
 /// The drives the cards show: the disk Linux runs from, the two every server has, and
@@ -3125,7 +3146,7 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             "Home addresses stopped: this server's address at home changed".into(),
             &format!(
-                "This server no longer has the address {} on your home network (a new router, or the router gave it another one), so the apps' home addresses and the shared folders don't answer. Run  sudo bash install.sh  again: it finds the new address and moves them to it. Then reserve that address for this server in your router (\"DHCP reservation\"), so it stays. The Tailscale addresses keep working.",
+                "This server no longer has the address {} on your home network (a new router, or the router gave it another one), so the apps' home addresses and the shared folders don't answer for now. NekoServer moves them to the new address by itself, within about ten minutes (it looks every five minutes, and then runs setup again without questions); this page then shows the new addresses. Reserve that address for this server in your router (\"DHCP reservation\"), so it stays. If this is still here after half an hour, run  sudo bash install.sh  on the server. The Tailscale addresses keep working.",
                 text(&s["home_network"]["address"])
             ),
         );
@@ -3257,6 +3278,7 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
         .map(|a| text(&a["name"]))
         .collect()
 }
+const GONE_FOR_GOOD: &str = " If you no longer have this drive: take away what is on it on the Media folders page, then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
 /// `stopped`: the apps held while it is away, when its alert names them; `running`: the
 /// ones with files there that still run (T1-19), "" for none.
@@ -3269,6 +3291,11 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
             detail.push_str(&format!(
                 " Without their files until it is back: {running}. They are restarted once it is."
             ));
+        }
+        // An Extra drive that is gone for good can be let go (1.1.0: nothing said how, and
+        // the alert stayed for ever, seen on a real server with a drive taken out).
+        if crate::drives::extra(id) && d["status"] != "wrong_drive" {
+            detail.push_str(GONE_FOR_GOOD);
         }
         out.add(
             format!("mount:{id}"),
@@ -6821,7 +6848,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "ea32bcf98220a1a27eb5664294f84efe0802fc59313a8845cc9e0a6df174103c";
+    const PINNED_WORDS: &str = "e03d2f3a947f049ac70cb5aca04ae09acb33bba52d13013c7c2f08c9ca0426c7";
 }
 /// The short functions 0.52.2 split out of `applications` and `backups` (Sonar S3776).
 #[cfg(test)]
@@ -7220,6 +7247,11 @@ mod split_tests {
             "storage": {"data_ssd": {"uuid": "a"}, "media_hdd": {"uuid": "b"}, "d4": {"uuid": "d"}},
             "placement": {"music": {"extra": [{"path": "/mnt/nekoserver-drives/d4/media/music", "made": "d4"}]}}});
         assert_eq!(apps_on_drive(&made, "d4"), ["navidrome", "lidarr"]);
+        assert_eq!(
+            extra_drive_name(&made, "d4"),
+            "Drive d4 (a folder of your music)"
+        );
+        assert_eq!(extra_drive_name(&made, "d9"), "Drive d9");
         let rows = &source
             [source.find("fn storage_rows(").unwrap()..source.find("fn storage(cfg").unwrap()];
         assert!(rows.contains("common::drives_watched(cfg)"));
@@ -7234,6 +7266,17 @@ mod split_tests {
         assert_eq!(running_on(&s, &d), ["Jellyfin", "Immich"]);
         let mut out = Alerts(Vec::new());
         drive_state_alert(&mut out, &d, "", "Jellyfin, Immich");
+        // An Extra drive that is away says how to let it go for good; the media drive,
+        // and a drive that is the wrong one, do not (there is nothing to stop using).
+        assert!(text(&out.0[0]["detail"]).ends_with(GONE_FOR_GOOD));
+        for other in [
+            json!({"id": "media", "name": "Media HDD", "status": "missing"}),
+            json!({"id": "d3", "name": "Extra drive d3", "status": "wrong_drive"}),
+        ] {
+            let mut said = Alerts(vec![]);
+            drive_state_alert(&mut said, &other, "", "");
+            assert!(!text(&said.0[0]["detail"]).contains("no longer have this drive"));
+        }
         let said = text(&out.0[0]["detail"]).to_string();
         assert!(
             said.contains("Without their files until it is back: Jellyfin, Immich."),

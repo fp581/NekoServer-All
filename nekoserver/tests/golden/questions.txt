@@ -11,9 +11,13 @@ account_store.py
     login_retry
     {OTHERS[key]} (it is not shown while you type):
     The same once more:
+    {BACKUP_NAME} (at least {least} characters; it is not shown while you type):
+    The same once more:
 backup_secrets.py
     Backup password:
     Same backup password again:
+drive_table.py
+    Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
     existing_new_files
     existing_media
@@ -28,6 +32,7 @@ guided_setup.py
     On which day should the weekly USB copy run? ({days}; Enter for {now['usb_day']}):
     At what time on that day? (HH:MM, Enter for {now['usb']}):
     {offer}, or press Enter to keep {chosen[which]}:
+    Press Enter to keep these (recommended), or type change to choose your own:
     When should the daily backups run? (HH:MM, Enter for {now['app']}):
     At what time should the monthly check start? (HH:MM before {night_end}:00, Enter for {offered}{why}):
 installer.py

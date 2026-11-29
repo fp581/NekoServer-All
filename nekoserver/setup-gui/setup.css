@@ -405,6 +405,22 @@ main > section {
   text-transform: uppercase;
   color: var(--muted);
 }
+/* the first page's "More options": closed until the person opens it */
+.more-options {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.more-summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 620;
+  padding: 6px 2px;
+}
+.more-cards {
+  overflow: visible;
+  padding-top: 8px;
+}
 .part-title:first-child {
   margin-top: 0;
 }
@@ -701,7 +717,8 @@ main > section {
   gap: 8px;
   align-items: center;
 }
-.answer input {
+.answer input,
+#ask-page-answer {
   flex: 1;
   min-width: 0;
   padding: 9px 12px;
@@ -711,7 +728,8 @@ main > section {
   color: var(--text);
   font-size: 15px;
 }
-.answer input:focus {
+.answer input:focus,
+#ask-page-answer:focus {
   border-color: var(--purple);
   outline: none;
   box-shadow: 0 0 0 3px var(--purple-soft);
@@ -802,6 +820,11 @@ main > section {
 /* a part of several steps: a card each, its sliding yes at the bottom right */
 .part-step {
   justify-items: stretch;
+  /* one column, as wide as the card: the switch below names a grid area of the settings
+     rows (.choice), which made a second column here and put a step's title beside its
+     lines, squeezed to the right (1.0.1) */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 .part-step ul {
   margin: 0;
@@ -812,7 +835,12 @@ main > section {
   margin: 2px 0;
 }
 .part-step .choice {
+  grid-area: auto;
   justify-self: end;
+}
+/* a step slid to yes: its card stays where it is and as it is, marked done at its edge */
+.part-step:has(input[role='switch']:checked) {
+  box-shadow: inset 3px 0 0 var(--mint);
 }
 /* the finishing page: a card for each app, with how it stands and its buttons. Each grid
    keeps to the window's width (minmax(0, 1fr)): an automatic column grows to the widest
@@ -854,9 +882,44 @@ main > section {
   gap: 4px;
   font-size: 13.5px;
 }
+/* an app's address at home and away, each with what was checked from here; an address
+   wraps rather than pushing the card past the window's edge */
+.finish-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13.5px;
+  min-width: 0;
+}
+.finish-address code {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.finish-address.done b {
+  color: var(--mint);
+}
+.finish-address.failed b {
+  color: var(--red);
+}
+.finish-signin,
+.finish-later,
+.finish-page li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
 a.button {
   display: inline-block;
   text-decoration: none;
+}
+/* the numbered steps of a step that sends you to a page in your browser */
+.handoff-steps {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
 }
 /* a step's address on the phone: the address itself, and its QR code beside it */
 .step-address {
@@ -877,25 +940,79 @@ a.button {
 .drives-needs {
   margin: 0;
 }
-/* a saved login shown on request: the password to copy, and its QR code */
+/* a saved login shown on request: the username and the password to copy, far apart, so
+   a phone's camera pointed at one does not take the other with it */
 .login-shown {
   display: grid;
   gap: 6px;
   justify-items: start;
+  padding: 10px 0;
 }
 .login-shown[hidden] {
   display: none;
 }
-.login-password {
-  min-width: 22em;
+.login-value {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
   max-width: 100%;
-  padding: 7px 10px;
+}
+.login-apart {
+  height: 150px;
+}
+.login-password {
+  min-width: 16em;
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace;
+  font-size: 22px;
+  letter-spacing: 0.04em;
+}
+/* a step's page address to copy: the whole address, in the page's own text size */
+.step-url {
+  width: min(42em, 100%);
+  padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--text);
   font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace;
   font-size: 14px;
+}
+.step-address .login-value {
+  flex: 1 1 20em;
+  justify-items: stretch;
+}
+.step-address .login-value .row-inputs {
+  flex-wrap: nowrap;
+}
+.step-address .step-url {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* the phone's app in its store: a code for each kind of phone, its name under it */
+.step-stores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: flex-start;
+}
+.step-stores > small {
+  flex-basis: 100%;
+}
+.step-store {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  margin: 0;
+  font-size: 13px;
+}
+.step-address > small {
+  flex-basis: 100%;
 }
 .login-qr {
   background: #fff;
@@ -1180,10 +1297,141 @@ a.button {
   }
 }
 
+/* Where you are: the six stages in a row under the top bar. The stage shown has the
+   purple ring, a stage gone through its mint number; the words never change weight, so
+   nothing moves when the stage does. */
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 8px 18px;
+  list-style: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.stage-number {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.stage.now {
+  color: var(--text);
+}
+.stage.now .stage-number {
+  background: var(--purple);
+  color: var(--bg);
+}
+.stage.active .stage-number {
+  box-shadow: inset 0 0 0 2px var(--purple);
+}
+.stage.done .stage-number {
+  background: color-mix(in srgb, var(--mint) 22%, transparent);
+  color: var(--mint);
+}
+/* the steps under their headings: a heading with its status, folded open on its steps */
+.steps li.group-row {
+  display: block;
+  padding: 0;
+}
+.group summary {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 620;
+  list-style: none;
+}
+.group summary::-webkit-details-marker {
+  display: none;
+}
+.group-status {
+  color: var(--muted);
+  font-weight: 400;
+}
+.group.group-running > summary {
+  background: var(--purple-soft);
+  box-shadow: inset 3px 0 0 var(--purple);
+}
+.group.group-success > summary .mark {
+  color: var(--mint);
+}
+.group.group-needs_setup > summary .mark,
+.group.group-needs_setup .group-status {
+  color: var(--amber);
+}
+.group.group-failed > summary .mark,
+.group.group-failed .group-status {
+  color: var(--red);
+}
+.group-steps {
+  margin: 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+/* an optional step: its failure is not one of a required step */
+.steps li.optional.failed .mark {
+  color: var(--amber);
+}
+/* a step that did not finish: its four lines, then its details */
+.card-lines {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.card-line b {
+  display: block;
+  font-weight: 650;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.card-line span {
+  overflow-wrap: anywhere;
+}
+.card-details,
+.now-details {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.card-details summary,
+.now-details summary {
+  cursor: pointer;
+  width: max-content;
+}
+.card-details p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
 /* Hidden means hidden, whatever display a class gave the element: last, so it wins at
    equal specificity. */
 [hidden],
 #choose[hidden],
+.setup-reply[hidden],
+.stages[hidden],
 .notice[hidden],
 .notices[hidden],
 .running[hidden],
@@ -1202,4 +1450,39 @@ a.button {
 .notices > .notice[hidden] {
   display: flex;
   visibility: hidden;
+}
+
+/* What setup said back to the last answer, in the window too (1.1.0 review: "D:/Movies is
+   not a folder on this PC" was in the terminal alone, and the box was simply emptied). */
+.setup-reply {
+  display: block;
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--amber, var(--purple));
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 14px;
+  line-height: 1.45;
+}
+/* A note that says why an answer was not taken: in the warning colour, not the muted grey. */
+#ask-note.problem {
+  color: var(--amber, var(--text));
+  font-weight: 600;
+}
+
+/* A drive's state and details inside its line on the storage page. */
+.storage .row .drive-facts {
+  margin: 0;
+  grid-column: 1 / -1;
+}
+
+/* The review's first card when it is a long list (where your files are kept): the page's width. */
+.review-part.wide {
+  grid-column: 1 / -1;
+}
+
+/* What the terminal said, shown in the window as words, not as a terminal (1.1.0). */
+.context,
+pre.finish {
+  font-family: inherit;
 }

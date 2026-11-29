@@ -107,13 +107,22 @@ impl Folders {
     fn result(&self) -> PathBuf {
         self.folder.join(fact("result"))
     }
-    /// The service is at work (systemd says so).
+    /// The service is at work (systemd says so), or the extra-room timer's run of the
+    /// same code (media_locations.overflow): it writes the same answer, and while it told
+    /// the apps the page said "stopped before it finished" and let a second change start.
     fn running(&self) -> bool {
-        let (_, said) = (self.run)(&["systemctl", "is-active", fact("unit")]);
-        matches!(
-            said.trim(),
-            "active" | "activating" | "reloading" | "deactivating"
-        )
+        let (_, said) = (self.run)(&[
+            "systemctl",
+            "is-active",
+            fact("unit"),
+            fact("overflow_unit"),
+        ]);
+        said.lines().any(|line| {
+            matches!(
+                line.trim(),
+                "active" | "activating" | "reloading" | "deactivating"
+            )
+        })
     }
     /// How old the request waiting to be taken is, if one is there.
     fn waiting(&self) -> Option<Duration> {
@@ -308,6 +317,18 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             }
             if backup.is_boolean() && kind == "music" {
                 asked["backup"] = backup.clone();
+            }
+            // "Add as extra room" (1.1.0): the folder takes new downloads once the place
+            // they go to now is full, not before; never both that and "from now on".
+            let when_full = &request["when_full"];
+            if !when_full.is_null() && !when_full.is_boolean() {
+                return Err("How should the drive be used?");
+            }
+            if when_full == &json!(true) {
+                if downloads {
+                    return Err("Choose one: new downloads go there now, or once the drive they go to is full.");
+                }
+                asked["when_full"] = json!(true);
             }
         }
         _ => {
@@ -598,6 +619,29 @@ mod tests {
     }
 
     #[test]
+    fn the_extra_room_timers_run_is_a_change_at_work_too() {
+        let folder =
+            std::env::temp_dir().join(format!("neko-media-overflow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        // systemctl is-active answers one line per unit: the page's, then the timer's.
+        let run: Runner = Arc::new(|args: &[&str]| {
+            assert_eq!(args.get(3), Some(&"nekoserver-media-overflow.service"));
+            (0, "inactive\nactive\n".into())
+        });
+        let f = Folders::new(folder.clone(), run);
+        common::atomic_json(
+            &folder.join("result.json"),
+            &json!({"format": fact("format"), "state": "working"}),
+        )
+        .unwrap();
+        let state = f.state();
+        assert_eq!(state["working"], true);
+        assert_eq!(state["result"]["state"], "working");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn every_field_is_checked_before_anything_is_written() {
         let add = json!({"change": "add", "kind": "movies", "path": "/mnt/nas/films", "how": "in_place", "downloads": true});
         assert_eq!(
@@ -708,6 +752,22 @@ mod tests {
         let mut films = make.clone();
         films["kind"] = json!("movies");
         assert!(checked(&films).unwrap().get("backup").is_none());
+        // 1.1.0, "Add as extra room": it takes new downloads once their drive is full, so
+        // never together with "new downloads go there" now.
+        films["when_full"] = json!(true);
+        assert_eq!(checked(&films).unwrap()["when_full"], true);
+        films["downloads"] = json!(true);
+        assert!(checked(&films).unwrap_err().starts_with("Choose one"));
+        films["when_full"] = json!("yes");
+        assert_eq!(
+            checked(&films).unwrap_err(),
+            "How should the drive be used?"
+        );
+        films["when_full"] = json!(false);
+        assert!(checked(&films).unwrap().get("when_full").is_none());
+        // The switch the server makes itself when a drive is full is not one the page asks for.
+        let full = json!({"change": "target", "kind": "movies", "target": "movies", "full": true});
+        assert!(checked(&full).unwrap().get("full").is_none());
         for (key, bad) in [
             ("drive", json!("../d4")),
             ("drive", json!("D4")),

@@ -38,12 +38,12 @@ def same_id(a, b):
     return str(a or '').replace('-', '').lower() == b.replace('-', '').lower()
 
 
-def installed(client):
+def installed(client, guid=GUID):
     """The plugin as Jellyfin lists it ({Id, Version, Status, ...}), or None."""
     plugins = client.call('/Plugins')
     if not isinstance(plugins, list):
         raise RuntimeError('jellyfin: unsupported list of plugins')
-    return next((p for p in plugins if isinstance(p, dict) and same_id(p.get('Id'), GUID)), None)
+    return next((p for p in plugins if isinstance(p, dict) and same_id(p.get('Id'), guid)), None)
 
 
 def wait_for(what, check, clock, sleep):
@@ -61,38 +61,42 @@ def wait_for(what, check, clock, sleep):
         sleep(5)
 
 
-def install(client, log, clock, sleep):
+NO_BUILD = (
+    'Jellyfin found no {name} for this Jellyfin version in the plugin repository (or could not '
+    'reach it): {waits}. Setup tries again when it runs next'
+)
+WAITS = 'searching and asking for films in Jellyfin waits; Seerr itself works as before'
+
+
+def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITORY, waits=WAITS):
     """The plugin's repository added (the person's own repositories are kept), the
-    plugin installed, and Jellyfin restarted for it. Returns the plugin as listed."""
+    plugin installed, and Jellyfin restarted for it. Returns the plugin as listed.
+    (Jellyfin Enhanced unless another plugin is named: streamyfin_plugin.py.)"""
     repositories = client.call('/Repositories')
     if not isinstance(repositories, list):
         raise RuntimeError('jellyfin: unsupported list of plugin repositories')
-    if not any(isinstance(r, dict) and r.get('Url') == REPOSITORY for r in repositories):
-        client.call('/Repositories', 'POST', [*repositories, {'Name': NAME, 'Url': REPOSITORY, 'Enabled': True}])
-    query = urllib.parse.urlencode({'assemblyGuid': GUID, 'repositoryUrl': REPOSITORY})
+    if not any(isinstance(r, dict) and r.get('Url') == repository for r in repositories):
+        client.call('/Repositories', 'POST', [*repositories, {'Name': name, 'Url': repository, 'Enabled': True}])
+    query = urllib.parse.urlencode({'assemblyGuid': guid, 'repositoryUrl': repository})
     try:
-        client.call(f'/Packages/Installed/{urllib.parse.quote(NAME)}?{query}', 'POST')
+        client.call(f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', 'POST')
     except RuntimeError as exc:
         if str(exc) != 'jellyfin: HTTP 404':
             raise
         # Jellyfin finds no build of it for this Jellyfin (a new Jellyfin, a day before
         # the plugin's build for it), or could not read the plugin's repository.
-        raise SetupRequired(
-            'Jellyfin found no Jellyfin Enhanced for this Jellyfin version in the plugin repository (or could not '
-            'reach it): searching and asking for films in Jellyfin waits; Seerr itself works as before. Setup tries '
-            'again when it runs next'
-        ) from None
-    wait_for('install Jellyfin Enhanced', lambda: installed(client), clock, sleep)
-    log('jellyfin: Jellyfin Enhanced installed; Jellyfin starts again for it (a minute)')
+        raise SetupRequired(NO_BUILD.format(name=name, waits=waits)) from None
+    wait_for(f'install {name}', lambda: installed(client, guid), clock, sleep)
+    log(f'jellyfin: {name} installed; Jellyfin starts again for it (a minute)')
     client.call('/System/Restart', 'POST')
     sleep(10)  # it stops answering first
 
     def loaded():
         """The plugin once Jellyfin has started again with it (no longer waiting for it)."""
-        plugin = installed(client)
+        plugin = installed(client, guid)
         return plugin if plugin and plugin.get('Status') != 'Restart' else None
 
-    return wait_for('start again with Jellyfin Enhanced', loaded, clock, sleep)
+    return wait_for(f'start again with {name}', loaded, clock, sleep)
 
 
 def wanted_settings(root):
@@ -106,6 +110,52 @@ def wanted_settings(root):
     }
 
 
+# Jellyfin's own page, in its container. The plugin adds its script to the page as it
+# is sent, but Jellyfin goes on naming the page by the file's date: a browser (or the
+# Jellyfin phone app) that opened Jellyfin before the plugin was there asks "changed
+# since?", is told no (HTTP 304), and keeps the page without the plugin for good, so
+# its search found nothing new (1.0.1, seen with the real apps; the plugin's own advice
+# is Ctrl+F5 on every device). Giving the file today's date makes every device fetch
+# the page once more, with the plugin in it.
+WEB_PAGE = '/usr/share/jellyfin/web/index.html'
+JELLYFIN_CONTAINER = (
+    'label=com.docker.compose.project=neko-jellyfin',
+    'label=com.docker.compose.service=jellyfin',
+)
+OLD_PAGE = (
+    'jellyfin: a browser or phone app that opened Jellyfin before today may still show its old page; if its '
+    'search finds nothing new, reload the page there (Ctrl+F5, or close the app and open it again)'
+)
+
+
+def refresh_page(log=print, docker=None):
+    """Every browser fetches Jellyfin's page again. True when done; a failure is said
+    (with what to do on the device instead) and never stops setup."""
+    import subprocess
+
+    if docker is None:
+        import account_setup
+
+        docker = account_setup.docker
+    try:
+        ids = docker(['ps', '-q', '--filter', JELLYFIN_CONTAINER[0], '--filter', JELLYFIN_CONTAINER[1]]).split()
+        if len(ids) != 1:
+            raise RuntimeError('Jellyfin\'s container was not found')
+        docker(['exec', ids[0], 'touch', WEB_PAGE])
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        log(OLD_PAGE)
+        return False
+    return True
+
+
+def save_settings(client, endpoint, settings, changes, wanted_values):
+    """The plugin's settings saved with `changes`, then read back: all of `wanted_values` kept."""
+    client.call(endpoint, 'POST', {**settings, **changes})
+    kept = client.call(endpoint)
+    if not isinstance(kept, dict) or any(kept.get(k) != v for k, v in wanted_values.items()):
+        raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
+
+
 def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `clock`, `sleep`: time.monotonic and time.sleep unless a test gives its own."""
@@ -113,10 +163,9 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     if not wanted:
         return [row(CHECK, 'pass', 'Switched off (onboarding.search_and_request_in_jellyfin)')]
     plugin = installed(client)
-    if plugin is None:
-        if not apply:
-            return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be installed and connected to Seerr')]
-        plugin = install(client, log, clock, sleep)
+    if plugin is None and not apply:
+        return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be installed and connected to Seerr')]
+    plugin = plugin or install(client, log, clock, sleep)
     if plugin.get('Status') != 'Active':
         # NotSupported: no build for this Jellyfin yet; Malfunctioned, Disabled: said as they are.
         raise SetupRequired(
@@ -132,9 +181,10 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     if changes and not apply:
         return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be connected to Seerr')]
     if changes:
-        client.call(endpoint, 'POST', {**settings, **changes})
-        kept = client.call(endpoint)
-        if not isinstance(kept, dict) or any(kept.get(k) != v for k, v in wanted_values.items()):
-            raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
+        save_settings(client, endpoint, settings, changes, wanted_values)
         log('jellyfin: search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)')
+    if apply:
+        # On every run, not only the one that installs it: a server set up before 1.0.1
+        # has the plugin already, and browsers that still hold the page from before it.
+        refresh_page(log)
     return [row(CHECK, 'pass')]

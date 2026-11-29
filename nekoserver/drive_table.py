@@ -28,8 +28,8 @@ ROLES = {
     'usb': ('the offline backup drive',),
 }
 NAMES_CHANGE = (
-    'The details give each drive Linux\'s own name for it (sdb1, nvme0n1p2), which can change at the next start. '
-    'NekoServer remembers a drive by the ID in its details, which you never have to type.'
+    'The short names in the details (sdb1, nvme0n1p2) are Linux\'s own and can change at the next start. '
+    'You never have to type them: NekoServer remembers each drive by its ID.'
 )
 NEVER_FORMATS = 'Setup never formats a drive and changes nothing by showing this list.'
 
@@ -48,9 +48,25 @@ ROLES_AHEAD = {}
 # The UUIDs of drives the storage page chose for files or installs while it asks the
 # offline drive (not in the settings until the approval).
 TAKEN_AHEAD = []
+# The drives chosen on the storage page before Back was pressed on the review (1.1.0):
+# {'data_ssd': a filesystem's UUID, 'media_hdd': ..., 'usb': ...}. The page asked again
+# starts from them, where they can still have the role (recommended).
+BEFORE_BACK = {}
+LOOK_AGAIN = 'r'  # typed instead of a drive's number, where the page offers it
+LOOK_AGAIN_SAID = (
+    'Tip: if a drive is missing from the list below, or you format or plug one in now, type r instead of a '
+    'number (in the setup window: Look again) and setup looks at the drives again.'
+)
 # The drives of a group's own given up as lost on the storage page (gate run C17), for the
 # finishing page: {name: {'what': the groups in words, 'apps': [...]}}.
 STARTED_EMPTY = {}
+# The drive-space warnings the person chose to go on with on the storage page, for the
+# drive space step of the same run: {'drives': the drives chosen, 'warned': the drives
+# warned about}. Kept here, not in the step's own file: the installer loads each step as a
+# module of its own (installer.load_modules), so what the wizard wrote into its copy of the
+# step the step never saw, and asked the same question again a minute after the approval
+# (1.1.0, found in a first install in a VM).
+SPACE_ACCEPTED = {}
 
 
 def role(key):
@@ -711,8 +727,8 @@ def needs(key):
 
     smallest, recommended = storage.sizes(key)
     return (
-        f'It needs at least {smallest} GB free, so a drive of {storage.drive_needed(smallest)} GB or more '
-        f'({recommended} GB or more is recommended).'
+        f'It needs at least {smallest} GB free (a drive of {storage.drive_needed(smallest)} GB or more). '
+        f'{recommended} GB or more is recommended.'
     )
 
 
@@ -844,8 +860,9 @@ def recommended(table, config):
     biggest, else any other drive; the offline backup gets a USB drive that is neither.
     With three drives that is the layout every server before 0.50.0 has. The disk Linux
     runs from is recommended only where no drive of its own can have the role; with one
-    drive of its own, both are on it. A role that has its drive already keeps it, and that
-    drive is offered for no other."""
+    drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
+    an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
+    role that has its drive already keeps it, and that drive is offered for no other."""
     chosen = has_role_already(table, config)
     if chosen['media_hdd'] is None:
         chosen['media_hdd'] = best_for(table, 'media_hdd', config, chosen, in_this_pc_first)
@@ -858,15 +875,34 @@ def recommended(table, config):
     if chosen['usb'] is None:
         usb = [row for row in drives_of_their_own(table, 'usb', config, chosen) if row['type'] == 'USB drive']
         chosen['usb'] = usb[0] if usb else None
-    return chosen
+    return {**chosen, **chosen_before_back(table, config)}
+
+
+def chosen_before_back(table, config):
+    """{role: its row} for each role the settings have no drive for and the person chose a
+    drive for before pressing Back on the review, while that drive is connected and may
+    still have the role (1.1.0: the page asked again offered setup's own choice, so a
+    drive chosen instead of it had to be found in the list again)."""
+    has = has_role_already(table, config)
+    rows = {key: saved_row(table, uuid) for key, uuid in BEFORE_BACK.items() if key in ROLES and uuid}
+    return {
+        key: row for key, row in rows.items() if row is not None and has[key] is None and not verdict(row, key, config)
+    }
 
 
 def apps_beside_media(apps, media, config):
     """The apps' drive: the one found, or the media's drive of its own when no other
-    drive of its own was found for the apps and that one can hold both."""
+    drive of its own was found for the apps and that one can hold both. Never a hard
+    disk in place of an SSD Linux runs from (1.1.0): the apps' databases are written to
+    all the time, and on a laptop's hard disk each write took so long that the apps'
+    accounts timed out and Nextcloud never finished installing (seen on a real PC with
+    one SSD, Linux's, and one hard disk). The apps then stay on the SSD, in a folder of
+    it, and the hard disk has the media and the backups."""
     if of_its_own(apps) or not of_its_own(media):
         return apps
     if verdict(media, 'data_ssd', config) or shared_verdict(media):
+        return apps
+    if apps is not None and 'SSD' in apps['type'] and 'SSD' not in media['type']:
         return apps
     return media
 
@@ -885,13 +921,20 @@ def field(key, input_fn, prompt):
     """One answer of a page: what the setup window sent for it with an earlier question
     of the page, else the question itself, asked in the terminal and in the window.
     Ctrl+D, and the window's Skip, are an empty answer."""
+    return field_and_sender(key, input_fn, prompt)[0]
+
+
+def field_and_sender(key, input_fn, prompt):
+    """field, with whether the answer is the window's own (its list for this line, sent
+    with the page): there an empty answer is a choice ("None for now"), where Enter alone
+    in the terminal takes what the question offers."""
     sent = setup_progress.page_answer(key)
     if sent is not None:
-        return '' if sent[0] == 'skip' else sent[1].strip()
+        return ('' if sent[0] == 'skip' else sent[1].strip()), True
     setup_progress.page_asks(key)
     answer = typed(input_fn, prompt)
-    setup_progress.page_answer(key)  # the window sends every field: this one's copy is not asked for twice
-    return answer
+    # The window sends every field: this one's copy is not asked for twice.
+    return answer, setup_progress.page_answer(key) is not None
 
 
 def own_page(table, key, config, skippable):
@@ -940,6 +983,26 @@ def answered(table, key, config, answer, out_fn):
     return say_taken(row, key, config, out_fn)
 
 
+def show_choices(table, key, config, out_fn):
+    """The numbered drives for the role `key`, the recommended one (or the one chosen
+    before Back) marked. Returns (that drive's row or None, whether it was chosen before)."""
+    best = recommended(table, config).get(key)
+    mark = f"  {best['number']}) " if best is not None else None
+    before = best is not None and chosen_before_back(table, config).get(key) is best
+    beside_best = '  (chosen before)' if before else '  (recommended)'
+    for line in listed(table, key, config):
+        out_fn(line + beside_best if mark and line.startswith(mark) else line)
+    return best, before
+
+
+def left_out(answer, windows, before):
+    """An answer that leaves a drive that may wait out: the window's "None for now"
+    (whatever was chosen before), or none, skip or 0 for the drive chosen before Back."""
+    if windows and not answer:
+        return True
+    return before and answer.strip().lower() in ('none', 'skip', '0')
+
+
 def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=False):
     """The drive for the role `key`, chosen by its number in the list. Nothing is typed
     back: choosing a drive formats nothing and changes nothing on it, and the choice is
@@ -953,18 +1016,20 @@ def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=F
     its own."""
     input_fn = input_fn or input  # looked up now: setup's own, or a test's stand-in
     what = asked_for(config, key)
-    best = recommended(table, config).get(key)
-    mark = f"  {best['number']}) " if best is not None else None
-    for line in listed(table, key, config):
-        out_fn(line + ('  (recommended)' if mark and line.startswith(mark) else ''))
-    best, leave = what_enter_does(best, skippable)
+    best, before = show_choices(table, key, config, out_fn)
+    best, leave = what_enter_does(best, skippable, before)
     stopped = (
         f'No drive was chosen for {role(key)}. Run  sudo bash install.sh  again to choose it; nothing was changed.'
     )
     page, name = own_page(table, key, config, skippable)
     with page:
         for _ in range(attempts):
-            answer = field(name, input_fn, f'Number of {what} ({leave}): ') or (str(best['number']) if best else '')
+            answer, windows = field_and_sender(name, input_fn, f'Number of {what} ({leave}): ')
+            if skippable and left_out(answer, windows, before):
+                return None
+            answer = answer or (str(best['number']) if best else '')
+            if answer.strip().lower() == LOOK_AGAIN and setup_progress.page_looks_again():
+                raise setup_progress.LookAgain
             if not answer:
                 return none_chosen(skippable, stopped)
             row = answered(table, key, config, answer, out_fn)
@@ -973,15 +1038,41 @@ def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=F
     raise RuntimeError(stopped)
 
 
-def what_enter_does(best, skippable):
+def what_enter_does(best, skippable, before=False):
     """(the drive Enter alone takes, or None; the words that say so). A role that may
     be left for later is left by Enter; otherwise Enter takes the drive setup would
-    choose (nothing is changed by choosing it), or stops setup when there is none."""
+    choose (nothing is changed by choosing it), or stops setup when there is none.
+    `before`: that drive is the one chosen before Back was pressed, and said as that."""
+    if skippable and before and best is not None:
+        return best, f"Enter for {best['number']}, the one you chose before; none leaves it out for now"
     if skippable:
         return None, 'Enter to skip for now'
     if best is None:
         return None, 'Enter alone stops setup here'
-    return best, f"Enter for {best['number']}, the recommended one"
+    return best, f"Enter for {best['number']}, " + ('the one you chose before' if before else 'the recommended one')
+
+
+def wait_to_look_again(why, input_fn=None, out_fn=print):
+    """No drive here can have a role, on a page that can be made again: said with what to
+    do, and waited for. Never returns: LookAgain once the person has formatted or connected
+    a drive (Enter, or the window's Look again), or setup stops with the reason (stop,
+    Ctrl+D). 1.1.0: setup stopped at once, and the whole of it had to be run again for a
+    drive formatted a minute later."""
+    input_fn = input_fn or input
+    out_fn(why.rsplit('\n', 1)[0])
+    out_fn(
+        'Format or connect a drive now (the Disks app formats one; ext4 is the safe choice). Setup waits here, '
+        'and nothing was changed.'
+    )
+    try:
+        # Not typed(): Ctrl+D (or a terminal that is gone) must stop, never look again for ever.
+        answer = input_fn('Press Enter when the drive is ready and setup looks again (type stop to end setup): ')
+    except EOFError:
+        answer = 'stop'
+    setup_progress.page_answer('again')  # the window's Look again
+    if answer.strip().lower() in ('stop', 'no', 'n', 'q', 'quit'):
+        raise RuntimeError(why)
+    raise setup_progress.LookAgain
 
 
 def none_chosen(skippable, stopped):

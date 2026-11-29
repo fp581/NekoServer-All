@@ -95,6 +95,52 @@ class PartTests(unittest.TestCase):
             person.shown[-1], 'Kept for the next run of setup. Still to do: The first thing; The third thing.'
         )
 
+    def test_show_a_login_is_on_the_parts_own_page_and_continue_answers_both(self):
+        """1.0.1: "Show a login now?" was a page of its own in the window, before the part's
+        page, whose steps have Show login buttons already. It is a field of the one page:
+        the window's Continue answers it (with nothing, as Enter alone does) and sends the
+        part's answer and switches along, so the terminal's yes/no is not asked."""
+        login = [{'id': 'jellyfin', 'title': 'Jellyfin', 'username': 'neko_1'}]
+
+        class Window(Person):
+            def prompt(self, question):
+                self.asked.append(question)
+                self.pages.append(setup_progress.page_shown())
+                setup_progress._page['answers'].update(answer='no', done='one three')
+                return ''
+
+        person = Window([])
+        with mock.patch.object(guided_setup, 'saved_logins', return_value=login):
+            self.assertEqual(person.part(), {'one', 'three'})
+        self.assertEqual(person.asked, ['Show a login now? Type its number (Enter alone: go on): '])
+        [page] = person.pages
+        self.assertEqual(
+            (page['form'], page['asking'], sorted(page['fields'])), ('part', 'show', ['answer', 'done', 'show'])
+        )
+        # Every switch on yes: the part is confirmed from the same one press.
+        Window.prompt = lambda self, question: setup_progress._page['answers'].update(answer='yes', done='') or ''
+        with mock.patch.object(guided_setup, 'saved_logins', return_value=login):
+            self.assertEqual(Window([]).part(), {'one', 'two', 'three'})
+        # In the terminal alone both are asked, on that same page.
+        person = Person(['', 'yes'])
+        with mock.patch.object(guided_setup, 'saved_logins', return_value=login):
+            self.assertEqual(person.part(), {'one', 'two', 'three'})
+        self.assertEqual([page['form'] for page in person.pages], ['part', 'part'])
+        self.assertEqual([page['asking'] for page in person.pages], ['show', 'answer'])
+
+    def test_no_other_page_is_opened_beside_the_setup_window(self):
+        """1.0.1: a browser page of QR codes and Tailscale's download page opened beside the
+        setup window, which has every code of the part on its own page."""
+        targets = [('url', 'https://tailscale.com/download')]
+        self.addCleanup(setup_progress.window_shown, False)
+        with mock.patch.object(guided_setup, 'open_targets') as opened:
+            Person(['yes']).part(targets=targets)
+            opened.assert_called_once()  # the terminal alone: the page is its only place for a code
+            opened.reset_mock()
+            setup_progress.window_shown()
+            Person(['yes']).part(targets=targets)
+            opened.assert_not_called()
+
     def test_what_was_done_in_an_earlier_run_is_not_asked_for_again(self):
         person = Person(['yes'])
         self.assertEqual(person.part(done=['one']), {'one', 'two', 'three'})
@@ -171,8 +217,8 @@ class StepQuestionTests(unittest.TestCase):
                         if owner == 'guided_setup' or path.name == 'guided_setup.py':
                             missing.append(f'{path.name}:{node.lineno}')
         self.assertEqual(missing, [])
-        # The playback test is called through a stand-in (not seen above): it has its own too.
-        self.assertIn("ask='played'", (ROOT / 'modules/onboarding.py').read_text())
+        # The playback test is not asked during the run (it is on the finishing page's list).
+        self.assertNotIn('checkpoint', (ROOT / 'modules/onboarding.py').read_text())
         js = (ROOT / 'setup-gui/setup.js').read_text(encoding='utf-8')
         self.assertNotIn('Have you completed this step successfully', js)
 

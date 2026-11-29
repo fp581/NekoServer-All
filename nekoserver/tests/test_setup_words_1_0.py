@@ -193,7 +193,9 @@ class QuestionWordsSecondRoundTests(unittest.TestCase):
 class StepInstructionsTests(unittest.TestCase):
     def test_no_is_said_as_reopening_the_instructions_with_the_windows_label(self):
         said = []
-        guided_setup.show_step(said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('played'))
+        guided_setup.show_step(
+            said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('phone_ready')
+        )
         self.assertIn(
             'Return to the terminal afterward. Answer No (in the setup window: Not yet) to reopen the instructions '
             'and try again; Enter: done',
@@ -289,7 +291,7 @@ class FinishHeadlineTests(unittest.TestCase):
 
     def test_something_waiting_is_setup_is_incomplete(self):
         heading, more, _ = self.heading(a_summary('pending', [], {}))
-        self.assertEqual((heading, more), ('Setup is incomplete. Review the remaining steps below.', ''))
+        self.assertEqual((heading, more), ('Not finished yet. What is left is listed below.', ''))
         self.assertNotIn('Your apps are installed', json.dumps(wizard.OUTCOMES))
 
     def test_something_failed_is_setup_needs_attention(self):

@@ -37,6 +37,15 @@ pub fn extra(key: &str) -> bool {
         && !key[1..].starts_with('0')
 }
 
+/// Whether a block device lsblk calls a disk is a drive at all. Memory used as swap
+/// (zram0, on CachyOS, Fedora and others) is a "disk" to lsblk, mounted as [SWAP]: the
+/// Drives page showed it as a "System drive" of 8 GB (1.1.0, seen on a laptop). The same
+/// names setup's own drive list leaves out (drive_table.py, NOT_A_DRIVE).
+pub fn a_drive(kname: &str) -> bool {
+    let name = kname.trim_end_matches(|c: char| c.is_ascii_digit());
+    !(kname.len() > name.len() && ["zram", "ram", "nbd", "loop", "sr", "fd"].contains(&name))
+}
+
 /// The disks as /api/status shows them.
 pub fn disks(cfg: &Value) -> Vec<Value> {
     let (code, said) = common::probe(&["lsblk", "-J", "-b", "-o", COLUMNS], 8);
@@ -150,6 +159,9 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
         let kname = text(&disk["kname"])
             .or_else(|| text(&disk["name"]))
             .unwrap_or_default();
+        if !a_drive(&kname) {
+            continue;
+        }
         let uuids: Vec<String> = nodes.iter().filter_map(|n| text(&n["uuid"])).collect();
         let mounts: Vec<String> = nodes
             .iter()
@@ -250,6 +262,27 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// Memory used as swap is a "disk" to lsblk, mounted as [SWAP] (zram0 on CachyOS and
+    /// Fedora): it is no drive, and was shown as a "System drive" (1.1.0).
+    #[test]
+    fn memory_used_as_swap_is_not_a_drive() {
+        let tree = json!({"blockdevices": [
+            disk("sda", vec![part("sda1", "ext4", "r", Some("/"))]),
+            {"name": "zram0", "kname": "zram0", "type": "disk", "size": 8_000_000_000u64,
+                "fstype": "swap", "mountpoint": "[SWAP]", "rota": "0"},
+            {"name": "nbd0", "kname": "nbd0", "type": "disk", "size": 0},
+        ]});
+        let shown: Vec<String> = roles(&tree).into_iter().map(|d| d.0).collect();
+        assert_eq!(shown, vec!["sda".to_string()]);
+        for name in ["zram0", "ram12", "loop3", "sr0", "nbd1", "fd0"] {
+            assert!(!a_drive(name), "{name}");
+        }
+        // A name that only begins like one of them is a drive (and so is a name with no number).
+        for name in ["sda", "nvme0n1", "mmcblk0", "vda", "srv", "zram"] {
+            assert!(a_drive(name), "{name}");
+        }
     }
 
     /// Each disk says what it is to NekoServer: the system's, a role's, the offline

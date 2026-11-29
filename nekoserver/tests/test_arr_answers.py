@@ -4,7 +4,6 @@ other apps are still connected, never a Python traceback that stops the step.
 """
 
 import importlib.util
-import json
 import sys
 import tempfile
 import threading

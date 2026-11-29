@@ -6,6 +6,10 @@ they are different kinds of knowledge:
     installed   its setup step finished and its container runs        (a program checked)
     login       NekoServer signed in to it with the saved login       (a program checked)
     address     the app answers at its address on this PC             (a program checked)
+    home        it answers at its home-network address, opened here   (a program checked)
+    remote      it answers at its Tailscale address, opened here      (a program checked)
+    account     its account was made by the accounts step             (a program recorded)
+    browser     this PC's Firefox was signed in to it, this run       (a program checked)
     tried       a person used it and said it worked                   (a person said so)
     backup      each backup that is set up has run and passed         (a program checked)
     restore     a person restored from a backup and said it worked    (a person said so)
@@ -13,6 +17,9 @@ they are different kinds of knowledge:
 Each is one of: done, failed, not_tested, waiting. Nothing a person has not tried is ever
 "done": an empty library is not a failed playback test and not a passed one, and a backup
 that exists is not a restore that was tried. There is no single "all passed".
+
+The home and remote addresses are opened from this server only: that a phone, at home
+or away, reaches them is never known here, and is never said to be.
 
 `summary` judges facts and reads nothing. `collect` reads the facts from the server.
 `record_test` keeps what a person said about a test ("it worked", "it did not", "later").
@@ -80,6 +87,7 @@ TESTS_FILE = ('reports', 'setup', 'person-tests.json')
 # Written by the TV step only when it set the TV up (modules/tv.REPORT).
 TV_REPORT = ('reports', 'tv-setup.json')
 RUNNING_STATES = ('running',)
+STEP_ID = 'step:'  # a setup step's item id: 'step:' + its name
 BROKEN_STEP = ('failed', 'blocked', 'running', 'missing')
 LONGEST_FILE = 2_000_000
 
@@ -143,6 +151,62 @@ def address(facts, app, is_installed):
     return row(NOT_TESTED, 'not_asked')
 
 
+def reached(facts, where, app, is_installed):
+    """The app answers at its home-network ('home') or Tailscale ('remote') address when
+    this server opens it. Not set up, not checked and checked are three different things."""
+    if not app.get(where + '_url'):
+        return row(NOT_TESTED, 'address_not_set_up')
+    if not is_installed:
+        return row(WAITING, 'not_installed_yet')
+    return answered_here(facts.get('reach', {}).get(where, {}).get(app['id']))
+
+
+def answered_here(answer):
+    """An address opened from this server: it answered, it did not, or it was not opened."""
+    if answer is True:
+        return row(DONE, 'answered_here')
+    if answer is False:
+        return row(FAILED, 'no_answer_here')
+    return row(NOT_TESTED, 'not_checked_from_here')
+
+
+def portal_row(facts):
+    """The at-home app menu (the gateway's own page), when the home addresses are set up."""
+    url = facts.get('portal')
+    if not url:
+        return None
+    return {'url': url, **answered_here(facts.get('reach', {}).get('home', {}).get('portal'))}
+
+
+def account(facts, app):
+    """The app's account, as the accounts step recorded it. A saved login the app refused
+    leaves unknown whether the account is there (made by hand since, say)."""
+    state = facts['logins'].get(app)
+    if state == 'verified':
+        return row(DONE, 'account_made')
+    if state == 'needs_setup':
+        return row(NOT_TESTED, 'account_not_confirmed')
+    if state in ('planned', 'started'):
+        return row(WAITING, 'account_step_not_finished')
+    return row(NOT_TESTED, 'no_login_kept')
+
+
+def browser(facts, app):
+    """This PC's Firefox and the app, from the browser sign-in report: signed in and seen
+    so in this run; signed in by an earlier run and not looked at now; or not signed in."""
+    report = facts.get('browser') or {}
+    state = (report.get('apps') or {}).get(app)
+    if state == 'signed_in':
+        if app in (report.get('checked_now') or ()):
+            return row(DONE, 'browser_signed_in_now')
+        return row(NOT_TESTED, 'browser_signed_in_earlier')
+    if state == 'not_signed_in':
+        if (report.get('reasons') or {}).get(app) == 'Firefox is open':
+            return row(WAITING, 'browser_waits_for_firefox_closed')
+        return row(NOT_TESTED, 'browser_not_signed_in')
+    return row(NOT_TESTED, 'browser_not_tried_here')
+
+
 def said(facts, test):
     """What a person said about a test (seen, not_working, later), or None: their own
     word first, else a yes to it in the TV step, else the same test passed or failed in
@@ -186,6 +250,10 @@ def app_rows(facts):
             'installed': is_installed,
             'login': login(facts, app['id'], ready),
             'address': address(facts, app['id'], ready),
+            'home': reached(facts, 'home', app, ready),
+            'remote': reached(facts, 'remote', app, ready),
+            'account': account(facts, app['id']),
+            'browser': browser(facts, app['id']),
         }
         if app['id'] in tests:
             test, needs_library = tests[app['id']]
@@ -263,6 +331,13 @@ def tv_rows(facts):
     return [{'id': test, **tried(facts, test)} for test in TV_TESTS]
 
 
+def waits_for_the_person_before(facts, step):
+    """A step earlier in the plan than `step` waits for the person (a step is blocked
+    only by the ones it comes after; one left later in the plan explains nothing)."""
+    earlier = facts['plan'][: facts['plan'].index(step)]
+    return any(step_state(facts, other) == 'needs_setup' for other in earlier)
+
+
 def step_items(facts):
     """(what makes the server need attention, what is only still pending), from the
     setup steps: a step that did not finish is the first unless it is optional; one
@@ -270,11 +345,21 @@ def step_items(facts):
     attention, pending = [], []
     for step in facts['plan']:
         state = step_state(facts, step)
+        # An optional extra is marked as one: it is listed, and stops nothing (outcome).
+        optional = {'optional': True} if step in OPTIONAL_STEPS or step in facts.get('later', ()) else {}
         if state == 'needs_setup':
-            pending.append({'id': 'step:' + step, **row(WAITING, 'step_waits_for_you', do='finish_step', step=step)})
+            item = {'id': STEP_ID + step, **optional, **row(WAITING, 'step_waits_for_you', do='finish_step', step=step)}
+            pending.append(item)
+        elif state == 'blocked' and waits_for_the_person_before(facts, step):
+            # It waits for a step that waits for the person, and runs by itself once that one
+            # is done: nothing failed here. (One blocked with no such step before it is still
+            # a fault: nothing says what it waits for.) Called failed, a server whose
+            # Tailscale sign-in was left for later read "Setup needs attention" (1.1.0, a
+            # first install in a VM).
+            pending.append({'id': STEP_ID + step, **optional, **row(WAITING, 'step_waits_for_another')})
         elif state in BROKEN_STEP:
-            item = {'id': 'step:' + step, **row(FAILED, 'step_did_not_finish', do='retry_step', step=step)}
-            (pending if step in OPTIONAL_STEPS else attention).append(item)
+            item = {'id': STEP_ID + step, **optional, **row(FAILED, 'step_did_not_finish', do='retry_step', step=step)}
+            (pending if optional else attention).append(item)
     return attention, pending
 
 
@@ -300,10 +385,11 @@ def backup_items(backups):
 
 
 def outcome(attention, pending):
-    """The page's heading: something needed failed; else something is still to do; else ready."""
+    """The page's heading: something needed failed; else something needed is still to do;
+    else ready (an optional extra left over does not make a usable server look unfinished)."""
     if attention:
         return ATTENTION
-    return PENDING if pending else READY
+    return PENDING if [item for item in pending if not item.get('optional')] else READY
 
 
 def counted(rows):
@@ -316,8 +402,11 @@ def summary(facts):
 
     {'outcome': ready | pending | attention,
      'ready': True unless something the server needs failed (pending tasks leave it True),
-     'apps': [{'id', 'name', 'url', 'local_url', 'test',
-               'states': {'installed', 'login', 'address', 'tried' (when the app has a test)}}],
+     'optional_left': how many optional extras did not finish (the outcome leaves them out),
+     'portal': None, or {'url', state...} for the at-home app menu,
+     'apps': [{'id', 'name', 'url', 'local_url', 'home_url', 'remote_url', 'test',
+               'states': {'installed', 'login', 'address', 'home', 'remote', 'account',
+                          'browser', 'tried' (when the app has a test)}}],
      'server': {'backup': one state for all backups, 'restore': one for all restores},
      'backups': [{'id', 'step', state...}], 'restores': [{'id', state...}], 'tv': [{'id', state...}],
      'attention': what failed and is needed, 'pending': what waits or was put off,
@@ -339,6 +428,10 @@ def summary(facts):
     return {
         'outcome': outcome(attention, pending),
         'ready': not attention,
+        # The optional extras still left (they never hold the outcome back).
+        'optional_left': sum(bool(item.get('optional')) for item in pending),
+        # The at-home app menu: its address and whether it answered when opened here.
+        'portal': portal_row(facts),
         # The updates and every backup of this server set up (the heading's "scheduled").
         'scheduled': facts['steps'].get('maintenance') == 'success'
         and bool(backups)
@@ -383,10 +476,12 @@ def read_object(path):
     return value if isinstance(value, dict) else {}
 
 
-def chosen_apps(config, links=None):
-    """The apps this server is meant to have, each with its address on this PC and the
-    address the phone uses when there is one."""
+def chosen_apps(config, links=None, home=None):
+    """The apps this server is meant to have, each with its address on this PC, its
+    home-network address and its Tailscale address (None where that is not set up), and
+    the one a phone uses ('url': the Tailscale one when there is one)."""
     links = links if isinstance(links, dict) else {}
+    home = home if isinstance(home, dict) else {}
     selected = list(media_services(config))
     if immich_wanted(config):
         selected.append('immich')
@@ -396,8 +491,42 @@ def chosen_apps(config, links=None):
     for app in (a for a in APPS if a in selected):
         local = f'http://127.0.0.1:{app_port(app)}/'
         url = links.get(app) if isinstance(links.get(app), str) else None
-        found.append({'id': app, 'name': APPS[app][0], 'url': url or local, 'local_url': local})
+        found.append(
+            {
+                'id': app,
+                'name': APPS[app][0],
+                'url': url or local,
+                'local_url': local,
+                'home_url': home.get(app),
+                'remote_url': url,
+            }
+        )
     return found
+
+
+def home_links(config, report):
+    """{app: its home-network address, 'portal': the at-home app menu's} from the home
+    gateway's report: only when it says it is set up, and only at a home-network address."""
+    from urllib.parse import urlsplit
+
+    import gateway_tools
+
+    if (
+        not isinstance(report, dict)
+        or report.get('status') != 'configured'
+        or not isinstance(report.get('portal'), str)
+    ):
+        return {}
+    host = urlsplit(report['portal']).hostname
+    if not gateway_tools.home_address(host):
+        return {}
+    try:
+        ports = gateway_tools.lan_ports(config)
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        return {}
+    services = report.get('services') if isinstance(report.get('services'), list) else []
+    found = {app: f'https://{host}:{port}/' for app, port in ports.items() if app in services}
+    return {**found, 'portal': report['portal']}
 
 
 def app_backup_off(config):
@@ -443,6 +572,13 @@ def step_statuses(data):
         for name, state in states.items()
         if isinstance(state, dict) and isinstance(state.get('status'), str)
     }
+
+
+def steps_for_later(data):
+    """The steps whose own work is done and whose rest is for the person, whenever they
+    like (installer.outcome's `later`: the phone, the drive for the offline copy)."""
+    states = read_object(below(data, ('installer', 'state', 'state.json')))
+    return sorted(str(name) for name, state in states.items() if isinstance(state, dict) and state.get('later') is True)
 
 
 def job_statuses(data):
@@ -541,13 +677,103 @@ def answering(apps, opener=None, timeout=5):
     return found
 
 
-def collect(config, plan, read=None):
+# Opening an address from this server: a few seconds at most, as the finishing screen waits.
+REACH_SECONDS = 3
+
+
+def home_answers(config, urls, timeout=REACH_SECONDS):
+    """{app: True | False} for each home-network address, opened from this server with the
+    home gateway's own certificate trusted (as the acceptance check does); no proxy and no
+    redirect is followed, so nothing but this server's own address is opened. {} when the
+    certificate cannot be read: then nothing is said to be checked."""
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    from neko_common import local_opener, safe_path
+
+    try:
+        ca = safe_path(app_drive(config) / 'gateway/caddy-state/caddy/pki/authorities/local/root.crt')
+        context = ssl.create_default_context(cafile=str(ca))
+    except (OSError, RuntimeError, ValueError):  # ssl.SSLError is an OSError
+        return {}
+    opener = local_opener(urllib.request.HTTPSHandler(context=context))
+    found = {}
+    for app, url in urls.items():
+        try:
+            with opener.open(url, timeout=timeout):
+                found[app] = True
+        except urllib.error.HTTPError as answer:
+            answer.close()
+            found[app] = answer.code < 500
+        except (OSError, ValueError):
+            found[app] = False
+    return found
+
+
+def remote_answers(urls, timeout=REACH_SECONDS):
+    """{app: True | False} for each Tailscale address, opened at this server's own Tailscale
+    address (never wherever a name points), its certificate checked. {} when this server's
+    Tailscale address is not known: then nothing is said to be checked."""
+    from urllib.parse import urlsplit
+
+    import gateway_tools
+
+    address = gateway_tools.tailscale_address(gateway_tools.tailscale_status())
+    if not address:
+        return {}
+    found = {}
+    for app, url in urls.items():
+        part = urlsplit(url)
+        try:
+            found[app] = gateway_tools.https_answers(part.hostname, part.port or 443, address, timeout=timeout)
+        except (OSError, ValueError, TypeError):
+            found[app] = False
+    return found
+
+
+def reaching(config, apps, portal=None):
+    """{'home': {...}, 'remote': {...}}: each address of each app (and the app menu at
+    home) opened from this server. Only addresses that are set up are opened."""
+    home = {app['id']: app['home_url'] for app in apps if app.get('home_url')}
+    if portal:
+        home['portal'] = portal
+    remote = {app['id']: app['remote_url'] for app in apps if app.get('remote_url')}
+    try:
+        return {
+            'home': home_answers(config, home) if home else {},
+            'remote': remote_answers(remote) if remote else {},
+        }
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, ImportError):
+        return {'home': {}, 'remote': {}}
+
+
+def browser_report(data, since=None):
+    """The browser sign-in report (modules/desktop.SIGNIN_REPORT) as it bears on this run:
+    'checked_now' keeps only the apps it looked at during this run (written at or after
+    `since`, when this run's plan was made). No password is in it."""
+    report = read_object(below(data, ('reports', 'browser-signin.json')))
+    at = report.get('at')
+    fresh = since is not None and isinstance(at, (int, float)) and at >= since
+    checked = report.get('checked') if isinstance(report.get('checked'), list) else []
+    return {
+        'apps': report.get('apps') if isinstance(report.get('apps'), dict) else {},
+        'reasons': report.get('reasons') if isinstance(report.get('reasons'), dict) else {},
+        'checked_now': [app for app in checked if isinstance(app, str)] if fresh else [],
+    }
+
+
+def collect(config, plan, read=None, since=None):
     """The facts `summary` judges, read from the server. `plan`: the steps this server's
     setup runs (wizard.planned). `read`: stand-ins for the parts that ask a program
-    ('containers', 'logins', 'answers', 'library'), each a function of (config, apps)."""
+    ('containers', 'logins', 'answers', 'library', 'reach'), each a function of (config,
+    apps). `since`: when this run began (its plan), so a browser sign-in seen by an
+    earlier run is not said to be seen now."""
     read = read or {}
     data = app_drive(config)
-    apps = chosen_apps(config, read_object(below(data, ('reports', 'gateway-tailnet.json'))).get('links'))
+    home = home_links(config, read_object(below(data, ('reports', 'gateway-lan.json'))))
+    links = read_object(below(data, ('reports', 'gateway-tailnet.json'))).get('links')
+    apps = chosen_apps(config, links, home)
 
     def asked(name, default):
         return read[name](config, apps) if name in read else default()
@@ -556,11 +782,15 @@ def collect(config, plan, read=None):
         'apps': apps,
         'plan': list(plan),
         'steps': step_statuses(data),
+        'later': steps_for_later(data),
         'off': switched_off(config),
         'tv': tv_set_up(config, data),
         'containers': asked('containers', lambda: container_states(config)),
         'logins': asked('logins', lambda: login_states(config)),
         'answers': asked('answers', lambda: answering(apps)),
+        'portal': home.get('portal'),
+        'reach': asked('reach', lambda: reaching(config, apps, home.get('portal'))),
+        'browser': browser_report(data, since),
         'library': asked('library', dict),
         'jobs': job_statuses(data),
         'witnessed': witnessed_tests(data),

@@ -58,8 +58,8 @@ class WordsTests(unittest.TestCase):
     def test_a_setup_or_a_job_cut_off_says_where_it_stopped(self):
         setup = found('unfinished', ['continue', 'change'], job={'kind': 'setup', 'step': 'docker', 'left': ['docker']})
         self.assertEqual(
-            wizard.found_said(setup), ['Setup was started here and stopped before it finished. It stopped at: Docker.']
-        )
+            wizard.found_said(setup), ['Setup stopped at Docker. Continue picks up there.']
+        )  # (what it says of a run cut off by a restart: tests/test_resume_checks.py)
         self.assertEqual(wizard.choice_said(setup, 'continue')[0], 'Continue unfinished setup')
         # Deep check plan 198: it said 'Goes on at "Docker"', and then showed the first page,
         # the drives and the review again (a cut-off run goes the usual way).

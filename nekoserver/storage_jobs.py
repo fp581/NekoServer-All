@@ -12,6 +12,7 @@ This file holds the one list of reasons a disk is never offered (`refusal`) and 
 way a disk is erased (`erase`): the mirror's rebuild (mirror_add.py) uses both, and no
 other code writes a partition table or a filesystem."""
 
+import contextlib
 import json
 import re
 import os
@@ -173,6 +174,14 @@ def world_now(config):
     }
 
 
+def not_a_drive(name):
+    """A block device lsblk calls a disk that is none: memory used as swap, a CD drive
+    (setup's own list leaves the same names out: drive_table.NOT_A_DRIVE)."""
+    import drive_table
+
+    return bool(drive_table.NOT_A_DRIVE.match(name))
+
+
 def describe(world):
     """One row per disk: what `refusal` needs to know of it, and what the page shows."""
     disk_type = 'loop' if testing() else 'disk'
@@ -183,6 +192,10 @@ def describe(world):
     rows = []
     for disk in world['lsblk']:
         if disk.get('type') != disk_type:
+            continue
+        if not testing() and not_a_drive(str(disk.get('name', ''))):
+            # Memory used as swap (zram0) is a "disk" to lsblk: no drive, and no row of the
+            # look (it was one, refused as "cannot tell this disk apart", 1.1.0).
             continue
         rows.append(disk_row(disk, world, counts))
     return rows
@@ -826,6 +839,19 @@ def old_copies(config, measure=du):
     return found
 
 
+def looked_again(job):
+    """A new look written before a job says how it ended. The page takes the look that is
+    there when it sees the job's end; written after the result (as until 1.1.0), a look
+    that takes a few seconds (it measures each kind) was not there yet, and the page showed
+    the old one until "Look again" was pressed: no "Move back" or "Delete the old copy"
+    after a move (seen on a real server). A look that can not be made never costs the job
+    its result."""
+    try:
+        write_state(LOOK, look(job.config), job.state)
+    except Exception as error:  # noqa: BLE001
+        job.out(f'The disks could not be looked at after the job: {error}')
+
+
 def release_problem(config, drive, copies):
     """Why the extra drive `drive` can't be given up now, or None."""
     from neko_common import INSTALL_SECTION
@@ -936,6 +962,25 @@ def disk_entry(config, disk, minimum, copies):
     }
 
 
+def drives_away(config, disks, copies):
+    """The Extra drives of the settings that no disk here is: unplugged, or gone for good.
+    Until 1.1.0 the page showed nothing of them, so a drive that died, or was given away
+    before "Stop using this drive" was pressed, could never be taken out of the settings
+    (seen on a real server: its name, its line in /etc/fstab and its folder stayed)."""
+    from neko_common import extra_drives
+
+    here = {f.get('uuid') for d in disks for f in d['filesystems']}
+    away = []
+    for name, record in sorted(extra_drives(config).items()):
+        if record.get('uuid') in here:
+            continue
+        problem = release_problem(config, name, copies)
+        away.append(
+            {'drive': name, 'drive_words': place_words(name), 'can_release': problem is None, 'why_not': problem}
+        )
+    return away
+
+
 def degraded_arrays(sys_block=SYS_BLOCK):
     """{"md-<name>": the size each member needs, in bytes} of every md array that lost a
     drive and is not rebuilding."""
@@ -983,6 +1028,7 @@ def look(config, world=None, measure=du, arrays=None):
     return {
         'at': time.time(),
         'disks': [disk_entry(config, d, minimum, copies) for d in disks],
+        'away': drives_away(config, disks, copies),
         'mirror_offers': mirrors,
         'sizes': sizes,
         'targets': kinds_targets,
@@ -1053,8 +1099,13 @@ class Job:
         self.request, self.config, self.settings_files = request, config, list(settings_files)
         self.state, self.folder, self.out = Path(state or STATE), Path(folder or RUN_FOLDER), out
         # Where the places are recorded on the OS disk (T1-17); a test's own state folder
-        # keeps its record beside its journal.
-        self.record = Path(state) / 'places.json' if state else None
+        # keeps its record beside its journal. Told by the folder itself, not by whether one
+        # was passed: a job made by another job (one cut off that is finished, or given up)
+        # is handed that job's folder, and wrote the record beside the server's journal
+        # instead of on the OS disk. A drive given up so stayed in the real record, the next
+        # setup put it back in the settings and stopped at "Drive UUID … not found" (1.1.0,
+        # found on a real server with a drive that was gone).
+        self.record = None if self.state == Path(STATE) else self.state / 'places.json'
         self.id, self.action = request['id'], request['job']
         self.started = time.time()
 
@@ -1275,6 +1326,13 @@ def use(job):
         erase(disk['by_id'], disk['serial'], disk['size_bytes'], label=f'neko-{name}', config=job.config, journal=tell)
         uuid, fstype = job.undo()['erased']['uuid'], 'ext4'
     add_drive(job, name, uuid, fstype)
+    if not os.path.ismount(extra_mount_root() / name):
+        # Unplugged while setup ran (1.1.0, tried on a real server: the job still said
+        # "ready to use" for a disk that was no longer there).
+        return (
+            f'{place_words(name)} was set up, but it is not connected now. Plug it in again and it is '
+            'used; if you no longer have it, press Stop using this drive.'
+        )
     return f'{place_words(name)} is ready to use: {row["model"] or "the disk"}, {size_words(row["size_bytes"])}.'
 
 
@@ -1289,6 +1347,21 @@ def add_settings(job, name, uuid, fstype):
     job.commit('mount', [['storage', name, {'uuid': uuid, 'fstype': fstype, 'added': True}]], drive=name)
 
 
+def mount_folder_gone(folder):
+    """The empty mount folder of a drive given up goes too, so the name is free for the
+    next drive (1.1.0: each drive given up left its folder, and a server's second Extra
+    drive ever was "d10"). Only an empty folder with nothing mounted on it can be removed
+    this way. Setup closed the folder (chattr +i) so nothing is written in it while its
+    drive is away: opened first, or it can not be removed."""
+    if not folder.is_dir() or folder.is_symlink() or os.path.ismount(folder):
+        return
+    if shutil_which('chattr'):
+        with contextlib.suppress(RuntimeError, OSError):
+            run(['chattr', '-i', str(folder)])
+    with contextlib.suppress(OSError):
+        os.rmdir(folder)
+
+
 def release(job):
     """Job A "release": an extra drive that holds nothing of NekoServer's is given up: its
     line taken out of /etc/fstab, unmounted, and taken out of the settings."""
@@ -1301,10 +1374,29 @@ def release(job):
     if problem:
         raise Stop(problem + ' Nothing was changed.')
     job.commit('release', [['storage', name, None]], drive=name)
-    drop_fstab_line(extra_mount_root() / name)
-    if os.path.ismount(extra_mount_root() / name):
-        run(['umount', str(extra_mount_root() / name)])
-    return f'{place_words(name)} is no longer used. You can unplug it.'
+    folder = extra_mount_root() / name
+    drop_fstab_line(folder)
+    connected = os.path.ismount(folder)
+    if connected:
+        run(['umount', str(folder)])
+    mount_folder_gone(folder)
+    # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
+    done = f'{place_words(name)} is no longer used. ' + (
+        'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
+    )
+    # The dashboard, the backups and the checks each keep their own copy of the drives, and
+    # setup writes them (as it does when a drive is added). Without it they kept the drive
+    # until setup next ran (1.1.0, seen on a real server: the Drives page went on showing
+    # "Extra drive d6, In use" with "Use for films, shows or music" for a drive given up).
+    # The drive is given up by now whatever setup says, so its trouble is said, not failed.
+    try:
+        setup_again(job)
+    except RuntimeError as problem:
+        return (
+            f'{done} Setup could not be run again to tell every service ({problem}); until it has, the Drives '
+            'page may still show the drive as in use. Run  sudo bash install.sh  on the server.'
+        )
+    return done
 
 
 def extra_mount_root():  # read when used: tests point it elsewhere
@@ -1356,8 +1448,25 @@ def setup_again(job):
         migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
     finally:
         os.environ.pop(LOCK_WAIT, None)
+        old_setup_logs_gone(job.state)
         if before is not None:
             os.umask(before)
+
+
+SETUP_LOGS_KEPT = 20
+
+
+def old_setup_logs_gone(folder, kept=SETUP_LOGS_KEPT):
+    """Each job that runs setup again leaves its log (setup-<job>.log); the newest twenty
+    are kept (1.1.0: none was ever removed)."""
+    try:
+        logs = sorted(Path(folder).glob('setup-*.log'), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for log in logs[kept:]:
+        with contextlib.suppress(OSError):
+            if log.is_file() and not log.is_symlink():
+                log.unlink()
 
 
 # Where the system's umask is read: the one a login starts with, so the one setup has when
@@ -2179,6 +2288,23 @@ def read_request(path):
     return request
 
 
+def request_done(path, request):
+    """The request is taken away once its job has ended, however it ended (1.1.0). The
+    control service counts a request file younger than a minute as a job on its way
+    (storage.rs, ON_ITS_WAY: the time systemd may take to start this unit), so a file
+    left behind kept the Drives page on "Working on it…" with every button off for up to
+    a minute after a job that took a second (seen on a real server: the first look).
+    Only this job's own request: a newer one is never touched."""
+    from neko_common import read_journal
+
+    try:
+        waiting = read_journal(path, FORMAT)
+        if waiting and waiting.get('id') == request.get('id'):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def run_request(request, config, settings_files, state=None, folder=None, out=print):
     """One request, start to end. look only reads; every other job holds the operation lock."""
     from neko_common import OPERATION_LOCK, hold_operation
@@ -2385,6 +2511,7 @@ def worked(job):
         job.done()
         return 0 if state == 'done' else 1
     except Refused as refused:
+        looked_again(job)  # refused for what the disks are now: the page shows that
         job.result('failed', f'{refused} Nothing was changed.')
         job.done()
         return 1
@@ -2407,9 +2534,9 @@ def worked(job):
         job.result('failed', f'The job stopped: {error}. Nothing was changed.')
         job.done()
         return 1
+    looked_again(job)
     job.result('done', message)
     job.done()
-    write_state(LOOK, look(job.config), job.state)
     return 0
 
 
@@ -2679,7 +2806,6 @@ def finish(config, settings_files, state=None, folder=None, out=print, sleep=tim
 
 
 def finish_held(job, saved):
-    config = job.config
     job.reapply(saved)
     try:
         if job.action == 'mirror_add':
@@ -2690,17 +2816,17 @@ def finish_held(job, saved):
             finish_cut_move(job, saved)
     except Stop as stop:
         state = stopped_state(read_state(JOURNAL, job.state) or saved)
+        looked_again(job)
         job.result(state, str(stop), stop.advice, power_cut=not saved.get('stopped'))
         job.done()
-        write_state(LOOK, look(config), job.state)
         return 0 if state == 'done' else 1
     except Exception as error:  # noqa: BLE001
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
+    looked_again(job)
     job.result('resumed', words, power_cut=power_cut)
     job.done()
-    write_state(LOOK, look(config), job.state)
     return 0
 
 
@@ -2730,7 +2856,15 @@ def main(argv=None):
     config = read_settings(given.config[0])
     take_places(config, given.config)
     if given.action == 'run':
-        return run_request(read_request(request_path(given.request)), config, given.config)
+        path = request_path(given.request)
+        request = read_request(path)
+        try:
+            return run_request(request, config, given.config)
+        finally:
+            request_done(path, request)
+            from neko_common import fresh_readings
+
+            fresh_readings()
     return (resume if given.action == 'resume' else finish)(config, given.config)
 
 

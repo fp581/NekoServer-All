@@ -60,20 +60,49 @@ def login_url_in(output):
     return ''
 
 
+# The setup window's page for the sign-in: everything on it, without the terminal.
+SIGN_IN_PAGE = {
+    'why': (
+        'Tailscale lets your phone reach this server from anywhere, as if you were at home, without opening '
+        'your home network to the internet. It is free for personal use.'
+    ),
+    'steps': [
+        'Open the Tailscale sign-in link below and sign in, or create a free account. Use the account you '
+        'will also use on your phone.',
+        'Press "Connect" to add this server to your account.',
+        'Keep it signed in: in the Tailscale admin console, under Machines, open this server\'s menu and choose '
+        '"Disable key expiry". Otherwise it is signed out after 180 days.',
+        'Come back here and press "Check again".',
+    ],
+    'missing': 'Setup could not get a sign-in link from Tailscale yet. Press "Not yet" to ask for a new one.',
+}
+
+
+def waiting_link():
+    """The sign-in link Tailscale holds for a sign-in under way (its status), or ''."""
+    try:
+        status = subprocess.run(
+            ['tailscale', 'status', '--json'], text=True, capture_output=True, timeout=20, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return login_url_in(status.stdout)
+
+
 def login_targets():
     # The link comes from Tailscale's control server, which can take a while on the
     # first contact (3 s was too short, and 15 s was once a second too short on the
     # test VM). Bound the wait; the daemon retains the approval flow after this CLI
     # exits, so when the CLI gave up first, its status still carries the link.
-    result = subprocess.run(
-        ['tailscale', 'up', '--json', '--timeout=45s'], text=True, capture_output=True, timeout=60, check=False
-    )
-    url = login_url_in(result.stdout)
+    # A link Tailscale already holds is used as it is: asked for again with `tailscale up`
+    # on every "Not yet", the person waited up to 45 seconds each time with nothing on the
+    # screen, and what they typed meanwhile was lost (1.1.0, seen in a first install).
+    url = waiting_link()
     if not url:
-        status = subprocess.run(
-            ['tailscale', 'status', '--json'], text=True, capture_output=True, timeout=20, check=False
+        result = subprocess.run(
+            ['tailscale', 'up', '--json', '--timeout=45s'], text=True, capture_output=True, timeout=60, check=False
         )
-        url = login_url_in(status.stdout)
+        url = login_url_in(result.stdout) or waiting_link()
     if url:
         return [('url', url)]
     if connected():
@@ -103,7 +132,7 @@ def run(context):
                 'What this is: Tailscale lets your phone and other devices reach this server '
                 'from anywhere, as if you were at home, without opening your router to the '
                 'internet. It is free for personal use.',
-                'A Tailscale sign-in page opened in the browser. Sign in (or create a free '
+                'Setup opens a Tailscale sign-in page in the browser (its address is below). Sign in (or create a free '
                 'account) with Google, Microsoft, Apple or GitHub. Use the account you will '
                 'also use on your phone.',
                 'Click "Connect" (or "Authorize") to add this server to your account.',
@@ -119,6 +148,7 @@ def run(context):
             prepare=login_targets,
             verify=connected,
             ask='tailscale_connected',
+            window=SIGN_IN_PAGE,
         )
         if not done:
             return {
