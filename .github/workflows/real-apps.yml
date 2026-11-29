@@ -48,7 +48,15 @@ jobs:
         run: |
           docker network create nekoserver-media
           # Docker Hub turns pulls away now and then (toomanyrequests): tried again.
-          up() { for _ in 1 2 3; do docker compose "$@" up -d && return; sleep 30; done; return 1; }
+          # The registries limit how fast an image is pulled (toomanyrequests): one layer
+          # at a time, the layers pulled already kept, and a longer wait each time.
+          up() {
+            for wait in 30 60 120 0; do
+              COMPOSE_PARALLEL_LIMIT=1 docker compose "$@" pull && docker compose "$@" up -d && return
+              sleep "$wait"
+            done
+            return 1
+          }
           up -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml
           up -p neko-sonarr -f nekoserver/compose/sonarr.yaml
           up -p neko-seerr -f nekoserver/compose/seerr.yaml
@@ -102,7 +110,15 @@ jobs:
       - name: Start Prowlarr with Byparr, and Jellyfin, from NekoServer's Compose files
         run: |
           docker network create nekoserver-media
-          up() { for _ in 1 2 3; do docker compose "$@" up -d && return; sleep 30; done; return 1; }
+          # The registries limit how fast an image is pulled (toomanyrequests): one layer
+          # at a time, the layers pulled already kept, and a longer wait each time.
+          up() {
+            for wait in 30 60 120 0; do
+              COMPOSE_PARALLEL_LIMIT=1 docker compose "$@" pull && docker compose "$@" up -d && return
+              sleep "$wait"
+            done
+            return 1
+          }
           up -p neko-prowlarr -f nekoserver/compose/prowlarr.yaml
           up -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml
           docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
