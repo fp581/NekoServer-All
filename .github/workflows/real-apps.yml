@@ -143,6 +143,18 @@ jobs:
           FROM: ${{ matrix.from }}
         run: git checkout --quiet "$FROM"
 
+      - name: 1.0.0 counts a folder bound in place as a drive, as 1.1.0 does
+        # 1.0.0 needed drives of their own: with the apps in a folder of the Linux disk (the
+        # runner's only disk) it stopped at "Mounted data SSD required" (fixed in 1.1.0,
+        # tests/test_for_later.py). Until the upgrade, Python's ismount also sees bind mounts.
+        if: matrix.from == 'v1.0.0'
+        run: |
+          site="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          sudo mkdir -p "$site"
+          echo 'import posixpath; posixpath.ismount = (lambda p, m=posixpath.ismount: m(p) or posixpath.realpath(p) in {line.split()[1] for line in open("/proc/self/mounts")})' \
+            | sudo tee "$site/neko-bound-mounts.pth" >/dev/null
+          echo "NEKO_BOUND_MOUNTS=$site/neko-bound-mounts.pth" >>"$GITHUB_ENV"
+
       - name: The settings of a person with one disk who chose the media apps
         working-directory: nekoserver
         run: python3 "$RUNNER_TEMP/real_setup.py" config
@@ -172,6 +184,7 @@ jobs:
         if: matrix.from != ''
         working-directory: nekoserver
         run: |
+          if [ -n "${NEKO_BOUND_MOUNTS:-}" ]; then sudo rm -f "$NEKO_BOUND_MOUNTS"; fi
           git checkout --quiet "$GITHUB_SHA"
           sudo SUDO_USER="$(id -un)" bash install.sh --profile media --apply </dev/null
 
