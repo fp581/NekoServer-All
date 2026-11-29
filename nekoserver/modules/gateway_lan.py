@@ -33,10 +33,11 @@ def move_units(data, settings=None):
         # Setup run again takes minutes, longer when an app's new version is downloaded.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/home_address.py run {configs}\n',
-        # Four minutes after the start: the gateway's own wait for a router still starting is
-        # over by then. Two looks, five minutes apart, before anything is moved.
+        # Two minutes after the start, then every five: a router that is still starting has
+        # given no address yet (nothing is done then), and a new address is followed only
+        # once it is still there a minute later (home_address.py).
         MOVE_UNITS[1]: said
-        + f'[Timer]\nOnBootSec=4min\nOnUnitInactiveSec=5min\nUnit={MOVE_UNITS[0]}\n'
+        + f'[Timer]\nOnBootSec=2min\nOnUnitInactiveSec=5min\nUnit={MOVE_UNITS[0]}\n'
         + '[Install]\nWantedBy=timers.target\n',
     }
 
@@ -90,7 +91,7 @@ def run(ctx):
         ctx.log(note)
     follow_moves(ctx)
     # The home addresses use this exact IP; a router that hands out another one after a
-    # restart moves them (NekoServer follows by itself within a quarter of an hour, but
+    # restart moves them (NekoServer follows by itself within about ten minutes, but
     # every bookmark and phone app then has the old address; the Tailscale ones are not affected).
     ctx.log(
         'Tip: in your router, reserve '

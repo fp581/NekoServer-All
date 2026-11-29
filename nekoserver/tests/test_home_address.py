@@ -50,10 +50,16 @@ class RunTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.seen = self.root / 'seen.json'
         self.config = {**SAVED, 'data_mount': str(self.root)}
-        self.said, self.setups = [], []
+        self.said, self.setups, self.slept = [], [], []
         self.here, self.rows, self.fails = False, NEW, False
+        self.meanwhile = None  # what happens during the minute between the two looks
 
-    def look(self, now=1000.0):
+    def wait(self, seconds):
+        self.slept.append(seconds)
+        if self.meanwhile:
+            self.meanwhile()
+
+    def look(self, now=1000.0, lock=None):
         import network_access
 
         def setup(config, settings, log, out=print):
@@ -67,15 +73,20 @@ class RunTests(unittest.TestCase):
             mock.patch.object(network_access, 'candidates', lambda: self.rows),
         ):
             return home_address.run(
-                ['kept.json', 'own.json'], self.said.append, lambda: now, self.seen, setup, lambda out, work: work()
+                ['kept.json', 'own.json'],
+                self.said.append,
+                lambda: now,
+                self.seen,
+                setup,
+                lock or (lambda out, work: work()),
+                self.wait,
             )
 
-    def test_the_second_look_runs_setup_again(self):
+    def test_a_new_address_still_there_a_minute_later_runs_setup_again(self):
         self.assertEqual(self.look(), 0)
-        self.assertEqual(self.setups, [])
-        self.assertIn('it has 192.168.31.11 now', self.said[0])
-        self.assertEqual(self.look(), 0)
+        self.assertEqual(self.slept, [home_address.SECOND_LOOK])
         self.assertEqual(self.setups, [('kept.json', home_address.LOG_NAME)])  # the settings kept with the release
+        self.assertIn('it has 192.168.31.11 now', self.said[0])
         self.assertIn('moved from 192.168.1.35 to 192.168.31.11', self.said[1])
         self.assertIn('are at 192.168.31.11 now', self.said[2])
         self.assertEqual(home_address.read_seen(self.seen), {})
@@ -84,9 +95,21 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.look(), 0)
         self.assertEqual(len(self.setups), 1)
 
+    def test_an_address_on_its_way_in_or_out_is_not_followed(self):
+        # Another address a minute later: looked at anew by the next run, nothing moved now.
+        self.meanwhile = lambda: setattr(self, 'rows', [{**NEW[0], 'ip': '192.168.31.99'}])
+        self.look()
+        self.assertEqual(self.setups, [])
+        self.assertEqual(home_address.read_seen(self.seen)['address'], '192.168.31.11')
+        # The saved address back within the minute (the router had been slow): forgotten.
+        self.rows, self.seen_before = NEW, self.seen.unlink()
+        self.meanwhile = lambda: setattr(self, 'here', True)
+        self.look()
+        self.assertEqual(self.setups, [])
+        self.assertEqual(home_address.read_seen(self.seen), {})
+
     def test_setup_that_does_not_finish_is_said_and_tried_again_an_hour_later(self):
         self.fails = True
-        self.look()
         self.assertEqual(self.look(), 1)
         self.assertIn('setup did not finish (setup ended with a failed step)', self.said[-1])
         self.look(now=1000.0 + 600)
@@ -94,27 +117,21 @@ class RunTests(unittest.TestCase):
         self.look(now=1000.0 + home_address.TRY_AGAIN)
         self.assertEqual(len(self.setups), 2)
 
-    def test_an_address_that_came_back_and_a_network_that_is_away_forget_the_look(self):
-        self.look()
-        self.assertTrue(home_address.read_seen(self.seen))
+    def test_a_network_that_is_away_is_waited_for_and_nothing_is_kept(self):
         self.rows = []
         self.look()
         self.assertEqual(home_address.read_seen(self.seen), {})
         self.assertIn('no home-network address now', self.said[-1])
-        self.assertEqual(self.setups, [])
+        self.assertEqual((self.setups, self.slept), ([], []))
 
     def test_an_upgrade_or_a_drive_move_at_work_is_waited_out(self):
-        import network_access
-
-        self.seen.write_text(json.dumps({'format': home_address.FORMAT, 'address': '192.168.31.11'}))
-        with (
-            mock.patch('neko_common.read_settings', return_value=self.config),
-            mock.patch.object(network_access, 'still_here', lambda config: False),
-            mock.patch.object(network_access, 'candidates', lambda: NEW),
-        ):
-            code = home_address.run(['kept.json'], self.said.append, lambda: 1.0, self.seen, None, lambda out, work: 2)
-        self.assertEqual(code, 0)
+        self.assertEqual(self.look(lock=lambda out, work: 2), 0)
         self.assertIn('looked at again afterwards', self.said[-1])
+        self.assertEqual(self.setups, [])
+        # The next run of the timer moves it, without another minute's wait for an address seen before.
+        self.slept.clear()
+        self.look()
+        self.assertEqual((len(self.setups), self.slept), (1, []))
 
 
 class SetupTests(unittest.TestCase):
@@ -160,7 +177,7 @@ class UnitTests(unittest.TestCase):
             '--config "/home/ana/NekoServer/my-config.json"\n',
             service,
         )
-        self.assertIn('OnBootSec=4min', timer)
+        self.assertIn('OnBootSec=2min', timer)
         self.assertIn('OnUnitInactiveSec=5min', timer)
         for text in units.values():
             self.assertTrue(text.startswith('[Unit]\nDescription=NekoServer '))  # one of NekoServer's own

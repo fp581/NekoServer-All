@@ -8,7 +8,7 @@ server moved to another home: every home address was dead until someone did).
 
 This job looks every few minutes (modules/gateway_lan.py installs its timer). When the
 saved address is no longer this server's and the home network gives it another one, and
-that other one is still there at the next look (an address on its way in or out is not
+that other one is still there a minute later (an address on its way in or out is not
 followed), it runs setup again without questions, as a drive change from the dashboard
 does: setup finds the new address and moves the gateway, the certificates and the shared
 folders to it. Nothing is done while the server has no home-network address at all (a
@@ -28,6 +28,7 @@ SEEN = Path('/run/nekoserver-home-address.json')
 LOG_NAME = 'home-address-setup.log'
 # After a setup run that did not work for an address, that address is tried again after this long.
 TRY_AGAIN = 3600
+SECOND_LOOK = 60  # seconds between the look that finds a new address and the one that follows it
 FORMAT = 'neko-home-address-v1'
 
 
@@ -94,7 +95,7 @@ def setup_again(config, settings, log_file, out=print):
         raise RuntimeError(problem.replace('its setup', 'setup', 1))
 
 
-def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lock=None):
+def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lock=None, sleep=None):
     """One look. Returns the exit code (0 unless setup was run and did not work)."""
     import network_access
     from neko_common import read_settings
@@ -110,10 +111,21 @@ def run(settings_files, out=print, now=time.time, seen_path=SEEN, setup=None, lo
         return 0
     old = config['gateway']['lan_ip']
     if what == 'wait':
-        if seen.get('address') != new:
-            write_seen({'address': new, 'at': now()}, seen_path)
-            out(f'Home address: {old} is no longer this server\'s; it has {new} now. Looked at again before moving')
-        return 0
+        if seen.get('address') == new:
+            return 0  # tried not long ago for this address: an hour between tries
+        write_seen({'address': new, 'at': now()}, seen_path)
+        out(f'Home address: {old} is no longer this server\'s; it has {new} now. Looked at again in a minute')
+        # The second look, a minute later, in this same run: the home addresses are back
+        # some minutes sooner than with the next run of the timer.
+        (sleep or time.sleep)(SECOND_LOOK)
+        seen = read_seen(seen_path)
+        what, new = due(
+            config, seen, now(), network_access.still_here, network_access.candidates, network_access.chosen
+        )
+        if what != 'move':
+            if what in ('same', 'none', 'offline'):
+                write_seen({}, seen_path)
+            return 0
     out(f'Home address: this server moved from {old} to {new}; running setup again so the apps follow')
     import migrate
 

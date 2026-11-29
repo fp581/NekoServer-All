@@ -3141,7 +3141,7 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             "Home addresses stopped: this server's address at home changed".into(),
             &format!(
-                "This server no longer has the address {} on your home network (a new router, or the router gave it another one), so the apps' home addresses and the shared folders don't answer for now. NekoServer moves them to the new address by itself, within about a quarter of an hour (it looks every five minutes, and then runs setup again without questions); this page then shows the new addresses. Reserve that address for this server in your router (\"DHCP reservation\"), so it stays. If this is still here after an hour, run  sudo bash install.sh  on the server. The Tailscale addresses keep working.",
+                "This server no longer has the address {} on your home network (a new router, or the router gave it another one), so the apps' home addresses and the shared folders don't answer for now. NekoServer moves them to the new address by itself, within about ten minutes (it looks every five minutes, and then runs setup again without questions); this page then shows the new addresses. Reserve that address for this server in your router (\"DHCP reservation\"), so it stays. If this is still here after half an hour, run  sudo bash install.sh  on the server. The Tailscale addresses keep working.",
                 text(&s["home_network"]["address"])
             ),
         );
@@ -6837,7 +6837,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "8751bf60029f2975f0ddeaee0fc32869a7ca5e1c11d5fd82cf1cacfd2b2ab15f";
+    const PINNED_WORDS: &str = "e03d2f3a947f049ac70cb5aca04ae09acb33bba52d13013c7c2f08c9ca0426c7";
 }
 /// The short functions 0.52.2 split out of `applications` and `backups` (Sonar S3776).
 #[cfg(test)]
