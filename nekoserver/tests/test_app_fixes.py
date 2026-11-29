@@ -630,7 +630,10 @@ class OptionalAnswersTests(unittest.TestCase):
             # Run again, answers kept, no: nothing is asked again.
             cmd, printed, asked, logs = self.gate(d, kept, ['no'])
             self.assertNotIn('--sources', cmd)
-            self.assertNotIn('--indexers', cmd)
+            # The sources step still runs, asking nothing: it adds the recommended ones
+            # Prowlarr lacks (chosen sources were left to be added by hand, 2026-11-29).
+            self.assertIn('--indexers', cmd)
+            self.assertIn('--no-picker', cmd)
             self.assertIn('--libraries', cmd)  # not a question: still done
             self.assertEqual(asked, [])
             self.assertIn('Last time, the optional questions were answered this way:', printed)
@@ -645,6 +648,7 @@ class OptionalAnswersTests(unittest.TestCase):
             cmd, printed, asked, logs = self.gate(d, kept, ['yes'])
             self.assertNotIn('--sources', cmd)
             self.assertIn('--indexers', cmd)
+            self.assertNotIn('--no-picker', cmd)
             self.assertEqual(asked, [])
             self.assertIn('Optional questions: asked again', logs)
         with tempfile.TemporaryDirectory() as d:

@@ -1,8 +1,13 @@
 {
-  "_about": "The indexers setup offers as Recommended when you add download sources (media-connect.py). Each name is a definition in Prowlarr's own catalogue; one Prowlarr no longer has is left out. The list was approved for 0.50.0 and may still be changed by the person who ships NekoServer.",
+  "_about": "The indexers setup offers as Recommended, ticked, when you add download sources (media-connect.py); an upgrade adds the ones that need no login to a Prowlarr that has sources already, each once. Each name is a definition in Prowlarr's catalogue (Torrentio is NekoServer's own, prowlarr-definitions/torrentio.yml); one Prowlarr no longer has is left out (TorrentGalaxy, whose releases come through Torrentio). The list was approved by the person who ships NekoServer for 1.2.0.",
   "indexers": [
-    "The Pirate Bay",
+    "Torrentio",
+    "1337x",
     "YTS",
-    "EZTV"
+    "EZTV",
+    "Nyaa.si",
+    "Knaben",
+    "RuTracker.org",
+    "The Pirate Bay"
   ]
 }

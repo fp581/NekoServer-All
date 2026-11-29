@@ -101,6 +101,8 @@ def check_switches(config, plan):
             'configure_libraries',
             'configure_request_providers',
             'search_and_request_in_jellyfin',
+            'streamyfin',
+            'streaming',
         ),
         'docker': ('install_engine', 'enable_service'),
         'photos': ('deploy_immich',),

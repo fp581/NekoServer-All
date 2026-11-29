@@ -16,6 +16,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from neko_common import (
+    atomic_write,
     checked_run,
     compose_image_override,
     read_settings,
@@ -353,6 +354,11 @@ def asked_fields(entry):
     return rows
 
 
+def needs_login(entry):
+    """The source asks for an account of its own (a user name, a password, a key)."""
+    return any(row['key'].lower() in AUTH_FIELDS for row in asked_fields(entry))
+
+
 def fill_fields(entry):
     """Ask for the indexer's values, each kept only when something was typed. In the setup
     window they are one small form (hidden fields for the login); in the terminal they
@@ -378,7 +384,7 @@ def provider_account_ready(entry, config):
     import guided_setup
     from types import SimpleNamespace
 
-    if config is None or not any(row['key'].lower() in AUTH_FIELDS for row in asked_fields(entry)):
+    if config is None or not needs_login(entry):
         return True
     ctx = SimpleNamespace(config=config, apply=True)
     done = guided_setup.checkpoint(
@@ -587,26 +593,35 @@ def sources_kept(existing):
     )
 
 
-def configure_indexers(root, apply, config=None):
+def configure_indexers(root, apply, config=None, picker=True, answer=None):
     """Prowlarr's download sources: chosen several at once from its own catalogue (no list
     of NekoServer's own, apart from the names marked recommended), then added one by one.
     The ones that need no login go in at once; each one that does gets its own small
     form and can be skipped; one Prowlarr refuses is said with its reason and can be
-    tried again, and the rest still go in."""
+    tried again, and the rest still go in. `picker` False: the person kept last time's
+    answer (setup run again), so the list is not shown; the recommended ones Prowlarr
+    lacks are still offered. `answer`: 'yes' or 'no' given already (the dashboard's
+    buttons), instead of the question."""
     key = app_key('prowlarr', root)
     schemas = listed('prowlarr', key, '/indexer/schema')
     existing = listed('prowlarr', key, INDEXERS)
     profiles = listed('prowlarr', key, '/appprofile')
     print(f'Prowlarr catalog: {len(schemas)} definitions; {len(existing)} configured indexers')
     added, rejected = [], []
-    if existing:
-        # Prowlarr has sources already (an update, a rerun): they stay, and the picker is
-        # not shown; it comes only while there are none (an update asks nothing after the
-        # approval, gate run D).
-        print(sources_kept(existing))
+    if existing or not picker:
+        # Prowlarr has sources already (an update, a rerun), or the answer was kept: they
+        # stay, and the picker is not shown; it comes only while there are none (an update
+        # asks nothing after the approval, gate run D). The recommended ones it lacks are
+        # added either way.
+        if existing:
+            print(sources_kept(existing))
         if apply:
             unblock_existing(key, existing)
-        remember_answer(root, 'indexers', ', '.join(str(row.get('name')) for row in existing))
+            ask = (lambda prompt: answer) if answer else None
+            for name in recommended_added(root, key, schemas, existing, profiles, ask):
+                existing.append({'name': name})
+        if existing:
+            remember_answer(root, 'indexers', ', '.join(str(row.get('name')) for row in existing))
         return
     for selected in chosen_indexers(schemas, recommended_names(), existing=existing):
         if already_there(existing, selected):
@@ -625,6 +640,83 @@ def configure_indexers(root, apply, config=None):
         print(f'Added {len(added)}: ' + ', '.join(added))
     if rejected:
         raise RuntimeError('Prowlarr refused ' + ', '.join(rejected) + '; the others were added')
+
+
+# The recommended sources setup offered to a Prowlarr that had sources already, so each
+# is offered once: one the person said no to, or took out of Prowlarr, stays out.
+RECOMMENDED_ADDED = ('appdata', 'prowlarr', 'nekoserver-recommended.json')
+# The ones waiting for an answer when nobody was there to give it (an update started from
+# the dashboard): the dashboard shows them with "Add them" and "No thanks", which run
+# this step with that answer (nekoserver-recommended-sources@yes / @no).
+RECOMMENDED_OFFER = ('reports', 'recommended-sources.json')
+
+
+def offer_waiting(root, names):
+    """The sources waiting for the dashboard's answer, or none (the file removed)."""
+    path = safe_path(Path(root).joinpath(*RECOMMENDED_OFFER))
+    if names:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, json.dumps({'sources': names}) + '\n', 0o644)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def said_together(names):
+    """'A', 'A and B', 'A, B and C'."""
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def recommended_added(root, key, schemas, existing, profiles, ask=None):
+    """An upgrade, or a rerun (Prowlarr has sources, or last time's answer was kept): the
+    recommended sources it lacks are offered with one question, the ones that need no
+    login only (RuTracker's is typed in Prowlarr, or in the picker of a first setup). Yes
+    adds them all (through Byparr where Cloudflare guards the site); no, or nobody there
+    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once.
+    Returns the names added."""
+    record = safe_path(Path(root).joinpath(*RECOMMENDED_ADDED))
+    try:
+        done = set(json.loads(record.read_text()))
+    except (OSError, ValueError, TypeError):
+        done = set()
+    offered = [
+        schemas[number - 1]
+        for number in recommended_among(schemas, recommended_names())
+        if indexer_name(schemas[number - 1]) not in done
+        and not already_there(existing, schemas[number - 1])
+        and not needs_login(schemas[number - 1])
+    ]
+    names = [indexer_name(schema) for schema in offered]
+    if ask is None and not sys.stdin.isatty():
+        offer_waiting(root, names)
+        if names:
+            print(
+                'New recommended download sources ('
+                + said_together(names)
+                + '): the dashboard asks whether to add them'
+            )
+        return []
+    offer_waiting(root, [])
+    if not offered:
+        return []
+    try:
+        wanted = questions.yes_no('new_recommended_sources', ask, sources=said_together(names))
+    except EOFError:
+        wanted = None
+    if wanted is None:
+        return []  # left for later: offered again next time
+    added = []
+    for schema, name in zip(offered, names) if wanted else ():
+        try:
+            created_indexer(prepared(schema, profiles), name, key)
+        except RuntimeError as exc:
+            print(f'{name}: not added ({exc}); add it in Prowlarr')
+            continue
+        print(f'{name}: added, a recommended download source')
+        added.append(name)
+    if not wanted:
+        print('Prowlarr is left as it is; the new recommended sources can be added in Prowlarr')
+    atomic_write(record, json.dumps(sorted(done | set(names))) + '\n', 0o640)
+    return added
 
 
 def fields_match(entry, expected):
@@ -1262,7 +1354,17 @@ def chosen_actions(args, root, config, apps, selected):
             )
         )
     if args.indexers:
-        actions.append(('indexers', lambda: configure_indexers(root, args.apply, config)))
+        actions.append(
+            (
+                'indexers',
+                lambda: configure_indexers(root, args.apply, config, not args.no_picker, args.answer_recommended),
+            )
+        )
+        if args.apply:
+            # Jellyfin's streaming finds what it plays through the same sources (p2p_stream.py).
+            import p2p_stream
+
+            actions.append(('indexers', lambda: p2p_stream.refresh_sources({**config, 'data_mount': str(root)})))
     if args.applications:
         actions.append(('applications', lambda: configure_applications(root, args.apply, apps)))
     if args.download_clients:
@@ -1280,6 +1382,16 @@ def arguments():
     parser.add_argument('--data-root', default=None, help='SSD mount with appdata')
     parser.add_argument('--apply', action='store_true', help='Write configurations through application APIs')
     parser.add_argument('--indexers', action='store_true', help='Choose from Prowlarr live catalog')
+    parser.add_argument(
+        '--no-picker',
+        action='store_true',
+        help='With --indexers: no list of sources (the answer was kept); the new recommended ones are still offered',
+    )
+    parser.add_argument(
+        '--answer-recommended',
+        choices=('yes', 'no'),
+        help='With --indexers: the answer to "add the new recommended sources?" (the dashboard\'s buttons)',
+    )
     parser.add_argument('--applications', action='store_true', help='Link Sonarr/Radarr/Lidarr to Prowlarr')
     parser.add_argument('--root-folders', action='store_true')
     parser.add_argument('--media-root')

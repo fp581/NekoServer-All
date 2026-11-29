@@ -784,7 +784,11 @@ impl Places<'_> {
             || (name == "immich" && p == self.photos)
             || (name == "nextcloud" && p == self.cloud)
             || (["radarr", "sonarr", "qbittorrent"].contains(&name) && p == library.as_path())
-            || (name == "jellyfin" && ["movies", "tv"].iter().any(|n| p == library.join(n)))
+            // streaming: P2P Stream's cache of what plays and is not kept (p2p_stream.py).
+            || (name == "jellyfin"
+                && ["movies", "tv", "streaming"]
+                    .iter()
+                    .any(|n| p == library.join(n)))
             || (name == "navidrome" && p == self.music)
             // Lidarr sees the folder both music folders are in (it moves downloads in).
             || (name == "lidarr" && self.music.parent().is_some_and(|top| p == top))
@@ -8368,9 +8372,11 @@ pub(crate) mod tests {
         }
         fs::create_dir_all(media.join("cloud/files")).unwrap();
         fs::create_dir_all(media.join("library/tv")).unwrap();
+        fs::create_dir_all(media.join("library/streaming")).unwrap();
         let one = |name: &str, source: &Path| json!({"services": {name: {"image": "sha256:1", "ports": port, "volumes": bind(source, false)}}});
         for (name, folder) in [
             ("jellyfin", media.join("library/tv")),
+            ("jellyfin", media.join("library/streaming")),
             ("navidrome", data.join("library/music")),
             ("lidarr", data.join("library")),
             ("qbittorrent", data.join("library/downloads/music")),
@@ -8387,6 +8393,7 @@ pub(crate) mod tests {
             ("sonarr", data.join("library/music")),
             ("jellyfin", data.join("library/downloads/music")),
             ("lidarr", media.join("library/tv")),
+            ("radarr", media.join("library/streaming")),
         ] {
             assert_eq!(
                 refused(&one(name, &folder), name),

@@ -40,6 +40,8 @@ WRITE = {
     'nekoserver-nextcloud-resume.service',
     'nekoserver-photo-backup.service',
     'nekoserver-photo-preservation.service',
+    # The dashboard's answer to the new recommended download sources (1.2.0): it adds them to Prowlarr.
+    'nekoserver-recommended-sources@.service',
     'nekoserver-storage.service',
     'nekoserver-storage-resume.service',
     'nekoserver-update-now@.service',

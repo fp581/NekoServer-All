@@ -3,8 +3,10 @@
 Prowlarr reads extra indexer definitions from its Definitions/Custom folder when it
 starts. NekoServer ships one: Torrentio (prowlarr-definitions/torrentio.yml). Setup copies
 it there before Prowlarr starts (and restarts Prowlarr when the file is new or changed),
-so it shows in the download-source picker like any other entry of the catalogue: not
-ticked and not recommended. The uninstaller takes the file out again.
+so it shows in the download-source picker like any other entry of the catalogue, and
+is one of the recommended ones (recommended-indexers.json), ticked: Jellyfin's P2P
+Stream finds what it plays through it (p2p_stream.py). The uninstaller takes the file out
+again.
 
 Only files NekoServer wrote are ever replaced or removed: a definition of the same name
 that someone put there by hand is left as it is.

@@ -2886,6 +2886,20 @@ fn mark_held(s: &mut Value) {
         }
     }
 }
+/// The names in setup's list of recommended download sources waiting for an answer, cut
+/// to a sensible length; anything else in the file is dropped.
+fn recommended_sources(report: &Value) -> Value {
+    let names: Vec<String> = report["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .take(20)
+        .map(|name| chars(name, 60))
+        .collect();
+    json!(names)
+}
 /// The steps of setup that failed in its last run, as setup wrote them down
 /// (installer.py, reports/setup-unfinished.json): each with its reason and, when the
 /// reason is a kind setup knows a fix for (known_fixes.py), the fix. Only what the page
@@ -3875,6 +3889,16 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!({"apps": []})
     };
+    // New recommended download sources an update found Prowlarr lacking, waiting for
+    // "Add them" or "No thanks" (media-connect.py writes the list).
+    result["recommended_sources"] = if ok {
+        recommended_sources(&common::json(
+            &data.join("reports/recommended-sources.json"),
+            64000,
+        ))
+    } else {
+        json!([])
+    };
     result["tv"] = tv(&cfg, ok.then_some(data));
     result["assistant"] = assistant(&cfg, ok.then_some(data));
     // The apps the Tailscale gateway really publishes (its own report): only those get an
@@ -4277,6 +4301,15 @@ mod os_tests {
         assert!(start.elapsed() < Duration::from_secs(1));
         // A drive that answers is shown as usual.
         assert!(usage(Path::new("/")).is_some());
+    }
+    #[test]
+    fn the_recommended_sources_waiting_are_names_only() {
+        let report = json!({"sources": ["Torrentio", "", 7, "x".repeat(200), "YTS"], "other": 1});
+        let shown = recommended_sources(&report);
+        assert_eq!(shown.as_array().unwrap().len(), 3);
+        assert_eq!(shown[0], "Torrentio");
+        assert_eq!(shown[1].as_str().unwrap().chars().count(), 60);
+        assert_eq!(recommended_sources(&json!({})), json!([]));
     }
     #[test]
     fn a_setup_step_that_failed_is_said_with_its_fix_and_the_command() {

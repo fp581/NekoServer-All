@@ -435,20 +435,22 @@ class PickerTests(unittest.TestCase):
             },
         ]
 
-    def test_torrentio_is_offered_with_its_one_line_and_not_ticked(self):
+    def test_torrentio_is_offered_with_its_one_line_and_ticked(self):
         self.assertEqual(
             self.connect.indexer_note(self.schemas[1]),
             'Finds only the films and shows Sonarr and Radarr search for; it never offers new releases on its own',
         )
         self.assertEqual(self.connect.indexer_note(self.schemas[0]), 'public, torrent')
-        # Not recommended: the recommended file does not name it, so it is never ticked.
+        # Recommended since 1.2.0 (Jellyfin's P2P Stream finds what it plays through it),
+        # so it is ticked with the others.
         names = self.connect.recommended_names()
-        self.assertNotIn('torrentio', names)
-        self.assertEqual(self.connect.recommended_among(self.schemas, names), [1])
+        self.assertIn('torrentio', names)
+        self.assertEqual(self.connect.recommended_among(self.schemas, names), [1, 2])
 
-    def test_after_the_install_enter_takes_the_recommended_ones_without_torrentio(self):
+    def test_after_the_install_enter_takes_the_ticked_ones_and_typing_adds_more(self):
         # 0.50.0's picker comes after the install with the recommended ones ticked: Enter
-        # alone adds those, and Torrentio only when it is typed (or Prowlarr has it already).
+        # alone adds those (here The Pirate Bay alone), another one only when it is typed
+        # (or Prowlarr has it already).
         recommended = self.connect.recommended_among(self.schemas, {'thepiratebay'})
         ticked = self.connect.ticked_ones(self.schemas, recommended, existing=())
         self.assertEqual(ticked, [1])

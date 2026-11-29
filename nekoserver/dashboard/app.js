@@ -5486,6 +5486,42 @@ function confirmUpgrade(tag) {
 function upgradeAtWork(release, s, asked) {
   return !!release.upgrading || (asked !== null && asked !== undefined && s.generated_at === asked);
 }
+/* The recommended download sources an update found Prowlarr lacking (1.2.0): the update
+ * had nobody to ask, so the question is here. Either answer is kept by setup, so the
+ * card goes for good; until the next reading it is hidden once answered. */
+function recommendedSourcesCard(s) {
+  const names = (Array.isArray(s.recommended_sources) ? s.recommended_sources : []).map(n => text(n)).filter(Boolean);
+  if (!names.length || state.sourcesAnswered === s.generated_at) return null;
+  const said = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  const card = el('div', 'card');
+  card.append(
+    el('strong', '', 'New recommended download sources'),
+    el(
+      'p',
+      '',
+      'This version of NekoServer recommends ' +
+        said +
+        '. Prowlarr does not have them yet. Add them? The sites that Cloudflare guards are opened through Byparr. Your own sources stay as they are.'
+    )
+  );
+  const answered = () => {
+    state.sourcesAnswered = s.generated_at;
+    render();
+  };
+  const actions = el('div', 'update-actions');
+  actions.append(
+    button(
+      'Add them',
+      () => withPin(() => appAction('update-sources', { answer: 'yes' }, 'Adding them to Prowlarr…', answered)),
+      'button small'
+    ),
+    button('No thanks', () =>
+      withPin(() => appAction('update-sources', { answer: 'no' }, 'Prowlarr is left as it is.', answered))
+    )
+  );
+  card.append(actions);
+  return card;
+}
 function nekoserverTab(s) {
   const r = s.nekoserver_release,
     job = s.backups.find(b => b.id === 'upgrade'),
@@ -5512,6 +5548,8 @@ function nekoserverTab(s) {
       )
     );
   }
+  const sources = recommendedSourcesCard(s);
+  if (sources) nodes.push(sources);
   if (upgradeAtWork(r, s, state.upgradeAsked)) {
     nodes.push(
       el(

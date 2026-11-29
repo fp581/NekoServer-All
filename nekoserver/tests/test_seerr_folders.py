@@ -280,8 +280,11 @@ class ProfileChoiceTests(unittest.TestCase):
         self.assertEqual(mc.standard_profile([{'id': 1, 'name': 'Any'}, {'id': 3, 'name': 'Standard'}])['id'], 3)
         self.assertEqual(mc.standard_profile([{'id': 2, 'name': 'Lossless'}])['id'], 2)
         self.assertFalse(hasattr(mc, 'choose'))
-        self.assertEqual(mc.recommended_names(), ['the pirate bay', 'yts', 'eztv'])
-        schemas = [{'name': 'The Pirate Bay'}, {'name': '1337x'}, {'name': 'YTS'}]
+        self.assertEqual(
+            mc.recommended_names(),
+            ['torrentio', '1337x', 'yts', 'eztv', 'nyaa.si', 'knaben', 'rutracker.org', 'the pirate bay'],
+        )
+        schemas = [{'name': 'The Pirate Bay'}, {'name': 'Some other'}, {'name': 'YTS'}]
         self.assertEqual(mc.recommended_among(schemas, mc.recommended_names()), [1, 3])  # EZTV missing: left out
 
 

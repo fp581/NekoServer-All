@@ -517,6 +517,18 @@ def streamyfin_rows(jellyfin, root, apply, wanted, with_seerr):
         return [row(streamyfin_plugin.CHECK, 'fail', f'The Streamyfin plugin could not be set up: {exc}')]
 
 
+def streaming_rows(jellyfin, root, apply, wanted):
+    """P2P Stream's rows (p2p_stream.py): streaming in Jellyfin what the server does not have."""
+    import p2p_stream
+
+    try:
+        return p2p_stream.connect(jellyfin, root, apply, wanted)
+    except SetupRequired as exc:
+        return [row(p2p_stream.CHECK, 'needs_setup', str(exc))]
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+        return [row(p2p_stream.CHECK, 'fail', f'Streaming in Jellyfin could not be set up: {exc}')]
+
+
 def configure(
     root,
     media,
@@ -528,11 +540,14 @@ def configure(
     more=None,
     search_and_request=True,
     streamyfin=True,
+    streaming=True,
 ):
     """`more`: called with Jellyfin's signed-in client for further libraries (the
     person's own folders, existing_page.libraries); its rows are added to the results.
     `search_and_request`: Jellyfin Enhanced set up and connected to Seerr once Seerr is
-    linked (jellyfin_requests.py; onboarding.search_and_request_in_jellyfin)."""
+    linked (jellyfin_requests.py; onboarding.search_and_request_in_jellyfin).
+    `streaming`: P2P Stream set up, to stream what the server does not have
+    (p2p_stream.py; onboarding.streaming)."""
     if 'jellyfin' not in apps:
         return [row('media_libraries', 'needs_setup', 'Jellyfin is required for this library workflow')]
     stored = account_store.get({'data_mount': str(root)}, 'jellyfin', verified=True)
@@ -567,6 +582,7 @@ def configure(
             results += search_and_request_rows(jf, root, apply, search_and_request)
         # Streamyfin's plugin (1.0.1) needs Jellyfin alone; Seerr's address only with Seerr.
         results += streamyfin_rows(jf, root, apply, streamyfin, 'seerr' in apps)
+        results += streaming_rows(jf, root, apply, streaming)
         return results
     finally:
         jf.close()
