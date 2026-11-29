@@ -642,7 +642,7 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(self.window.started.is_set())
         # The review as the window shows it now: setup starts.
         state = self.state()
-        self.assertEqual(state['review']['sections'][-1]['lines'], ['Apps and their data: the drive ending in BBBB'])
+        self.assertEqual(state['review']['sections'][0]['lines'], ['Apps and their data: the drive ending in BBBB'])
         self.assertEqual(self.post('api/start', {'choices': {}, 'reviewed': state['revision']}), {'ok': True})
         self.assertTrue(self.window.started.is_set())
 
@@ -1230,6 +1230,16 @@ class WindowPlacementTests(unittest.TestCase):
         self.assertEqual(setup_gui.window_position((1366, 768)), '60,228')
         self.assertEqual(setup_gui.window_position((1024, 600)), '0,60')  # narrow and short: as far up as needed
         self.assertEqual(setup_gui.window_position((800, 480)), '0,0')
+
+    def test_taller_where_the_screen_has_room(self):
+        """1.1.0 review: at 480 rows a page was a small box to scroll in. The window is as
+        tall as 820 rows where the screen allows, and never taller than the screen."""
+        self.assertEqual(setup_gui.window_size((1920, 1080)), ('1180', '820'))
+        self.assertEqual(setup_gui.window_position((1920, 1080), ('1180', '820')), '60,200')
+        self.assertEqual(setup_gui.window_size((1366, 768)), ('1180', '648'))
+        self.assertEqual(setup_gui.window_position((1366, 768), ('1180', '648')), '60,60')
+        self.assertEqual(setup_gui.window_size((800, 480)), ('1180', '480'))  # never smaller than before
+        self.assertEqual(setup_gui.window_size(None), ('1180', '640'))
 
     def test_the_screen_size_comes_from_xrandr_or_is_unknown(self):
         xrandr_says = 'Screen 0: minimum 320 x 200, current 2560 x 1440, maximum 16384 x 16384\n'

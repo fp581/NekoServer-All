@@ -525,6 +525,8 @@ def window(key, choices=None, **values):
         'above': bool(Q[key].get('above')),
         'skip': asked['skip'],
         'skip_label': asked['skip_label'] or SKIP,
+        # Enter alone takes the first in the terminal: the window shows it as the main button.
+        'first': asked['how'] == FIRST_OF_TWO,
     }
     if asked['kind'] == 'yesno':
         page['choices'] = [{'answer': 'yes', 'label': asked['yes']}, {'answer': 'no', 'label': asked['no']}]

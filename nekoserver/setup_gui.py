@@ -102,7 +102,11 @@ APP_BROWSERS = (
     'microsoft-edge-stable',
     'microsoft-edge',
 )
-WINDOW = ('1180', '480')  # the small window's size; it is placed low on the screen
+WINDOW = ('1180', '480')  # the smallest the window is opened at; it is placed low on the screen
+# As tall as this where the screen has room (1.1.0 review: at 480 rows, after the header,
+# the stages and the notice, a page was a box of 150 to 270 rows to scroll in). The window
+# still leaves the top of the screen, and the terminal there, in sight.
+TALLEST = 820
 LARGEST_BODY = 40_000  # a page of fields, each up to setup_progress.LONGEST_ANSWER
 # Seconds a connection may stay silent while its request comes in. Without a limit, a
 # connection that sent half a request held a thread of setup's own process for good,
@@ -439,10 +443,14 @@ class Window:
                 'button': explanations.APPLY if again else explanations.INSTALL,
                 'intro': explanations.REVIEW_INTRO_AGAIN if again else explanations.REVIEW_INTRO,
                 'note': explanations.CHOOSE_NOTE_AGAIN if again else explanations.CHOOSE_NOTE,
-                'sections': [{'title': title, 'lines': lines} for title, lines in explanations.review(self.config)]
-                + (
-                    [{'title': explanations.STORAGE_HEADING, 'lines': self.storage_lines}] if self.storage_lines else []
-                ),
+                # Where the files go first: the one choice on the review that is about the
+                # person's own drives (1.1.0 review: it was the last card, below the fold).
+                'sections': (
+                    [{'title': explanations.STORAGE_HEADING, 'lines': self.storage_lines, 'wide': True}]
+                    if self.storage_lines
+                    else []
+                )
+                + [{'title': title, 'lines': lines} for title, lines in explanations.review(self.config)],
             }
 
     def _installs(self, extra):
@@ -861,6 +869,16 @@ def screen_size(config, run=subprocess.run):
     return (int(match[1]), int(match[2])) if match and result.returncode == 0 else None
 
 
+def window_size(screen, margin=60):
+    """The window's (width, height): taller on a screen that has room for it, never more
+    than the screen less a margin above and below, never less than WINDOW. Without the
+    screen's size, a height most screens have (768 rows less the desktop's bars)."""
+    if not screen:
+        return (WINDOW[0], '640')
+    height = max(int(WINDOW[1]), min(TALLEST, screen[1] - 2 * margin))
+    return (WINDOW[0], str(height))
+
+
 def window_position(screen, size=WINDOW, margin=60):
     """Where the small window goes: low on the screen, a little in from the left, and
     always wholly on the screen (a laptop's 768 rows are not a monitor's 1080)."""
@@ -874,19 +892,20 @@ def open_window(config, url):
     """Open the page as a small window of the desktop user's browser. False when there is
     no desktop or no browser to open it with (setup goes on in the terminal alone)."""
     browser = next((found for found in (find_program(name) for name in APP_BROWSERS) if found), None)
+    screen = screen_size(config) if browser or find_program('firefox') else None
+    size = window_size(screen)
     if browser:
         argv = [
             browser,
             '--app=' + url,
-            '--window-size=' + ','.join(WINDOW),
+            '--window-size=' + ','.join(size),
             '--no-first-run',
             '--no-default-browser-check',
         ]
-        screen = screen_size(config)
         if screen:
-            argv.append('--window-position=' + window_position(screen))
+            argv.append('--window-position=' + window_position(screen, size))
     elif find_program('firefox'):
-        argv = [find_program('firefox'), '--new-window', url, '--width', WINDOW[0], '--height', WINDOW[1]]
+        argv = [find_program('firefox'), '--new-window', url, '--width', size[0], '--height', size[1]]
     elif find_program('xdg-open'):
         argv = [find_program('xdg-open'), url]
     else:

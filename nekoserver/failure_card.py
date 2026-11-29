@@ -112,8 +112,10 @@ def you_can_do(reason, fix, tried_out, waits=False):
         ]
     return [
         'What you can do',
-        f'Retry now. Or go on and retry later: run  {RUN_AGAIN}  again and it tries only what did not finish. '
-        'The details say what the step reported.',
+        # Not "Retry now": while setup runs there is no button for it yet (1.1.0 review);
+        # the retry is offered once the other steps are done.
+        f'Setup offers to retry it once the other steps are done. Or retry later: run  {RUN_AGAIN}  again '
+        'and it tries only what did not finish. The details say what the step reported.',
     ]
 
 

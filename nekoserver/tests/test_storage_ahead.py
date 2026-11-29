@@ -36,7 +36,10 @@ class ChangesTests(unittest.TestCase):
         The page has its own heading, and says itself which drives cannot be used and how
         to make them usable (the one thing only the terminal's text had said)."""
         page = (ROOT / 'setup-gui/setup.js').read_text()
-        self.assertIn("['pick', 'retry', 'logins', 'drives', 'part', 'storage'].includes(page?.form)", page)
+        self.assertIn(
+            "['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form)",
+            page,
+        )
         self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
         self.assertIn('rows.push(...unusableDrives(page));', page)
         self.assertIn("text: 'Cannot be used yet:'", page)
