@@ -442,7 +442,6 @@ def main(argv=None):
     """The job: sign in what is still to sign in, once Firefox is closed; take the job
     away when every app is signed in."""
     import argparse
-    import sys
     from types import SimpleNamespace
 
     from modules import desktop, tv

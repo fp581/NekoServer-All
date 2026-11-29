@@ -7,7 +7,6 @@ Does not mount remote shares, add trackers, or handle secrets.
 
 import argparse
 import json
-import os
 import re
 import urllib.parse
 from pathlib import Path

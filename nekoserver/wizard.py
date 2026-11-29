@@ -23,7 +23,6 @@ import setup_gui
 import setup_progress
 import setup_stages
 from neko_common import (
-    ASSISTANT,
     VERSION,
     atomic_json,
     dashboard_port,

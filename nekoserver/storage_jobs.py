@@ -2806,7 +2806,6 @@ def finish(config, settings_files, state=None, folder=None, out=print, sleep=tim
 
 
 def finish_held(job, saved):
-    config = job.config
     job.reapply(saved)
     try:
         if job.action == 'mirror_add':

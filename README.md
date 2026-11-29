@@ -107,16 +107,20 @@ Without a desktop, the same pages are asked in the terminal:
 
 ## What setup asks, once
 
-1. **What this server should do** (the switches above).
-2. **Where things go**: a drive for each line, chosen from a list. Nothing is typed, and choosing changes nothing on a drive. A drive with less free space than recommended is said right then, and you choose whether to go on with it.
-3. **Films, shows or music you already have** (optional): use a folder where it is, save new ones there too, or copy it into the library. A music folder on a network share can be backed up with the music.
-4. **Your backups**: when they run and how many are kept.
-5. **Your app accounts**: strong passwords made for you (Enter takes this), or your own logins, on one page, with the dashboard PIN and the shared folders' password. **Show login** shows any of them later, in the window and in the terminal. On a first install the same page asks for a **backup password**, typed twice, with either choice: you choose it yourself because you need it to open the saved app logins in your backups on a new or rebuilt server. It cannot be recovered or shown again, so write it down.
-6. **Review and install**: one page lists everything that will happen, and one button starts it.
+Setup has six stages. It shows which one you are in at the top of its window, and as a heading in the terminal.
 
-Then setup works on its own. After the approval only these stop it: signing in to Tailscale, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them; Torrentio is in the list too, not ticked, and finds only what Sonarr and Radarr search for), the phone page, and Ask Neko's model if you switched it on. A drive short of room that could not be measured before the approval is asked about when setup reaches it. Playing a film in Jellyfin is not asked during the run: the last page lists it under the things to try. The alerts and outage addresses, if you switched those on, are asked when setup reaches them. If a step does not finish it says why, what usually fixes it, and offers **Retry this step**.
+1. **Choose what you want.** The four apps, each with a switch. The extras (a TV, phone alerts, an outage warning, an AI assistant, a NAS, backup cards) are under **More options**.
+2. **Choose storage.** A drive for each line, chosen from a list, with a recommended one already chosen. Nothing is typed, and choosing changes nothing on a drive. A drive with less free space than recommended is said right then, and you choose whether to go on with it. If you already have films, shows or music, you can use their folders where they are or copy them into the library.
+3. **Set up access.** One question about the backups: setup says when they run and how many are kept, and Enter keeps that. Then your app logins: strong passwords made for you (Enter takes this), or your own. On a first install you also choose a **backup password**, typed twice. You need it to open your saved app logins on a new or rebuilt server, and it cannot be recovered, so write it down.
+4. **Review.** One page lists everything that will happen, and one button starts it.
+5. **Install.** Setup works on its own and shows its steps under a few headings. After the approval only these stop it: signing in to Tailscale, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them), and, if you switched them on, Ask Neko's model and the addresses for phone alerts and outage warnings.
+6. **Ready.** The last page shows each app with its address at home and its address away from home, which backups have run, and what still waits for you.
 
-Afterwards one page helps you **connect your phone**, and the last page says what is ready, what a program checked, what you tried yourself and what is still waiting for you.
+**When setup stops for you**, the page has everything in one place: what to do, why, the link, **Open again** and **Check again**. Setup opens a page in your browser once, not every time you answer "Not yet".
+
+**When a step does not finish**, setup says what failed, what still works, what you can do, and whether it is safe to try again, with **Retry this step**.
+
+**What can wait.** Setting up your phone and choosing a USB drive for the offline copy can be left for later; the server is ready without them. Playing a film in Jellyfin is not asked during the run: the last page lists it under the things to try.
 
 Run `sudo bash install.sh` again at any time: it keeps your answers and asks only about what is new. On a server that is set up it says so: nothing changes until you approve.
 
