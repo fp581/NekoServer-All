@@ -192,7 +192,7 @@ class RefreshTests(unittest.TestCase):
             ):
                 p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
             self.assertEqual(len(jellyfin.settings['Indexers']), 2)
-            self.assertTrue({'Streaming films', 'Streaming shows'} <= {f['Name'] for f in jellyfin.libraries})
+            self.assertLessEqual({'Streaming films', 'Streaming shows'}, {f['Name'] for f in jellyfin.libraries})
             with (
                 mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
                 mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
