@@ -368,6 +368,18 @@ if "$apply"; then
       exit 1
     fi
   fi
+  # Is this folder the newest release? A folder never brought up to date (git pull)
+  # holds the release it was downloaded as, and setup then found no update to offer
+  # (release_folder.py). Asked at a terminal only: never in a dashboard upgrade
+  # (NEKOSERVER_KEEP_SYSTEM), nor again after the folder was just updated.
+  if ! "$recover" && ! "$finish" && [[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]] &&
+    command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    code=0
+    python3 "$ROOT/release_folder.py" || code=$?
+    if ((code == 10)); then
+      NEKOSERVER_RELEASE_CHECKED=1 exec bash "$ROOT/install.sh" "$@"
+    fi
+  fi
   if ! "$recover"; then
     # The update and packages go on the system disk; the apps and data go on the SSD
     # and HDD, which the wizard checks once you have picked them. Stop before changing

@@ -1,4 +1,4 @@
-# NekoServer v1.2.0
+# NekoServer v1.2.1
 
 NekoServer turns a PC running **Arch Linux**, **Nyarch**, **Debian**, **Ubuntu**, **Fedora**, **RHEL** (and Rocky Linux, AlmaLinux) or **openSUSE** into a home media server: your own Netflix-style video library, photo backup from your phone, music streaming, and a private cloud drive. One command sets up the apps, creates their accounts, connects them together, sets up your phone, makes them reachable from anywhere through **Tailscale** (privately, only for your own devices) and schedules backups.
 
@@ -159,9 +159,10 @@ Your settings are saved in `my-config.json` next to the installer. The wizard cr
 **Updating to a newer release.** In the `NekoServer-All/nekoserver` folder:
 
 ```bash
-git pull
 sudo bash install.sh
 ```
+
+When GitHub has a newer release than the folder holds (on your release channel), it says so first and asks whether to get it (`git pull` in this folder). Enter takes it: the folder is brought up to date (fast-forward only, so a change of your own in it is never overwritten) and setup starts again with the new files, offering **Review this update**. Without the internet, or for a folder not made with `git clone`, it says so and goes on with the files it has. Running `git pull` yourself first does the same. From the dashboard: **Updates** page, **NekoServer** tab, **Check for updates**, then **Upgrade NekoServer**.
 
 Your `my-config.json` stays where it is (git does not touch it); setup updates what changed, builds the runtime for the new version and keeps everything else. Steps the new release added are added to your settings' profiles (the log names them); a step you took out yourself stays out. Read the new version's *Upgrade notes* in [CHANGELOG.md](../CHANGELOG.md) first.
 

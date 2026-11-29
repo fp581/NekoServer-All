@@ -1,0 +1,150 @@
+"""install.sh looks for a newer NekoServer release than its folder holds, and offers to
+get it (release_folder.py): a folder never brought up to date found no update to offer
+(the user, updating from 1.1.0 to 1.2.0)."""
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import release_folder
+from neko_common import VERSION
+
+
+def release(tag, prerelease=False, draft=False):
+    return {'tag_name': tag, 'prerelease': prerelease, 'draft': draft}
+
+
+def bumped(by=1):
+    major, minor, patch = (int(n) for n in VERSION.split('.'))
+    return f'v{major}.{minor + by}.0'
+
+
+class Answer(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def opener(listed):
+    def open_(request, timeout):
+        assert request.full_url == release_folder.RELEASES
+        if isinstance(listed, Exception):
+            raise listed
+        return Answer(json.dumps(listed).encode())
+
+    return open_
+
+
+class NewestTests(unittest.TestCase):
+    def test_the_stable_channel_gets_the_newest_stable_release(self):
+        listed = [release('v1.1.0'), release('v1.2.0'), release('v1.3.0-beta', prerelease=True)]
+        self.assertEqual(release_folder.newest(listed, 'stable', '1.1.0'), 'v1.2.0')
+        self.assertEqual(release_folder.newest(listed, 'beta', '1.1.0'), 'v1.3.0-beta')
+
+    def test_nothing_newer_drafts_and_odd_tags_are_no_release(self):
+        listed = [release('v1.1.0'), release('v9.0.0', draft=True), release('V9.1.0'), 'junk']
+        self.assertIsNone(release_folder.newest(listed, 'stable', '1.1.0'))
+        self.assertIsNone(release_folder.newest({'message': 'rate limited'}, 'stable', '1.1.0'))
+
+    def test_the_stable_of_the_same_numbers_beats_its_beta(self):
+        listed = [release('v1.2.0-beta', prerelease=True), release('v1.2.0')]
+        self.assertEqual(release_folder.newest(listed, 'beta', '1.1.0'), 'v1.2.0')
+
+    def test_a_release_marked_pre_release_is_not_stable(self):
+        self.assertIsNone(release_folder.newest([release('v1.2.0', prerelease=True)], 'stable', '1.1.0'))
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / '.git').mkdir()
+        self.asked, self.ran = [], []
+
+    def check(self, listed, answer='', pulled_to=None, code=0):
+        def run(command, **kwargs):
+            self.ran.append(command)
+            if pulled_to:
+                (self.root / 'neko_common.py').write_text(f"VERSION = '{pulled_to}'\n")
+            return subprocess.CompletedProcess(command, code, '', 'fatal: Not possible to fast-forward')
+
+        def ask(prompt):
+            self.asked.append(prompt)
+            if answer is None:
+                raise EOFError
+            return answer
+
+        out = io.StringIO()
+        with mock.patch('sys.stdout', out):
+            result = release_folder.check(self.root, ask, opener(listed), run)
+        return result, out.getvalue()
+
+    def test_a_newer_release_is_got_with_git_pull_and_setup_starts_again(self):
+        tag = bumped()
+        result, said = self.check([release(tag)], pulled_to=tag[1:])
+        self.assertEqual(result, release_folder.UPDATED)
+        self.assertIn(f'NekoServer {tag} is out; this folder holds {VERSION}', said)
+        [command] = self.ran
+        # Fast-forward only: the person's own changes are never overwritten.
+        self.assertEqual(command[-6:], ['git', '-C', str(self.root), 'pull', '--ff-only', '--quiet'])
+
+    def test_no_means_setup_goes_on_with_this_folder(self):
+        result, said = self.check([release(bumped())], answer='n')
+        self.assertEqual((result, self.ran), (0, []))
+        self.assertIn(f'goes on with {VERSION}', said)
+        result, _ = self.check([release(bumped())], answer=None)  # Ctrl+D
+        self.assertEqual((result, self.ran), (0, []))
+
+    def test_a_pull_that_fails_is_said_and_setup_goes_on(self):
+        result, said = self.check([release(bumped())], code=1)
+        self.assertEqual(result, 0)
+        self.assertIn('Not possible to fast-forward', said)
+        self.assertIn('git pull', said)
+
+    def test_a_folder_without_git_is_told_where_to_download(self):
+        (self.root / '.git').rmdir()
+        result, said = self.check([release(bumped())])
+        self.assertEqual((result, self.asked), (0, []))
+        self.assertIn(release_folder.PAGE, said)
+
+    def test_up_to_date_asks_nothing_and_says_nothing(self):
+        result, said = self.check([release(f'v{VERSION}')])
+        self.assertEqual((result, self.asked, said), (0, [], ''))
+
+    def test_no_internet_never_stops_setup(self):
+        result, said = self.check(OSError('no route'))
+        self.assertEqual((result, self.asked), (0, []))
+        self.assertIn('going on with this folder', said)
+
+    def test_a_beta_server_is_offered_betas(self):
+        (self.root / 'my-config.json').write_text(json.dumps({'maintenance': {'nekoserver_channel': 'beta'}}))
+        tag = bumped() + '-beta'
+        result, said = self.check([release(tag, prerelease=True)], answer='n')
+        self.assertIn(tag, said)
+
+
+class InstallScriptTests(unittest.TestCase):
+    def test_install_sh_asks_at_a_terminal_only_and_starts_again_after_an_update(self):
+        script = (ROOT / 'install.sh').read_text()
+        self.assertIn('python3 "$ROOT/release_folder.py"', script)
+        self.assertIn('[[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]]', script)
+        self.assertIn('NEKOSERVER_RELEASE_CHECKED=1 exec bash "$ROOT/install.sh" "$@"', script)
+        self.assertEqual(release_folder.UPDATED, 10)
+
+    def test_the_same_list_as_the_dashboard(self):
+        rust = (ROOT / 'runtime/src/updates.rs').read_text()
+        self.assertIn(release_folder.RELEASES, rust)
+
+
+if __name__ == '__main__':
+    unittest.main()

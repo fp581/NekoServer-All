@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.1 — (in progress)
+
+A clear way to update a server that runs an older release.
+
+### Added
+- **`sudo bash install.sh` offers the newest release.** When GitHub has a newer release than the folder holds (on the server's release channel), setup says so before it starts and asks to get it (`git pull`, fast-forward only). Setup then starts again with the new files and offers **Review this update**. Before, a folder never brought up to date with `git pull` found nothing to update and only offered to change settings.
+- **Check for updates on the NekoServer tab.** The tab offered a new release only once the daily check had seen it, so a release published after that day's check waited until the next day. The button looks now. (Until a server runs 1.2.1, the same button on the **Apps** tab does it.)
+
 ## v1.2.0 — (in progress)
 
 Stream what the server doesn't have, inside Jellyfin. Download sites that Cloudflare guards work. A longer list of recommended download sources, ticked and really added.

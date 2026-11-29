@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Before setup starts: is this folder the newest NekoServer release? (README.md,
+"Updating NekoServer").
+
+A server is updated by running  sudo bash install.sh  in its NekoServer-All folder, and
+setup offers "Review this update" when the folder holds a newer release than the server
+runs. A folder that was never brought up to date (git pull) still holds the release it
+was downloaded as, so setup found nothing to update and only offered to change settings
+(the user, updating from 1.1.0 to 1.2.0). This looks first: when GitHub has a newer
+release than the folder on the server's channel, it says so and, for a folder made with
+git clone, offers to get it (git pull, as the folder's owner). install.sh then starts
+again with the new files.
+
+  python3 release_folder.py
+
+Exit 0: go on with this folder. Exit 10: the folder now holds the newer release; run
+install.sh again. Nothing here stops setup: no internet, GitHub not answering, a folder
+git cannot update are said in a line, and setup goes on with the files it has."""
+
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from neko_common import MY_SETTINGS, SHARED, VERSION
+
+ROOT = Path(__file__).resolve().parent
+# The list the dashboard's daily check reads (runtime/src/updates.rs RELEASES).
+RELEASES = 'https://api.github.com/repos/fp581/NekoServer-All/releases?per_page=30'
+PAGE = 'https://github.com/fp581/NekoServer-All/releases'
+TIME_LIMIT = 15
+UPDATED = 10  # install.sh: the folder changed, start again
+TAG = re.compile(SHARED['release_tag'])
+
+
+def version(tag):
+    """((1, 2, 0), beta) from a release's tag, or None for a tag that is no release."""
+    match = TAG.fullmatch(str(tag))
+    if not match:
+        return None
+    return tuple(int(n) for n in match.groups()[:3]), match.group(4) is not None
+
+
+def numbers(text):
+    return tuple(int(n) for n in text.split('.'))
+
+
+def newest(releases, channel, current):
+    """The tag of the newest release newer than `current` on `channel`, or None: the
+    dashboard's rule (updates.rs newest_release). Never a draft; on the stable channel
+    never a beta, nor a release GitHub marks as a pre-release."""
+    best = None
+    for release in releases if isinstance(releases, list) else []:
+        if not isinstance(release, dict) or release.get('draft'):
+            continue
+        found = version(release.get('tag_name', ''))
+        if found is None:
+            continue
+        found_numbers, beta = found
+        if channel != 'beta' and (beta or release.get('prerelease')):
+            continue
+        rank = (found_numbers, not beta)
+        if found_numbers > numbers(current) and (best is None or rank > best[0]):
+            best = (rank, release['tag_name'])
+    return best[1] if best else None
+
+
+def channel(root=ROOT):
+    """The server's release channel (maintenance.nekoserver_channel): stable unless beta."""
+    try:
+        saved = json.loads((root / MY_SETTINGS).read_text())
+    except (OSError, ValueError):
+        return 'stable'
+    wanted = saved.get('maintenance', {}).get('nekoserver_channel') if isinstance(saved, dict) else None
+    return 'beta' if wanted == 'beta' else 'stable'
+
+
+def releases(opener=urllib.request.urlopen):
+    """GitHub's list of releases, or None when it could not be read."""
+    request = urllib.request.Request(
+        RELEASES, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'NekoServer-setup'}
+    )
+    try:
+        with opener(request, timeout=TIME_LIMIT) as answer:
+            return json.loads(answer.read(2_000_000))
+    except (OSError, ValueError):
+        return None
+
+
+def owner(root=ROOT):
+    """The account the folder belongs to: git runs as it, so its files stay the person's."""
+    try:
+        return pwd.getpwuid(root.stat().st_uid).pw_name
+    except (KeyError, OSError):
+        return None
+
+
+def git(root, *args, run=subprocess.run, user=None):
+    command = ['git', '-C', str(root), *args]
+    if user and user != 'root' and os.geteuid() == 0:
+        command = ['runuser', '-u', user, '--', *command]
+    return run(command, capture_output=True, text=True, timeout=300)
+
+
+def folder_version(root=ROOT):
+    """The release the folder's files are now (neko_common.py VERSION), or None."""
+    try:
+        text = (root / 'neko_common.py').read_text()
+    except OSError:
+        return None
+    match = re.search(r"^VERSION = '(\d+\.\d+\.\d+)'", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def brought_up_to_date(root, tag, run=subprocess.run):
+    """git pull in the folder (fast-forward only: the person's own changes are never
+    overwritten). True when the folder now holds `tag` or newer; what went wrong is said."""
+    user = owner(root)
+    pulled = git(root, 'pull', '--ff-only', '--quiet', run=run, user=user)
+    now = folder_version(root)
+    if pulled.returncode == 0 and now is not None and numbers(now) >= version(tag)[0]:
+        print(f'This folder now holds NekoServer {now}.')
+        return True
+    why = (pulled.stderr or pulled.stdout or '').strip().splitlines()
+    print(
+        f'The folder could not be brought up to date ({why[-1] if why else "git did not say why"}). '
+        f'Setup goes on with {VERSION}. To update by hand: run  git pull  in {root}, then  sudo bash install.sh.'
+    )
+    return False
+
+
+def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.run):
+    """UPDATED when the folder was brought up to date, else 0 (see the module's words)."""
+    found = releases(opener)
+    if found is None:
+        print('Could not look up the newest NekoServer release (no internet?); going on with this folder.')
+        return 0
+    tag = newest(found, channel(root), VERSION)
+    if tag is None:
+        return 0
+    print(f'\nNekoServer {tag} is out; this folder holds {VERSION}.')
+    if not (root / '.git').exists():
+        print(
+            f'This folder was not made with git clone, so it cannot be updated from here. Download {tag} '
+            f'from {PAGE}, then run  sudo bash install.sh  in its folder. Setup goes on with {VERSION} now.'
+        )
+        return 0
+    try:
+        answer = ask(f'Get {tag} now and update with it (git pull in this folder)? [Y/n] ').strip().lower()
+    except EOFError:
+        answer = 'n'
+    if answer not in ('', 'y', 'yes'):
+        print(f'Setup goes on with {VERSION}.')
+        return 0
+    return UPDATED if brought_up_to_date(root, tag, run) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(check())

@@ -5584,6 +5584,13 @@ function nekoserverTab(s) {
   } else {
     nodes.push(el('p', '', 'Up to date.'));
   }
+  // The daily check looks for a new release once a day; a release out since then was
+  // not offered until the next day, with no way to look sooner from here (1.2.1).
+  const look = el('div', 'update-actions');
+  look.append(
+    button('Check for updates', () => withPin(() => appAction('update-check', {}, 'Looking for a new release…')))
+  );
+  nodes.push(look);
   nodes.push(
     el(
       'p',
