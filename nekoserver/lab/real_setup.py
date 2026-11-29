@@ -21,7 +21,6 @@ import json
 import re
 import subprocess
 import sys
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -95,15 +94,9 @@ def running_containers():
     return set(names.split())
 
 
-def check_server():
-    sys.path.insert(0, str(HERE))
-    import neko_common
-
-    config = json.loads(SETTINGS.read_text())
-    data = Path(config['data_mount'])
-    print(f'This folder holds NekoServer {neko_common.VERSION}')
-    # Setup's own record of its steps: each done (one that waits for the person, such as
-    # Tailscale's sign-in, is not in the media profile).
+def setup_finished(data):
+    """Setup's own record of its steps: each done (one that waits for the person, such as
+    Tailscale's sign-in, is not in the media profile)."""
     try:
         saved = json.loads((data / 'installer' / 'state' / 'state.json').read_text())
     except (OSError, ValueError):
@@ -111,13 +104,14 @@ def check_server():
     states = {name: row.get('status') for name, row in saved.items() if isinstance(row, dict)}
     failed = {step: status for step, status in states.items() if status not in ('success', 'skipped')}
     check(states and not failed, 'every step of setup finished', failed or states)
-
     containers = running_containers()
     print('   running:', ', '.join(sorted(containers)))
     check('neko-prowlarr-byparr-1' in containers, 'Byparr runs beside Prowlarr')
 
-    text = (data / 'appdata' / 'prowlarr' / 'config.xml').read_text()
-    key = re.search(r'<ApiKey>([^<]+)</ApiKey>', text).group(1)
+
+def sources_added(key):
+    """The recommended sources, Byparr's proxy and the apps Prowlarr hands them to;
+    Prowlarr's sources by name."""
     indexers = {row['name']: row for row in prowlarr(key, '/indexer')}
     print('   Prowlarr has:', ', '.join(sorted(indexers)))
     spec = importlib.util.spec_from_file_location('media_connect', HERE / 'media-connect.py')
@@ -139,15 +133,33 @@ def check_server():
     linked = {row.get('name') for row in prowlarr(key, '/applications')}
     missing_links = [app for app in LINKED if app not in linked]
     check(not missing_links, 'Prowlarr hands its sources to Sonarr, Radarr and Lidarr', sorted(linked))
-    torrentio = indexers.get('Torrentio')
-    if torrentio:
-        query = urllib.parse.urlencode({'apikey': key, 't': 'movie', 'imdbid': '0063350'})
-        try:
-            with urllib.request.urlopen(f'{PROWLARR}/{torrentio["id"]}/api?{query}', timeout=180) as answer:
-                found = answer.read().count(b'<item>')
-        except (OSError, urllib.error.HTTPError) as exc:
-            found = f'no answer ({exc})'
-        check(isinstance(found, int) and found > 0, 'Torrentio finds a film through Prowlarr', found)
+    return indexers
+
+
+def torrentio_finds(key, torrentio):
+    """A search through Prowlarr's Torznab answer, as Sonarr and Radarr make it."""
+    query = urllib.parse.urlencode({'apikey': key, 't': 'movie', 'imdbid': '0063350'})
+    try:
+        with urllib.request.urlopen(f'{PROWLARR}/{torrentio["id"]}/api?{query}', timeout=180) as answer:
+            found = answer.read().count(b'<item>')
+    except OSError as exc:  # HTTPError included
+        found = f'no answer ({exc})'
+    check(isinstance(found, int) and found > 0, 'Torrentio finds a film through Prowlarr', found)
+
+
+def check_server():
+    sys.path.insert(0, str(HERE))
+    import neko_common
+
+    config = json.loads(SETTINGS.read_text())
+    data = Path(config['data_mount'])
+    print(f'This folder holds NekoServer {neko_common.VERSION}')
+    setup_finished(data)
+    text = (data / 'appdata' / 'prowlarr' / 'config.xml').read_text()
+    key = re.search(r'<ApiKey>([^<]+)</ApiKey>', text).group(1)
+    indexers = sources_added(key)
+    if 'Torrentio' in indexers:
+        torrentio_finds(key, indexers['Torrentio'])
     print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
     return 1 if FAILED else 0
 
