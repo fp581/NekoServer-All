@@ -1086,8 +1086,13 @@ class Job:
         self.request, self.config, self.settings_files = request, config, list(settings_files)
         self.state, self.folder, self.out = Path(state or STATE), Path(folder or RUN_FOLDER), out
         # Where the places are recorded on the OS disk (T1-17); a test's own state folder
-        # keeps its record beside its journal.
-        self.record = Path(state) / 'places.json' if state else None
+        # keeps its record beside its journal. Told by the folder itself, not by whether one
+        # was passed: a job made by another job (one cut off that is finished, or given up)
+        # is handed that job's folder, and wrote the record beside the server's journal
+        # instead of on the OS disk. A drive given up so stayed in the real record, the next
+        # setup put it back in the settings and stopped at "Drive UUID … not found" (1.1.0,
+        # found on a real server with a drive that was gone).
+        self.record = None if self.state == Path(STATE) else self.state / 'places.json'
         self.id, self.action = request['id'], request['job']
         self.started = time.time()
 
