@@ -28,9 +28,8 @@ WITNESSED = frozenset(
 # Checks of extras, reported but never holding setup up either: searching and asking for
 # films in Jellyfin (jellyfin_requests.py) waits on a plugin made outside NekoServer, while
 # Seerr works without it.
-# Streamyfin's plugin (streamyfin_plugin.py) is one too: the app plays without it. So is
-# Jellio (jellio_plugin.py): Stremio is an extra way to watch.
-REPORTED_ONLY = WITNESSED | {'jellyfin:search_and_request', 'jellyfin:streamyfin', 'jellyfin:stremio'}
+# Streamyfin's plugin (streamyfin_plugin.py) is one too: the app plays without it.
+REPORTED_ONLY = WITNESSED | {'jellyfin:search_and_request', 'jellyfin:streamyfin'}
 
 
 class ReadClient(Client):
