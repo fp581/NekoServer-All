@@ -839,6 +839,19 @@ def old_copies(config, measure=du):
     return found
 
 
+def looked_again(job):
+    """A new look written before a job says how it ended. The page takes the look that is
+    there when it sees the job's end; written after the result (as until 1.1.0), a look
+    that takes a few seconds (it measures each kind) was not there yet, and the page showed
+    the old one until "Look again" was pressed: no "Move back" or "Delete the old copy"
+    after a move (seen on a real server). A look that can not be made never costs the job
+    its result."""
+    try:
+        write_state(LOOK, look(job.config), job.state)
+    except Exception as error:  # noqa: BLE001
+        job.out(f'The disks could not be looked at after the job: {error}')
+
+
 def release_problem(config, drive, copies):
     """Why the extra drive `drive` can't be given up now, or None."""
     from neko_common import INSTALL_SECTION
@@ -2498,6 +2511,7 @@ def worked(job):
         job.done()
         return 0 if state == 'done' else 1
     except Refused as refused:
+        looked_again(job)  # refused for what the disks are now: the page shows that
         job.result('failed', f'{refused} Nothing was changed.')
         job.done()
         return 1
@@ -2520,9 +2534,9 @@ def worked(job):
         job.result('failed', f'The job stopped: {error}. Nothing was changed.')
         job.done()
         return 1
+    looked_again(job)
     job.result('done', message)
     job.done()
-    write_state(LOOK, look(job.config), job.state)
     return 0
 
 
@@ -2803,17 +2817,17 @@ def finish_held(job, saved):
             finish_cut_move(job, saved)
     except Stop as stop:
         state = stopped_state(read_state(JOURNAL, job.state) or saved)
+        looked_again(job)
         job.result(state, str(stop), stop.advice, power_cut=not saved.get('stopped'))
         job.done()
-        write_state(LOOK, look(config), job.state)
         return 0 if state == 'done' else 1
     except Exception as error:  # noqa: BLE001
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
+    looked_again(job)
     job.result('resumed', words, power_cut=power_cut)
     job.done()
-    write_state(LOOK, look(config), job.state)
     return 0
 
 

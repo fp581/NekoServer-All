@@ -318,6 +318,33 @@ class DriveTests(Jobs):
         # job says so, not "ready to use" (1.1.0, tried on a real server).
         self.assertIn('was set up, but it is not connected now', last_result(self.root)['message'])
 
+    def test_the_new_look_is_written_before_the_job_says_it_ended(self):
+        """1.1.0, on a real server: the page takes the look that is there when it sees the
+        job's end. The look was written after the result, so after a move the page showed
+        no "Move back" or "Delete the old copy" until Look again was pressed."""
+        order = []
+        real_result, real_write = storage_jobs.Job.result, storage_jobs.write_state
+
+        def result(job, state, *more, **how):
+            order.append('result ' + state)
+            return real_result(job, state, *more, **how)
+
+        def write(name, *more, **how):
+            if name == storage_jobs.LOOK:
+                order.append('look')
+            return real_write(name, *more, **how)
+
+        with (
+            mock.patch.object(storage_jobs.Job, 'result', result),
+            mock.patch.object(storage_jobs, 'write_state', write),
+        ):
+            self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 0)
+        self.assertEqual(order[-2:], ['look', 'result done'])
+        # A look that can not be made never costs the job its result.
+        with mock.patch.object(storage_jobs, 'look', side_effect=OSError('no lsblk')):
+            self.assertEqual(self.run_job('release', drive='d4'), 0)
+        self.assertEqual(last_result(self.root)['state'], 'done')
+
     def test_an_erase_needs_the_words_of_the_disk(self):
         with mock.patch.object(storage_jobs, 'erase') as erase:
             self.assertEqual(self.run_job('use', how='erase', disk=self.asked(), confirm='4 TB AAAB'), 1)
