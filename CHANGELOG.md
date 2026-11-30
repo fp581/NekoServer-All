@@ -11,6 +11,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ### Fixed
 - **No more "family_nest is not a setting NekoServer knows" warning.** Switching Family Nest on saves the answer under `family_nest`, and every setup after that warned about it. A mistyped one is still caught ("Did you mean family_nest?"). Found while testing the beta on a laptop.
+- **Family Nest: switching off "keep family backups" stops the backup service.** With backing up to a nest still on, it kept running, so family logins still reached the slots. The slots and their backups are kept for when it is switched on again.
 - **Family Nest at start-up:** the slots are mounted before Docker starts without trying to start the backup service too early (which failed the job at every start); the backup service is started by Docker, and again by the 10-minute check when Tailscale came up later.
 - **Every fix of 1.2.3 is in the beta too** (see v1.2.3 below): upgrades from the dashboard finish connecting the apps, streaming and its TMDB key after an upgrade, deleting films and shows in Jellyfin, an upgrade with a backup switched off, and the dashboard's **Add them** and TMDB key buttons.
 - **A server on a beta is offered the next one.** The code now knows which beta it is (2.0.0-beta.2, not only 2.0.0), so a server on 2.0.0-beta.1 is offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. Each beta keeps its own folder on the SSD (`installer/releases/v2.0.0-beta.2`), so a beta that fails its check puts the one before back, as a release does.
