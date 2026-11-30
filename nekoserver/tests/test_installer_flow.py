@@ -342,7 +342,7 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(saved['maintenance']['nekoserver_channel'], 'stable')
         self.assertIs(saved[installer.CHANNEL_REVIEWED], True)
         self.assertIn('offered stable NekoServer releases only from now on', said)
-        self.assertIn('"nekoserver_channel": "beta" under "maintenance" in my-config.json and run setup again', said)
+        self.assertIn('press Join the beta on the dashboard\'s Updates page', said)
         # The owner sets "beta" again on 1.0.0: setup again (and the next upgrade's) keeps it.
         saved['maintenance']['nekoserver_channel'] = 'beta'
         self.config.write_text(json.dumps(saved))

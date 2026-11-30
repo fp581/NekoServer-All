@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.2.4 — (in progress)
+
+The way to the 2.0.0 beta, and a button to join it.
+
+### Added
+- **Join the beta from the dashboard.** **Join the beta** (and **Leave the beta**) on the Updates page's NekoServer tab, with the PIN. Joining looks for the newest beta at once. The choice is kept on the SSD and wins over `my-config.json`, so running setup again does not undo it. Before, the only way was to edit `my-config.json` and run setup again.
+
+### Fixed
+- **Servers read the numbered betas of 2.0.0.** 1.2.3 and older read a tag such as `v2.0.0-beta.2` as no release at all and said "is not newer than this release", so no server could move to the 2.0.0 beta from the dashboard. Releases now rank 1.2.4 < 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-rc.1 < 2.0.0, in setup and in the dashboard, with the beta's own rule.
+
 ## v1.2.3 — (in progress)
 
 Upgrades from the dashboard finish the job, and films and shows can be deleted in Jellyfin.

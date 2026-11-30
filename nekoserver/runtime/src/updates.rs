@@ -328,45 +328,86 @@ pub(crate) fn release_version(tag: &str) -> Option<((u64, u64, u64), bool)> {
     let n = |i: usize| caps[i].parse::<u64>().ok();
     Some(((n(1)?, n(2)?, n(3)?), caps.get(4).is_some()))
 }
+/// A release's rank: its numbers, its stage (0 a beta, 1 a release candidate, 2 the
+/// release itself) and the pre-release's own number, so ranks sort as SemVer does:
+/// 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-rc.1 < 2.0.0. From a tag or a number ("v2.0.0-beta.2",
+/// "1.2.1"); the tags of the betas before 2.0.0 ("v0.46.1-beta") rank as the release of
+/// their numbers, as they always did. setup's rule too (neko_common.tag_rank).
+pub(crate) type Rank = (u64, u64, u64, u8, u64);
+pub(crate) fn release_rank(text: &str) -> Option<Rank> {
+    let rule = format!("^v?(?:{})$", common::SHARED["release_number"].as_str()?);
+    if let Some(caps) = regex::Regex::new(&rule).ok()?.captures(text) {
+        let n = |i: usize| {
+            caps.get(i)
+                .map_or(Some(0), |m| m.as_str().parse::<u64>().ok())
+        };
+        let stage = match caps.get(4).map(|m| m.as_str()) {
+            Some("beta") => 0,
+            Some(_) => 1,
+            None => 2,
+        };
+        return Some((n(1)?, n(2)?, n(3)?, stage, n(5)?));
+    }
+    let ((major, minor, patch), _) = release_version(text)?;
+    Some((major, minor, patch, 2, 0))
+}
 /// The release channel (maintenance.nekoserver_channel): "stable" (the default since
 /// 1.0.0) offers stable releases only, "beta" stable and beta releases.
-pub(crate) fn channel(cfg: &Value) -> &str {
+pub(crate) fn channel(cfg: &Value) -> &'static str {
     match cfg["maintenance"]["nekoserver_channel"].as_str() {
         Some("beta") => "beta",
         _ => "stable",
     }
 }
+/// The channel chosen with "Join the beta" or "Leave the beta" on the Updates page, kept
+/// next to the release check. It is the newer choice, so it wins over the settings file:
+/// setup run again from a folder whose my-config.json still says "stable" never undoes
+/// it (release_folder.py reads this file too).
+const CHANNEL_FILE: &str = "release-channel.json";
+fn chosen(data: &Path) -> Option<&'static str> {
+    match common::json(&folder(data).join(CHANNEL_FILE), 4_000)["channel"].as_str() {
+        Some("beta") => Some("beta"),
+        Some("stable") => Some("stable"),
+        _ => None,
+    }
+}
+/// The server's channel: the one chosen on the dashboard, else the settings file's.
+pub(crate) fn server_channel(cfg: &Value, data: &Path) -> &'static str {
+    chosen(data).unwrap_or_else(|| channel(cfg))
+}
+/// Keeps the channel chosen on the dashboard ("beta" or "stable").
+pub(crate) fn choose_channel(data: &Path, channel: &str, now: f64) -> Result<()> {
+    common::directory(&folder(data), 0o700)?;
+    common::atomic_json(
+        &folder(data).join(CHANNEL_FILE),
+        &json!({"format": "neko-release-channel-v1", "channel": channel, "chosen_at": now}),
+    )
+}
+/// Whether the release `tag` is a beta or a release candidate.
+fn pre_release(tag: &str) -> bool {
+    release_version(tag).is_some_and(|(_, beta)| beta)
+}
 /// The newest release newer than `current` on `channel`, from GitHub's list: never a
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
-/// a release GitHub marks as a pre-release). Of two releases with the same numbers, the
-/// stable one is chosen. Only newer numbers are offered: a server does not record
-/// whether it runs the beta or the stable of its numbers, the two keep their files in
-/// the same folder (`installer/releases/v<numbers>`, the way back), and upgrade.py takes
-/// only a newer number, so the stable of the numbers it runs is never offered.
+/// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
+/// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
+/// (`installer/releases/v2.0.0-beta.2`, the way back), so a server on 2.0.0-beta.1 is
+/// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
+/// numbered and shared their release's folder: of an old beta and the release of the
+/// same numbers, the release is chosen, and neither is offered to a server on them.
 pub(crate) fn newest_release(releases: &Value, channel: &str, current: &str) -> Option<Value> {
-    let rank = |numbers: (u64, u64, u64), beta: bool| (numbers, !beta);
-    let now = {
-        let numbers = current
-            .split('.')
-            .map(|p| p.parse::<u64>().ok())
-            .collect::<Option<Vec<_>>>()?;
-        rank(
-            (
-                numbers.first().copied()?,
-                *numbers.get(1)?,
-                *numbers.get(2)?,
-            ),
-            false,
-        )
-    };
+    // Of an old beta and a release of the same numbers ("v0.47.0-Beta", "v0.47.0"), the release.
+    let now = (release_rank(current)?, true);
     releases
         .as_array()?
         .iter()
         .filter(|r| r["draft"] != true)
         .filter_map(|r| {
-            let (numbers, beta) = release_version(r["tag_name"].as_str()?)?;
+            let tag = r["tag_name"].as_str()?;
+            let (_, beta) = release_version(tag)?;
             let allowed = channel == "beta" || (!beta && r["prerelease"] != true);
-            (allowed && rank(numbers, beta) > now).then(|| (rank(numbers, beta), r))
+            let rank = (release_rank(tag)?, !beta);
+            (allowed && rank.0 > now.0).then_some((rank, r))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, r)| {
@@ -439,11 +480,14 @@ fn release_shown(data: &Path, current: &str) -> Value {
     let notes = saved["available"]["notes"]
         .as_str()
         .filter(|u| u.starts_with("https://github.com/fp581/NekoServer-All/releases/"));
+    // Left the beta since the check: the beta it found is not offered any more.
+    let channel = chosen(data).map_or_else(|| saved["channel"].clone(), |c| json!(c));
+    let allowed = |tag: &&str| newer(tag, current) && (channel == "beta" || !pre_release(tag));
     json!({
         "installed": saved["installed"],
-        "channel": saved["channel"],
+        "channel": channel,
         "checked_at": saved["checked_at"],
-        "available": saved["available"]["tag"].as_str().filter(|t| newer(t, current)).map(|tag| json!({
+        "available": saved["available"]["tag"].as_str().filter(allowed).map(|tag| json!({
             "tag": tag,
             "name": saved["available"]["name"],
             "published_at": saved["available"]["published_at"],
@@ -459,10 +503,11 @@ pub(crate) fn offered(data: &Path, tag: &str) -> bool {
 fn offered_to(data: &Path, tag: &str, current: &str) -> bool {
     release_shown(data, current)["available"]["tag"] == tag
 }
-/// Whether the release `tag` has higher numbers than the version `current`.
+/// Whether the release `tag` is newer than the version `current` (2.0.0-beta.2 is newer
+/// than 2.0.0-beta.1).
 fn newer(tag: &str, current: &str) -> bool {
-    match (release_version(tag), release_version(current)) {
-        (Some((release, _)), Some((running, _))) => release > running,
+    match (release_rank(tag), release_rank(current)) {
+        (Some(release), Some(running)) => release > running,
         _ => false,
     }
 }
@@ -709,6 +754,44 @@ mod tests {
         assert_eq!(release_version("0.47.4-beta"), Some(((0, 47, 4), true)));
         assert_eq!(release_version("v0.47.0-Beta"), Some(((0, 47, 0), true)));
         assert_eq!(release_version("0.48.0"), Some(((0, 48, 0), false)));
+        // The numbered pre-releases from 2.0.0 on: never moved, the next one gets the next number.
+        assert_eq!(release_version("v2.0.0-beta.1"), Some(((2, 0, 0), true)));
+        assert_eq!(release_version("v2.0.0-rc.1"), Some(((2, 0, 0), true)));
+        let ranks: Vec<_> = [
+            "v1.2.3",
+            "v2.0.0-beta.1",
+            "v2.0.0-beta.2",
+            "v2.0.0-beta.10",
+            "2.0.0-rc.1",
+            "v2.0.0",
+        ]
+        .iter()
+        .map(|t| release_rank(t).unwrap())
+        .collect();
+        assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+        assert_eq!(release_rank("v0.46.1-beta"), Some((0, 46, 1, 2, 0)));
+        assert_eq!(release_rank("v2.0.0-beta"), Some((2, 0, 0, 2, 0)));
+        assert_eq!(release_rank("v2.0.0-beta.x"), None);
+        // A server on a beta is offered the next one, and the release after it.
+        assert!(newer("v2.0.0-beta.2", "2.0.0-beta.1"));
+        assert!(!newer("v2.0.0-beta.1", "2.0.0-beta.2"));
+        assert!(newer("v2.0.0", "2.0.0-rc.1"));
+        let listed = json!([{"tag_name": "v2.0.0-beta.1"}, {"tag_name": "v2.0.0-beta.2"}, {"tag_name": "v1.2.3"}]);
+        assert_eq!(
+            newest_release(&listed, "beta", "2.0.0-beta.1").unwrap()["tag"],
+            "v2.0.0-beta.2"
+        );
+        assert!(newest_release(&listed, "beta", "2.0.0-beta.2").is_none());
+        assert!(newest_release(&listed, "stable", "1.2.1").unwrap()["tag"] == "v1.2.3");
+        // 1.2.4 reads them (1.2.3 and older read "v2.0.0-beta.2" as no release at all): a
+        // server on the beta channel is offered the beta, one on the stable channel is not.
+        let released =
+            json!([{"tag_name": "v2.0.0-beta.2", "prerelease": true}, {"tag_name": "v1.2.4"}]);
+        assert_eq!(
+            newest_release(&released, "beta", "1.2.4").unwrap()["tag"],
+            "v2.0.0-beta.2"
+        );
+        assert!(newest_release(&released, "stable", "1.2.4").is_none());
         for typo in [
             "v0.47.4-bata",
             "V0.47.4",
@@ -824,5 +907,25 @@ mod tests {
         assert_ne!(signature(&a), signature(&b));
         assert_eq!(signature(&a), signature(&a.clone()));
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_channel_chosen_on_the_dashboard_wins_and_a_beta_found_goes_when_it_is_left() {
+        let data = std::env::temp_dir().join(format!("neko-channel-{}", std::process::id()));
+        let stable = json!({"maintenance": {"nekoserver_channel": "stable"}});
+        assert_eq!(server_channel(&stable, &data), "stable");
+        choose_channel(&data, "beta", 1.0).unwrap();
+        assert_eq!(server_channel(&stable, &data), "beta");
+        let found = json!({"tag": "v2.0.0-beta.2", "name": "", "notes": ""});
+        save_release(&data, "1.2.4", "beta", Some(found), 2.0).unwrap();
+        assert_eq!(
+            release_shown(&data, "1.2.4")["available"]["tag"],
+            "v2.0.0-beta.2"
+        );
+        choose_channel(&data, "stable", 3.0).unwrap();
+        let shown = release_shown(&data, "1.2.4");
+        assert_eq!(shown["channel"], "stable");
+        assert!(shown["available"].is_null(), "{shown}");
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }
