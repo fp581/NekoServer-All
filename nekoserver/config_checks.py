@@ -187,6 +187,7 @@ SETTINGS_BEYOND_TEMPLATE = {
         ),
         'existing_media_answered',  # existing_page.ANSWERED
         'cards',  # the backup cards switch (explanations.EXTRAS "backup_cards"), saved once chosen
+        'family_nest',  # the Family Nest switch and its sides (modules/family_nest.py), saved once chosen
     ),
     'docker': ('persistent_root',),
     'photos': (
