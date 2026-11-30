@@ -121,7 +121,7 @@ pub fn open(text: &str, passphrase: &str, scratch: &Path) -> Result<Invite> {
 pub fn save(invite: &Invite, passphrase: &str, mount: &Path, scratch: &Path) -> Result<PathBuf> {
     let text = seal(invite, passphrase, scratch)?;
     let path = mount.join(FILE_NAME);
-    common::atomic(&path, text.as_bytes(), 0o600)?;
+    write_on_stick(&path, text.as_bytes())?;
     let back = String::from_utf8(common::bytes(&path, 65536)?)
         .map_err(|_| Error::new("The kit could not be read back from the USB key"))?;
     if open(&back, passphrase, scratch)? != *invite {
@@ -130,6 +130,39 @@ pub fn save(invite: &Invite, passphrase: &str, mount: &Path, scratch: &Path) -> 
         ));
     }
     Ok(path)
+}
+
+/// Write `data` to `path` on a USB key, whole or not at all (a new file renamed into
+/// place). Not with common::atomic: most sticks are FAT or exFAT, where Linux refuses to
+/// change a file's permissions (EPERM) unless they match how the stick was mounted, so
+/// that write failed there. The kit is encrypted, so the permissions the stick gives it
+/// are fine; 0600 is asked for where the filesystem keeps it.
+fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    common::safe(path)?;
+    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let temp = parent.join(format!(".{FILE_NAME}.{}.new", std::process::id()));
+    let written = (|| -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)?;
+        let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written.map_err(|e| {
+        Error::new(&format!(
+            "The kit could not be written on the USB key ({e}). Is it full, or read-only?"
+        ))
+    })
 }
 
 /// `nekoserver-runtime nest-kit --kit <file>`, with the passphrase on standard input:
