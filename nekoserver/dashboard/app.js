@@ -247,6 +247,7 @@ const ROUTES = {
   media: 'Media folders',
   drives: 'Drives',
   cards: 'Backup cards',
+  nest: 'Family Nest',
   themes: 'Themes',
   attention: 'Needs attention',
   help: 'Help'
@@ -256,7 +257,18 @@ const LIVE_ROUTES = new Set(['home', 'hardware', 'sensors']);
 /* Pages whose buttons change something: they read whether this device may (the PIN).
  * Ask Neko is one: asking and approving a fix need the PIN; Updates too (an update, an
  * upgrade). */
-const CONTROL_ROUTES = new Set(['cooling', 'apps', 'processes', 'home', 'ask', 'media', 'drives', 'cards', 'updates']);
+const CONTROL_ROUTES = new Set([
+  'cooling',
+  'apps',
+  'processes',
+  'home',
+  'ask',
+  'media',
+  'drives',
+  'cards',
+  'nest',
+  'updates'
+]);
 /* Short, stable error codes. E10-E42 come from the server; E01, E02 and E12 are
  * noticed by this page. DASHBOARD.md lists the same table. */
 const ERRORS = {
@@ -275,7 +287,7 @@ const ERRORS = {
   E42: ['Request not supported', 'Reload the page.'],
   E43: [
     'Enter your PIN to change this',
-    'Fans and lights need it on other devices; apps, updates, Ask Neko, media, drives and cards on all of them.'
+    'Fans and lights need it elsewhere; apps, updates, Ask Neko, media, drives, cards and Family Nest everywhere.'
   ],
   E44: [
     'Wrong PIN',
@@ -1037,7 +1049,7 @@ function problem() {
 }
 /* Pages whose work is done by the control service: while it can't be reached (E21), they
  * say so at the top, not only after a button is pressed or a PIN typed. */
-const NEEDS_CONTROL = new Set(['cooling', 'media', 'drives', 'cards', 'updates', 'ask']);
+const NEEDS_CONTROL = new Set(['cooling', 'media', 'drives', 'cards', 'nest', 'updates', 'ask']);
 function renderProblem(code, s) {
   $('problem').hidden = !code;
   if (!code) {
@@ -1101,6 +1113,7 @@ function renderChrome() {
   // while they are switched on.
   $('nav-ask').hidden = !assistantSetUp(s);
   $('nav-cards').hidden = !cardsOn(s);
+  $('nav-nest').hidden = !nestOn(s);
   $('footer-status').textContent = s ? 'Readings from ' + ago(s.generated_at) : 'Waiting for readings';
 }
 
@@ -2837,6 +2850,644 @@ function renderCards() {
     )
   ]);
   pollCards();
+}
+
+/* ---------- family nest ---------- */
+/* The Family Nest page (FAMILY-NEST.md): this home's backups to a family member's server,
+ * and the slots this server keeps for family members. Everything here needs the PIN.
+ * The page only asks: the control service checks each request and starts the job that
+ * does it (runtime nest/page.rs); the page looks again every 3 seconds while one runs.
+ * It is drawn again only when an answer changed, so a form being typed into stays. */
+const NEST_PIN =
+  'Family Nest shows invites and Recovery Kits, which open your backups: it needs your PIN on every device.';
+const NEST = {
+  answer: null, // the last nest-state answer
+  asked: false,
+  refused: null,
+  timer: 0,
+  drawn: '', // the answer the page shows, as text: a new one redraws it
+  invite: null, // {slot, text}: a new slot's invite, shown once
+  kit: null, // the Recovery Kit as text, once "Show" was pressed
+  keys: null, // the USB keys plugged in, once looked for
+  restorePick: '', // the restore point chosen
+  previewing: {} // slot: when its dry run was asked for (seconds), until it is there
+};
+const NEST_STATES = {
+  idle: ['unknown', 'Not backed up yet'],
+  scanning: ['running', 'Looking at files'],
+  uploading: ['running', 'Uploading'],
+  waiting_retry: ['warning', 'Waiting to retry'],
+  completed: ['pass', 'Backed up'],
+  completed_unreadable: ['warning', 'Backed up, some files skipped'],
+  failed: ['fail', 'Failed']
+};
+function nestOn(s = state.status) {
+  return object(s?.nest).enabled === true;
+}
+/* A job of the page is at work: the page looks again soon. */
+function nestBusy(a = NEST.answer) {
+  const c = object(a?.client),
+    h = object(a?.host);
+  return (
+    ['scanning', 'uploading'].includes(object(c.status).state) ||
+    object(c.check).running === true ||
+    object(c.restore).state === 'running' ||
+    object(h.slot_result).state === 'running' ||
+    list(h.slots).some(slot => NEST.previewing[slot.id] > (object(slot.preview).at || 0))
+  );
+}
+async function lookAtNest(quiet = false) {
+  const answer = await postControl('nest-state');
+  if (answer.ok) {
+    NEST.answer = answer;
+    NEST.refused = null;
+  } else if (answer.error === 'E43' && state.control?.access?.pin_set && quiet !== true) {
+    unlockDialog(lookAtNest, 'FAMILY NEST', NEST_PIN);
+    return;
+  } else if (quiet !== true) {
+    NEST.refused = controlMessage(answer);
+  }
+  renderNest();
+  pollNest();
+}
+function pollNest() {
+  clearTimeout(NEST.timer);
+  NEST.timer = 0;
+  if (state.route === 'nest' && nestBusy()) {
+    NEST.timer = setTimeout(() => void lookAtNest(true), 3000);
+  }
+}
+/* Send a request of the page; its words come from the server. True when it was taken. */
+async function nestAsk(op, body = {}, after = null) {
+  const answer = await postControl(op, body);
+  if (answer.ok) {
+    if (answer.message) {
+      toast(answer.message);
+    }
+    after?.(answer);
+    await lookAtNest(true);
+    return true;
+  }
+  if (answer.error === 'E43' && state.control?.access?.pin_set) {
+    unlockDialog(() => nestAsk(op, body, after), 'FAMILY NEST', NEST_PIN);
+    return false;
+  }
+  toast(controlMessage(answer));
+  return false;
+}
+function field(label, input, help = '') {
+  const wrap = el('label', 'field', label);
+  wrap.append(input);
+  if (help) {
+    wrap.append(el('small', 'hint', help));
+  }
+  return wrap;
+}
+function inputOf(type, value, attributes = {}) {
+  const input = el('input');
+  Object.assign(input, { type, value: value ?? '', ...attributes });
+  return input;
+}
+function copyBox(textValue) {
+  const box = el('textarea', 'copy-text');
+  box.readOnly = true;
+  box.rows = 3;
+  box.value = textValue;
+  const row = el('div', 'dialog-actions');
+  row.append(button('Copy', () => copy(textValue), 'button small'));
+  return [box, row];
+}
+function when(at) {
+  return numeric(at) && at > 0 ? new Date(at * 1000).toLocaleString() + ' (' + ago(at) + ')' : 'never';
+}
+
+/* ---- this home's backups ---- */
+function nestPairCard() {
+  const card = el('article', 'card');
+  card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
+  card.append(
+    el(
+      'p',
+      '',
+      'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
+        'On a new server, paste your Recovery Kit instead: it is the same line.'
+    )
+  );
+  const box = el('textarea', 'copy-text');
+  box.rows = 3;
+  box.placeholder = 'NEST1-…';
+  box.setAttribute('aria-label', 'Invite or Recovery Kit');
+  card.append(
+    box,
+    button('Pair with this nest', () => void nestAsk('nest-pair', { invite: box.value }), 'button')
+  );
+  return card;
+}
+function nestStatusLines(status) {
+  const lines = [];
+  const progress = object(status.progress);
+  if (status.state === 'uploading' && numeric(progress.percent)) {
+    const left = numeric(progress.seconds_remaining)
+      ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
+      : '';
+    lines.push(
+      meter(progress.percent * 100),
+      el('p', '', bytes(progress.bytes_done) + ' of ' + bytes(progress.total_bytes) + left)
+    );
+  }
+  if (status.state === 'waiting_retry' && numeric(status.next_retry_at)) {
+    lines.push(el('p', '', 'Next try: ' + new Date(status.next_retry_at * 1000).toLocaleTimeString()));
+  }
+  const unreadable = object(status.unreadable);
+  if (numeric(unreadable.count) && unreadable.count > 0) {
+    const items = el('ul', 'plain-list');
+    for (const item of list(unreadable.items)) {
+      items.append(el('li', '', item));
+    }
+    lines.push(el('p', 'reason', plural(unreadable.count, 'file or folder', 'files or folders') + ' skipped:'), items);
+  }
+  const missing = list(status.missing_folders);
+  if (missing.length) {
+    lines.push(el('p', 'reason', 'Not found, left out: ' + missing.join(', ')));
+  }
+  return lines;
+}
+function nestUsage(usage, words) {
+  const u = object(usage);
+  if (!numeric(u.percent)) {
+    return [];
+  }
+  const nodes = [meter(u.percent, u.nearly_full ? 'warning' : ''), el('p', '', words)];
+  if (u.nearly_full) {
+    nodes.push(el('p', 'reason', 'Nearly full (95% or more). Ask for a bigger slot, or back up fewer folders.'));
+  }
+  return nodes;
+}
+function nestBackupCard(c) {
+  const status = object(c.status),
+    nest = object(c.nest);
+  const [level, words] = NEST_STATES[status.state] || NEST_STATES.idle;
+  const card = el('article', 'card');
+  card.append(cardHeading('Backups to ' + text(nest.from, 'the family nest'), badge(level, words)));
+  card.append(el('p', '', text(status.message, 'No backup has run yet.')));
+  card.append(...nestStatusLines(status));
+  card.append(el('p', '', 'Last successful backup: ' + when(object(status.last_success).at)));
+  const used = object(status.usage);
+  card.append(...nestUsage(used, bytes(used.bytes) + ' of ' + text(nest.quota_gb, '?') + ' GB used'));
+  const run = keyed(
+    button('Back up now', () => void nestAsk('nest-backup'), 'button small'),
+    'nest-backup'
+  );
+  run.disabled = ['scanning', 'uploading'].includes(status.state);
+  const test = keyed(
+    button('Test the connection', () => void nestAsk('nest-check'), 'button small secondary'),
+    'nest-check'
+  );
+  const row = el('div', 'dialog-actions');
+  row.append(run, test);
+  card.append(row);
+  const check = object(c.check);
+  if (check.running) {
+    card.append(el('p', '', 'Testing the connection…'));
+  } else if (check.result) {
+    const how =
+      check.connection === 'direct' ? 'direct' : 'relayed through Tailscale (' + text(check.relay, 'a relay') + ')';
+    const path = check.connection ? ' Connection: ' + how + '.' : '';
+    card.append(
+      el('p', check.result === 'ok' ? '' : 'reason', text(check.message) + path + ' (' + ago(check.at) + ')')
+    );
+  }
+  return card;
+}
+function nestSettingsCard(c) {
+  const settings = object(c.settings);
+  const card = el('article', 'card');
+  card.append(cardHeading('What is backed up, and when', badge('neutral', 'Settings')));
+  const folders = el('textarea');
+  folders.rows = 4;
+  folders.value = list(settings.folders).join('\n');
+  folders.placeholder = '/srv/nekoserver/shares/Photos';
+  const off = settings.time === 'off';
+  const time = inputOf('time', off ? '02:00' : text(settings.time, '02:00'));
+  const manual = inputOf('checkbox', '');
+  manual.checked = off;
+  const limit = inputOf('number', settings.limit_mbps ?? 0, { min: 0, max: 10000, step: 1 });
+  const manualLabel = el('label', 'check', 'Only when I press Back up now');
+  manualLabel.prepend(manual);
+  card.append(
+    field('Folders on this server, one per line', folders, 'Your shared folders are where your computers save files.'),
+    field('Every day at', time),
+    manualLabel,
+    field(
+      'Upload speed limit (Mbps)',
+      limit,
+      '0 is no limit. Home uploads are often 20 to 50 Mbps: 10 leaves room for the rest of the house.'
+    ),
+    button(
+      'Save',
+      () =>
+        void nestAsk('nest-settings', {
+          folders: folders.value
+            .split('\n')
+            .map(f => f.trim())
+            .filter(Boolean),
+          time: manual.checked ? 'off' : time.value,
+          limit_mbps: Number(limit.value) || 0
+        }),
+      'button small'
+    )
+  );
+  return card;
+}
+function restoreTarget(point) {
+  const first = text(list(point?.paths)[0], '/srv/nekoserver');
+  const parent = first.replace(/\/[^/]*\/?$/, '') || '/srv';
+  const day = text(point?.time).slice(0, 10) || 'restore';
+  return parent + '/Restored from Family Nest ' + day;
+}
+function nestRestoreCard(c) {
+  const card = el('article', 'card');
+  const restore = object(c.restore);
+  const [level, words] = firstOf(
+    [
+      [restore.state === 'running', ['running', 'Restoring']],
+      [restore.state === 'completed', ['pass', 'Restored']],
+      [restore.state === 'failed', ['fail', 'Restore failed']]
+    ],
+    ['neutral', 'Restore']
+  );
+  card.append(cardHeading('Restore files', badge(level, words)));
+  if (restore.message) {
+    card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
+  }
+  const points = list(object(c.snapshots).snapshots);
+  const look = button(
+    points.length ? 'Look again' : 'Show the restore points',
+    () => void nestAsk('nest-snapshots'),
+    'button small secondary'
+  );
+  if (!points.length) {
+    card.append(el('p', '', 'Restored files go into a new folder, so nothing on this server is overwritten.'), look);
+    return card;
+  }
+  const pick = el('select');
+  for (const p of points) {
+    const option = el('option', '', new Date(p.time).toLocaleString() + ' · ' + list(p.paths).join(', '));
+    option.value = p.id;
+    pick.append(option);
+  }
+  pick.value = NEST.restorePick || points[0].id;
+  const chosen = () => points.find(p => p.id === pick.value) || points[0];
+  const target = inputOf('text', restoreTarget(chosen()));
+  const only = el('div', 'checks');
+  const drawFolders = () => {
+    only.replaceChildren(
+      ...list(chosen().paths).map(path => {
+        const box = inputOf('checkbox', path);
+        box.checked = true;
+        const label = el('label', 'check', path);
+        label.prepend(box);
+        return label;
+      })
+    );
+  };
+  drawFolders();
+  pick.addEventListener('change', () => {
+    NEST.restorePick = pick.value;
+    target.value = restoreTarget(chosen());
+    drawFolders();
+  });
+  const go = button(
+    'Restore',
+    () => {
+      const boxes = [...only.querySelectorAll('input')];
+      const paths = boxes.every(b => b.checked) ? [] : boxes.filter(b => b.checked).map(b => b.value);
+      void nestAsk('nest-restore', { snapshot: pick.value, target: target.value, paths });
+    },
+    'button small'
+  );
+  go.disabled = restore.state === 'running';
+  card.append(
+    field('Restore point', pick),
+    el('p', '', 'Folders to restore'),
+    only,
+    field('Into this new folder', target),
+    go,
+    look
+  );
+  return card;
+}
+function nestKitCard(c) {
+  const card = el('article', 'card');
+  const saved = object(c.kit);
+  card.append(
+    cardHeading(
+      'Recovery Kit',
+      badge(saved.saved_at ? 'pass' : 'warning', saved.saved_at ? 'Saved on a USB key' : 'Keep a copy')
+    )
+  );
+  card.append(
+    el(
+      'p',
+      '',
+      'If this server is ever lost, a new one gets your backups back with this kit. Keep it away from this server: ' +
+        'in a password manager, on paper, or encrypted on a USB key.'
+    )
+  );
+  if (saved.saved_at) {
+    card.append(el('p', '', 'Saved on a USB key ' + when(saved.saved_at) + '.'));
+  }
+  if (NEST.kit) {
+    card.append(...copyBox(NEST.kit), hint('Anyone with this line can read your backups. Do not send it by email.'));
+  } else {
+    card.append(
+      button(
+        'Show the Recovery Kit',
+        () => void nestAsk('nest-kit-text', {}, a => (NEST.kit = a.kit)),
+        'button small secondary'
+      )
+    );
+  }
+  card.append(el('h4', '', 'Save it on a USB key'));
+  const keys = NEST.keys;
+  if (!keys) {
+    card.append(
+      button(
+        'Look for USB keys',
+        () => void nestAsk('nest-kit-drives', {}, a => (NEST.keys = list(a.drives))),
+        'button small secondary'
+      )
+    );
+    return card;
+  }
+  if (!keys.length) {
+    card.append(
+      empty('No USB key is plugged in and mounted.'),
+      button(
+        'Look again',
+        () => void nestAsk('nest-kit-drives', {}, a => (NEST.keys = list(a.drives))),
+        'button small secondary'
+      )
+    );
+    return card;
+  }
+  const pick = el('select');
+  for (const k of keys) {
+    const option = el(
+      'option',
+      '',
+      text(k.label, k.path) + ' · ' + bytes(k.size) + (k.has_kit ? ' · has a kit already' : '')
+    );
+    option.value = k.path;
+    pick.append(option);
+  }
+  const pass = inputOf('password', '', { autocomplete: 'new-password', minLength: 12 });
+  const again = inputOf('password', '', { autocomplete: 'new-password', minLength: 12 });
+  card.append(
+    field('USB key', pick),
+    field(
+      'Passphrase',
+      pass,
+      'At least 12 characters; a few words you will remember. Not your PIN. Without it the kit cannot be opened.'
+    ),
+    field('The same passphrase again', again),
+    button(
+      'Save the kit on this USB key',
+      () => {
+        if (pass.value !== again.value) {
+          toast('The two passphrases are not the same.');
+          return;
+        }
+        void nestAsk('nest-kit-save', { drive: pick.value, passphrase: pass.value });
+      },
+      'button small'
+    )
+  );
+  return card;
+}
+
+/* ---- the slots this server keeps ---- */
+function nestNewSlotCard(h) {
+  const card = el('article', 'card');
+  card.append(cardHeading('Keep a family member’s backups here', badge('neutral', 'New slot')));
+  const result = object(h.slot_result);
+  if (result.state === 'running') {
+    card.append(el('p', '', 'Making the slot…'));
+  } else if (result.state === 'failed') {
+    card.append(el('p', 'reason', text(result.message, 'The slot could not be made.')));
+  }
+  const name = inputOf('text', '', { maxLength: 40, placeholder: 'Amy' });
+  const size = inputOf('number', 200, { min: 1, max: 100000, step: 1 });
+  const login = inputOf('email', '', { placeholder: 'amy@gmail.com' });
+  const household = inputOf('text', text(h.household), { maxLength: 60, placeholder: 'Grandma’s house' });
+  card.append(
+    field('Who it is for', name),
+    field('Size (GB)', size, 'The room is set aside on the media drive now, and the slot can never grow past it.'),
+    field('Their Tailscale login (email)', login, 'Used for the Tailscale access rule below. Optional.'),
+    field('Your household’s name, as they will see it', household),
+    button(
+      'Make the slot',
+      () =>
+        void nestAsk('nest-slot-create', {
+          name: name.value,
+          quota_gb: Number(size.value) || 0,
+          login: login.value.trim(),
+          household: household.value
+        }),
+      'button small'
+    )
+  );
+  return card;
+}
+function nestPreview(preview) {
+  const p = object(preview);
+  if (p.error) {
+    return [el('p', 'reason', p.error)];
+  }
+  if (!numeric(p.at)) {
+    return [];
+  }
+  const remove = list(p.remove);
+  const nodes = [
+    el(
+      'p',
+      '',
+      'Dry run ' +
+        ago(p.at) +
+        ': keeps ' +
+        plural(list(p.keep).length, 'backup') +
+        ', removes ' +
+        plural(remove.length, 'backup') +
+        '.'
+    )
+  ];
+  if (remove.length) {
+    const items = el('ul', 'plain-list');
+    for (const s of remove) {
+      items.append(el('li', '', new Date(s.time).toLocaleString() + ' · ' + text(s.short_id)));
+    }
+    nodes.push(items, hint('The next tidy-up removes exactly these, and nothing that arrives after this dry run.'));
+  }
+  return nodes;
+}
+function nestSlotCard(h, slot) {
+  const usage = object(slot.usage);
+  const card = el('article', 'card');
+  card.append(
+    cardHeading(
+      text(slot.name, slot.id),
+      badge(usage.nearly_full ? 'warning' : 'pass', usage.nearly_full ? 'Nearly full' : 'In use')
+    )
+  );
+  if (usage.mounted === false) {
+    card.append(el('p', 'reason', 'This slot is not mounted. Restart the server, or check the media drive.'));
+  }
+  card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
+  if (slot.invite_waiting) {
+    card.append(
+      el('p', '', 'The invite is ready. It is shown once, then deleted from this server.'),
+      button(
+        'Show the invite',
+        () => void nestAsk('nest-invite', { slot: slot.id }, a => (NEST.invite = { slot: slot.id, text: a.invite })),
+        'button small'
+      )
+    );
+  }
+  if (NEST.invite?.slot === slot.id) {
+    card.append(
+      ...copyBox(NEST.invite.text),
+      hint(
+        'Send it to ' +
+          text(slot.name, 'them') +
+          ' through a private message (Signal, WhatsApp), not email. It opens their backups.'
+      )
+    );
+  }
+  const r = object(slot.retention);
+  const daily = inputOf('number', r.daily ?? 7, { min: 0, max: 1000 });
+  const weekly = inputOf('number', r.weekly ?? 4, { min: 0, max: 1000 });
+  const monthly = inputOf('number', r.monthly ?? 6, { min: 0, max: 1000 });
+  const keep = el('div', 'field-row');
+  keep.append(field('Daily', daily), field('Weekly', weekly), field('Monthly', monthly));
+  card.append(
+    el('h4', '', 'How many old backups are kept'),
+    keep,
+    button(
+      'Save',
+      () =>
+        void nestAsk('nest-retention', {
+          slot: slot.id,
+          daily: Number(daily.value),
+          weekly: Number(weekly.value),
+          monthly: Number(monthly.value)
+        }),
+      'button small secondary'
+    ),
+    button(
+      'Dry run: what would be removed?',
+      () => {
+        NEST.previewing[slot.id] = nowSeconds() - 1;
+        void nestAsk('nest-preview', { slot: slot.id });
+      },
+      'button small secondary'
+    ),
+    ...nestPreview(slot.preview)
+  );
+  const done = object(slot.maintenance);
+  if (done.result) {
+    card.append(
+      el('p', done.result === 'failed' ? 'reason' : '', 'Last tidy-up ' + ago(done.at) + ': ' + text(done.message))
+    );
+  }
+  const rule = el('details');
+  rule.append(
+    el('summary', '', 'Tailscale access rule'),
+    hint(
+      'Share this server with their Tailscale account (Machines → Share), then add this to your tailnet policy file (Access controls), so only they reach the backup service:'
+    ),
+    commandBox(text(slot.policy))
+  );
+  card.append(rule);
+  return card;
+}
+function nestHostCard(h) {
+  const card = el('article', 'card');
+  card.append(cardHeading('Tidy-up time', badge('neutral', 'Daily')));
+  const time = inputOf('time', text(h.maintenance_time, '13:00'));
+  card.append(
+    el(
+      'p',
+      '',
+      'Old backups are removed once a day, never while a backup is coming in. Family backups run at night by default, so the afternoon is free.'
+    ),
+    field('Every day at', time),
+    button(
+      'Save',
+      () => void nestAsk('nest-host-settings', { maintenance_time: time.value }),
+      'button small secondary'
+    ),
+    button('Tidy up now', () => void nestAsk('nest-maintain'), 'button small secondary')
+  );
+  if (h.address) {
+    card.append(
+      hint(
+        'Family members reach this server at ' +
+          h.address +
+          ' (' +
+          text(h.host_name, 'Tailscale') +
+          '), port ' +
+          h.port +
+          ', over Tailscale only.'
+      )
+    );
+  }
+  return card;
+}
+function renderNest() {
+  if (!nestOn()) {
+    put('nest-page', [
+      empty(
+        "Family Nest is off. Switch it on on setup's first page, under Optional extras (run setup again on the server)."
+      )
+    ]);
+    return;
+  }
+  if (!NEST.asked) {
+    NEST.asked = true;
+    void lookAtNest();
+  }
+  const drawn = JSON.stringify([NEST.answer, NEST.refused, NEST.invite, NEST.kit, NEST.keys]);
+  if (drawn === NEST.drawn) {
+    return;
+  }
+  NEST.drawn = drawn;
+  if (!NEST.answer) {
+    put('nest-page', [
+      NEST.refused ? el('p', 'reason', NEST.refused) : empty('Asking the server…'),
+      button('Look again', () => void lookAtNest(), 'button small secondary')
+    ]);
+    return;
+  }
+  const c = NEST.answer.client,
+    h = NEST.answer.host;
+  const nodes = [];
+  if (c) {
+    nodes.push(el('h3', '', 'This home’s backups'));
+    if (c.paired) {
+      nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
+    } else {
+      nodes.push(nestPairCard());
+    }
+  }
+  if (h) {
+    nodes.push(
+      el('h3', '', 'Family backups kept here'),
+      nestNewSlotCard(h),
+      ...list(h.slots).map(slot => nestSlotCard(h, slot)),
+      nestHostCard(h)
+    );
+  }
+  put('nest-page', nodes);
 }
 
 /* ---------- hardware ---------- */
@@ -6689,7 +7340,7 @@ function moreMenu() {
     if (id === 'ask' && !assistantSetUp()) {
       continue;
     }
-    if (id === 'cards' && !cardsOn()) {
+    if ((id === 'cards' && !cardsOn()) || (id === 'nest' && !nestOn())) {
       continue;
     }
     const a = el('a', id === state.route ? 'nav active' : 'nav', name);
@@ -8500,6 +9151,10 @@ function route() {
   if (!Object.hasOwn(ROUTES, state.route)) {
     state.route = 'home';
   }
+  if (state.route === 'nest' && before !== 'nest') {
+    NEST.asked = false; // looked at again each time the page is come to
+    NEST.drawn = '';
+  }
   if (state.route === 'media' && before !== 'media') {
     // Looked at again each time the page is come to (1.1.0, a real server: films and shows
     // moved to another drive on the Drives page were still shown in their old place here,
@@ -8537,6 +9192,7 @@ const PAGES = {
   media: renderMedia,
   drives: renderDrives,
   cards: renderCards,
+  nest: renderNest,
   themes: renderThemes,
   help: renderHelp
 };

@@ -176,6 +176,21 @@
     "keep_inventories": 3,
     "reminder_days": 30
   },
+  "nest": {
+    "_about": "Family Nest (2.0.0): backups of chosen folders to a family member's NekoServer over Tailscale, with restic and rest-server. The runtime's nest job and the control service (nest/), setup (modules/family_nest.py) and the dashboard's Family Nest page read these. State is kept in <folder> on the app SSD, secrets in <folder>/private (root only); a host's slot images are in <images> on the media drive, mounted under <mounts>.",
+    "folder": "nest",
+    "images": "nekoserver-nest",
+    "mounts": "/srv/nekoserver-nest",
+    "settings": "/etc/nekoserver-nest/settings.json",
+    "unit": "nekoserver-nest@",
+    "timer": "nekoserver-nest-tick.timer",
+    "mounts_unit": "nekoserver-nest-mount.service",
+    "project": "nekoserver-nest",
+    "container": "nekoserver-nest",
+    "port": 8765,
+    "invite_prefix": "NEST1-",
+    "minimum_restic": "0.16.0"
+  },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",
   "recovery_menu": {
@@ -186,7 +201,7 @@
     "fix_copies": "Fix damaged backup copies",
     "cards": "From backup cards"
   },
-  "release_tag": "v?([0-9]{1,6})\\.([0-9]{1,6})\\.([0-9]{1,6})(-?[Bb]eta)?",
+  "release_tag": "v?([0-9]{1,6})\\.([0-9]{1,6})\\.([0-9]{1,6})(-?[Bb]eta(?:\\.[0-9]{1,6})?|-rc\\.[0-9]{1,6})?",
   "immich_targets": {
     "_about": "Where Immich's containers see the photo library (older and newer image) and the database. Checked by the snapshot's Compose rules (maintenance.rs immich_binds_ok) and by the acceptance check of the running containers (acceptance.py containers).",
     "immich-server": ["/data", "/usr/src/app/upload"],

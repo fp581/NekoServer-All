@@ -40,6 +40,7 @@ STEP_EXPLANATIONS = {
     'maintenance': 'Schedules weekly app updates (each app snapshotted first, undone if a check fails) and a monthly '
     'backup check (backups verified, and a test restore).',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',
+    'family_nest': "Installs restic and the Family Nest's schedule; keeps room for a family member's backups, reachable over Tailscale only.",
 }
 
 # What each system package is for (NekoServer's names; a family may call them differently).
@@ -69,6 +70,8 @@ PACKAGES = {
     'python3': 'The language setup is written in',
     'open-iscsi': "Connects this PC to the disks on your NAS (iSCSI)",
     'nfs-utils': 'Opens the folders your NAS shares (NFS)',
+    'restic': 'Makes the encrypted Family Nest backups, and restores them',
+    'openssl': 'Encrypts the Family Nest Recovery Kit on a USB key',
 }
 
 # Setup's first page, "What would you like this server to do?": every part a person can
@@ -214,6 +217,22 @@ EXTRAS = (
         'problem, and can suggest a fix that runs only when you approve it. Its model runs on this PC; setup '
         'shows how much memory each model needs before you choose one.',
         'installs': (),
+    },
+    # Family Nest (2.0.0): read everywhere through neko_common.nest_enabled. Off until
+    # switched on, also on a server set up before (an upgrade changes nothing).
+    {
+        'id': 'family_nest',
+        'section': 'family_nest',
+        'key': 'enabled',
+        'part': 'extras',
+        'on_default': False,
+        'step': 'family_nest',
+        'title': 'Family Nest - backups with family',
+        'explanation': 'Back up the folders you choose to a family member\'s NekoServer in another house, and keep '
+        'room here for theirs. Backups are encrypted, travel over Tailscale only, and old ones are tidied up by '
+        'the server that keeps them. You set it up on the dashboard.',
+        'small': 'Both homes need NekoServer and Tailscale. No ports are opened on your router.',
+        'installs': ('restic', 'openssl'),
     },
     {
         'id': 'network_storage',
