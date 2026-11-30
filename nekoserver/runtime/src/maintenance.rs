@@ -2012,8 +2012,8 @@ fn resumable(journal: &Value, cfg: &Value) -> bool {
         && journal["media_mount"] == cfg["media_mount"]
         && journal["version"]
             .as_str()
-            .and_then(release)
-            .is_some_and(|v| Some(v) <= release(VERSION))
+            .and_then(crate::updates::release_rank)
+            .is_some_and(|v| Some(v) <= crate::updates::release_rank(VERSION))
         && journal["phase"].as_str().is_some_and(|p| {
             [
                 "snapshot",
@@ -2045,12 +2045,6 @@ fn finish_committed(journal: &Value, snapshot: &Path, data: &Path) {
             println!("App update: {app} is installed, but it could not be noted ({e}); the next check notes it");
         }
     }
-}
-/// "0.39.5" as (0, 39, 5), to compare releases.
-fn release(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.split('.').map(|p| p.parse::<u64>().ok());
-    let found = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(found)
 }
 /// The update stands: finish opening the apps up, never roll back.
 fn resume_committed(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
@@ -4876,7 +4870,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
 /// offered on a server whose check did not get that far). Returns what to say when
 /// GitHub could not be asked.
 fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
-    let channel = crate::updates::channel(cfg);
+    let channel = crate::updates::server_channel(cfg, data);
     match release_fetch(crate::updates::RELEASES)
         .and_then(|text| Ok(serde_json::from_str::<Value>(&text)?))
     {
@@ -8708,8 +8702,15 @@ pub(crate) mod tests {
         let mut strange = journal.clone();
         strange["phase"] = json!("migrating");
         assert!(!resumable(&strange, &cfg));
-        assert_eq!(release("0.39.5"), Some((0, 39, 5)));
-        assert_eq!(release("0.39"), None);
+        // Numbered betas are read too: a journal a 2.0.0 beta wrote is a newer release's
+        // (a server put back from the beta), never taken up here; an older one's is.
+        let mut beta = journal.clone();
+        beta["version"] = json!("2.0.0-beta.1");
+        assert!(!resumable(&beta, &cfg));
+        beta["version"] = json!("1.2.3");
+        assert!(resumable(&beta, &cfg));
+        beta["version"] = json!("0.39");
+        assert!(!resumable(&beta, &cfg));
         let mut other = journal.clone();
         other["storage"]["data_ssd"]["uuid"] = json!("b");
         assert!(!resumable(&other, &cfg));

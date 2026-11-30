@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import release_folder
-from neko_common import VERSION
+from neko_common import VERSION, release_rank
 
 
 def release(tag, prerelease=False, draft=False):
@@ -22,7 +22,7 @@ def release(tag, prerelease=False, draft=False):
 
 
 def bumped(by=1):
-    major, minor, patch = (int(n) for n in VERSION.split('.'))
+    major, minor, patch = release_rank(VERSION)[:3]
     return f'v{major}.{minor + by}.0'
 
 
@@ -42,6 +42,39 @@ def opener(listed):
         return Answer(json.dumps(listed).encode())
 
     return open_
+
+
+class ChannelTests(unittest.TestCase):
+    """The channel chosen on the dashboard ("Join the beta") wins over my-config.json."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.data = self.root / 'ssd'
+
+    def settings(self, channel):
+        saved = {'data_mount': str(self.data), 'maintenance': {'nekoserver_channel': channel}}
+        (self.root / 'my-config.json').write_text(json.dumps(saved))
+
+    def test_the_settings_decide_until_the_dashboard_chose(self):
+        self.settings('beta')
+        self.assertEqual(release_folder.channel(self.root), 'beta')
+        self.settings('stable')
+        self.assertEqual(release_folder.channel(self.root), 'stable')
+
+    def test_joining_the_beta_on_the_dashboard_is_not_undone_by_the_folder(self):
+        self.settings('stable')
+        chosen = self.data / release_folder.CHOSEN_CHANNEL
+        chosen.parent.mkdir(parents=True)
+        chosen.write_text(json.dumps({'format': 'neko-release-channel-v1', 'channel': 'beta'}))
+        self.assertEqual(release_folder.channel(self.root), 'beta')
+        chosen.write_text(json.dumps({'channel': 'stable'}))
+        self.settings('beta')
+        self.assertEqual(release_folder.channel(self.root), 'stable')
+
+    def test_a_1_2_4_server_on_the_beta_is_offered_the_numbered_beta(self):
+        listed = [release('v2.0.0-beta.2', prerelease=True), release('v1.2.4')]
+        self.assertEqual(release_folder.newest(listed, 'beta', '1.2.4'), 'v2.0.0-beta.2')
+        self.assertIsNone(release_folder.newest(listed, 'stable', '1.2.4'))
 
 
 class NewestTests(unittest.TestCase):

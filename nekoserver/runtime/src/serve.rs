@@ -394,6 +394,7 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     for (wanted, key) in [
         ("app_recommended_sources", "answer"),
         ("app_streaming_key", "key"),
+        ("app_release_channel", "channel"),
     ] {
         if op == wanted {
             if let Some(v) = body.get(key) {
@@ -925,6 +926,7 @@ fn control(
             "update-check" => "app_update_check",
             "upgrade-nekoserver" => "app_upgrade_nekoserver",
             "update-sources" => "app_recommended_sources",
+            "release-channel" => "app_release_channel",
             "app-streaming-key" => "app_streaming_key",
             "desktop-close" => "desktop_close",
             "desktop-force" => "desktop_force",
@@ -1971,6 +1973,13 @@ mod tests {
         assert!(sent.get("answer").is_none());
         let sent = control_request("app_restart", &answer, &who, None);
         assert!(sent.get("answer").is_none() && sent.get("key").is_none());
+        let joined = control_request(
+            "app_release_channel",
+            &json!({"channel": "beta"}),
+            &who,
+            None,
+        );
+        assert_eq!(joined["channel"], "beta");
     }
 
     #[test]

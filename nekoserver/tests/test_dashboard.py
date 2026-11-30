@@ -89,6 +89,7 @@ class DashboardFilesTests(unittest.TestCase):
             'desktop': 'apps',
             'update': 'updates',
             'upgrade': 'updates',
+            'release': 'updates',  # Join the beta / Leave the beta (1.2.4)
             'ask': 'ask neko',
             'assist': 'ask neko',
             'media': 'media',

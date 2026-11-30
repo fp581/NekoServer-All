@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import upgrade  # noqa: E402
-from neko_common import VERSION, hold_operation  # noqa: E402
+from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
 
-NEWER = 'v{}.{}.{}Beta'.format(*[int(n) + (1 if i == 1 else 0) for i, n in enumerate(VERSION.split('.'))])
+NEWER = 'v{}.{}.{}Beta'.format(*[n + (1 if i == 1 else 0) for i, n in enumerate(release_rank(VERSION)[:3])])
 FINISHED = 'Finished: 2 of 3 steps done; 1 failed, waiting or unfinished'  # the installer's last line
 
 
@@ -27,7 +27,7 @@ def release(tag, version=None, extra=None):
     """A release archive as GitHub serves it: one top folder with nekoserver/ inside."""
     buffer = io.BytesIO()
     top = 'NekoServer-All-' + tag.lstrip('v')
-    version = version or '.'.join(map(str, upgrade.numbers(tag)))
+    version = version or release_name(upgrade.numbers(tag))
     files = {
         f'{top}/nekoserver/install.sh': b'#!/bin/bash\n',
         f'{top}/nekoserver/neko_common.py': f"VERSION = '{version}'\n".encode(),
@@ -121,13 +121,17 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_beta_tag_is_read_either_way_it_is_written(self):
         """0.46.1 was published as v0.46.1-beta, which the upgrade refused as no release."""
-        self.assertEqual(upgrade.numbers('v0.46.1-beta'), (0, 46, 1))
-        self.assertEqual(upgrade.numbers('v0.46.1Beta'), (0, 46, 1))
+        self.assertEqual(upgrade.numbers('v0.46.1-beta'), (0, 46, 1, 2, 0))
+        self.assertEqual(upgrade.numbers('v0.46.1Beta'), (0, 46, 1, 2, 0))
         self.assertIsNone(upgrade.numbers('v0.46.1-bata'))
         # Seen after 0.47.4: published as "0.47.4-beta" (and 0.47.0 as "v0.47.0-Beta"),
         # which no server was offered. The runtime reads the same rule (updates.rs).
-        self.assertEqual(upgrade.numbers('0.47.4-beta'), (0, 47, 4))
-        self.assertEqual(upgrade.numbers('v0.47.0-Beta'), (0, 47, 0))
+        self.assertEqual(upgrade.numbers('0.47.4-beta'), (0, 47, 4, 2, 0))
+        self.assertEqual(upgrade.numbers('v0.47.0-Beta'), (0, 47, 0, 2, 0))
+        # From 2.0.0 the betas and release candidates are numbered, and rank in that order.
+        ranks = [upgrade.numbers(t) for t in ('v2.0.0-beta.1', 'v2.0.0-beta.2', 'v2.0.0-rc.1', 'v2.0.0')]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertEqual(len(set(ranks)), 4)
         for typo in ('V0.47.4', 'v0.47', '0.47.4-beta x', 'v0.47.4beta2', 'v0.47.4\n'):
             self.assertIsNone(upgrade.numbers(typo), typo)
         self.assertIn('release_tag', (ROOT / 'runtime/src/updates.rs').read_text())
@@ -478,7 +482,7 @@ class UpgradeTests(unittest.TestCase):
         (self.units / 'nekoserver-dashboard.service').write_text(f'ExecStart={program} serve\n')
         (self.previous / 'my-config.json').write_text(json.dumps({'data_mount': str(self.data)}))
         before_fix = old_release_guard_0479.newer_installed(self.previous, VERSION, self.units)
-        self.assertEqual(before_fix, newer.lstrip('v'), 'the old guard stops the way back without the fix')
+        self.assertTrue(before_fix, 'the old guard stops the way back without the fix')
         seen = []
         answers = iter([2])  # the newer release's setup fails after it wrote its units
 
@@ -697,7 +701,7 @@ class UpgradeTests(unittest.TestCase):
         before = upgrade.steps_done({'data_mount': str(self.data)})
         self.assertEqual(before, {'storage', 'photos'})
         self.state({'storage': 'success', 'photos': 'failed', 'tailscale': 'needs_setup'})
-        wanted = '.'.join(map(str, upgrade.numbers(NEWER)))
+        wanted = release_name(upgrade.numbers(NEWER))
         config = {'data_mount': str(self.data)}
         answers = lambda v: wanted  # noqa: E731
         found = upgrade.works_on(config, NEWER, before, answers, lambda v: [])

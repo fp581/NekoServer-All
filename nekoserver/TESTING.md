@@ -164,8 +164,8 @@ version and no alert; the settings keep each job's own time (a server from befor
 has no `backup_times`); `/etc/nekoserver-backups/upgrade.json` is removed at the end. A
 server from before 1.0.0 moves from the `beta` channel to `stable` once, without a question,
 and setup says so: `Updates: this server is offered stable NekoServer releases only from now
-on (stable is the default since 1.0.0). To be offered betas again, set "nekoserver_channel":
-"beta" under "maintenance" in my-config.json and run setup again`; a server already on
+on (stable is the default since 1.0.0). To be offered betas again, press Join the beta on the
+dashboard's Updates page, NekoServer tab`; a server already on
 `stable` is left as it is. With the check made to fail: the release you had is put back and
 checked. An upgrade from a release older than the previous one (0.47.9, say) is still
 wanted, and was not run in the 1.0 round. Evidence: the upgrade log in
