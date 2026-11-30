@@ -1,14 +1,47 @@
 # Changelog
 
-## v1.2.4 — (in progress)
+## [Unreleased]
 
-The way to the 2.0.0 beta, and a button to join it.
+Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.3, ..., 2.0.0-rc.1, 2.0.0).
+
+## v2.0.0-beta.2 — (in progress)
 
 ### Added
-- **Join the beta from the dashboard.** **Join the beta** (and **Leave the beta**) on the Updates page's NekoServer tab, with the PIN. Joining looks for the newest beta at once. The choice is kept on the SSD and wins over `my-config.json`, so running setup again does not undo it. Before, the only way was to edit `my-config.json` and run setup again.
+- **Join the beta from the dashboard.** **Join the beta** and **Leave the beta** on the Updates page's NekoServer tab, with the PIN, as in 1.2.4. The choice is kept on the SSD and read first, so a server that joined the beta on 1.2.4 is offered beta.3 and the release candidates after this upgrade too.
+- **Family Nest: a slot can be made bigger or removed.** On the nest, under each slot, **Change size or remove**: a slot grows while it stays in use (the new room set aside on the media drive at once), and is never made smaller. Removing one asks for its name, stops its login at once and deletes it with its backups; it waits while a backup or the daily tidy-up is at work. The family member enters the new size under their own settings, so their page measures against it. Before, nothing could change a slot, though the page said "Make the slot bigger" and "Remove the slot and make a new one".
 
 ### Fixed
-- **Servers read the numbered betas of 2.0.0.** 1.2.3 and older read a tag such as `v2.0.0-beta.2` as no release at all and said "is not newer than this release", so no server could move to the 2.0.0 beta from the dashboard. Releases now rank 1.2.4 < 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-rc.1 < 2.0.0, in setup and in the dashboard, with the beta's own rule.
+- **The Family Nest page follows a backup you start.** After "Back up now" it looked once, too soon to see the job, and then stopped: it showed the last backup's "Backed up" through the whole new upload. It now keeps looking for a minute after any button that starts a job, and for as long as the job runs.
+- **Family Nest's progress no longer says 100% while the upload goes on.** restic counts what it has read, not what has reached the nest, so with an upload limit the page showed 100% for the whole upload. Once everything is read, it now says the rest is on its way. The page's lists of skipped files and of folders that are gone were also always empty; they show now.
+- **The Family Nest page keeps the folders you chose, and restore works.** The Folders box showed empty after a save, so pressing Save again backed up nothing; and every restore point showed no folder to restore.
+- **The Family Nest page shows the slot's size.** It said "601 KB of ? GB used" for a 2 GB slot, and "New size (GB), now ? GB" on the nest.
+- **Family Nest works on Debian 12.** Debian 12's restic (0.14.0) is too old for Family Nest, which needs 0.16.0, so the dashboard refused every slot while setup said "ready". Setup now installs restic 0.18.1 from restic's own GitHub releases when the system's is too old, after checking it is the published file.
+- **Family Nest's buttons work on a real server.** The dashboard's web server did not pass the page's fields on, so making a slot was refused with "Give the slot a name" (with a name typed in), and pairing, saving, restoring and the Recovery Kit were refused the same way. Only the tests, which skip the web server, worked.
+- **No more "family_nest is not a setting NekoServer knows" warning.** Switching Family Nest on saves the answer under `family_nest`, and every setup after that warned about it. A mistyped one is still caught ("Did you mean family_nest?"). Found while testing the beta on a laptop.
+- **Family Nest: switching off "keep family backups" stops the backup service.** With backing up to a nest still on, it kept running, so family logins still reached the slots. The slots and their backups are kept for when it is switched on again.
+- **Family Nest on a server that both keeps a nest and backs up to one:** this home's backup and the nest's own work (mounting the slots, the daily tidy-up) now run in jobs of their own. Before, a backup waiting hours to try again held up the tidy-up, and a failed backup skipped it.
+- **Saving the Recovery Kit on a FAT or exFAT USB key** (most sticks) no longer fails: the kit's file was written the way NekoServer writes its own files, with a permission change those filesystems refuse.
+- **Family Nest at start-up:** the slots are mounted before Docker starts without trying to start the backup service too early (which failed the job at every start); the backup service is started by Docker, and again by the 10-minute check when Tailscale came up later.
+- **Every fix of 1.2.3 is in the beta too** (see v1.2.3 below): upgrades from the dashboard finish connecting the apps, streaming and its TMDB key after an upgrade, deleting films and shows in Jellyfin, an upgrade with a backup switched off, and the dashboard's **Add them** and TMDB key buttons.
+- **A server on a beta is offered the next one.** The code now knows which beta it is (2.0.0-beta.2, not only 2.0.0), so a server on 2.0.0-beta.1 is offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. Each beta keeps its own folder on the SSD (`installer/releases/v2.0.0-beta.2`), so a beta that fails its check puts the one before back, as a release does.
+- **The Family Nest page no longer says "switched off" when it is on but waiting.** On a server not yet signed in to Tailscale, setup leaves Family Nest for later, and the page said to switch it on. It now says it waits for Tailscale and to run setup again once signed in.
+
+## v2.0.0-beta.1
+
+**Use 2.0.0-beta.2 instead.** The `v2.0.0-beta.1` tag was made from `main` (1.2.1), not from the beta, so it holds 1.2.1's code. No server is offered it (1.2.1 does not read numbered beta tags), and an upgrade to it by hand stops with "The download says it is 1.2.1", changing nothing.
+
+A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-beta.1` and offered only to servers on the beta channel. Each later beta gets the next number (`-beta.2`, `-beta.3`); a tag is never moved or reused once pushed.
+
+### Added
+- **Family Nest: backups at a family member's server.** Switch it on on setup's first page (Optional extras) on both servers. The folders you choose are backed up every day, encrypted by restic, to a family member's NekoServer in another house over Tailscale, with no port opened on either router. In return your server keeps room for theirs. Everything is on the dashboard's new **Family Nest** page (it asks for the PIN). Guide: [FAMILY-NEST.md](nekoserver/FAMILY-NEST.md).
+  - **Slots with a fixed size.** The nest makes a slot per family with a size in GB; the room is set aside on the media drive and can never grow past it. An invite (one line, shown once) pairs the other server. The page shows the Tailscale access rule that lets only that family reach the backup service.
+  - **Backups can't be erased from the family's side.** The backup service is append-only; only the nest removes old restore points, by its own daily/weekly/monthly rule, after a dry run that lists exactly what goes, never while a backup is coming in.
+  - **Clear states.** Looking at files, Uploading, Waiting to retry, Backed up, Backed up with some files skipped, Failed. The last successful backup changes only once the nest confirms the restore point. A cut-off backup is tried again by itself (2 minutes up to an hour apart, 8 tries, also after a restart). A full slot or a refused login is said at once, and the earlier backups stay safe. At 95% both servers say the slot is nearly full.
+  - **Connection test** that tells apart a nest that is offline, a backup service that does not answer, and a refused login, and says whether the connection is direct or through a Tailscale relay.
+  - **Upload speed limit** in Mbps, so a backup leaves room on the home's internet.
+  - **Restore** of any restore point into a new folder, checked file by file.
+  - **Recovery Kit**, saved encrypted with a passphrase on a USB key (or kept as a line of text), so a new server can get the backups back.
+- **Restore from a Family Nest during setup.** On a server that replaces a lost one, setup asks right after Tailscale and the drives, before the apps: choose the USB key with the Recovery Kit from a list (and type its passphrase), or type the kit. Setup pairs, tests the connection, lists the restore points and restores the chosen one into the folders' places in the background, never over files that are there.
 
 ## v1.2.3 — (in progress)
 

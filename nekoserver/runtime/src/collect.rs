@@ -3920,6 +3920,9 @@ pub fn run(a: &Args) -> Result<()> {
     if let Some(cards) = crate::cards::status::reading(&cfg, data, ok) {
         result["cards"] = cards; // backup cards switched on (0.52.0)
     }
+    if cfg["nest"]["enabled"] == true {
+        result["nest"] = json!({"enabled": true}); // Family Nest switched on (2.0.0)
+    }
     result["backup_key"] = json!(backup_key_ready());
     result["backup_place"] = backup_place(&cfg);
     let (localtime, etc_timezone) = (Path::new("/etc/localtime"), Path::new("/etc/timezone"));

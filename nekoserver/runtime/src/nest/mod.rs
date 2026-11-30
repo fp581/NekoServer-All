@@ -1,0 +1,264 @@
+//! Family Nest (2.0.0): this home's chosen folders backed up to a family member's
+//! NekoServer, in another house, over Tailscale; and room on this server for theirs.
+//!
+//! Two sides, either or both on one server:
+//!
+//! - The **host** keeps slots for family members. Each slot is a disk image of the size
+//!   the host chose (a hard limit: a full slot cannot fill the drive it is on), mounted
+//!   under `/srv/nekoserver-nest/<slot>`, holding one restic repository. rest-server
+//!   serves them in append-only mode on this server's Tailscale address only
+//!   (compose/family-nest.yaml), each slot with its own login that reaches its own
+//!   repository only. Old backups are removed here, by the host's maintenance job, with a
+//!   key of its own (`host.rs`): a family member's login can add backups, never delete one.
+//! - The **client** backs up the folders chosen on the dashboard to its slot, on its
+//!   schedule or when "Back up now" is pressed, retries a broken connection by itself, and
+//!   restores a backup into a folder of its own (`client.rs`).
+//!
+//! The work is done by the runtime's `nest` command, as root, in the templated service
+//! `nekoserver-nest@<job>.service` (modules/family_nest.py): `tick` (every 10 minutes:
+//! starts `client-tick` and `host-tick`, a backup or maintenance that is due), `backup`, `check`, `snapshots`, `restore`,
+//! `slot`, `preview`, `maintain`, `pair` (setup's restore on a new server), and at every start `mount` (in
+//! nekoserver-nest-mount.service, before Docker). The dashboard's page asks the control service,
+//! which only reads and writes the files below and starts those services (`page.rs`):
+//! the control service cannot reach the network.
+//!
+//! What is kept where (shared.json "nest"):
+//! - `<app SSD>/nest/`: settings and states the page shows (root only, mode 0700);
+//! - `<app SSD>/nest/private/`: the client's invite (its Recovery Kit) and the host's
+//!   maintenance keys. Never in a log, a status file or the dashboard's readings;
+//! - `<media drive>/nekoserver-nest/<slot>.img`: a host's slot images.
+use crate::common::{self, Error, Result};
+use crate::Args;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+pub mod client;
+pub mod connect;
+pub mod host;
+pub mod invite;
+pub mod kit;
+pub mod page;
+pub mod restic;
+#[cfg(test)]
+mod tests_real;
+
+/// A fact of shared.json's "nest" block (setup reads the same).
+pub fn fact(key: &str) -> &'static str {
+    common::shared("nest", key)
+}
+
+/// The port of the backup service (shared.json "port").
+pub fn port() -> u16 {
+    common::SHARED["nest"]["port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .unwrap_or(8765)
+}
+
+/// Where everything of the Family Nest is, from its settings (setup writes them:
+/// modules/family_nest.py).
+#[derive(Debug, Clone)]
+pub struct Place {
+    /// `<app SSD>/nest`
+    pub folder: PathBuf,
+    /// Where a host's slot images are: `<media drive>/nekoserver-nest`.
+    pub images: PathBuf,
+    /// Where each slot is mounted, and the backup service's folder.
+    pub mounts: PathBuf,
+    /// restic.
+    pub restic: PathBuf,
+    /// The settings themselves.
+    pub settings: Value,
+}
+
+impl Place {
+    pub fn from_settings(settings: &Value) -> Result<Place> {
+        let data = common::mount_path(settings["data_mount"].as_str().unwrap_or(""))?;
+        let media = settings["media_mount"].as_str().unwrap_or("");
+        let images = match media {
+            "" => data.join(fact("images")),
+            m => common::mount_path(m)?.join(fact("images")),
+        };
+        let mounts = PathBuf::from(settings["mounts"].as_str().unwrap_or(fact("mounts")));
+        Ok(Place {
+            folder: data.join(fact("folder")),
+            images,
+            mounts,
+            restic: PathBuf::from(settings["restic"].as_str().unwrap_or("/usr/bin/restic")),
+            settings: settings.clone(),
+        })
+    }
+    pub fn private(&self) -> PathBuf {
+        self.folder.join("private")
+    }
+    pub fn client(&self) -> PathBuf {
+        self.folder.join("client")
+    }
+    pub fn host(&self) -> PathBuf {
+        self.folder.join("host")
+    }
+    pub fn cache(&self) -> PathBuf {
+        self.folder.join("cache")
+    }
+    /// The file the client's job writes for the page (status.json, check.json, ...).
+    pub fn client_file(&self, name: &str) -> PathBuf {
+        self.client().join(name)
+    }
+    pub fn host_file(&self, name: &str) -> PathBuf {
+        self.host().join(name)
+    }
+    pub fn host_enabled(&self) -> bool {
+        self.settings["host"]["enabled"] == true
+    }
+    pub fn client_enabled(&self) -> bool {
+        self.settings["client"]["enabled"] == true
+    }
+    /// Make the folders, root only.
+    pub fn prepare(&self) -> Result<()> {
+        for folder in [
+            self.folder.clone(),
+            self.private(),
+            self.client(),
+            self.host(),
+            self.cache(),
+        ] {
+            common::directory(&folder, 0o700)?;
+        }
+        Ok(())
+    }
+}
+
+/// A JSON file of the nest (an empty object when it is not there or not readable).
+pub fn read(path: &Path) -> Value {
+    common::json(path, 4_000_000)
+}
+
+/// Write a JSON file of the nest, root only, all at once.
+pub fn write(path: &Path, v: &Value) -> Result<()> {
+    common::atomic_json(path, v)
+}
+
+/// `nekoserver-runtime nest --config <settings> --job <job>`
+pub fn run(args: &Args) -> Result<()> {
+    common::require_root()?;
+    let settings = common::json(&args.path("config")?, 64_000);
+    if settings.as_object().is_none_or(|o| o.is_empty()) {
+        return Err(Error::new(
+            "Family Nest's settings are missing. Run setup again",
+        ));
+    }
+    let place = Place::from_settings(&settings)?;
+    place.prepare()?;
+    match args.get("job")? {
+        "tick" => tick(&place),
+        "client-tick" => client::tick(&place),
+        "host-tick" => host::tick(&place),
+        "backup" => client::backup_now(&place),
+        "check" => client::check(&place),
+        "snapshots" => client::snapshots(&place),
+        "restore" => client::restore(&place),
+        "slot" => host::slot_requested(&place),
+        "preview" => host::preview_requested(&place),
+        "maintain" => host::maintain_all(&place, true),
+        "mount" => host::mount_all(&place, false),
+        "pair" => page::pair_requested(&place),
+        _ => Err(Error::new("Unknown Family Nest job")),
+    }
+}
+
+/// Every 10 minutes: this home's side and the nest's side each in a job of its own, so a
+/// backup waiting hours to try again never holds up the nest's mounting and tidy-up (nor
+/// the other way round), and one side failing never stops the other. A side whose job is
+/// still at work is left as it is.
+fn tick(place: &Place) -> Result<()> {
+    let sides = [
+        (place.client_enabled(), "client-tick"),
+        (place.host_enabled(), "host-tick"),
+    ];
+    let mut failed = vec![];
+    for (_, job) in sides.iter().filter(|(on, _)| *on) {
+        let unit = format!("{}{job}.service", fact("unit"));
+        if common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 != 0 {
+            failed.push(unit);
+        }
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(Error::new(&format!(
+            "Could not start {}",
+            failed.join(" and ")
+        ))),
+    }
+}
+
+/// "HH:MM" as minutes after midnight, or None.
+pub fn minutes(time: &str) -> Option<u32> {
+    let (h, m) = time.split_once(':')?;
+    let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+    (h < 24 && m < 60 && time.len() == 5).then_some(h * 60 + m)
+}
+
+/// Today on this server's clock, as ("2026-11-30", minutes after midnight).
+pub fn local_now() -> (String, u32) {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    (
+        now.format("%Y-%m-%d").to_string(),
+        now.hour() * 60 + now.minute(),
+    )
+}
+
+/// Whether a daily job at `time` is due: its time has come today, and it has not run
+/// today yet (`last_day`). A day the server was off is not caught up twice: the next
+/// tick runs it once.
+pub fn daily_due(time: &str, last_day: &str, today: &(String, u32)) -> bool {
+    match minutes(time) {
+        Some(at) => today.1 >= at && last_day != today.0,
+        None => false,
+    }
+}
+
+/// Seconds since 1970, as the files store times.
+pub fn now() -> u64 {
+    common::now() as u64
+}
+
+/// A number of bytes in words: "1.4 GB".
+pub fn size_words(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    match unit {
+        0 => format!("{bytes} bytes"),
+        _ => format!("{value:.1} {}", UNITS[unit]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_days() {
+        assert_eq!(minutes("02:00"), Some(120));
+        assert_eq!(minutes("23:59"), Some(1439));
+        assert_eq!(minutes("24:00"), None);
+        assert_eq!(minutes("2:00"), None);
+        let today = ("2026-11-30".to_string(), 125);
+        assert!(daily_due("02:00", "2026-11-29", &today));
+        assert!(!daily_due("02:00", "2026-11-30", &today));
+        assert!(!daily_due("03:00", "2026-11-29", &today));
+        assert!(!daily_due("off", "", &today));
+    }
+
+    #[test]
+    fn sizes_in_words() {
+        assert_eq!(size_words(512), "512 bytes");
+        assert_eq!(size_words(1_400_000_000), "1.4 GB");
+        assert_eq!(size_words(500_000_000_000), "500.0 GB");
+    }
+}

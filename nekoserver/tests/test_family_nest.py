@@ -1,0 +1,96 @@
+"""Family Nest during setup (modules/family_nest.py): the Recovery Kit chosen from the USB
+keys plugged in or typed, and the restore point chosen, without root or a real nest."""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from modules import family_nest  # noqa: E402
+
+INVITE = 'NEST1-abc'
+KIT = {'kit': '/run/nekoserver-kit/sdb1/nekoserver-recovery.kit', 'label': 'GRAN', 'size': 16e9}
+
+
+def answers(*typed):
+    """A prompt that answers with `typed`, in order."""
+    left = list(typed)
+    return lambda _question: left.pop(0)
+
+
+class KitTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx = SimpleNamespace(log=mock.Mock())
+        self.opened = []
+
+    def opened_kit(self, _binary, kit, passphrase):
+        self.opened.append((kit, passphrase))
+        return INVITE if passphrase == 'right passphrase' else None
+
+    def invite(self, kits, prompt, ask):
+        with (
+            mock.patch.object(family_nest, 'found_kits', return_value=kits),
+            mock.patch.object(family_nest, 'opened_kit', self.opened_kit),
+        ):
+            return family_nest.invite_from_kit(self.ctx, '/bin/runtime', prompt, ask)
+
+    def test_a_usb_key_is_chosen_from_the_list_and_its_passphrase_opens_it(self):
+        found = self.invite([KIT], answers('1'), answers('wrong', 'right passphrase'))
+        self.assertEqual(found, INVITE)
+        self.assertEqual(self.opened, [(KIT['kit'], 'wrong'), (KIT['kit'], 'right passphrase')])
+        self.ctx.log.assert_called_once()  # the wrong passphrase was said
+
+    def test_the_kit_can_be_typed_instead(self):
+        self.assertEqual(self.invite([KIT], answers('t'), answers(INVITE)), INVITE)
+        self.assertEqual(self.opened, [])
+
+    def test_skip_and_a_line_that_is_not_listed(self):
+        self.assertIsNone(self.invite([KIT], answers('s'), answers()))
+        # "2" is no USB key here: asked again, then skipped.
+        self.assertIsNone(self.invite([KIT], answers('2', '²', 's'), answers()))
+        self.assertEqual(self.opened, [])
+
+    def test_the_label_says_the_size(self):
+        self.assertEqual(family_nest.kit_label(KIT), 'GRAN (16 GB)')
+        self.assertEqual(family_nest.kit_label({'kit': 'x'}), 'USB key')
+
+
+class RestorePointTests(unittest.TestCase):
+    def test_a_restore_point_is_named_by_its_time_and_folders(self):
+        point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
+        self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c and 2 more')
+        self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
+
+    def test_the_restore_keeps_the_folders_chosen_or_takes_the_restored_ones(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest, 'job') as job:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            family_nest.start_restore(folder, {'id': 'ab12', 'paths': ['/srv/photos']})
+            settings = family_nest.read_json(folder / 'client' / 'settings.json')
+            request = family_nest.read_json(folder / 'client' / 'restore-request.json')
+            self.assertEqual(settings['folders'], ['/srv/photos'])
+            self.assertEqual(request, {'snapshot': 'ab12', 'paths': ['/srv/photos'], 'original': True})
+            job.assert_called_once_with('restore', wait=False)
+
+
+class HostSwitchedOffTests(unittest.TestCase):
+    def test_the_backup_service_stops_and_the_slots_stay(self):
+        ctx = SimpleNamespace(log=mock.Mock())
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest.subprocess, 'run') as run:
+            manifest = Path(folder) / 'compose.yaml'
+            family_nest.stop_service(ctx, manifest)  # never set up: nothing to stop
+            run.assert_not_called()
+            manifest.write_text('services: {}\n')
+            run.return_value = SimpleNamespace(returncode=0)
+            family_nest.stop_service(ctx, manifest)
+            self.assertEqual(run.call_args.args[0][-1], 'down')
+            self.assertIn('slots are kept', ctx.log.call_args.args[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -37,6 +37,10 @@ WRITE = {
     'nekoserver-media-overflow.service',
     'nekoserver-mirror-start.service',
     'nekoserver-music-backup.service',
+    # Family Nest (2.0.0): its jobs read the chosen folders and keep their state on the app SSD;
+    # the slots' mount service mounts the family's images before Docker.
+    'nekoserver-nest@.service',
+    'nekoserver-nest-mount.service',
     'nekoserver-nextcloud-resume.service',
     'nekoserver-photo-backup.service',
     'nekoserver-photo-preservation.service',

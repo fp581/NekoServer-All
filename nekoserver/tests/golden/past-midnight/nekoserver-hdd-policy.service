@@ -4,7 +4,7 @@ RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/lib/nekoserver-os/v1.2.4/nekoserver-runtime hdd-policy --config /etc/nekoserver-os/storage.json
+ExecStart=/usr/local/lib/nekoserver-os/v2.0.0-beta.2/nekoserver-runtime hdd-policy --config /etc/nekoserver-os/storage.json
 TimeoutStartSec=180
 NoNewPrivileges=yes
 RestrictRealtime=yes

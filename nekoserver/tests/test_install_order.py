@@ -1956,7 +1956,9 @@ class ReleaseIdentityTests(unittest.TestCase):
         if ci.is_file():  # not shipped inside a release folder copied on its own
             self.assertIn('RELEASE_DIR: nekoserver\n', ci.read_text())
         for doc in project.glob('*.md'):
-            for found in re.findall(r'(?:releases|nekoserver-[a-z]+)/v(\d+\.\d+\.\d+)', doc.read_text()):
+            for found in re.findall(
+                r'(?:releases|nekoserver-[a-z]+)/v(\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?)', doc.read_text()
+            ):
                 self.assertEqual(found, VERSION, doc.name)
 
 

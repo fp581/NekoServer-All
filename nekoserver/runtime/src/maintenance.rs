@@ -8702,12 +8702,9 @@ pub(crate) mod tests {
         let mut strange = journal.clone();
         strange["phase"] = json!("migrating");
         assert!(!resumable(&strange, &cfg));
-        // Numbered betas are read too: a journal a 2.0.0 beta wrote is a newer release's
-        // (a server put back from the beta), never taken up here; an older one's is.
+        // A journal a beta wrote is read by that beta and those after it (2.0.0-beta.2 here).
         let mut beta = journal.clone();
         beta["version"] = json!("2.0.0-beta.1");
-        assert!(!resumable(&beta, &cfg));
-        beta["version"] = json!("1.2.3");
         assert!(resumable(&beta, &cfg));
         beta["version"] = json!("0.39");
         assert!(!resumable(&beta, &cfg));

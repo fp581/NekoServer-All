@@ -27,7 +27,7 @@ HERE = Path.cwd()
 
 def new_version():
     text = (HERE / 'neko_common.py').read_text()
-    return re.search(r"^VERSION = '([0-9.]+)'$", text, re.MULTILINE)[1]
+    return re.search(r"^VERSION = '([0-9a-z.-]+)'$", text, re.MULTILINE)[1]
 
 
 def installed_release(data):

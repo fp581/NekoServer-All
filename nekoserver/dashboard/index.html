@@ -67,6 +67,9 @@
           <a class="nav" href="#cards" data-route="cards" id="nav-cards" hidden
             ><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-text">Backup cards</span></a
           >
+          <a class="nav" href="#nest" data-route="nest" id="nav-nest" hidden
+            ><span class="nav-icon" aria-hidden="true">⌂</span><span class="nav-text">Family Nest</span></a
+          >
           <a class="nav" href="#themes" data-route="themes"
             ><span class="nav-icon" aria-hidden="true">◐</span><span class="nav-text">Themes</span></a
           >
@@ -515,6 +518,21 @@
           <div id="cards-set"></div>
           <h3>Cards and USB sticks plugged in</h3>
           <div id="cards-drives" class="card-grid two"></div>
+        </section>
+
+        <!-- FAMILY NEST -->
+        <section class="panel" data-page="nest">
+          <header class="section-head">
+            <div>
+              <span class="eyebrow">BACKUPS WITH FAMILY</span>
+              <h2>Family Nest</h2>
+              <p>
+                This home's folders, backed up every night to a family member's NekoServer in another house, over
+                Tailscale; and room here for theirs. Everything on this page needs your PIN.
+              </p>
+            </div>
+          </header>
+          <div id="nest-page" class="nest-page"></div>
         </section>
 
         <!-- HELP -->

@@ -549,6 +549,7 @@ RUNTIME_STEPS = {
     'app_backup',
     'host_backup',
     'backup_cards',
+    'family_nest',
     'notifications',
     'heartbeat',
     'maintenance',

@@ -147,7 +147,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ['', v1.0.0, v1.1.0, v1.2.1, v1.2.3]
+        # A numbered beta (v2.0.0-beta.2) is read by 1.2.4 and later only: 1.2.3 and older
+        # say it "is not newer than this release". So a server reaches the beta from 1.2.4,
+        # and these jobs upgrade from there (it must be published first).
+        from: ['', v1.2.4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -84,6 +84,11 @@ NOT_CHECKED = {
     'archive': 'run by hand with the folders given on the command line; no timer runs it',
     'copy': 'run by hand; with --apply the USB drive is checked by its UUID (validate_external in main.rs)',
     'database': 'run by hand with the folders given on the command line; no timer runs it',
+    'nest': (
+        'Family Nest: its jobs need the app SSD (RequiresMountsFor in the unit) and write to '
+        "the family's own slots, which are image files mounted under /srv, not to the drives"
+    ),
+    'nest-kit': 'opens a Recovery Kit given on the command line during setup; it writes to no drive',
 }
 BY_HAND = ('archive', 'copy', 'database')
 

@@ -3,7 +3,7 @@ static release build) and deploy it without compiling as root."""
 
 import hashlib, json, os, platform, subprocess, sys
 from pathlib import Path
-from neko_common import RECOVERY, SYSTEMD_UNITS, VERSION, safe_path, atomic_write, atomic_json
+from neko_common import RECOVERY, SYSTEMD_UNITS, VERSION, atomic_json, atomic_write, release_rank, safe_path
 
 TARGET = 'x86_64-unknown-linux-musl'  # the static release build
 TARGETS = (TARGET, 'x86_64-unknown-linux-gnu')  # ... or this PC's own, as install.sh builds it
@@ -171,9 +171,9 @@ KEEP_BUNDLES = 2  # release bundles (installer/releases/vX) kept on the SSD: thi
 
 
 def release_number(name):
-    """(0, 28, 10) from "v0.28.11"; None for any other folder name."""
-    parts = name[1:].split('.') if name.startswith('v') else []
-    return tuple(int(p) for p in parts) if parts and all(p.isdecimal() for p in parts) else None
+    """The rank (neko_common.release_rank) of a release folder's name, "v0.28.11" or
+    "v2.0.0-beta.2", to sort them; None for any other folder name."""
+    return release_rank(name) if name.startswith('v') else None
 
 
 def in_use(folder, units=SYSTEMD_UNITS):

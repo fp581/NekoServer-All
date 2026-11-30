@@ -9,6 +9,7 @@ import setup_progress
 from neko_common import (
     cards_enabled,
     cards_settings,
+    nest_enabled,
     nextcloud_enabled,
     SHARED,
     immich_wanted,
@@ -262,7 +263,7 @@ INSTALL_MULTI_USER = '[Install]\nWantedBy=multi-user.target\n'
 CONFIG_FLAG = ' --config '
 
 
-def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False):
+def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, nest=False):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
     service runs whenever the dashboard is installed: with fan control switched off it
@@ -310,6 +311,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         + str(CONTROL_CONFIG)
         + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
         + (cards_paths(data) if cards and data else '')
+        + (nest_paths(data, cards) if nest and data else '')
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
         # CAP_KILL: closing an app someone opened on the desktop (their own user's process).
         # The computer's own loopback only: the apps answer there; nothing else is reached.
@@ -425,6 +427,14 @@ def cards_paths(data):
     it is there. Without the switch the unit stays as it was."""
     folder = Path(data) / SHARED['cards']['folder']
     return ' -' + str(folder) + ' -/media -/run/media -/mnt'
+
+
+def nest_paths(data, cards):
+    """With Family Nest on (2.0.0), the Family Nest page writes its requests and settings
+    in the nest folder on the SSD, and saves the Recovery Kit onto a USB key (mounted
+    where backup cards are, which list those folders already when they are on)."""
+    folder = Path(data) / SHARED['nest']['folder']
+    return ' -' + str(folder) + ('' if cards else ' -/media -/run/media -/mnt')
 
 
 def lighting_units(proxyd):
@@ -743,6 +753,8 @@ def collector_settings(cfg, smart, interval=60):
     cards = cards_settings(cfg)
     if cards:
         clean['cards'] = cards  # backup cards switched on: the Backups page shows the set
+    if nest_enabled(cfg):
+        clean['nest'] = {'enabled': True}  # Family Nest switched on: the page is shown
     # The TV step's choice (guided_setup.wanted saves it as tv.wanted): with its report on the
     # SSD, it decides whether the page offers Steam Big Picture.
     clean['tv'] = {'wanted': cfg.get('tv', {}).get('wanted')}
@@ -876,7 +888,7 @@ def install_smart(cfg):
     family.install(['smartmontools'])
 
 
-def prepare_control(code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False):
+def prepare_control(code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, nest=False):
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
     control_group()
@@ -888,7 +900,7 @@ def prepare_control(code, definitions, lighting, log, fans=True, data=None, sett
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
-    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards))
+    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest))
     return False
 
 
@@ -1081,11 +1093,12 @@ def run(ctx):
     definitions = units(data, code, config, port, interval, public, True)
     # The settings file setup runs from (the Media folders page saves its changes there too).
     settings = getattr(ctx, 'original_config_path', None)
-    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards))
+    nest = nest_enabled(cfg)
+    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards, nest=nest))
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)
-    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards)
+    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, nest)
     write_files(folders, payloads, definitions)
     atomic_json(config, collector_settings(cfg, smart, interval))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
