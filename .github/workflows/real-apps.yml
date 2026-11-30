@@ -243,7 +243,7 @@ jobs:
           if [ -n "${NEKO_LSBLK:-}" ]; then sudo rm -f "$NEKO_LSBLK"; fi
           git checkout --quiet "$GITHUB_SHA"
           done=0
-          sudo python3 lab/dashboard_upgrade.py --commit "$GITHUB_SHA" </dev/null || done=$?
+          sudo python3 lab/dashboard_upgrade.py </dev/null || done=$?
           log="$(sudo sh -c 'ls -t /srv/nekoserver/installer/upgrades/*.log | head -n 1')"
           sudo cat "$log" > "$RUNNER_TEMP/upgrade.out"
           # The earlier release left connecting the apps unfinished (its sources behind

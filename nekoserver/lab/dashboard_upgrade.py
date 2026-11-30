@@ -2,15 +2,15 @@
 """The dashboard's "Upgrade NekoServer", run for real on a PC (a GitHub runner) that has an
 earlier release installed (.github/workflows/real-apps.yml, job real-setup).
 
-  sudo python3 lab/dashboard_upgrade.py [--commit SHA]
+  sudo python3 lab/dashboard_upgrade.py
 
 Run in the NekoServer folder of the release being upgraded to. The button starts the
 upgrade service of the release the server runs (nekoserver-upgrade@<tag>), which runs
 that release's own upgrade.py: it downloads the new release from GitHub, runs its setup
 without a terminal, checks the result and puts the old release back if it fails. This
 does the same through the old release's own code, kept on the SSD, with one difference:
-the release is not on GitHub yet, so the download is this folder's commit, packed the way
-GitHub packs a tag (`git archive`, one top folder).
+the release is not on GitHub yet, so the download is this folder's checked-out commit
+(HEAD), packed the way GitHub packs a tag (`git archive`, one top folder).
 
 Exit code: 0 when the server runs the new release, 1 when it was put back, 2 when it
 needs you (the old upgrade's own codes)."""
@@ -41,10 +41,10 @@ def installed_release(data):
     return kept[-1]
 
 
-def packed(commit, version):
-    """This commit as GitHub's tag download is: a .tar.gz with one top folder."""
+def packed(version):
+    """The checked-out commit as GitHub's tag download is: a .tar.gz with one top folder."""
     return subprocess.run(
-        ['git', 'archive', '--format=tar.gz', f'--prefix=NekoServer-All-{version}/', commit],
+        ['git', 'archive', '--format=tar.gz', f'--prefix=NekoServer-All-{version}/', 'HEAD'],
         cwd=HERE.parent,
         capture_output=True,
         check=True,
@@ -53,13 +53,12 @@ def packed(commit, version):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--commit', default='HEAD', help='the commit to upgrade to (this folder\'s by default)')
-    args = parser.parse_args()
+    parser.parse_args()
     data = Path(json.loads((HERE / 'my-config.json').read_text())['data_mount'])
     old = installed_release(data)
     version = new_version()
     tag = 'v' + version
-    payload = packed(args.commit, version)
+    payload = packed(version)
     print(f'Upgrading from {old.name} to {tag}, as the dashboard does ({len(payload) // 1024} KB packed)', flush=True)
 
     # The old release's own code, as its upgrade service runs it (never this folder's).
