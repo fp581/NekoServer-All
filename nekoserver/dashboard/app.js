@@ -3070,6 +3070,9 @@ function nestUsage(usage, words) {
 function slotSize(n) {
   return Number.isFinite(n) ? String(n) : '?';
 }
+// A restore point's folders and the folders backed up are lists of words: list() keeps
+// rows (objects) only, and left the Folders box empty after a save (a second Save then
+// backed up nothing) and every restore point without a folder to restore (beta.2 VM).
 function nestBackupCard(c) {
   const status = object(c.status),
     nest = object(c.nest);
@@ -3112,7 +3115,7 @@ function nestSettingsCard(c) {
   card.append(cardHeading('What is backed up, and when', badge('neutral', 'Settings')));
   const folders = el('textarea');
   folders.rows = 4;
-  folders.value = list(settings.folders).join('\n');
+  folders.value = words(settings.folders).join('\n');
   folders.placeholder = '/srv/nekoserver/shares/Photos';
   const off = settings.time === 'off';
   const time = inputOf('time', off ? '02:00' : text(settings.time, '02:00'));
@@ -3150,7 +3153,7 @@ function nestSettingsCard(c) {
   return card;
 }
 function restoreTarget(point) {
-  const first = text(list(point?.paths)[0], '/srv/nekoserver');
+  const first = text(words(point?.paths)[0], '/srv/nekoserver');
   const parent = first.replace(/\/[^/]*\/?$/, '') || '/srv';
   const day = text(point?.time).slice(0, 10) || 'restore';
   return parent + '/Restored from Family Nest ' + day;
@@ -3158,7 +3161,7 @@ function restoreTarget(point) {
 function nestRestoreCard(c) {
   const card = el('article', 'card');
   const restore = object(c.restore);
-  const [level, words] = firstOf(
+  const [level, heading] = firstOf(
     [
       [restore.state === 'running', ['running', 'Restoring']],
       [restore.state === 'completed', ['pass', 'Restored']],
@@ -3166,7 +3169,7 @@ function nestRestoreCard(c) {
     ],
     ['neutral', 'Restore']
   );
-  card.append(cardHeading('Restore files', badge(level, words)));
+  card.append(cardHeading('Restore files', badge(level, heading)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
   }
@@ -3182,7 +3185,7 @@ function nestRestoreCard(c) {
   }
   const pick = el('select');
   for (const p of points) {
-    const option = el('option', '', new Date(p.time).toLocaleString() + ' · ' + list(p.paths).join(', '));
+    const option = el('option', '', new Date(p.time).toLocaleString() + ' · ' + words(p.paths).join(', '));
     option.value = p.id;
     pick.append(option);
   }
@@ -3192,7 +3195,7 @@ function nestRestoreCard(c) {
   const only = el('div', 'checks');
   const drawFolders = () => {
     only.replaceChildren(
-      ...list(chosen().paths).map(path => {
+      ...words(chosen().paths).map(path => {
         const box = inputOf('checkbox', path);
         box.checked = true;
         const label = el('label', 'check', path);
