@@ -16,7 +16,7 @@
 //!
 //! The work is done by the runtime's `nest` command, as root, in the templated service
 //! `nekoserver-nest@<job>.service` (modules/family_nest.py): `tick` (every 10 minutes:
-//! a backup or maintenance that is due), `backup`, `check`, `snapshots`, `restore`,
+//! starts `client-tick` and `host-tick`, a backup or maintenance that is due), `backup`, `check`, `snapshots`, `restore`,
 //! `slot`, `preview`, `maintain`, `pair` (setup's restore on a new server), and at every start `mount` (in
 //! nekoserver-nest-mount.service, before Docker). The dashboard's page asks the control service,
 //! which only reads and writes the files below and starts those services (`page.rs`):
@@ -150,15 +150,9 @@ pub fn run(args: &Args) -> Result<()> {
     let place = Place::from_settings(&settings)?;
     place.prepare()?;
     match args.get("job")? {
-        "tick" => {
-            if place.client_enabled() {
-                client::tick(&place)?;
-            }
-            if place.host_enabled() {
-                host::tick(&place)?;
-            }
-            Ok(())
-        }
+        "tick" => tick(&place),
+        "client-tick" => client::tick(&place),
+        "host-tick" => host::tick(&place),
         "backup" => client::backup_now(&place),
         "check" => client::check(&place),
         "snapshots" => client::snapshots(&place),
@@ -169,6 +163,31 @@ pub fn run(args: &Args) -> Result<()> {
         "mount" => host::mount_all(&place, false),
         "pair" => page::pair_requested(&place),
         _ => Err(Error::new("Unknown Family Nest job")),
+    }
+}
+
+/// Every 10 minutes: this home's side and the nest's side each in a job of its own, so a
+/// backup waiting hours to try again never holds up the nest's mounting and tidy-up (nor
+/// the other way round), and one side failing never stops the other. A side whose job is
+/// still at work is left as it is.
+fn tick(place: &Place) -> Result<()> {
+    let sides = [
+        (place.client_enabled(), "client-tick"),
+        (place.host_enabled(), "host-tick"),
+    ];
+    let mut failed = vec![];
+    for (_, job) in sides.iter().filter(|(on, _)| *on) {
+        let unit = format!("{}{job}.service", fact("unit"));
+        if common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 != 0 {
+            failed.push(unit);
+        }
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(Error::new(&format!(
+            "Could not start {}",
+            failed.join(" and ")
+        ))),
     }
 }
 
