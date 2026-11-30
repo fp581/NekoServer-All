@@ -189,6 +189,16 @@ def start_service(ctx, address, manifest, auth):
     compose_up(compose(manifest), TITLE, ctx.log)
 
 
+def stop_service(ctx, manifest):
+    """Keeping family backups switched off while backing up to a nest stays on: the backup
+    service stops, so no family member's login reaches this server any more. The slots and
+    their backups stay on the media drive, so switching it back on needs no new setup."""
+    if manifest.exists():
+        done = subprocess.run([*compose(manifest), 'down'], capture_output=True, timeout=300, check=False)
+        if done.returncode == 0:
+            ctx.log(f'{TITLE}: keeping family backups is off; the backup service was stopped (the slots are kept)')
+
+
 def run(ctx):
     if not nest_enabled(ctx.config):
         if ctx.apply:
@@ -221,7 +231,9 @@ def run(ctx):
     ensure_directory(NEST['mounts'], 0o755)
     if host and address:
         start_service(ctx, address, manifest, auth)
-    elif host:
+    elif not host:
+        stop_service(ctx, manifest)
+    else:
         ctx.log(
             f'{TITLE}: Tailscale is not connected, so this server can\'t keep family backups yet; '
             'run setup again once it is'

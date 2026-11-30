@@ -78,5 +78,19 @@ class RestorePointTests(unittest.TestCase):
             job.assert_called_once_with('restore', wait=False)
 
 
+class HostSwitchedOffTests(unittest.TestCase):
+    def test_the_backup_service_stops_and_the_slots_stay(self):
+        ctx = SimpleNamespace(log=mock.Mock())
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest.subprocess, 'run') as run:
+            manifest = Path(folder) / 'compose.yaml'
+            family_nest.stop_service(ctx, manifest)  # never set up: nothing to stop
+            run.assert_not_called()
+            manifest.write_text('services: {}\n')
+            run.return_value = SimpleNamespace(returncode=0)
+            family_nest.stop_service(ctx, manifest)
+            self.assertEqual(run.call_args.args[0][-1], 'down')
+            self.assertIn('slots are kept', ctx.log.call_args.args[0])
+
+
 if __name__ == '__main__':
     unittest.main()
