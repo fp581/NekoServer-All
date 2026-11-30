@@ -2912,7 +2912,12 @@ const NEST = {
   kit: null, // the Recovery Kit as text, once "Show" was pressed
   keys: null, // the USB keys plugged in, once looked for
   restorePick: '', // the restore point chosen
-  previewing: {} // slot: when its dry run was asked for (seconds), until it is there
+  previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
+  // Until when (ms) the page keeps looking after a button that starts a job. The job
+  // writes "uploading" a moment after it starts, so the one look right after the press
+  // saw the last backup's "Backed up" and the page stopped looking: it said "Backed up,
+  // 3 min ago" all through a new two-minute upload (beta.2 VM).
+  followUntil: 0
 };
 const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
@@ -2931,6 +2936,7 @@ function nestBusy(a = NEST.answer) {
   const c = object(a?.client),
     h = object(a?.host);
   return (
+    Date.now() < NEST.followUntil ||
     ['scanning', 'uploading'].includes(object(c.status).state) ||
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
@@ -2967,6 +2973,7 @@ async function nestAsk(op, body = {}, after = null) {
       toast(answer.message);
     }
     after?.(answer);
+    NEST.followUntil = Date.now() + 60_000;
     await lookAtNest(true);
     return true;
   }
