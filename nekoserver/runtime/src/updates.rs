@@ -353,11 +353,39 @@ pub(crate) fn release_rank(text: &str) -> Option<Rank> {
 }
 /// The release channel (maintenance.nekoserver_channel): "stable" (the default since
 /// 1.0.0) offers stable releases only, "beta" stable and beta releases.
-pub(crate) fn channel(cfg: &Value) -> &str {
+pub(crate) fn channel(cfg: &Value) -> &'static str {
     match cfg["maintenance"]["nekoserver_channel"].as_str() {
         Some("beta") => "beta",
         _ => "stable",
     }
+}
+/// The channel chosen with "Join the beta" or "Leave the beta" on the Updates page, kept
+/// next to the release check. It is the newer choice, so it wins over the settings file:
+/// setup run again from a folder whose my-config.json still says "stable" never undoes
+/// it (release_folder.py reads this file too).
+const CHANNEL_FILE: &str = "release-channel.json";
+fn chosen(data: &Path) -> Option<&'static str> {
+    match common::json(&folder(data).join(CHANNEL_FILE), 4_000)["channel"].as_str() {
+        Some("beta") => Some("beta"),
+        Some("stable") => Some("stable"),
+        _ => None,
+    }
+}
+/// The server's channel: the one chosen on the dashboard, else the settings file's.
+pub(crate) fn server_channel(cfg: &Value, data: &Path) -> &'static str {
+    chosen(data).unwrap_or_else(|| channel(cfg))
+}
+/// Keeps the channel chosen on the dashboard ("beta" or "stable").
+pub(crate) fn choose_channel(data: &Path, channel: &str, now: f64) -> Result<()> {
+    common::directory(&folder(data), 0o700)?;
+    common::atomic_json(
+        &folder(data).join(CHANNEL_FILE),
+        &json!({"format": "neko-release-channel-v1", "channel": channel, "chosen_at": now}),
+    )
+}
+/// Whether the release `tag` is a beta or a release candidate.
+fn pre_release(tag: &str) -> bool {
+    release_version(tag).is_some_and(|(_, beta)| beta)
 }
 /// The newest release newer than `current` on `channel`, from GitHub's list: never a
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
@@ -452,11 +480,14 @@ fn release_shown(data: &Path, current: &str) -> Value {
     let notes = saved["available"]["notes"]
         .as_str()
         .filter(|u| u.starts_with("https://github.com/fp581/NekoServer-All/releases/"));
+    // Left the beta since the check: the beta it found is not offered any more.
+    let channel = chosen(data).map_or_else(|| saved["channel"].clone(), |c| json!(c));
+    let allowed = |tag: &&str| newer(tag, current) && (channel == "beta" || !pre_release(tag));
     json!({
         "installed": saved["installed"],
-        "channel": saved["channel"],
+        "channel": channel,
         "checked_at": saved["checked_at"],
-        "available": saved["available"]["tag"].as_str().filter(|t| newer(t, current)).map(|tag| json!({
+        "available": saved["available"]["tag"].as_str().filter(allowed).map(|tag| json!({
             "tag": tag,
             "name": saved["available"]["name"],
             "published_at": saved["available"]["published_at"],
@@ -752,6 +783,15 @@ mod tests {
         );
         assert!(newest_release(&listed, "beta", "2.0.0-beta.2").is_none());
         assert!(newest_release(&listed, "stable", "1.2.1").unwrap()["tag"] == "v1.2.3");
+        // 1.2.4 reads them (1.2.3 and older read "v2.0.0-beta.2" as no release at all): a
+        // server on the beta channel is offered the beta, one on the stable channel is not.
+        let released =
+            json!([{"tag_name": "v2.0.0-beta.2", "prerelease": true}, {"tag_name": "v1.2.4"}]);
+        assert_eq!(
+            newest_release(&released, "beta", "1.2.4").unwrap()["tag"],
+            "v2.0.0-beta.2"
+        );
+        assert!(newest_release(&released, "stable", "1.2.4").is_none());
         for typo in [
             "v0.47.4-bata",
             "V0.47.4",
@@ -867,5 +907,25 @@ mod tests {
         assert_ne!(signature(&a), signature(&b));
         assert_eq!(signature(&a), signature(&a.clone()));
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_channel_chosen_on_the_dashboard_wins_and_a_beta_found_goes_when_it_is_left() {
+        let data = std::env::temp_dir().join(format!("neko-channel-{}", std::process::id()));
+        let stable = json!({"maintenance": {"nekoserver_channel": "stable"}});
+        assert_eq!(server_channel(&stable, &data), "stable");
+        choose_channel(&data, "beta", 1.0).unwrap();
+        assert_eq!(server_channel(&stable, &data), "beta");
+        let found = json!({"tag": "v2.0.0-beta.2", "name": "", "notes": ""});
+        save_release(&data, "1.2.4", "beta", Some(found), 2.0).unwrap();
+        assert_eq!(
+            release_shown(&data, "1.2.4")["available"]["tag"],
+            "v2.0.0-beta.2"
+        );
+        choose_channel(&data, "stable", 3.0).unwrap();
+        let shown = release_shown(&data, "1.2.4");
+        assert_eq!(shown["channel"], "stable");
+        assert!(shown["available"].is_null(), "{shown}");
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }

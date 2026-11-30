@@ -377,8 +377,8 @@ def stable_channel_once(config):
         options['nekoserver_channel'] = 'stable'
         lines.append(
             'Updates: this server is offered stable NekoServer releases only from now on '
-            '(stable is the default since 1.0.0). To be offered betas again, set '
-            '"nekoserver_channel": "beta" under "maintenance" in my-config.json and run setup again'
+            '(stable is the default since 1.0.0). To be offered betas again, press Join the beta '
+            'on the dashboard\'s Updates page, NekoServer tab'
         )
     config[CHANNEL_REVIEWED] = True
     return lines, True

@@ -66,13 +66,28 @@ def newest(releases, channel, current):
     return best[1] if best else None
 
 
+# The channel chosen with "Join the beta" or "Leave the beta" on the dashboard's Updates
+# page, on the SSD next to the release check (runtime/src/updates.rs CHANNEL_FILE).
+CHOSEN_CHANNEL = 'backups/updates/release-channel.json'
+
+
 def channel(root=ROOT):
-    """The server's release channel (maintenance.nekoserver_channel): stable unless beta."""
+    """The server's release channel: the one chosen on the dashboard, else the settings'
+    maintenance.nekoserver_channel; stable unless beta. The dashboard's choice is the newer
+    one: a my-config.json that still says "stable" does not undo a "Join the beta"."""
     try:
         saved = json.loads((root / MY_SETTINGS).read_text())
     except (OSError, ValueError):
         return 'stable'
-    wanted = saved.get('maintenance', {}).get('nekoserver_channel') if isinstance(saved, dict) else None
+    if not isinstance(saved, dict):
+        return 'stable'
+    try:
+        chosen = json.loads((Path(str(saved.get('data_mount') or '/nonexistent')) / CHOSEN_CHANNEL).read_text())
+    except (OSError, ValueError):
+        chosen = None
+    if isinstance(chosen, dict) and chosen.get('channel') in ('beta', 'stable'):
+        return chosen['channel']
+    wanted = (saved.get('maintenance') or {}).get('nekoserver_channel')
     return 'beta' if wanted == 'beta' else 'stable'
 
 

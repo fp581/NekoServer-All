@@ -4870,7 +4870,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
 /// offered on a server whose check did not get that far). Returns what to say when
 /// GitHub could not be asked.
 fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
-    let channel = crate::updates::channel(cfg);
+    let channel = crate::updates::server_channel(cfg, data);
     match release_fetch(crate::updates::RELEASES)
         .and_then(|text| Ok(serde_json::from_str::<Value>(&text)?))
     {

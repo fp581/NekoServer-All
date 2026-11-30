@@ -7,6 +7,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 ## v2.0.0-beta.2 — (in progress)
 
 ### Added
+- **Join the beta from the dashboard.** **Join the beta** and **Leave the beta** on the Updates page's NekoServer tab, with the PIN, as in 1.2.4. The choice is kept on the SSD and read first, so a server that joined the beta on 1.2.4 is offered beta.3 and the release candidates after this upgrade too.
 - **Family Nest: a slot can be made bigger or removed.** On the nest, under each slot, **Change size or remove**: a slot grows while it stays in use (the new room set aside on the media drive at once), and is never made smaller. Removing one asks for its name, stops its login at once and deletes it with its backups; it waits while a backup or the daily tidy-up is at work. The family member enters the new size under their own settings, so their page measures against it. Before, nothing could change a slot, though the page said "Make the slot bigger" and "Remove the slot and make a new one".
 
 ### Fixed

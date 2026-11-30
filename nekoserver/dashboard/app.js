@@ -6281,6 +6281,35 @@ function recommendedSourcesCard(s) {
   card.append(actions);
   return card;
 }
+/* "Join the beta" or "Leave the beta": the release channel, chosen here (asks the PIN). */
+function betaChoice(r) {
+  const onBeta = text(r.channel) === 'beta';
+  const join = () =>
+    confirmDialog(
+      'NEKOSERVER UPDATES',
+      'Join the beta?',
+      "Betas get new features first (2.0.0 brings Family Nest: backups at a family member's server) and they will have bugs. " +
+        'This server is then offered each beta here, as well as the stable releases, and the update night installs one as it does any release when automatic upgrades are on. ' +
+        'You can leave the beta here at any time.',
+      'Join the beta',
+      () => withPin(() => appAction('release-channel', { channel: 'beta' }, 'Joining the beta…'))
+    );
+  const leave = () =>
+    confirmDialog(
+      'NEKOSERVER UPDATES',
+      'Leave the beta?',
+      'Only stable releases are offered from now on. This server stays on the release it runs now until a newer stable release comes out.',
+      'Leave the beta',
+      () => withPin(() => appAction('release-channel', { channel: 'stable' }, 'Leaving the beta…'))
+    );
+  const row = el('div', 'update-actions');
+  row.append(
+    onBeta
+      ? button('Leave the beta', leave, 'button small secondary')
+      : button('Join the beta', join, 'button small secondary')
+  );
+  return row;
+}
 function nekoserverTab(s) {
   const r = s.nekoserver_release,
     job = s.backups.find(b => b.id === 'upgrade'),
@@ -6307,6 +6336,7 @@ function nekoserverTab(s) {
       )
     );
   }
+  nodes.push(betaChoice(r));
   const sources = recommendedSourcesCard(s);
   if (sources) nodes.push(sources);
   if (upgradeAtWork(r, s, state.upgradeAsked)) {

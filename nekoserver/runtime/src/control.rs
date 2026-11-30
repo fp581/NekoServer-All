@@ -1363,6 +1363,12 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             (Some(config), Some(key)) => start_streaming_key(config, key),
             _ => refuse("E42", "Which key?"),
         },
+        // "Join the beta" or "Leave the beta" on the Updates page.
+        "app_release_channel" => match (&service.config, request["channel"].as_str()) {
+            (None, _) => refuse("E42", "App controls are switched off on this server"),
+            (Some(config), Some(channel @ ("beta" | "stable"))) => choose_channel(config, channel),
+            _ => refuse("E42", "Join the beta, or leave it?"),
+        },
         "app_update_run" | "app_update_check" => match &service.config {
             None => refuse("E42", "App controls are switched off on this server"),
             Some(config) => start_update_job(
@@ -1666,6 +1672,36 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
             "That could not be started. Is setup or an update running? Try again when it has finished.",
         ),
     }
+}
+/// The channel chosen on the Updates page, kept on the SSD (updates::choose_channel); then
+/// the release check runs at once, so a beta is offered without waiting for the daily one.
+fn choose_channel(config: &Path, channel: &str) -> Value {
+    let cfg = common::json(config, 64000);
+    let kept = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
+        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
+        .and_then(|data| crate::updates::choose_channel(&data, channel, common::now()));
+    if kept.is_err() {
+        return refuse(
+            "E47",
+            "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
+        );
+    }
+    let checking = common::probe(
+        &[
+            "systemctl",
+            "start",
+            "--no-block",
+            "nekoserver-update-check.service",
+        ],
+        30,
+    )
+    .0 == 0;
+    let message = match (channel, checking) {
+        ("beta", true) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
+        ("beta", false) => "You joined the beta. The newest beta is offered here after the next daily check.",
+        _ => "You left the beta. Only stable releases are offered from now on; this server stays on the release it runs until a newer stable one comes out.",
+    };
+    json!({"ok": true, "message": message})
 }
 fn start_upgrade(config: &Path, tag: &str) -> Value {
     let cfg = common::json(config, 64000);

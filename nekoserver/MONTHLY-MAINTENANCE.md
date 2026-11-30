@@ -45,13 +45,15 @@ Both update buttons start a background service (`nekoserver-update-now@<app>.ser
 
 ## Upgrading NekoServer itself
 
-The daily check also looks for new NekoServer releases on GitHub, on your channel (`maintenance.nekoserver_channel`):
-- `"stable"`, the default since 1.0.0, offers stable releases only.
-- `"beta"` offers the newest release, stable or beta.
+The daily check also looks for new NekoServer releases on GitHub, on your channel:
+- **Stable**, the default since 1.0.0, offers stable releases only.
+- **Beta** offers the newest release, stable or beta. Betas get new features first and will have bugs.
 
-A server set up before 1.0.0 has `"beta"` in its settings (it was the default then). The upgrade to 1.0.0 moves it to `"stable"` once, without asking, and setup says so in its output and in the upgrade's log. To be offered betas again, set `"nekoserver_channel": "beta"` under `"maintenance"` in `my-config.json` and run setup again; from then on your choice is kept through setup runs and upgrades.
+To change it, open **Updates**, the **NekoServer** tab, and press **Join the beta** (or **Leave the beta**). It asks for the PIN, then looks for the newest beta at once. Leaving the beta keeps the server on the release it runs until a newer stable one comes out. The choice is kept on the SSD (`backups/updates/release-channel.json`) and wins over `"nekoserver_channel"` under `"maintenance"` in `my-config.json`, so running setup again does not undo it. From 1.2.4 on, servers read the numbered betas of 2.0.0 (`v2.0.0-beta.2`); 1.2.3 and older do not see them.
 
-Only a release with newer numbers is offered. The stable release of the numbers you run (`v0.52.3` on a server running `v0.52.3Beta`) is the same NekoServer as far as an upgrade goes: both keep their files in the same folder on the SSD, so one can't be the way back to the other.
+A server set up before 1.0.0 has `"beta"` in its settings (it was the default then). The upgrade to 1.0.0 moves it to `"stable"` once, without asking, and setup says so in its output and in the upgrade's log. To be offered betas again, press **Join the beta** on the **NekoServer** tab; from then on your choice is kept through setup runs and upgrades.
+
+Only a newer release is offered. From 2.0.0 each beta and release candidate is numbered and comes before its release: 2.0.0-beta.1, 2.0.0-beta.2, 2.0.0-rc.1, then 2.0.0. The unnumbered betas before 2.0.0 count as the release of their numbers: the stable release of the numbers you run (`v0.52.3` on a server running `v0.52.3Beta`) is the same NekoServer as far as an upgrade goes, so it is not offered.
 
 The **Updates** page, **NekoServer** tab, shows a new release with its release notes. Once it has waited the settle days (`maintenance.settle_days`, 7 by default) from when the check first found it, the weekly update night upgrades to it by itself, after the apps' updates went well; the tab says from which night. `"nekoserver_auto_upgrade": false` under `"maintenance"` leaves that to you. The daily check looks for one once a day; **Check for updates** on that tab looks now (a release published since today's check is otherwise offered only the next day). **Upgrade NekoServer** (with the PIN) starts `nekoserver-upgrade@<release>.service`, which runs `upgrade.py`. It goes on if you close the page, and the tab shows how it went:
 
