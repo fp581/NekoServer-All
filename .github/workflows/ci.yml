@@ -209,7 +209,7 @@ jobs:
           git clone --quiet --depth 1 --branch v0.14.0 https://github.com/restic/rest-server "$RUNNER_TEMP/rest-server"
           (cd "$RUNNER_TEMP/restic" && go build -mod=readonly -o "$RUNNER_TEMP/bin/restic" ./cmd/restic)
           (cd "$RUNNER_TEMP/rest-server" && go build -mod=readonly -o "$RUNNER_TEMP/bin/rest-server" ./cmd/rest-server)
-          sudo apt-get install -y --no-install-recommends apache2-utils
+          sudo apt-get install -y --no-install-recommends apache2-utils dosfstools exfatprogs
       - name: Build the tests
         run: cargo test --locked --no-run
       - name: Family Nest tests

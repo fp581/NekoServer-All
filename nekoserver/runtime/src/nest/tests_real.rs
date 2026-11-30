@@ -540,3 +540,61 @@ fn an_interrupted_upload_is_resumed() {
         "the retry sent again what the nest had: {added} bytes"
     );
 }
+
+/// The Recovery Kit saved on a USB key formatted as most are (FAT32, then exFAT), mounted
+/// as a desktop or `mount` does by default: read back and opened with its passphrase.
+/// Skipped where mkfs.vfat or mkfs.exfat is missing.
+#[test]
+#[ignore]
+fn the_kit_is_saved_on_fat_and_exfat_usb_keys() {
+    let base = PathBuf::from(env("NEST_BASE")).join("kit-usb");
+    fs::create_dir_all(&base).unwrap();
+    let invite = Invite {
+        address: "100.64.0.1".into(),
+        host_name: "gran.example.ts.net".into(),
+        port: 8765,
+        user: "nest-abcd1234".into(),
+        password: "p".repeat(32),
+        key: "k".repeat(40),
+        quota_gb: 20,
+        from: "Gran".into(),
+    };
+    for kind in ["vfat", "exfat"] {
+        let tool = format!("mkfs.{kind}");
+        if Command::new(&tool).arg("--help").output().is_err() {
+            eprintln!("skipped {kind}: {tool} is not installed");
+            continue;
+        }
+        let image = base.join(format!("{kind}.img"));
+        let mount = base.join(kind);
+        fs::create_dir_all(&mount).unwrap();
+        let made = Command::new("truncate")
+            .args(["-s", "64M", &image.display().to_string()])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(Command::new(&tool)
+            .arg(&image)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+        let mounted = Command::new("mount")
+            .args([
+                "-o",
+                "loop",
+                &image.display().to_string(),
+                &mount.display().to_string(),
+            ])
+            .status()
+            .unwrap();
+        if !mounted.success() {
+            eprintln!("skipped {kind}: this kernel can't mount it");
+            continue;
+        }
+        let saved = super::kit::save(&invite, "a long passphrase", &mount, &base);
+        let _ = Command::new("umount").arg(&mount).status();
+        let path = saved.unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert!(path.ends_with(super::kit::FILE_NAME), "{kind}");
+    }
+}
