@@ -53,8 +53,9 @@ class ComposeBindTests(unittest.TestCase):
         """The long form changes how a missing folder is treated, not what is bound."""
         expected = {
             'jellyfin': {
-                (f'{FILMS}/library/movies', '/data/movies', True),
-                (f'{FILMS}/library/tv', '/data/tv', True),
+                # Films and shows are deleted from Jellyfin's apps (1.2.3): writable.
+                (f'{FILMS}/library/movies', '/data/movies', False),
+                (f'{FILMS}/library/tv', '/data/tv', False),
                 # P2P Stream's cache of what plays (1.2.0): written, so not read-only.
                 (f'{FILMS}/library/streaming', '/data/streaming', False),
                 (f'{FILMS}/library/existing', '/data/existing', True),

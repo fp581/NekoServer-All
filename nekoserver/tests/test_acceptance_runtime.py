@@ -311,8 +311,8 @@ class AppDataContainerTests(unittest.TestCase):
             binds = {
                 'jellyfin': [
                     (cfg['data_mount'] + '/appdata/jellyfin', '/config', 'jellyfin' not in read_only),
-                    (str(films / 'movies'), '/data/movies', False),
-                    (str(films / 'tv'), '/data/tv', False),
+                    (str(films / 'movies'), '/data/movies', True),
+                    (str(films / 'tv'), '/data/tv', True),
                 ],
                 'navidrome': [
                     (cfg['data_mount'] + '/appdata/navidrome', '/data', 'navidrome' not in read_only),

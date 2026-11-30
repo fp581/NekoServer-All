@@ -162,6 +162,44 @@ class NewSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'CloudFlare'):
                 connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
 
+    def test_byparr_still_starting_is_waited_for(self):
+        prowlarr = Prowlarr(guarded={'1337x'})
+        refused = []
+
+        def starting(app, key, endpoint, method='GET', payload=None, timeout=12):
+            if (method, endpoint) == ('POST', '/indexerproxy?forceSave=true') and len(refused) < 2:
+                refused.append(endpoint)
+                raise RuntimeError(
+                    'prowlarr /indexerproxy?forceSave=true: HTTP 400: Unable to connect to proxy: '
+                    'HTTP request failed: [408:RequestTimeout] [POST] at [http://byparr:8191/v1]'
+                )
+            return prowlarr(app, key, endpoint, method, payload)
+
+        waited = []
+        with (
+            mock.patch.object(connect, 'request', starting),
+            mock.patch.object(connect, 'wait', waited.append),
+            quiet(),
+        ):
+            made = connect.created_indexer({'name': '1337x', 'tags': []}, '1337x', 'k')
+        self.assertEqual(len(refused), 2)
+        self.assertEqual(waited, [connect.BYPARR_WAIT, connect.BYPARR_WAIT])
+        self.assertEqual(made['tags'], [7])
+
+    def test_byparr_that_never_answers_is_given_up_on(self):
+        prowlarr = Prowlarr(guarded={'1337x'})
+
+        def never(app, key, endpoint, method='GET', payload=None, timeout=12):
+            if (method, endpoint) == ('POST', '/indexerproxy?forceSave=true'):
+                raise RuntimeError('prowlarr /indexerproxy: HTTP 400: [408:RequestTimeout]')
+            return prowlarr(app, key, endpoint, method, payload)
+
+        waited = []
+        with mock.patch.object(connect, 'request', never), mock.patch.object(connect, 'wait', waited.append), quiet():
+            with self.assertRaisesRegex(RuntimeError, 'CloudFlare'):
+                connect.created_indexer({'name': '1337x', 'tags': []}, '1337x', 'k')
+        self.assertEqual(len(waited), connect.BYPARR_TRIES - 1)
+
 
 class EarlierSourceTests(unittest.TestCase):
     def test_a_failing_source_behind_cloudflare_gets_the_tag(self):

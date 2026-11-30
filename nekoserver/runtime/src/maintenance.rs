@@ -3496,8 +3496,10 @@ fn held(name: &str) -> bool {
 /// Immich and Nextcloud: no client can reach them (a random port on this computer only,
 /// so the gateway, Tailscale and phones get nothing) and they do no background work of
 /// their own (no Nextcloud cron; Immich answers requests but runs no jobs). Sonarr,
-/// Radarr and Lidarr keep their ports (the media audit uses them) but see the library
-/// read-only, so no import, rename or delete can change it before the commit.
+/// Radarr, Lidarr and Jellyfin keep their ports (the media audit uses them) but see the
+/// library read-only, so no import, rename or delete can change it before the commit.
+/// Jellyfin's streaming folder stays writable: it is only a cache, and what plays is
+/// written there.
 fn quarantined(model: &Value, name: &str) -> Result<Value> {
     let mut model = model.clone();
     let services = model["services"]
@@ -3512,7 +3514,10 @@ fn quarantined(model: &Value, name: &str) -> Result<Value> {
                 .into_iter()
                 .flatten();
             for volume in listed {
-                if volume["type"] == "bind" && volume["target"] != "/config" {
+                let kept_writable = ["/config", "/data/streaming"];
+                if volume["type"] == "bind"
+                    && !kept_writable.contains(&volume["target"].as_str().unwrap_or(""))
+                {
                     volume["read_only"] = json!(true);
                 }
             }
@@ -8033,6 +8038,20 @@ pub(crate) mod tests {
             "8081"
         );
         assert!(guarded("immich") && guarded("nextcloud") && !guarded("jellyfin"));
+        // Jellyfin deletes films and shows: its library is read-only, its cache is not.
+        let jellyfin = json!({"services": {"jellyfin": {"volumes": [
+            {"type": "bind", "source": "/srv/nekoserver/appdata/jellyfin", "target": "/config"},
+            {"type": "bind", "source": "/mnt/media/library/movies", "target": "/data/movies"},
+            {"type": "bind", "source": "/mnt/media/library/streaming", "target": "/data/streaming"}]}}});
+        let mounts =
+            &quarantined(&jellyfin, "jellyfin").unwrap()["services"]["jellyfin"]["volumes"];
+        assert_eq!(mounts[0]["read_only"], Value::Null);
+        assert_eq!(mounts[1]["read_only"], true);
+        assert_eq!(
+            mounts[2]["read_only"],
+            Value::Null,
+            "what plays is still written"
+        );
         // Library writers keep their port (the media audit uses it) but see the library read-only.
         let sonarr = quarantined(&all["sonarr"], "sonarr").unwrap();
         let mounts = &sonarr["services"]["sonarr"]["volumes"];
@@ -8050,7 +8069,7 @@ pub(crate) mod tests {
             held("sonarr")
                 && held("radarr")
                 && held("lidarr")
-                && !held("jellyfin")
+                && held("jellyfin")
                 && !held("qbittorrent")
         );
     }
@@ -8093,19 +8112,21 @@ pub(crate) mod tests {
             [
                 "start immich-quarantine.json",
                 "start nextcloud-quarantine.json",
-                "start jellyfin-new.json",
+                "start jellyfin-quarantine.json",
                 "start sonarr-quarantine.json",
                 "check immich-quarantine.json",
                 "check nextcloud-quarantine.json",
-                "check jellyfin-new.json",
+                "check jellyfin-quarantine.json",
                 "check sonarr-quarantine.json",
                 "verify integrations",
                 "commit journal",
                 "start immich-new.json",
                 "start nextcloud-new.json",
+                "start jellyfin-new.json",
                 "start sonarr-new.json",
                 "check immich-new.json",
                 "check nextcloud-new.json",
+                "check jellyfin-new.json",
                 "check sonarr-new.json",
             ]
         );
@@ -8114,7 +8135,7 @@ pub(crate) mod tests {
     fn a_failed_check_rolls_back_before_clients_could_write() {
         for fail in [
             "check nextcloud-quarantine.json",
-            "check jellyfin-new.json",
+            "check jellyfin-quarantine.json",
             "check sonarr-quarantine.json",
             "verify integrations",
         ] {
@@ -8128,6 +8149,7 @@ pub(crate) mod tests {
             assert!(
                 !steps.iter().any(|s| s == "start immich-new.json"
                     || s == "start nextcloud-new.json"
+                    || s == "start jellyfin-new.json"
                     || s == "start sonarr-new.json"),
                 "{fail}: {steps:?}"
             );

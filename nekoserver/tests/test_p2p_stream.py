@@ -36,7 +36,9 @@ FRESH = {
 class Jellyfin:
     """Jellyfin with its plugins, its libraries, and P2P Stream's settings once installed."""
 
-    def __init__(self, installed=True, status='Active', settings=None):
+    def __init__(self, installed=True, status='Active', settings=None, own_tmdb=''):
+        # Jellyfin's own TMDb plugin, with the key the person gave it (none by default).
+        self.tmdb_plugin = {'TmdbApiKey': own_tmdb}
         self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': status}] if installed else []
         self.repositories = []
         self.settings = json.loads(json.dumps(settings if settings is not None else FRESH))
@@ -57,6 +59,8 @@ class Jellyfin:
         if endpoint == '/System/Restart':
             self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': 'Active'}]
             return {}
+        if endpoint == f'/Plugins/{p2p_stream.JELLYFIN_TMDB}/Configuration':
+            return self.tmdb_plugin
         if endpoint == p2p_stream.settings_endpoint():
             if method == 'POST':
                 self.settings = payload
@@ -92,6 +96,22 @@ class StreamingTests(unittest.TestCase):
             )
         self.listed = listed
         return rows
+
+    def test_a_key_the_person_gave_jellyfin_is_used_and_not_asked_for(self):
+        jellyfin = Jellyfin(own_tmdb=' their-key ')
+        asked = []
+        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES):
+            [row] = p2p_stream.connect(jellyfin, self.root, True, ask=asked.append, log=self.said.append)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], 'their-key')
+        self.assertEqual(asked, [])
+
+    def test_a_jellyfin_without_the_tmdb_plugin_still_asks(self):
+        jellyfin = Jellyfin()
+        jellyfin.tmdb_plugin = None  # its settings answer nothing usable
+        [row] = self.connect(jellyfin, typed='typed-key')
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], 'typed-key')
 
     def test_it_is_installed_and_finds_releases_through_every_prowlarr_source(self):
         jellyfin = Jellyfin(installed=False)
@@ -174,11 +194,15 @@ class ProwlarrSourcesTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
-    """After the indexers step: the plugin's list brought up to date with the saved login."""
+    """After the indexers step: streaming set up with the saved login, as the step that
+    connects Jellyfin sets it up. The user: after an upgrade from the dashboard the plugin
+    had its key and Jellyfin's search still found nothing to play (its search libraries
+    were never made: that step only reported, without a terminal)."""
 
-    def test_new_sources_reach_the_plugin_and_a_failure_is_only_said(self):
+    def test_new_sources_and_the_search_libraries_reach_jellyfin_and_a_failure_is_only_said(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'appdata/prowlarr').mkdir(parents=True)
+            (Path(d) / 'appdata/jellyfin').mkdir(parents=True)
             (Path(d) / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
             jellyfin, said = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'k'}), []
             with (
@@ -188,12 +212,75 @@ class RefreshTests(unittest.TestCase):
             ):
                 p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
             self.assertEqual(len(jellyfin.settings['Indexers']), 2)
+            self.assertLessEqual({'Streaming films', 'Streaming shows'}, {f['Name'] for f in jellyfin.libraries})
             with (
                 mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
                 mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
             ):
                 p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
-            self.assertIn('could not be updated yet', said[-1])
+            self.assertIn('could not be set up yet', said[-1])
+
+
+class DashboardKeyTests(unittest.TestCase):
+    """The user: the upgrade never asked for the TMDB key (setup asks only at a terminal).
+    The dashboard asks for it when the plugin has none, and gives it to the plugin."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for app in ('jellyfin', 'prowlarr'):
+            (self.root / 'appdata' / app).mkdir(parents=True)
+        (self.root / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
+        self.needed = self.root.joinpath(*p2p_stream.NEEDS_KEY)
+        self.waiting = self.root.joinpath(*p2p_stream.KEY_WAITING)
+
+    def give(self, jellyfin, said):
+        with (
+            mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+        ):
+            return p2p_stream.give_key({'data_mount': str(self.root)}, said.append, factory=lambda app: jellyfin)
+
+    def test_no_key_is_said_to_the_dashboard_and_the_pasted_one_reaches_the_plugin(self):
+        jellyfin = Jellyfin()
+        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES):
+            p2p_stream.connect(jellyfin, self.root, True, ask=lambda prompt: '', log=lambda line: None)
+        self.assertEqual(json.loads(self.needed.read_text()), {'needed': True})
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef\n')
+        said = []
+        self.assertEqual(self.give(jellyfin, said), 0)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+        self.assertFalse(self.waiting.exists())  # read once, then gone
+        self.assertFalse(self.needed.exists())  # the dashboard stops asking
+        self.assertFalse([line for line in said if '0123456789abcdef' in line])
+        self.assertIn('has its TMDB key', said[-1])
+
+    def test_a_key_that_could_not_be_given_is_removed_and_said(self):
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef')
+        said = []
+        with mock.patch('account_store.get', return_value=None):
+            self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
+        self.assertFalse(self.waiting.exists())
+        self.assertIn('could not take the key yet', said[-1])
+        self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
+        self.assertIn('No TMDB key is waiting', said[-1])
+
+    def test_the_dashboard_service_gives_it(self):
+        from modules import maintenance
+
+        text = (ROOT / 'modules/maintenance.py').read_text()
+        self.assertIn('p2p_stream.py set-key --config', text)
+        self.assertTrue(hasattr(maintenance, 'run'))
+        rust = (ROOT / 'runtime/src/control.rs').read_text()
+        self.assertIn('"secrets/streaming-tmdb-key"', rust)
+        self.assertEqual('/'.join(p2p_stream.KEY_WAITING), 'secrets/streaming-tmdb-key')
+        self.assertIn('nekoserver-streaming-key.service', rust)
+        collect = (ROOT / 'runtime/src/collect.rs').read_text()
+        self.assertIn('/'.join(p2p_stream.NEEDS_KEY), collect)
 
 
 if __name__ == '__main__':

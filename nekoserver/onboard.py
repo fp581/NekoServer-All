@@ -153,6 +153,11 @@ def arguments():
         help='Test and provision absent Seerr Sonarr/Radarr request providers after Arr setup',
     )
     p.add_argument('--indexers', action='store_true', help='Also offer indexer selection')
+    p.add_argument(
+        '--no-picker',
+        action='store_true',
+        help='With --indexers: the download sources kept as they are, only the recommended ones offered',
+    )
     p.add_argument('--report-only', action='store_true')
     p.add_argument('--skip-http', action='store_true')
     p.add_argument('--wait', type=int, default=0)
@@ -173,6 +178,8 @@ def refuse_option_mixes(p, a):
         p.error('--report-only cannot configure libraries or request providers')
     if a.indexers and not a.configure:
         p.error('--indexers requires --configure')
+    if a.no_picker and not a.indexers:
+        p.error('--no-picker requires --indexers')
 
 
 def apps_set_up(p, config):
@@ -317,6 +324,8 @@ def connector_command(a, apps, root, media):
     has_connector = any(x in cmd for x in ('--applications', '--download-clients', '--root-folders')) or a.indexers
     if a.indexers:
         cmd.append('--indexers')
+    if a.no_picker:
+        cmd.append('--no-picker')
     if a.apply:
         cmd.append('--apply')
     return cmd, has_connector

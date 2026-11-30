@@ -1,5 +1,6 @@
 """Retire only recognized NekoServer units, preserving custom administrator units."""
 
+import re
 import subprocess
 
 from neko_common import SYSTEMD_UNITS, safe_path
@@ -29,6 +30,31 @@ def retire(paths, run):
         if action == 'disable':
             args.append('--now')
         run([*args, path.name], check=True, capture_output=True, timeout=60)
+    for path in existing:
+        of_this_release(path)
+    if existing:
+        run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=60)
+
+
+# A release's own folder in a unit's paths: /installer/runtime/v1.1.0/, /releases/v1.1.0/.
+RELEASE_FOLDER = re.compile(r'/v\d+\.\d+\.\d+/')
+
+
+def of_this_release(path):
+    """A schedule switched off keeps its files (the dashboard shows it as switched off, and
+    switching it back on needs no new setup), but they now name this release's folders.
+
+    Left naming the release that wrote them, an upgrade's last check ("every NekoServer
+    service runs the new release") failed on them and put the old release back: seen on a
+    real server upgraded from 1.1.0 to 1.2.3 with the music backup switched off. The old
+    release's folders are also removed later, so the files named a program that was gone.
+    Nothing here runs it: the schedule stays switched off until setup writes it again."""
+    from neko_common import VERSION
+
+    text = path.read_text()
+    moved = RELEASE_FOLDER.sub(f'/v{VERSION}/', text)
+    if moved != text:
+        path.write_text(moved)
 
 
 def remove(paths, run, log=print):

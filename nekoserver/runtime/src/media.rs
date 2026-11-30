@@ -709,8 +709,9 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
     );
     rows
 }
-/// Apps that import, move, rename or delete files in the media library.
-pub(crate) const LIBRARY_WRITERS: [&str; 3] = ["sonarr", "radarr", "lidarr"];
+/// Apps that import, move, rename or delete files in the media library. Jellyfin is one
+/// of them since 1.2.3: you delete films and shows from its apps.
+pub(crate) const LIBRARY_WRITERS: [&str; 4] = ["sonarr", "radarr", "lidarr", "jellyfin"];
 /// The mount's writability is what the app needs; while a monthly update checks the
 /// apps, a library writer's writable library may be read-only instead.
 fn writable_as_expected(app: &str, expected: bool, actual: &Value, checking: bool) -> bool {
@@ -766,7 +767,7 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     let mounts = array(&item["Mounts"])?;
     let appdata = own_data_mounted(app, mounts, &data.join(format!("appdata/{app}")));
     let expected_media = match app {
-        "jellyfin" => vec![("movies", "/data/movies", false), ("tv", "/data/tv", false)],
+        "jellyfin" => vec![("movies", "/data/movies", true), ("tv", "/data/tv", true)],
         "navidrome" => vec![("music", "/music", false)],
         // Lidarr only handles music: one SSD mount keeps downloads and library on the same mount.
         "lidarr" => vec![("", "/data", true)],
@@ -1202,7 +1203,14 @@ mod tests {
             &json!(false),
             true
         ));
-        assert!(!writable_as_expected("jellyfin", false, &json!(true), true));
+        assert!(writable_as_expected("jellyfin", true, &json!(false), true));
+        // Navidrome only reads the music: a writable mount there stays wrong.
+        assert!(!writable_as_expected(
+            "navidrome",
+            false,
+            &json!(true),
+            true
+        ));
     }
     #[test]
     fn chunked_json_is_decoded() {

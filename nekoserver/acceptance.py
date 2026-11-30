@@ -360,7 +360,8 @@ def mounts_ok(config, app, svc, binds):
     library = files_root(config, 'music' if app in ('navidrome', 'lidarr') else 'movies') / 'library'
     # (folder, where the app sees it, whether the app only reads it)
     if app == 'jellyfin':
-        needed = [('movies', '/data/movies', True), ('tv', '/data/tv', True)]
+        # Writable since 1.2.3: films and shows are deleted from Jellyfin's apps.
+        needed = [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
     elif app == 'navidrome':
         needed = [('music', '/music', True)]
     else:

@@ -149,6 +149,10 @@ On a computer, right-click an app on **Your apps**, or a program on **Processes*
 
 **"Not responding"** means the app's own health check failed. Without a health check, a running app shows as *Running*: try opening it. A busy processor never counts as "not responding": converting a video can rightly keep every core at 100%.
 
+## Streaming's TMDB key
+
+Streaming in Jellyfin what the server doesn't have needs a free TMDB API key, to look titles up. When it has none (a server upgraded from here or on the update night, where nobody was at a terminal to be asked), **Your apps** shows a card that asks for it. Make an account at themoviedb.org, open *Settings*, *API*, copy the **API Key**, paste it and press **Save** (the PIN is asked on a phone or tablet). The key goes to the P2P Stream plugin in Jellyfin and is kept nowhere else; the card goes once the plugin has it.
+
 ## Media folders
 
 The films, shows and music you already had are asked about during setup. **Media folders** does the same after setup, at any time: it shows, for films, shows and music, NekoServer's own library and each folder of yours connected to it (**Ready**, or why it is not there now), and which one new downloads go to. Everything on this page needs your PIN, on the server too.
@@ -252,7 +256,7 @@ There is nothing to configure. The dashboard reads what Linux reports:
 To see everything the dashboard can read on this computer:
 
 ```bash
-/usr/local/lib/nekoserver-dashboard/v1.2.1/nekoserver-runtime hardware
+/usr/local/lib/nekoserver-dashboard/v1.2.3/nekoserver-runtime hardware
 ```
 
 ### Fan control in detail
@@ -298,7 +302,7 @@ The dashboard is part of the normal setup (the full profile installs it). To ins
 sudo bash install.sh --profile dashboard --apply
 ```
 
-Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v1.2.1` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
+Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v1.2.3` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
 
 ### What runs, and what it can see
 
