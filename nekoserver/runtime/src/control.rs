@@ -1278,13 +1278,14 @@ fn restore_tool() -> PathBuf {
 }
 
 /// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 6] = [
+const CHANGES_APPS: [&str; 7] = [
     "app_restart",
     "app_update_now",
     "app_upgrade_nekoserver",
     "app_update_run",
     "app_media_change",
     "app_recommended_sources",
+    "app_streaming_key",
 ];
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
@@ -1354,6 +1355,13 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             (None, _) => refuse("E42", "App controls are switched off on this server"),
             (Some(_), Some(answer @ ("yes" | "no"))) => start_recommended_sources(answer),
             _ => refuse("E42", "Add them, or not?"),
+        },
+        // The TMDB key streaming in Jellyfin needs, pasted on the dashboard: given to
+        // P2P Stream by a background service (p2p_stream.py set-key).
+        "app_streaming_key" => match (&service.config, request["key"].as_str()) {
+            (None, _) => refuse("E42", "App controls are switched off on this server"),
+            (Some(config), Some(key)) => start_streaming_key(config, key),
+            _ => refuse("E42", "Which key?"),
         },
         "app_update_run" | "app_update_check" => match &service.config {
             None => refuse("E42", "App controls are switched off on this server"),
@@ -1608,6 +1616,51 @@ fn start_recommended_sources(answer: &str) -> Value {
     };
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => json!({"ok": true, "message": said}),
+        _ => refuse(
+            "E47",
+            "That could not be started. Is setup or an update running? Try again when it has finished.",
+        ),
+    }
+}
+/// Where the pasted TMDB key waits for the service that gives it to P2P Stream, which
+/// removes it (p2p_stream.py KEY_WAITING): in the SSD's secrets, readable by root only.
+const STREAMING_KEY: &str = "secrets/streaming-tmdb-key";
+/// A TMDB key as themoviedb.org shows it (Settings, API): the API Key, 32 hexadecimal
+/// characters, or the longer API Read Access Token. Nothing else is written anywhere.
+fn tmdb_key_shape(key: &str) -> bool {
+    let api_key = key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit());
+    let token = key.starts_with("eyJ")
+        && (40..=1200).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    api_key || token
+}
+/// The TMDB key pasted on the dashboard, given to streaming in Jellyfin: kept for the
+/// background service, which hands it to P2P Stream; never in a log or a reply.
+fn start_streaming_key(config: &Path, key: &str) -> Value {
+    let key = key.trim();
+    if !tmdb_key_shape(key) {
+        return refuse(
+            "E42",
+            "That does not look like a TMDB key. On themoviedb.org, open Settings, API, and copy the API Key (32 letters and digits).",
+        );
+    }
+    let cfg = common::json(config, 64000);
+    let kept = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
+        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
+        .and_then(|data| common::atomic(&data.join(STREAMING_KEY), key.as_bytes(), 0o600));
+    if kept.is_err() {
+        return refuse(
+            "E47",
+            "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
+        );
+    }
+    match common::probe(
+        &["systemctl", "start", "--no-block", "nekoserver-streaming-key.service"],
+        30,
+    ) {
+        (0, _) => json!({"ok": true, "message": "Giving the key to streaming in Jellyfin. It takes a minute; then search in Jellyfin for a film you don't have."}),
         _ => refuse(
             "E47",
             "That could not be started. Is setup or an update running? Try again when it has finished.",
@@ -2238,6 +2291,26 @@ mod tests {
             .clone()
     }
 
+    #[test]
+    fn only_a_tmdb_key_is_taken() {
+        assert!(tmdb_key_shape("0123456789abcdef0123456789ABCDEF"));
+        assert!(tmdb_key_shape(&format!(
+            "eyJ{}.{}.{}",
+            "a".repeat(30),
+            "b".repeat(40),
+            "c-_"
+        )));
+        for wrong in [
+            "",
+            "0123",
+            "0123456789abcdef0123456789abcdeg",
+            "eyJshort",
+            "a b c d e f g h i j k l m n o p q r",
+        ] {
+            assert!(!tmdb_key_shape(wrong), "{wrong}");
+        }
+        assert!(!tmdb_key_shape(&format!("eyJ{}", "a;".repeat(30))));
+    }
     /// Review of 0.49.0: the question went back to the page as typed, so a password typed
     /// into it ended up in the bug report people copy and share.
     #[test]

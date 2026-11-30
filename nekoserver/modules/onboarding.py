@@ -55,9 +55,9 @@ def logins_not_verified(ctx):
     return any(not account_store.get(ctx.config, app, verified=True) for app in required)
 
 
-def connected_with_you(ctx, settings, cmd):
-    """The connecting program run with someone at the terminal: it makes the connections
-    and asks what only a person can say. Returns its exit code."""
+def connecting(ctx, settings, cmd):
+    """The connecting program's command: the connections made (--configure --apply), with
+    Jellyfin's libraries and Seerr's request providers when those apps are set up."""
     cmd = [*cmd, '--configure', '--apply']
     services = media_services(ctx.config)
     if settings.get('configure_libraries', True) and 'jellyfin' in services:
@@ -68,6 +68,32 @@ def connected_with_you(ctx, settings, cmd):
         and set(services) & {'sonarr', 'radarr'}
     ):
         cmd.append('--request-providers')
+    return cmd
+
+
+def connected_without_you(ctx, settings, cmd):
+    """Nobody at a terminal, and connecting the apps was never finished: an upgrade from
+    the dashboard or on the update night, of a server whose earlier release left it (1.0.0
+    could not add the sites behind Cloudflare). The connecting program runs as at a
+    terminal, with the download sources' answer kept or the recommended ones, and asks
+    nothing: what only a person can give (the TMDB key, a site's login) waits for the
+    dashboard or the next run at a terminal, and never holds the step up. Before 1.2.3
+    this said to run setup at a terminal, and the upgrade was not finished until then.
+    Returns its exit code."""
+    cmd = connecting(ctx, settings, cmd)
+    if settings.get('configure_indexers', True) and 'prowlarr' in media_services(ctx.config):
+        cmd += ['--indexers', '--no-picker']
+    from recovery_tools import lock
+
+    with lock(ctx.config):
+        return subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL).returncode
+
+
+def connected_with_you(ctx, settings, cmd):
+    """The connecting program run with someone at the terminal: it makes the connections
+    and asks what only a person can say. Returns its exit code."""
+    cmd = connecting(ctx, settings, cmd)
+    services = media_services(ctx.config)
     # Media a person already has is asked on setup's storage page (existing_page.py),
     # used where it is or copied: the connecting step no longer asks for "sources".
     optional = []
@@ -126,23 +152,18 @@ def run(ctx):
         result = connected_with_you(ctx, settings, cmd)
         extras_said(ctx, extras_reported(ctx.config))
     else:
-        cmd.append('--report-only')
-        result = subprocess.run(cmd, check=False).returncode
+        result = subprocess.run([*cmd, '--report-only'], check=False).returncode
+        if not result and not connected_before(ctx):
+            # The check without a terminal sees the apps answer, not the connections
+            # between them: an unfinished step is never passed on it alone (seen on a VM
+            # upgraded from 0.47.6: this step passed, with Lidarr's music folder still
+            # missing). The connections are made here instead (1.2.3).
+            result = connected_without_you(ctx, settings, cmd)
+        sources_without_a_terminal(ctx, settings, release / 'media-connect.py', config)
         # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:
         # they are set up without a terminal too (1.0.1; an upgrade or a run from the
         # weekly update never did, and a server set up before them never got them).
         extras_said(ctx, extras_without_a_terminal(ctx, settings))
-        if not result and not connected_before(ctx):
-            # The check without a terminal sees the apps answer, not the connections
-            # between them, and can't make them: an unfinished step stays unfinished
-            # (seen on a VM upgraded from 0.47.6: this step passed, with Lidarr's music
-            # folder still missing, and the monthly check failed on it every night).
-            remove_stale(ctx, release, config)
-            return {
-                'status': 'needs_setup',
-                'reason': 'Connecting the media apps is not finished, and it asks you questions: run  '
-                'sudo bash install.sh  in a terminal',
-            }
     remove_stale(ctx, release, config)
     if result:
         # Something to fix, said with its reason: a row of the finishing page, never a
@@ -265,6 +286,28 @@ def remove_stale(ctx, release, config):
 
 
 # Said for the connector's row, which has no reason of its own: its messages are above.
+def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run):
+    """The download sources step, which asks nothing once Prowlarr has sources or the
+    answer was kept: Byparr set up as Prowlarr's proxy, a site Cloudflare turned away tried
+    once more through it, the recommended sources Prowlarr lacks left for the dashboard's
+    question, and Jellyfin's streaming given the list. An upgrade started from the
+    dashboard, or on the update night, runs setup without a terminal; it never ran there,
+    so a server upgraded to 1.2 that way had Byparr running and Prowlarr never using it
+    (the user, upgraded from 1.0.0)."""
+    if not settings.get('configure_indexers', True) or 'prowlarr' not in media_services(ctx.config):
+        return
+    from recovery_tools import lock
+
+    cmd = [sys.executable, str(script), '--config', str(config), '--indexers', '--no-picker', '--apply']
+    with lock(ctx.config):
+        done = run(cmd, check=False, stdin=subprocess.DEVNULL).returncode == 0
+    if not done:
+        ctx.log(
+            'The download sources could not all be set up (the lines above say which); '
+            'run  sudo bash install.sh  again to have setup try once more'
+        )
+
+
 # Extras that never hold setup up (media_readiness.REPORTED_ONLY), and what each is to the
 # person: one that is not on is said with its reason (1.0.1: it was a line of a report
 # nobody was shown, so "search in Jellyfin finds nothing new" came with no word of why).

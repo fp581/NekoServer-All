@@ -1,0 +1,10 @@
+[Unit]
+Description=NekoServer give streaming in Jellyfin its TMDB key
+RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=15min
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0/p2p_stream.py set-key --config /srv/nekoserver/installer/releases/v2.0.0/config.json

@@ -47,9 +47,19 @@ jobs:
       - name: Start Jellyfin, Sonarr and Seerr from NekoServer's Compose files
         run: |
           docker network create nekoserver-media
-          docker compose -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml up -d
-          docker compose -p neko-sonarr -f nekoserver/compose/sonarr.yaml up -d
-          docker compose -p neko-seerr -f nekoserver/compose/seerr.yaml up -d
+          # Docker Hub turns pulls away now and then (toomanyrequests): tried again.
+          # The registries limit how fast an image is pulled (toomanyrequests): one layer
+          # at a time, the layers pulled already kept, and a longer wait each time.
+          up() {
+            for wait in 30 60 120 0; do
+              COMPOSE_PARALLEL_LIMIT=1 docker compose "$@" pull && docker compose "$@" up -d && return
+              sleep "$wait"
+            done
+            return 1
+          }
+          up -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml
+          up -p neko-sonarr -f nekoserver/compose/sonarr.yaml
+          up -p neko-seerr -f nekoserver/compose/seerr.yaml
           docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
 
       - name: Run both features against them
@@ -100,8 +110,17 @@ jobs:
       - name: Start Prowlarr with Byparr, and Jellyfin, from NekoServer's Compose files
         run: |
           docker network create nekoserver-media
-          docker compose -p neko-prowlarr -f nekoserver/compose/prowlarr.yaml up -d
-          docker compose -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml up -d
+          # The registries limit how fast an image is pulled (toomanyrequests): one layer
+          # at a time, the layers pulled already kept, and a longer wait each time.
+          up() {
+            for wait in 30 60 120 0; do
+              COMPOSE_PARALLEL_LIMIT=1 docker compose "$@" pull && docker compose "$@" up -d && return
+              sleep "$wait"
+            done
+            return 1
+          }
+          up -p neko-prowlarr -f nekoserver/compose/prowlarr.yaml
+          up -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml
           docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
 
       - name: Run the three checks against them
@@ -114,5 +133,139 @@ jobs:
           for name in neko-prowlarr-prowlarr-1 neko-prowlarr-byparr-1 neko-jellyfin-jellyfin-1; do
             echo "::group::$name"
             docker logs --tail 300 "$name" 2>&1 || true
+            echo "::endgroup::"
+          done
+
+  real-setup:
+    # Setup itself, as a person runs it (nekoserver/lab/real_setup.py says what it checks):
+    # a fresh install of this release, and upgrades from earlier ones, on a PC with one
+    # disk (the runner's) and the media apps. Each must end with the apps connected,
+    # Byparr running and the download sites Cloudflare guards in Prowlarr.
+    name: Setup for real (${{ matrix.from || 'fresh install' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ['', v1.0.0, v1.1.0, v1.2.1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: The checks of this release, kept aside
+        run: cp nekoserver/lab/real_setup.py nekoserver/lab/at_a_terminal.py nekoserver/lab/lsblk-overlay.sh "$RUNNER_TEMP/"
+
+      - name: The earlier release, for an upgrade
+        if: matrix.from != ''
+        env:
+          FROM: ${{ matrix.from }}
+        run: git checkout --quiet "$FROM"
+
+      - name: 1.0.0 counts a folder bound in place as a drive, as 1.1.0 does
+        # 1.0.0 needed drives of their own: with the apps in a folder of the Linux disk (the
+        # runner's only disk) it stopped at "Mounted data SSD required" (fixed in 1.1.0,
+        # tests/test_for_later.py). Until the upgrade, Python's ismount also sees bind mounts.
+        if: matrix.from == 'v1.0.0'
+        run: |
+          site="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          sudo mkdir -p "$site"
+          echo 'import posixpath; posixpath.ismount = (lambda p, m=posixpath.ismount, real=posixpath.realpath: m(p) or real(p) in {line.split()[1] for line in open("/proc/self/mounts")})' \
+            | sudo tee "$site/neko-bound-mounts.pth" >/dev/null
+          echo "NEKO_BOUND_MOUNTS=$site/neko-bound-mounts.pth" >>"$GITHUB_ENV"
+
+      - name: An earlier release sees the runner's disk once, as 1.2.3 does
+        # Some runners run Linux from a copy-on-write overlay over the disk's partition
+        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.3 took
+        # the partition for a copy of the drive and stopped (lab/lsblk-overlay.sh).
+        if: matrix.from != ''
+        run: |
+          findmnt -no SOURCE /
+          if [ "$(lsblk -no TYPE "$(findmnt -no SOURCE /)")" = dm ]; then
+            sudo install -m 0755 "$RUNNER_TEMP/lsblk-overlay.sh" /usr/local/sbin/lsblk
+            echo "NEKO_LSBLK=/usr/local/sbin/lsblk" >>"$GITHUB_ENV"
+          fi
+
+      - name: The settings of a person with one disk who chose the media apps
+        working-directory: nekoserver
+        run: python3 "$RUNNER_TEMP/real_setup.py" config
+
+      - name: A PC whose Docker holds nothing yet
+        # The runner's Docker comes with images; setup never takes over a Docker that holds
+        # someone's things (modules/docker.py check_existing_docker), as on a person's PC.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+
+      - name: No fstab line for a disk this runner does not have
+        # Azure's runners list a temporary disk at /mnt in fstab, and some have none: the
+        # apps' mounts below /mnt then wait for a mount that fails, as no PC's do.
+        run: |
+          cat /etc/fstab
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install (the earlier release, for an upgrade), at a terminal
+        # As a person runs it, at a terminal (lab/at_a_terminal.py): Enter at every question
+        # (the recommended answer: strong passwords made, no TMDB key typed in), "no" to a
+        # yes or no with none. The folder is the release wanted, so the offer of a newer
+        # one (release_folder.py) is left out.
+        # An earlier release cannot add the sites Cloudflare guards (it has no Byparr), so
+        # it ends with the apps' connecting step left for later, as on a person's PC: the
+        # upgrade is what must finish it. Any other step not done fails here.
+        working-directory: nekoserver
+        timeout-minutes: 45
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          done=0
+          sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 "$RUNNER_TEMP/at_a_terminal.py" || done=$?
+          if [[ "$done" != 0 && -n "$FROM" ]]; then
+            left="$(sudo grep -ohE '(FAILED|NEEDS SETUP|BLOCKED) [a-z_]+' /srv/nekoserver/installer/state/install.log | sort -u)"
+            echo "Left for later by $FROM: $left"
+            [[ "$left" == 'NEEDS SETUP onboarding' ]] && done=0
+          fi
+          exit "$done"
+
+      - name: Upgrade to this release from the dashboard
+        # As the dashboard's "Upgrade NekoServer" button does: the old release's own
+        # upgrade.py, kept on the SSD, downloads the new release (here: this commit, as
+        # lab/dashboard_upgrade.py packs it), runs its setup without a terminal, checks it
+        # and puts the old release back if it fails. It must finish everything by itself,
+        # the apps' connections an earlier release left unfinished included: nobody runs
+        # setup at a terminal afterwards.
+        if: matrix.from != ''
+        working-directory: nekoserver
+        run: |
+          if [ -n "${NEKO_BOUND_MOUNTS:-}" ]; then sudo rm -f "$NEKO_BOUND_MOUNTS"; fi
+          if [ -n "${NEKO_LSBLK:-}" ]; then sudo rm -f "$NEKO_LSBLK"; fi
+          git checkout --quiet "$GITHUB_SHA"
+          sudo python3 lab/dashboard_upgrade.py </dev/null
+
+      - name: Add them (the dashboard's answer to the new recommended sources)
+        working-directory: nekoserver
+        run: sudo python3 media-connect.py --config my-config.json --indexers --no-picker --apply --answer-recommended yes </dev/null
+
+      - name: Check the server
+        working-directory: nekoserver
+        run: sudo python3 lab/real_setup.py check
+
+      - name: Setup's log and the apps, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          sudo sh -c 'tail -n 200 /srv/nekoserver/installer/upgrades/*.log' || true
+          sudo journalctl -u nekoserver-hdd-policy.service -n 40 --no-pager || true
+          systemctl --failed --no-pager || true
+          systemctl status --no-pager srv-nekoserver.mount 'mnt-nekoserver\x2dmedia.mount' mnt.mount || true
+          sudo journalctl -u docker.service -n 40 --no-pager || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+          for name in neko-prowlarr-prowlarr-1 neko-prowlarr-byparr-1; do
+            echo "::group::$name"
+            docker logs --tail 200 "$name" 2>&1 || true
             echo "::endgroup::"
           done

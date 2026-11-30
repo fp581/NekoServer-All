@@ -171,6 +171,12 @@ def definitions(config, binary, guard):
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/media-connect.py --config {bundle}/config.json'
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
+        # The TMDB key pasted on the dashboard (control.rs keeps it in the SSD's secrets),
+        # given to streaming in Jellyfin; p2p_stream.py removes it once read.
+        'nekoserver-streaming-key.service': '[Unit]\nDescription=NekoServer give streaming in Jellyfin its TMDB key\n'
+        + shared
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'

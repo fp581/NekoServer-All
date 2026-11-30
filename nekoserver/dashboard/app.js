@@ -1724,11 +1724,53 @@ function noAppsMessage(s) {
     'No matching apps.'
   );
 }
+/* Streaming in Jellyfin with no TMDB key (1.2.3): setup asks for it only at a terminal,
+ * so an upgrade from here or on the update night never did. Pasted here, it goes to the
+ * server once (the control service keeps it for the service that gives it to P2P Stream,
+ * which removes it); the field is cleared and the key is never shown again. */
+function streamingKeyCard(s) {
+  if (!s?.streaming_key_needed || state.streamingKeyGiven === s.generated_at) return null;
+  const card = el('div', 'card streaming-key'),
+    form = el('form', 'update-actions'),
+    input = el('input');
+  Object.assign(input, { type: 'password', autocomplete: 'off', spellcheck: false, maxLength: 1200, required: true });
+  input.setAttribute('aria-label', 'TMDB API key');
+  const label = el('label', 'field', 'TMDB API key');
+  label.append(input);
+  const save = el('button', 'button small', 'Save');
+  save.type = 'submit';
+  form.append(label, save);
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const key = input.value.trim();
+    input.value = '';
+    withPin(() =>
+      appAction('app-streaming-key', { key }, 'Giving the key to streaming in Jellyfin…', () => {
+        state.streamingKeyGiven = s.generated_at;
+        render();
+      })
+    );
+  });
+  card.append(
+    el('strong', '', 'Streaming in Jellyfin needs a TMDB key'),
+    el(
+      'p',
+      '',
+      "To stream films and shows the server doesn't have, Jellyfin looks them up on TMDB. The key is free: make an account at themoviedb.org, open Settings, API, and copy the API Key."
+    ),
+    form
+  );
+  return card;
+}
 function renderApps() {
   const s = state.status,
     old = statusStale();
   const shown = s ? shownApps(s, state.route === 'home') : [];
-  put('apps', shown.length ? shown.map(app => appCard(app, old)) : [empty(noAppsMessage(s))]);
+  const key = state.route === 'home' ? null : streamingKeyCard(s);
+  put('apps', [
+    ...(key ? [key] : []),
+    ...(shown.length ? shown.map(app => appCard(app, old)) : [empty(noAppsMessage(s))])
+  ]);
   $('app-access-note').textContent =
     (LOCAL
       ? 'Apps open on this computer. Favourites and settings are saved in this browser.'
@@ -6222,7 +6264,7 @@ function nekoserverTab(s) {
       )
     );
     if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
-      // The update night upgrades by itself once the release has waited (1.2.1).
+      // The update night upgrades by itself once the release has waited (1.2.3).
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
         el(
@@ -6249,7 +6291,7 @@ function nekoserverTab(s) {
     nodes.push(el('p', '', 'Up to date.'));
   }
   // The daily check looks for a new release once a day; a release out since then was
-  // not offered until the next day, with no way to look sooner from here (1.2.1).
+  // not offered until the next day, with no way to look sooner from here (1.2.3).
   const look = el('div', 'update-actions');
   look.append(
     button('Check for updates', () => withPin(() => appAction('update-check', {}, 'Looking for a new release…')))

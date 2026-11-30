@@ -387,6 +387,20 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
             request[key] = v.clone();
         }
     }
+    // The answer to "Add them" for the recommended download sources, and the TMDB key
+    // pasted on the Apps page, each for its own request only (control.rs checks them).
+    // Not passed on, both buttons of 1.2.3 were refused ("Add them, or not?", "Which
+    // key?") and streaming had nothing to find after an upgrade (seen on a real server).
+    for (wanted, key) in [
+        ("app_recommended_sources", "answer"),
+        ("app_streaming_key", "key"),
+    ] {
+        if op == wanted {
+            if let Some(v) = body.get(key) {
+                request[key] = v.clone();
+            }
+        }
+    }
     // The Media folders page's fields, for its own requests only (media_folders.rs
     // checks each one).
     if op.starts_with("app_media_") {
@@ -911,6 +925,7 @@ fn control(
             "update-check" => "app_update_check",
             "upgrade-nekoserver" => "app_upgrade_nekoserver",
             "update-sources" => "app_recommended_sources",
+            "app-streaming-key" => "app_streaming_key",
             "desktop-close" => "desktop_close",
             "desktop-force" => "desktop_force",
             "ask" => "app_ask",
@@ -1958,6 +1973,23 @@ mod tests {
     }
     /// Fan and light requests reach the control service only from the page itself,
     /// with `local` decided by the server and never by the page.
+    #[test]
+    fn the_sources_answer_and_the_tmdb_key_reach_the_control_service_for_their_own_request_only() {
+        let who = Who {
+            local: true,
+            source: None,
+        };
+        let answer = json!({"answer": "yes", "key": "abc123"});
+        let sent = control_request("app_recommended_sources", &answer, &who, None);
+        assert_eq!(sent["answer"], "yes");
+        assert!(sent.get("key").is_none());
+        let sent = control_request("app_streaming_key", &answer, &who, None);
+        assert_eq!(sent["key"], "abc123");
+        assert!(sent.get("answer").is_none());
+        let sent = control_request("app_restart", &answer, &who, None);
+        assert!(sent.get("answer").is_none() && sent.get("key").is_none());
+    }
+
     #[test]
     fn control_requests_are_checked_and_forwarded() {
         let root = std::env::temp_dir().join(format!("neko-control-{}", std::process::id()));

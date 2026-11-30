@@ -17,7 +17,11 @@ is checked by starting the workflow by hand. It runs the Python suite
 tests (Chromium, `.github/browser-tests/run.sh`), `cargo test --locked`, rustfmt and clippy
 in `runtime/`, the runtime builds, ruff, Prettier, shfmt, and `docker compose config` on every
 file in `compose/`. `.github/workflows/real-apps.yml` (**Real apps**) starts the same way and
-runs Jellyfin with real app containers. Before a commit is handed in, CI's steps are run
+runs Jellyfin with real app containers. Its **Setup for real** jobs run `install.sh` itself on a
+runner, answered at a terminal by `lab/at_a_terminal.py`: a fresh install of this release, and
+upgrades from v1.0.0 and v1.1.0 (installed at a terminal, then upgraded without one, as from the
+dashboard). `lab/real_setup.py check` then wants every step finished, Byparr running, every
+recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected. Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard
 page harnesses `tests/setup_window_harness.mjs` and `tests/dashboard_harness.mjs`, the

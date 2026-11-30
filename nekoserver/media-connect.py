@@ -545,6 +545,34 @@ def blocked_by_cloudflare(reason):
     return 'cloudflare' in reason or 'flaresolverr' in reason
 
 
+# Byparr starts its browser after Prowlarr starts it: until then it answers Prowlarr's
+# test of the proxy with "408 RequestTimeout", even with forceSave. Tried this often, this
+# far apart (a minute in all), before the sites behind Cloudflare are left as they are
+# (real-apps run of 2026-11-30: 1337x was left out, the next site a moment later worked).
+BYPARR_TRIES = 5
+BYPARR_WAIT = 15  # seconds
+wait = time.sleep
+
+
+def byparr_starting(reason):
+    """Prowlarr's words when Byparr is not answering yet (its browser still starting)."""
+    reason = reason.lower()
+    return 'requesttimeout' in reason or 'unable to connect to proxy' in reason
+
+
+def saved_proxy(key, proxy):
+    """Prowlarr's proxy for Byparr, saved without Prowlarr's test of the sites
+    (forceSave), and tried again while Byparr is still starting."""
+    for attempt in range(1, BYPARR_TRIES + 1):
+        try:
+            return request('prowlarr', key, PROXIES + FORCE_SAVE, 'POST', proxy, REQUEST_TIME_LIMIT)
+        except RuntimeError as exc:
+            if attempt == BYPARR_TRIES or not byparr_starting(str(exc)):
+                raise
+            print(f'Prowlarr: Byparr is still starting; trying again in {BYPARR_WAIT} seconds')
+            wait(BYPARR_WAIT)
+
+
 def cloudflare_tag(key):
     """The tag that sends a source through Byparr, with Prowlarr's proxy for it made when
     there is none. A FlareSolverr proxy of the person's own is used as it is (its first
@@ -564,9 +592,7 @@ def cloudflare_tag(key):
         proxy['tags'] = [tag['id']]
         if not field_set(proxy.get('fields', []), 'host', BYPARR_URL):
             raise RuntimeError('Prowlarr\'s FlareSolverr proxy has no "host" setting')
-        # Saved without Prowlarr's test of it (forceSave): Byparr, started with Prowlarr,
-        # may still be starting its browser, and the test then waited past every limit.
-        request('prowlarr', key, PROXIES + FORCE_SAVE, 'POST', proxy, REQUEST_TIME_LIMIT)
+        saved_proxy(key, proxy)
         print('Prowlarr: sites behind Cloudflare are opened through Byparr from now on')
         return tag['id']
     except (RuntimeError, StopIteration, KeyError, TypeError) as exc:
@@ -1420,7 +1446,8 @@ def chosen_actions(args, root, config, apps, selected):
             )
         )
         if args.apply:
-            # Jellyfin's streaming finds what it plays through the same sources (p2p_stream.py).
+            # Jellyfin's streaming finds what it plays through the same sources, and is set up
+            # here when an upgrade without a terminal connected nothing else (p2p_stream.py).
             import p2p_stream
 
             actions.append(('indexers', lambda: p2p_stream.refresh_sources({**config, 'data_mount': str(root)})))

@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.2, ..., 2.0.0-rc.1, 2.0.0).
 
+- **Every fix of 1.2.3 is in the beta too** (see v1.2.3 below): upgrades from the dashboard finish connecting the apps, streaming and its TMDB key after an upgrade, deleting films and shows in Jellyfin, an upgrade with a backup switched off, and the dashboard's **Add them** and TMDB key buttons.
+
 ## v2.0.0-beta.1 — (in progress)
 
 A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-beta.1` and offered only to servers on the beta channel. Each later beta gets the next number (`-beta.2`, `-beta.3`); a tag is never moved or reused once pushed.
@@ -19,7 +21,28 @@ A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-bet
   - **Recovery Kit**, saved encrypted with a passphrase on a USB key (or kept as a line of text), so a new server can get the backups back.
 - **Restore from a Family Nest during setup.** On a server that replaces a lost one, setup asks right after Tailscale and the drives, before the apps: choose the USB key with the Recovery Kit from a list (and type its passphrase), or type the kit. Setup pairs, tests the connection, lists the restore points and restores the chosen one into the folders' places in the background, never over files that are there.
 
-## v1.2.1 — (in progress)
+## v1.2.3 — (in progress)
+
+Upgrades from the dashboard finish the job, and films and shows can be deleted in Jellyfin.
+
+### Fixed
+- **"Add them" for the recommended download sources, and Save for the TMDB key, work.** The dashboard's web service passed on only a fixed list of fields to the control service, and neither the answer nor the key was in it: both buttons were refused ("Add them, or not?"), so streaming had nothing to find after an upgrade. Found on a real server upgraded from 1.1.0.
+- **An upgrade no longer fails because a backup was switched off.** A schedule switched off (the music backup, say) kept its files, still naming the old release, and the upgrade's last check, which wants every NekoServer service on the new release, failed on them and put the old release back. The kept files now name the new release; the schedule stays switched off. Found by upgrading a real server from 1.1.0.
+- **An upgrade from the dashboard finishes connecting the apps by itself.** When an earlier release had left connecting the apps unfinished (1.0.0 could not add the sites behind Cloudflare), an upgrade without a terminal said "it asks you questions: run sudo bash install.sh in a terminal" and stopped there. It now makes the connections as a terminal run does, asking nothing: the download sources' answer kept or the recommended ones, and what only you can give (the TMDB key, a site's login) left for the dashboard.
+- **Sites behind Cloudflare are not left out while Byparr is starting.** Byparr, started with Prowlarr, answers nothing until its browser runs, so the first such site in the list (1337x) was left out of Prowlarr. Setup now waits up to a minute for it.
+- **Films and shows can be deleted in Jellyfin.** Jellyfin saw the films' and shows' folders read-only, so *Delete* failed. It now sees them writable, on a new install and after an upgrade. While a monthly update checks the apps, Jellyfin sees them read-only for those minutes, as Sonarr, Radarr and Lidarr do, so a rollback never leaves its database and the files disagreeing; its streaming cache stays writable.
+- **An upgrade from the dashboard or the update night sets up the download sources.** Without a terminal, setup only checked the apps and left the download sources step for a terminal, so Byparr ran and Prowlarr never sent it anything: the sites Cloudflare guards stayed turned away, and the new recommended sources were never offered. The step now runs without a terminal too, as it asks nothing then: Byparr becomes Prowlarr's proxy, each site Cloudflare turns away is tried through it, Jellyfin's streaming gets the list, and the new recommended sources wait for the dashboard's **Add them** card.
+- **Streaming in Jellyfin gets its TMDB key after an upgrade.** Setup asked for the key only at a terminal, so a server upgraded from the dashboard or on the update night never had it, and Jellyfin's search showed only what Seerr can request. When the key is missing, the dashboard's **Apps** page now asks for it: pasted there (with the PIN), it goes to P2P Stream and is kept nowhere else.
+- **Streaming in Jellyfin is set up by an upgrade from the dashboard or the update night.** Without a terminal, P2P Stream was neither installed nor given its two libraries, **Streaming films** and **Streaming shows**, so even with its key Jellyfin's search had nowhere to put what it found and nothing to play. The download sources step now sets streaming up as a terminal run does (the key is still asked at a terminal, or on the dashboard).
+- **A PC whose Linux runs from an overlay over its disk is no longer stopped as having a copy of its drive.** With the apps in a folder of such a disk (a copy-on-write overlay such as `/dev/mapper/cow-root`), the partition beneath the overlay shows the same filesystem, and setup stopped with "Two drives look the same" at the passwords step and kept Docker from starting. The partition beneath an overlay now counts as the same drive; a real copy beside it is still refused.
+
+### Changed
+- **The TMDB key is asked only when no key is known.** A key P2P Stream already has is kept, as before, and a key you gave Jellyfin's own TMDb plugin (*Dashboard* → *Plugins* → *TMDb*) is now used instead of asking. Jellyfin's and Seerr's built-in keys are never taken: they belong to those projects, and TMDB gives each app its own.
+
+### Tests
+- **Setup for real** (`real-apps.yml`) installs this release, and upgrades to it from v1.0.0, v1.1.0 and v1.2.1 the way the dashboard's **Upgrade NekoServer** button does: the old release's own upgrade, downloading this commit (`lab/dashboard_upgrade.py`). Each run checks that Jellyfin can delete in the films' and shows' folders.
+
+## v1.2.1
 
 A clear way to update a server that runs an older release.
 

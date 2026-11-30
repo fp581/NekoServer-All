@@ -48,6 +48,8 @@ WRITE = {
     'nekoserver-recommended-sources@.service',
     'nekoserver-storage.service',
     'nekoserver-storage-resume.service',
+    # The TMDB key pasted on the dashboard (1.2.3): it changes Jellyfin's plugin settings.
+    'nekoserver-streaming-key.service',
     'nekoserver-update-now@.service',
     'nekoserver-updates.service',
     'nekoserver-upgrade@.service',

@@ -3902,6 +3902,11 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!([])
     };
+    // Streaming in Jellyfin has no TMDB key yet (p2p_stream.py writes it): the Apps page
+    // asks for it.
+    result["streaming_key_needed"] = json!(
+        ok && common::json(&data.join("reports/streaming-needs-key.json"), 4000)["needed"] == true
+    );
     result["tv"] = tv(&cfg, ok.then_some(data));
     result["assistant"] = assistant(&cfg, ok.then_some(data));
     // The apps the Tailscale gateway really publishes (its own report): only those get an
