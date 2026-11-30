@@ -17,6 +17,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Family Nest at start-up:** the slots are mounted before Docker starts without trying to start the backup service too early (which failed the job at every start); the backup service is started by Docker, and again by the 10-minute check when Tailscale came up later.
 - **Every fix of 1.2.3 is in the beta too** (see v1.2.3 below): upgrades from the dashboard finish connecting the apps, streaming and its TMDB key after an upgrade, deleting films and shows in Jellyfin, an upgrade with a backup switched off, and the dashboard's **Add them** and TMDB key buttons.
 - **A server on a beta is offered the next one.** The code now knows which beta it is (2.0.0-beta.2, not only 2.0.0), so a server on 2.0.0-beta.1 is offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. Each beta keeps its own folder on the SSD (`installer/releases/v2.0.0-beta.2`), so a beta that fails its check puts the one before back, as a release does.
+- **The Family Nest page no longer says "switched off" when it is on but waiting.** On a server not yet signed in to Tailscale, setup leaves Family Nest for later, and the page said to switch it on. It now says it waits for Tailscale and to run setup again once signed in.
 
 ## v2.0.0-beta.1
 

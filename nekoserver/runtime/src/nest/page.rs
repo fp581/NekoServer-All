@@ -25,6 +25,13 @@ const FASTEST_MBPS: f64 = 10_000.0;
 /// dashboard's settings; their "nest" block is the Family Nest's own settings.
 pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     let settings = &cfg["nest"];
+    // No settings at all: the switch is on (the page is shown only then), but setup's
+    // Family Nest step has not run to its end yet. It waits for Tailscale, so a server
+    // that left the sign-in for later was told "switched off ... switch it on", about a
+    // switch that was on (seen on a fresh 2.0.0-beta install).
+    if settings.as_object().map(|s| s.is_empty()).unwrap_or(true) {
+        return refuse("Family Nest is switched on, but setup has not finished setting it up: it waits for Tailscale. Sign this server in to Tailscale, then run  sudo bash install.sh  again.");
+    }
     if settings["host"]["enabled"] != true && settings["client"]["enabled"] != true {
         return refuse("Family Nest is switched off. Switch it on on setup's first page (run  sudo bash install.sh  on the server).");
     }
@@ -559,8 +566,22 @@ mod tests {
 
     #[test]
     fn switched_off_says_so() {
-        let answer = answer(&json!({}), "nest_state", &json!({}));
+        let off = json!({"nest": {"host": {"enabled": false}, "client": {"enabled": false}}});
+        let answer = answer(&off, "nest_state", &json!({}));
         assert_eq!(answer["ok"], false);
         assert!(answer["message"].as_str().unwrap().contains("switched off"));
+    }
+
+    #[test]
+    fn not_set_up_yet_says_it_waits_for_tailscale_not_that_it_is_off() {
+        for cfg in [json!({}), json!({"nest": {}})] {
+            let answer = answer(&cfg, "nest_state", &json!({}));
+            assert_eq!(answer["ok"], false);
+            let message = answer["message"].as_str().unwrap();
+            assert!(
+                message.contains("switched on") && message.contains("Tailscale"),
+                "{message}"
+            );
+        }
     }
 }
