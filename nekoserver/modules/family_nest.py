@@ -199,13 +199,32 @@ def stop_service(ctx, manifest):
             ctx.log(f'{TITLE}: keeping family backups is off; the backup service was stopped (the slots are kept)')
 
 
+def switched_off(ctx):
+    """Family Nest is off: its schedule and backup service are retired (their data kept)."""
+    if ctx.apply:
+        if os.geteuid() != 0:
+            raise RuntimeError('Root required')
+        retire_all(ctx)
+    ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
+
+
+def backup_service(ctx, host, address, manifest, auth):
+    """The backup service for family members: started when this server keeps their backups
+    and has a Tailscale address, stopped when it no longer keeps them."""
+    if host and address:
+        start_service(ctx, address, manifest, auth)
+    elif not host:
+        stop_service(ctx, manifest)
+    else:
+        ctx.log(
+            f'{TITLE}: Tailscale is not connected, so this server can\'t keep family backups yet; '
+            'run setup again once it is'
+        )
+
+
 def run(ctx):
     if not nest_enabled(ctx.config):
-        if ctx.apply:
-            if os.geteuid() != 0:
-                raise RuntimeError('Root required')
-            retire_all(ctx)
-        ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
+        switched_off(ctx)
         return
     host, client = wanted_sides(ctx.config)
     definitions(ctx.config, '/placeholder/runtime', SETTINGS)
@@ -229,15 +248,7 @@ def run(ctx):
     for folder in (project, auth):
         ensure_directory(folder, 0o700)
     ensure_directory(NEST['mounts'], 0o755)
-    if host and address:
-        start_service(ctx, address, manifest, auth)
-    elif not host:
-        stop_service(ctx, manifest)
-    else:
-        ctx.log(
-            f'{TITLE}: Tailscale is not connected, so this server can\'t keep family backups yet; '
-            'run setup again once it is'
-        )
+    backup_service(ctx, host, address, manifest, auth)
     ensure_directory(SETTINGS.parent, 0o700)
     atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth))
     units = definitions(ctx.config, binary, SETTINGS)
