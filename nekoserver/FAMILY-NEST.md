@@ -32,8 +32,10 @@ elsewhere before you rely on it.
 - NekoServer 2.0.0 or later on **both** servers, with Tailscale signed in (setup does it).
 - On the nest, free room on the media drive for the slot, plus 2 GB.
 - On setup's first page, under **Optional extras**, switch on **Family Nest - backups with
-  family** on both servers. Setup installs restic and OpenSSL, and on the nest starts the
-  backup service (rest-server) on its Tailscale address only.
+  family** on both servers. Setup installs restic and OpenSSL. Family Nest needs restic 0.16.0 or newer; where the
+  system's own is older (Debian 12 has 0.14.0), setup installs restic 0.18.1 from restic's own
+  GitHub releases instead, after checking it is the published file. On the nest, setup also
+  starts the backup service (rest-server), on its Tailscale address only.
 
 The family's computers (Windows, Mac, phones) are not set up directly. Your NekoServer
 backs up the folders on it: the shared folders your computers save to, Immich's photos,

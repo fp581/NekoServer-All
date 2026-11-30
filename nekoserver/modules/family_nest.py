@@ -96,14 +96,85 @@ def tailscale_address(run=subprocess.run):
     return ipv4, (me.get('DNSName') or '').rstrip('.') or None
 
 
-def settings(config, address, name, manifest, auth):
+SYSTEM_RESTIC = '/usr/bin/restic'
+RELEASE = NEST['restic_release']
+
+
+def restic_version(program, run=subprocess.run):
+    """(major, minor, patch) from `restic version` ("restic 0.18.1 compiled with ..."),
+    or None when it is not there or says something else."""
+    try:
+        said = run([str(program), 'version'], text=True, capture_output=True, timeout=30, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    words = said.split()
+    if len(words) < 2 or words[0] != 'restic':
+        return None
+    try:
+        return tuple(int(part) for part in (words[1].split('.') + ['0', '0'])[:3])
+    except ValueError:
+        return None
+
+
+def numbers(version):
+    return tuple(int(part) for part in version.split('.'))
+
+
+def download(url, timeout=300):
+    import urllib.request
+
+    with urllib.request.urlopen(url, timeout=timeout) as answer:
+        return answer.read()
+
+
+def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, system=SYSTEM_RESTIC):
+    """The restic Family Nest uses: the system's own when it is new enough, else restic's
+    official release from GitHub (shared.json "restic_release"), checked against its
+    fixed checksum and kept at its path. Debian 12 has only 0.14.0, and Family Nest
+    needs 0.16.0 (its exit codes); setup said "ready" there and the dashboard then
+    refused every slot with "restic 0.14.0 is too old" (seen on a beta.2 VM)."""
+    import bz2
+    import hashlib
+
+    wanted = numbers(NEST['minimum_restic'])
+    found = restic_version(system, run)
+    if found and found >= wanted:
+        return system
+    kept = Path(release['path'])
+    if restic_version(kept, run) == numbers(release['version']):
+        return str(kept)
+    said = 'not installed' if found is None else 'version ' + '.'.join(map(str, found))
+    log(
+        f"{TITLE}: this system's restic is {said}, older than the {NEST['minimum_restic']} Family Nest needs; "
+        f"installing restic {release['version']} from restic's own GitHub releases"
+    )
+    try:
+        packed = fetch(release['url'])
+    except OSError as problem:
+        raise RuntimeError(
+            f'restic {release["version"]} could not be downloaded ({problem}). '
+            'Check the internet connection and run  sudo bash install.sh  again'
+        ) from problem
+    if hashlib.sha256(packed).hexdigest() != release['sha256']:
+        raise RuntimeError(
+            f'The restic {release["version"]} download is not the published one (its checksum differs), '
+            'so it was not used. Run  sudo bash install.sh  again later'
+        )
+    ensure_directory(kept.parent, 0o755)
+    atomic_write(kept, bz2.decompress(packed), 0o755)
+    if restic_version(kept, run) != numbers(release['version']):
+        raise RuntimeError(f'restic {release["version"]} was installed at {kept} but does not start')
+    return str(kept)
+
+
+def settings(config, address, name, manifest, auth, restic=SYSTEM_RESTIC):
     """What the runtime's nest job and the control service read (SETTINGS)."""
     host, client = wanted_sides(config)
     auth_file = auth / '.htpasswd'
     found = {
         'data_mount': config['data_mount'],
         'media_mount': config.get('media_mount') or config['data_mount'],
-        'restic': '/usr/bin/restic',
+        'restic': restic,
         'tailscale': 'tailscale',
         'client': {'enabled': client},
         'host': {'enabled': bool(host and address)},
@@ -237,6 +308,7 @@ def run(ctx):
     import host as host_os
 
     host_os.current().install(['restic', 'openssl'])
+    restic = restic_program(ctx.log)
     binary = native_runtime.deploy(
         Path(__file__).resolve().parents[1],
         ctx.config,
@@ -250,7 +322,7 @@ def run(ctx):
     ensure_directory(NEST['mounts'], 0o755)
     backup_service(ctx, host, address, manifest, auth)
     ensure_directory(SETTINGS.parent, 0o700)
-    atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth))
+    atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth, restic))
     units = definitions(ctx.config, binary, SETTINGS)
     check_units(units, TITLE)
     write_units(units)

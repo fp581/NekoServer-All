@@ -189,7 +189,14 @@
     "container": "nekoserver-nest",
     "port": 8765,
     "invite_prefix": "NEST1-",
-    "minimum_restic": "0.16.0"
+    "minimum_restic": "0.16.0",
+    "restic_release": {
+      "_about": "When the system's own restic is older than minimum_restic (Debian 12 has 0.14.0, with nothing newer in backports), setup installs restic's official release from GitHub at <path>, checked against <sha256> before it is used. The version CI's Family Nest tests run with.",
+      "version": "0.18.1",
+      "url": "https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2",
+      "sha256": "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d",
+      "path": "/usr/local/lib/nekoserver-nest/restic"
+    }
   },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",
