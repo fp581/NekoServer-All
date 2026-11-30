@@ -38,6 +38,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     let done = match op {
         "nest_state" => Ok(state(&place)),
         "nest_slot_create" => slot_create(&place, request),
+        "nest_slot_change" => slot_change(&place, request),
         "nest_invite" => invite_once(&place, request),
         "nest_retention" => retention(&place, request),
         "nest_host_settings" => host_settings(&place, request),
@@ -129,7 +130,7 @@ fn slot_create(place: &Place, request: &Value) -> Result<Value> {
     host::SlotRequest::from_value(request)?;
     if read(&place.host_file("slot-result.json"))["state"] == "running" {
         return Err(Error::new(
-            "A slot is being made already. Wait for it to finish",
+            "A slot is being made or changed already. Wait for it to finish",
         ));
     }
     write(&place.host_file("slot-request.json"), request)?;
@@ -142,6 +143,54 @@ fn slot_create(place: &Place, request: &Value) -> Result<Value> {
         "slot",
         "Making the slot. This takes a minute or two for a large one.",
     )
+}
+
+/// A slot made bigger or removed, by the slot job (host::slot_requested).
+fn slot_change(place: &Place, request: &Value) -> Result<Value> {
+    if !place.host_enabled() {
+        return Err(Error::new("This server does not keep family backups"));
+    }
+    let slot = request["slot"].as_str().unwrap_or("");
+    let known = host::slots(place).into_iter().find(|s| s["id"] == slot);
+    let Some(known) = known else {
+        return Err(Error::new("No such slot"));
+    };
+    let (asked, message) = match request["change"].as_str() {
+        Some("grow") => {
+            let size = request["quota_gb"].as_u64().unwrap_or(0);
+            let now = known["quota_gb"].as_u64().unwrap_or(0);
+            if size <= now {
+                return Err(Error::new(&format!(
+                    "Choose a size above the slot's {now} GB. A slot is never made smaller"
+                )));
+            }
+            (
+                json!({"change": "grow", "slot": slot, "quota_gb": size}),
+                "Making the slot bigger. It stays in use meanwhile.",
+            )
+        }
+        Some("remove") if request["confirm"] == known["name"] => (
+            json!({"change": "remove", "slot": slot}),
+            "Removing the slot and its backups.",
+        ),
+        Some("remove") => {
+            return Err(Error::new(
+                "Type the slot's name to confirm: its backups are deleted for good",
+            ))
+        }
+        _ => return Err(Error::new("Request not supported")),
+    };
+    if read(&place.host_file("slot-result.json"))["state"] == "running" {
+        return Err(Error::new(
+            "A slot is being changed already. Wait for it to finish",
+        ));
+    }
+    write(&place.host_file("slot-request.json"), &asked)?;
+    write(
+        &place.host_file("slot-result.json"),
+        &json!({"state": "running", "at": super::now()}),
+    )?;
+    start(place, "slot", message)
 }
 
 /// The invite of a new slot, once: it is deleted from this server as it is shown.
@@ -334,6 +383,20 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
         "limit_mbps": limit,
     });
     write(&place.client_file("settings.json"), &settings)?;
+    // The slot's size, when its host made it bigger: only the host can make it so, and
+    // nothing at the nest tells this home, so the page says it (the usage and the "full"
+    // messages are measured against it).
+    if let Some(size) = request["quota_gb"].as_u64() {
+        let mut invite = client::paired(place)
+            .ok_or_else(|| Error::new("Pair this server with a nest first"))?;
+        if !(1..=100_000).contains(&size) {
+            return Err(Error::new("Choose a slot size between 1 and 100000 GB"));
+        }
+        if size != invite.quota_gb {
+            invite.quota_gb = size;
+            common::atomic_json(&place.private().join("client.json"), &invite.to_value())?;
+        }
+    }
     Ok(ok("Saved."))
 }
 
@@ -460,6 +523,37 @@ mod tests {
         assert!(valid_folder(&p, "/").is_err());
         assert!(valid_folder(&p, &root.join("missing").display().to_string()).is_err());
         assert!(valid_folder(&p, &root.join("nest/private").display().to_string()).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_slot_only_grows_and_is_removed_by_its_name() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-slot-change-{}", std::process::id()));
+        let p = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        write(
+            &p.host_file("slots.json"),
+            &json!({"slots": [{"id": "nest-aa", "name": "Amy", "quota_gb": 10}]}),
+        )
+        .unwrap();
+        let refused = |request: Value| slot_change(&p, &request).unwrap_err().to_string();
+        assert!(
+            refused(json!({"slot": "nest-aa", "change": "grow", "quota_gb": 10}))
+                .contains("above the slot's 10 GB")
+        );
+        assert!(
+            refused(json!({"slot": "nest-aa", "change": "remove", "confirm": "amy"}))
+                .contains("Type the slot's name")
+        );
+        assert!(
+            refused(json!({"slot": "nest-zz", "change": "remove", "confirm": "Amy"}))
+                .contains("No such slot")
+        );
+        assert!(refused(json!({"slot": "nest-aa", "change": "shrink"})).contains("not supported"));
+        // Nothing was asked of the slot job.
+        assert!(!p.host_file("slot-request.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -952,6 +952,7 @@ fn control(
             // The Family Nest page (nest/page.rs).
             "nest-state" => "nest_state",
             "nest-slot-create" => "nest_slot_create",
+            "nest-slot-change" => "nest_slot_change",
             "nest-invite" => "nest_invite",
             "nest-retention" => "nest_retention",
             "nest-host-settings" => "nest_host_settings",

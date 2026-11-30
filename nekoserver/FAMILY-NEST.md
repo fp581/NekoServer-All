@@ -11,8 +11,9 @@ burglary that takes your server leaves a copy across town.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.
-- **A fixed amount of room.** Each family gets a *slot* with a size in GB that it can never
-  grow past, so one family can't fill the other's drive.
+- **A fixed amount of room.** Each family gets a *slot* with a size in GB that it can't
+  grow past on its own, so one family can't fill the other's drive. The nest's owner can
+  make a slot bigger later.
 
 Family Nest is new in 2.0.0 and is a **beta**: try it with folders you also keep
 elsewhere before you rely on it.
@@ -138,11 +139,24 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The slot is full. Your earlier backups are safe.** | Ask Gran for a bigger slot, or back up fewer folders. Nothing already at Gran's is touched. |
+| **The slot is full. Your earlier backups are safe.** | Ask Gran for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already at Gran's is touched. |
 | **The nest refused the login.** | The slot was removed or the invite changed. Ask Gran for a new invite. |
 | **The nest has no backup repository for this home.** | The slot was removed. Ask Gran for a new one. |
 
 At **95%** of the slot the page says **Nearly full**, on both servers.
+
+## Making a slot bigger, or removing it
+
+On the nest, under the slot, open **Change size or remove**:
+
+- **Make it bigger**: type the new size and press the button. The slot stays in use
+  while it grows, and the new room is set aside on the media drive at once (the drive
+  needs that room plus 2 GB free). A slot is never made smaller. Then tell the family
+  member the new size: on their dashboard, under **What is backed up, and when**, they
+  enter it as **Size of your slot at the nest**, so their page measures against it.
+- **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
+  stops working at once, and the slot with every backup in it is deleted for good. It is
+  refused while a backup or the daily tidy-up is at work; try again a few minutes later.
 
 ## Old backups (on the nest)
 

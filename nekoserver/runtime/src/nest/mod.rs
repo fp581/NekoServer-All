@@ -163,7 +163,7 @@ pub fn run(args: &Args) -> Result<()> {
         "check" => client::check(&place),
         "snapshots" => client::snapshots(&place),
         "restore" => client::restore(&place),
-        "slot" => host::create_requested(&place),
+        "slot" => host::slot_requested(&place),
         "preview" => host::preview_requested(&place),
         "maintain" => host::maintain_all(&place, true),
         "mount" => host::mount_all(&place, false),

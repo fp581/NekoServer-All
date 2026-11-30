@@ -250,22 +250,170 @@ impl SlotRequest {
     }
 }
 
-/// nekoserver-nest@slot.service: the slot the page asked for (slot-request.json). Its
-/// outcome is written to slot-result.json; the invite, once, to private/invite-<slot>.txt.
-pub fn create_requested(place: &Place) -> Result<()> {
+/// nekoserver-nest@slot.service: the change the page asked for (slot-request.json): a new
+/// slot, or with "change" a slot made bigger ("grow") or removed ("remove"). Its outcome
+/// is written to slot-result.json; a new slot's invite, once, to private/invite-<slot>.txt.
+pub fn slot_requested(place: &Place) -> Result<()> {
     let request = read(&place.host_file("slot-request.json"));
     let _ = fs::remove_file(place.host_file("slot-request.json"));
     write(
         &place.host_file("slot-result.json"),
         &json!({"state": "running", "at": super::now()}),
     )?;
-    let made = SlotRequest::from_value(&request).and_then(|r| create(place, &r));
-    let result = match &made {
-        Ok(slot) => json!({"state": "done", "slot": slot, "at": super::now()}),
+    let wanted = request["slot"].as_str().unwrap_or("");
+    let done = match request["change"].as_str() {
+        None => SlotRequest::from_value(&request).and_then(|r| create(place, &r)),
+        Some("grow") => grow(place, wanted, request["quota_gb"].as_u64().unwrap_or(0)),
+        Some("remove") => remove(place, wanted),
+        Some(_) => Err(Error::new("Unknown change to a slot")),
+    };
+    let result = match &done {
+        Ok(slot) => {
+            json!({"state": "done", "slot": slot, "change": request["change"], "at": super::now()})
+        }
         Err(e) => json!({"state": "failed", "message": e.to_string(), "at": super::now()}),
     };
     write(&place.host_file("slot-result.json"), &result)?;
-    made.map(|_| ())
+    done.map(|_| ())
+}
+
+/// The slot `id` from the host's list.
+fn find_slot(place: &Place, id: &str) -> Result<Value> {
+    slots(place)
+        .into_iter()
+        .find(|s| s["id"] == id && !id.is_empty())
+        .ok_or_else(|| Error::new("No such slot"))
+}
+
+/// Make the slot `id` bigger, to `quota_gb`, while it stays in use: its image grows on
+/// the drive (the new room set aside at once, as for a new slot), then its filesystem.
+/// A slot is never made smaller: its backups may need the room.
+pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
+    let slot = find_slot(place, id)?;
+    let now_gb = slot["quota_gb"].as_u64().unwrap_or(0);
+    if quota_gb <= now_gb || quota_gb > LARGEST_GB {
+        return Err(Error::new(&format!(
+            "Choose a size above the slot's {now_gb} GB, up to {LARGEST_GB} GB. A slot is never made smaller"
+        )));
+    }
+    let mount = mount_of(place, id);
+    if !common::mounted(&mount) {
+        return Err(Error::new(
+            "The slot is not mounted. Restart the server, or check the media drive",
+        ));
+    }
+    let extra = (quota_gb - now_gb) * 1_000_000_000;
+    let (_, free) = room(&place.images)?;
+    if free < extra + 2_000_000_000 {
+        return Err(Error::new(&format!(
+            "The drive has {} free, not enough for {} GB more and some room to spare",
+            super::size_words(free),
+            quota_gb - now_gb
+        )));
+    }
+    common::stage("setting the slot's new room aside");
+    let image = image_of(place, id);
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&image)?;
+    let length = libc::off_t::try_from(quota_gb * 1_000_000_000)
+        .map_err(|_| Error::new("Slot too large"))?;
+    // SAFETY: an open file of ours, and a length that fits off_t.
+    match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
+        0 => {}
+        code => return Err(std::io::Error::from_raw_os_error(code).into()),
+    }
+    drop(file);
+    common::stage("growing the slot's filesystem");
+    let (code, said) = common::probe(
+        &[
+            "losetup",
+            "-n",
+            "-O",
+            "NAME",
+            "-j",
+            &image.display().to_string(),
+        ],
+        30,
+    );
+    let device = said.lines().next().unwrap_or("").trim().to_string();
+    if code != 0 || !device.starts_with("/dev/loop") {
+        return Err(Error::new(
+            "The slot's disk image could not be found among the loop devices",
+        ));
+    }
+    tool(&restic::args(&["losetup", "-c", &device]), "", 120)?;
+    tool(&restic::args(&["resize2fs", &device]), "", 3600)?;
+    let mut all = read(&place.host_file("slots.json"));
+    if let Some(entry) = all["slots"]
+        .as_array_mut()
+        .and_then(|list| list.iter_mut().find(|s| s["id"] == id))
+    {
+        entry["quota_gb"] = json!(quota_gb);
+    }
+    write(&place.host_file("slots.json"), &all)?;
+    Ok(id.to_string())
+}
+
+/// Remove the slot `id` and every backup in it: its login first (so nothing can reach
+/// it any more; the backup service reads its logins again when they change), then its
+/// mount, disk image, maintenance key, invite and dry run. Refused while a backup is at
+/// work in it.
+pub fn remove(place: &Place, id: &str) -> Result<String> {
+    find_slot(place, id)?;
+    let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
+        return Err(Error::new(
+            "The daily tidy-up of old backups is running. Try again when it is done",
+        ));
+    };
+    let mount = mount_of(place, id);
+    if common::mounted(&mount) && backup_at_work(&mount) {
+        return Err(Error::new(
+            "A backup is at work in this slot right now. Try again in a few minutes",
+        ));
+    }
+    if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
+        let auth = Path::new(auth);
+        let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
+        let kept = without_login(&text, id);
+        if kept != text {
+            common::atomic(auth, kept.as_bytes(), 0o640)?;
+        }
+    }
+    common::stage("removing the slot");
+    if common::mounted(&mount) {
+        tool(
+            &restic::args(&["umount", &mount.display().to_string()]),
+            "",
+            120,
+        )?;
+    }
+    let _ = fs::remove_dir(&mount);
+    let image = image_of(place, id);
+    if image.exists() {
+        fs::remove_file(&image)?;
+    }
+    let _ = fs::remove_file(key_of(place, id));
+    let _ = fs::remove_file(invite_file(place, id));
+    let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
+    let list = slots(place).into_iter().filter(|s| s["id"] != id).collect();
+    save_slots(place, list)?;
+    let mut state = read(&place.host_file("maintenance.json"));
+    if let Some(found) = state["slots"].as_object_mut() {
+        found.remove(id);
+        write(&place.host_file("maintenance.json"), &state)?;
+    }
+    Ok(id.to_string())
+}
+
+/// The logins file (htpasswd: one `login:hash` a line) without the login `id`.
+pub fn without_login(text: &str, id: &str) -> String {
+    let prefix = format!("{id}:");
+    text.lines()
+        .filter(|line| !line.starts_with(&prefix))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 /// Make a slot; its ID on success.
@@ -648,7 +796,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             let low = !extra.is_empty();
             (true, low, if low { "Tidied up. The slot was nearly full, so only room nothing used was freed." } else { "Tidied up." })
         }
-        None => (false, true, "Old backups were removed, but the slot is too full to free their room safely. Make the slot bigger."),
+        None => (false, true, "Old backups were removed, but the slot is too full to free their room safely. Make the slot bigger (Change size)."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
     Ok(
@@ -703,6 +851,17 @@ pub fn tick(place: &Place) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_login_keeps_the_others() {
+        let text = "nest-aa:$2y$hash1\nnest-ab:$2y$hash2\nnest-aab:$2y$hash3\n";
+        assert_eq!(
+            without_login(text, "nest-aa"),
+            "nest-ab:$2y$hash2\nnest-aab:$2y$hash3\n"
+        );
+        assert_eq!(without_login(text, "nest-zz"), text);
+        assert_eq!(without_login("", "nest-aa"), "");
+    }
 
     #[test]
     fn slot_requests_are_checked() {

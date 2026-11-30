@@ -432,13 +432,39 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
     );
 
     // The backup made before is still whole.
-    fs::remove_file(&filler).unwrap();
     let into = nest.base.join("restored");
     assert_eq!(nest.restore(&first, &into)["state"], "completed");
     assert_eq!(
         hashes(&into.join(small.strip_prefix("/").unwrap())),
         hashes(&small)
     );
+
+    // The host makes the slot bigger while it stays mounted: the same backup now fits.
+    assert!(
+        host::grow(&nest.host, &nest.slot, 1).is_err(),
+        "never smaller or the same"
+    );
+    host::grow(&nest.host, &nest.slot, 2).unwrap();
+    let (total, _) = host::room(&mount).unwrap();
+    assert!(total > 1_500_000_000, "the filesystem grew: {total}");
+    assert_eq!(host::slots(&nest.host)[0]["quota_gb"], 2);
+    client::backup_now(&nest.family).unwrap();
+    assert_eq!(nest.status()["state"], "completed", "{}", nest.status());
+
+    // Removing the slot: its login stops working, and nothing of it is left.
+    let invite = client::paired(&nest.family).unwrap();
+    host::remove(&nest.host, &nest.slot).unwrap();
+    assert!(!crate::common::mounted(&mount));
+    assert!(!host::image_of(&nest.host, &nest.slot).exists());
+    assert!(host::slots(&nest.host).is_empty());
+    let started = Instant::now();
+    while client_can_open(&nest.family, &invite) {
+        assert!(
+            started.elapsed() < Duration::from_secs(45),
+            "the removed login still works"
+        );
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 /// Acceptance test 2: an upload cut off is tried again by itself, does not send again

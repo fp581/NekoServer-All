@@ -3114,6 +3114,7 @@ function nestSettingsCard(c) {
   const manual = inputOf('checkbox', '');
   manual.checked = off;
   const limit = inputOf('number', settings.limit_mbps ?? 0, { min: 0, max: 10000, step: 1 });
+  const size = inputOf('number', object(c.nest).quota_gb ?? '', { min: 1, max: 100000, step: 1 });
   const manualLabel = el('label', 'check', 'Only when I press Back up now');
   manualLabel.prepend(manual);
   card.append(
@@ -3125,6 +3126,7 @@ function nestSettingsCard(c) {
       limit,
       '0 is no limit. Home uploads are often 20 to 50 Mbps: 10 leaves room for the rest of the house.'
     ),
+    field('Size of your slot at the nest (GB)', size, 'Change it only when the nest’s owner made your slot bigger.'),
     button(
       'Save',
       () =>
@@ -3134,7 +3136,8 @@ function nestSettingsCard(c) {
             .map(f => f.trim())
             .filter(Boolean),
           time: manual.checked ? 'off' : time.value,
-          limit_mbps: Number(limit.value) || 0
+          limit_mbps: Number(limit.value) || 0,
+          quota_gb: Number(size.value) || undefined
         }),
       'button small'
     )
@@ -3314,9 +3317,9 @@ function nestNewSlotCard(h) {
   card.append(cardHeading('Keep a family member’s backups here', badge('neutral', 'New slot')));
   const result = object(h.slot_result);
   if (result.state === 'running') {
-    card.append(el('p', '', 'Making the slot…'));
+    card.append(el('p', '', 'Making or changing a slot…'));
   } else if (result.state === 'failed') {
-    card.append(el('p', 'reason', text(result.message, 'The slot could not be made.')));
+    card.append(el('p', 'reason', text(result.message, 'The slot could not be made or changed.')));
   }
   const name = inputOf('text', '', { maxLength: 40, placeholder: 'Amy' });
   const size = inputOf('number', 200, { min: 1, max: 100000, step: 1 });
@@ -3324,7 +3327,7 @@ function nestNewSlotCard(h) {
   const household = inputOf('text', text(h.household), { maxLength: 60, placeholder: 'Grandma’s house' });
   card.append(
     field('Who it is for', name),
-    field('Size (GB)', size, 'The room is set aside on the media drive now, and the slot can never grow past it.'),
+    field('Size (GB)', size, 'The room is set aside on the media drive now. You can make the slot bigger later.'),
     field('Their Tailscale login (email)', login, 'Used for the Tailscale access rule below. Optional.'),
     field('Your household’s name, as they will see it', household),
     button(
@@ -3449,8 +3452,42 @@ function nestSlotCard(h, slot) {
     ),
     commandBox(text(slot.policy))
   );
-  card.append(rule);
+  card.append(rule, nestSlotChange(slot));
   return card;
+}
+/* Make a slot bigger, or remove it with its backups (the name typed to confirm). */
+function nestSlotChange(slot) {
+  const box = el('details');
+  const grown = inputOf('number', (Number(slot.quota_gb) || 0) + 100, {
+    min: (Number(slot.quota_gb) || 0) + 1,
+    max: 100000,
+    step: 1
+  });
+  const confirm = inputOf('text', '', { maxLength: 40, placeholder: text(slot.name) });
+  box.append(
+    el('summary', '', 'Change size or remove'),
+    field(
+      'New size (GB), now ' + text(slot.quota_gb, '?') + ' GB',
+      grown,
+      'A slot only grows. Tell ' + text(slot.name, 'them') + ' the new size: they enter it under their own settings.'
+    ),
+    button(
+      'Make it bigger',
+      () => void nestAsk('nest-slot-change', { slot: slot.id, change: 'grow', quota_gb: Number(grown.value) || 0 }),
+      'button small secondary'
+    ),
+    field(
+      'Type “' + text(slot.name) + '” to remove the slot',
+      confirm,
+      'Removes every backup in it for good, and their login stops working.'
+    ),
+    button(
+      'Remove the slot',
+      () => void nestAsk('nest-slot-change', { slot: slot.id, change: 'remove', confirm: confirm.value.trim() }),
+      'button small danger'
+    )
+  );
+  return box;
 }
 function nestHostCard(h) {
   const card = el('article', 'card');
