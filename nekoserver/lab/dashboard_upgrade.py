@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""The dashboard's "Upgrade NekoServer", run for real on a PC (a GitHub runner) that has an
+earlier release installed (.github/workflows/real-apps.yml, job real-setup).
+
+  sudo python3 lab/dashboard_upgrade.py [--commit SHA]
+
+Run in the NekoServer folder of the release being upgraded to. The button starts the
+upgrade service of the release the server runs (nekoserver-upgrade@<tag>), which runs
+that release's own upgrade.py: it downloads the new release from GitHub, runs its setup
+without a terminal, checks the result and puts the old release back if it fails. This
+does the same through the old release's own code, kept on the SSD, with one difference:
+the release is not on GitHub yet, so the download is this folder's commit, packed the way
+GitHub packs a tag (`git archive`, one top folder).
+
+Exit code: 0 when the server runs the new release, 1 when it was put back, 2 when it
+needs you (the old upgrade's own codes)."""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path.cwd()
+
+
+def new_version():
+    text = (HERE / 'neko_common.py').read_text()
+    return re.search(r"^VERSION = '([0-9.]+)'$", text, re.MULTILINE)[1]
+
+
+def installed_release(data):
+    """The release the server runs now: the newest one kept on the SSD."""
+    kept = sorted(
+        (p for p in (data / 'installer' / 'releases').glob('v*') if (p / 'upgrade.py').is_file()),
+        key=lambda p: [int(n) for n in re.findall(r'\d+', p.name)],
+    )
+    if not kept:
+        sys.exit(f'No release is kept in {data}/installer/releases: install one first')
+    return kept[-1]
+
+
+def packed(commit, version):
+    """This commit as GitHub's tag download is: a .tar.gz with one top folder."""
+    return subprocess.run(
+        ['git', 'archive', '--format=tar.gz', f'--prefix=NekoServer-All-{version}/', commit],
+        cwd=HERE.parent,
+        capture_output=True,
+        check=True,
+    ).stdout
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--commit', default='HEAD', help='the commit to upgrade to (this folder\'s by default)')
+    args = parser.parse_args()
+    data = Path(json.loads((HERE / 'my-config.json').read_text())['data_mount'])
+    old = installed_release(data)
+    version = new_version()
+    tag = 'v' + version
+    payload = packed(args.commit, version)
+    print(f'Upgrading from {old.name} to {tag}, as the dashboard does ({len(payload) // 1024} KB packed)', flush=True)
+
+    # The old release's own code, as its upgrade service runs it (never this folder's).
+    sys.path.insert(0, str(old))
+    import upgrade
+
+    settings = old / 'config.json'
+    config = json.loads(settings.read_text())
+    recovery = upgrade.ssd(config) / 'installer/recovery.lock'
+
+    def download(url, what, limit, timeout=30, **_):
+        print(f'   download of {url} answered with this commit', flush=True)
+        return payload
+
+    def run(out):
+        return upgrade.upgrade(tag, settings, out, recovery=recovery, get=download)
+
+    def said(line):
+        print(line, flush=True)
+
+    return upgrade.reported(config, 'nekoserver-upgrade@' + tag, run, out=said)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

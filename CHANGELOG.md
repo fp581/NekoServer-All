@@ -1,14 +1,27 @@
 # Changelog
 
-## v1.2.1 — (in progress)
+## v1.2.3 — (in progress)
 
-A clear way to update a server that runs an older release.
+Upgrades from the dashboard finish the job, and films and shows can be deleted in Jellyfin.
 
 ### Fixed
+- **Films and shows can be deleted in Jellyfin.** Jellyfin saw the films' and shows' folders read-only, so *Delete* failed. It now sees them writable, on a new install and after an upgrade. While a monthly update checks the apps, Jellyfin sees them read-only for those minutes, as Sonarr, Radarr and Lidarr do, so a rollback never leaves its database and the files disagreeing; its streaming cache stays writable.
 - **An upgrade from the dashboard or the update night sets up the download sources.** Without a terminal, setup only checked the apps and left the download sources step for a terminal, so Byparr ran and Prowlarr never sent it anything: the sites Cloudflare guards stayed turned away, and the new recommended sources were never offered. The step now runs without a terminal too, as it asks nothing then: Byparr becomes Prowlarr's proxy, each site Cloudflare turns away is tried through it, Jellyfin's streaming gets the list, and the new recommended sources wait for the dashboard's **Add them** card.
 - **Streaming in Jellyfin gets its TMDB key after an upgrade.** Setup asked for the key only at a terminal, so a server upgraded from the dashboard or on the update night never had it, and Jellyfin's search showed only what Seerr can request. When the key is missing, the dashboard's **Apps** page now asks for it: pasted there (with the PIN), it goes to P2P Stream and is kept nowhere else.
 - **Streaming in Jellyfin is set up by an upgrade from the dashboard or the update night.** Without a terminal, P2P Stream was neither installed nor given its two libraries, **Streaming films** and **Streaming shows**, so even with its key Jellyfin's search had nowhere to put what it found and nothing to play. The download sources step now sets streaming up as a terminal run does (the key is still asked at a terminal, or on the dashboard).
 - **A PC whose Linux runs from an overlay over its disk is no longer stopped as having a copy of its drive.** With the apps in a folder of such a disk (a copy-on-write overlay such as `/dev/mapper/cow-root`), the partition beneath the overlay shows the same filesystem, and setup stopped with "Two drives look the same" at the passwords step and kept Docker from starting. The partition beneath an overlay now counts as the same drive; a real copy beside it is still refused.
+
+### Changed
+- **The TMDB key is asked only when no key is known.** A key P2P Stream already has is kept, as before, and a key you gave Jellyfin's own TMDb plugin (*Dashboard* → *Plugins* → *TMDb*) is now used instead of asking. Jellyfin's and Seerr's built-in keys are never taken: they belong to those projects, and TMDB gives each app its own.
+
+### Tests
+- **Setup for real** (`real-apps.yml`) installs this release, and upgrades to it from v1.0.0, v1.1.0 and v1.2.1 the way the dashboard's **Upgrade NekoServer** button does: the old release's own upgrade, downloading this commit (`lab/dashboard_upgrade.py`). Each run checks that Jellyfin can delete in the films' and shows' folders.
+
+## v1.2.1
+
+A clear way to update a server that runs an older release.
+
+### Fixed
 - **Sites behind Cloudflare work after an upgrade.** An upgrade sent a source through Byparr only when Prowlarr had already marked it as failing, so a site added by hand on 1.1.0 that had not failed a search yet stayed as it was and Cloudflare kept turning it away. Each source is now tried once on the upgrade, and the ones Cloudflare turns away get Byparr's tag (saved even when Cloudflare turns Byparr away too, so Prowlarr tries again at each search).
 
 ### Added

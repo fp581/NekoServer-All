@@ -14,7 +14,8 @@ among them (prowlarr-definitions/torrentio.yml), and the sites behind Cloudflare
 Byparr. Its own built-in sources are left as the plugin has them.
 
 What it needs that setup cannot make: a free TMDB API key (themoviedb.org, Settings, API),
-for looking titles up. Setup asks for it once, at a terminal; it is kept in the plugin's
+for looking titles up. When Jellyfin already has a key of yours (its TMDb plugin's settings),
+that one is used; otherwise setup asks for it once, at a terminal. It is kept in the plugin's
 own settings in Jellyfin.
 
 The torrents go out from this server's home connection, as qBittorrent's do. The plugin
@@ -138,6 +139,23 @@ def wanted_settings(current, sources, key, tmdb=None):
     return wanted
 
 
+# Jellyfin's own TMDb plugin (built in): a key the person gave it in its settings
+# (Dashboard, Plugins, TMDb) is theirs, and streaming uses it rather than asking again.
+JELLYFIN_TMDB = 'b8715ed1-6c47-4528-9ad3-f72deb539cd4'
+
+
+def own_tmdb_key(client):
+    """A TMDB key of the person's that Jellyfin already has, or None. Only the person's
+    own: Jellyfin's and Seerr's built-in keys belong to those projects, and TMDB gives
+    each app its own key, so they are never taken."""
+    try:
+        settings = client.call(f'/Plugins/{JELLYFIN_TMDB}/Configuration')
+    except (RuntimeError, OSError, ValueError):
+        return None  # an older Jellyfin, or that plugin taken out
+    key = settings.get('TmdbApiKey') if isinstance(settings, dict) else None
+    return key.strip() if isinstance(key, str) and key.strip() else None
+
+
 def ask_tmdb_key(ask=None):
     """The TMDB key, typed in once at a terminal; None when it was left for later."""
     import getpass
@@ -203,7 +221,8 @@ def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=
         raise RuntimeError('jellyfin: unsupported P2P Stream settings')
     key = prowlarr_key(root) if with_prowlarr else None
     sources = prowlarr_sources(key) if key else []
-    tmdb = None if current.get('TmdbApiKey') else ask_tmdb_key(ask)
+    # Asked only when no key is known: P2P Stream's own, then one the person gave Jellyfin.
+    tmdb = None if current.get('TmdbApiKey') else own_tmdb_key(client) or ask_tmdb_key(ask)
     wanted_now = wanted_settings(current, sources, key, tmdb)
     if wanted_now != current:
         client.call(settings_endpoint(), 'POST', wanted_now)

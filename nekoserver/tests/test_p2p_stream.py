@@ -36,7 +36,9 @@ FRESH = {
 class Jellyfin:
     """Jellyfin with its plugins, its libraries, and P2P Stream's settings once installed."""
 
-    def __init__(self, installed=True, status='Active', settings=None):
+    def __init__(self, installed=True, status='Active', settings=None, own_tmdb=''):
+        # Jellyfin's own TMDb plugin, with the key the person gave it (none by default).
+        self.tmdb_plugin = {'TmdbApiKey': own_tmdb}
         self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': status}] if installed else []
         self.repositories = []
         self.settings = json.loads(json.dumps(settings if settings is not None else FRESH))
@@ -57,6 +59,8 @@ class Jellyfin:
         if endpoint == '/System/Restart':
             self.plugins = [{'Id': ID, 'Name': 'P2P Stream', 'Status': 'Active'}]
             return {}
+        if endpoint == f'/Plugins/{p2p_stream.JELLYFIN_TMDB}/Configuration':
+            return self.tmdb_plugin
         if endpoint == p2p_stream.settings_endpoint():
             if method == 'POST':
                 self.settings = payload
@@ -92,6 +96,22 @@ class StreamingTests(unittest.TestCase):
             )
         self.listed = listed
         return rows
+
+    def test_a_key_the_person_gave_jellyfin_is_used_and_not_asked_for(self):
+        jellyfin = Jellyfin(own_tmdb=' their-key ')
+        asked = []
+        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES):
+            [row] = p2p_stream.connect(jellyfin, self.root, True, ask=asked.append, log=self.said.append)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], 'their-key')
+        self.assertEqual(asked, [])
+
+    def test_a_jellyfin_without_the_tmdb_plugin_still_asks(self):
+        jellyfin = Jellyfin()
+        jellyfin.tmdb_plugin = None  # its settings answer nothing usable
+        [row] = self.connect(jellyfin, typed='typed-key')
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], 'typed-key')
 
     def test_it_is_installed_and_finds_releases_through_every_prowlarr_source(self):
         jellyfin = Jellyfin(installed=False)

@@ -16,13 +16,11 @@ services:
       - type: bind
         source: "${NEKO_MEDIA}/library/movies"
         target: /data/movies
-        read_only: true
         bind:
           create_host_path: false
       - type: bind
         source: "${NEKO_MEDIA}/library/tv"
         target: /data/tv
-        read_only: true
         bind:
           create_host_path: false
       # What is being streamed and not kept (p2p_stream.py): the plugin's cache, written

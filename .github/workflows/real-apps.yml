@@ -147,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ['', v1.0.0, v1.1.0]
+        from: ['', v1.0.0, v1.1.0, v1.2.1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -174,9 +174,9 @@ jobs:
             | sudo tee "$site/neko-bound-mounts.pth" >/dev/null
           echo "NEKO_BOUND_MOUNTS=$site/neko-bound-mounts.pth" >>"$GITHUB_ENV"
 
-      - name: An earlier release sees the runner's disk once, as 1.2.1 does
+      - name: An earlier release sees the runner's disk once, as 1.2.3 does
         # Some runners run Linux from a copy-on-write overlay over the disk's partition
-        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.1 took
+        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.3 took
         # the partition for a copy of the drive and stopped (lab/lsblk-overlay.sh).
         if: matrix.from != ''
         run: |
@@ -231,24 +231,29 @@ jobs:
           fi
           exit "$done"
 
-      - name: Upgrade to this release, without a terminal (as from the dashboard)
+      - name: Upgrade to this release from the dashboard
+        # As the dashboard's "Upgrade NekoServer" button does: the old release's own
+        # upgrade.py, kept on the SSD, downloads the new release (here: this commit, as
+        # lab/dashboard_upgrade.py packs it), runs its setup without a terminal, checks it
+        # and puts the old release back if it fails.
         if: matrix.from != ''
         working-directory: nekoserver
         run: |
           if [ -n "${NEKO_BOUND_MOUNTS:-}" ]; then sudo rm -f "$NEKO_BOUND_MOUNTS"; fi
           if [ -n "${NEKO_LSBLK:-}" ]; then sudo rm -f "$NEKO_LSBLK"; fi
           git checkout --quiet "$GITHUB_SHA"
-          set -o pipefail
           done=0
-          sudo SUDO_USER="$(id -un)" bash install.sh --profile media --apply </dev/null | tee "$RUNNER_TEMP/upgrade.out" || done=$?
+          sudo python3 lab/dashboard_upgrade.py --commit "$GITHUB_SHA" </dev/null || done=$?
+          log="$(sudo sh -c 'ls -t /srv/nekoserver/installer/upgrades/*.log | head -n 1')"
+          sudo cat "$log" > "$RUNNER_TEMP/upgrade.out"
           # The earlier release left connecting the apps unfinished (its sources behind
           # Cloudflare, with no Byparr): without a terminal the upgrade says to run setup
           # at one, as a person upgraded from the dashboard is told. The next step does.
           left="$(grep -ohE '(FAILED|NEEDS SETUP|BLOCKED) [a-z_]+' "$RUNNER_TEMP/upgrade.out" | sort -u)"
-          if [[ "$done" != 0 && "$left" == 'NEEDS SETUP onboarding' ]] && grep -q 'it asks you questions' "$RUNNER_TEMP/upgrade.out"; then
+          echo "Left by the upgrade: ${left:-nothing}"
+          if [[ "$left" == 'NEEDS SETUP onboarding' ]] && grep -q 'it asks you questions' "$RUNNER_TEMP/upgrade.out"; then
             echo "The upgrade asks for setup at a terminal"
             echo FINISH_AT_A_TERMINAL=1 >> "$GITHUB_ENV"
-            done=0
           fi
           exit "$done"
 
@@ -270,6 +275,7 @@ jobs:
         if: failure()
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          sudo sh -c 'tail -n 200 /srv/nekoserver/installer/upgrades/*.log' || true
           sudo journalctl -u nekoserver-hdd-policy.service -n 40 --no-pager || true
           systemctl --failed --no-pager || true
           systemctl status --no-pager srv-nekoserver.mount 'mnt-nekoserver\x2dmedia.mount' mnt.mount || true

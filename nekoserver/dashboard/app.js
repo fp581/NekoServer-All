@@ -1711,7 +1711,7 @@ function noAppsMessage(s) {
     'No matching apps.'
   );
 }
-/* Streaming in Jellyfin with no TMDB key (1.2.1): setup asks for it only at a terminal,
+/* Streaming in Jellyfin with no TMDB key (1.2.3): setup asks for it only at a terminal,
  * so an upgrade from here or on the update night never did. Pasted here, it goes to the
  * server once (the control service keeps it for the service that gives it to P2P Stream,
  * which removes it); the field is cleared and the key is never shown again. */
@@ -5613,7 +5613,7 @@ function nekoserverTab(s) {
       )
     );
     if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
-      // The update night upgrades by itself once the release has waited (1.2.1).
+      // The update night upgrades by itself once the release has waited (1.2.3).
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
         el(
@@ -5640,7 +5640,7 @@ function nekoserverTab(s) {
     nodes.push(el('p', '', 'Up to date.'));
   }
   // The daily check looks for a new release once a day; a release out since then was
-  // not offered until the next day, with no way to look sooner from here (1.2.1).
+  // not offered until the next day, with no way to look sooner from here (1.2.3).
   const look = el('div', 'update-actions');
   look.append(
     button('Check for updates', () => withPin(() => appAction('update-check', {}, 'Looking for a new release…')))

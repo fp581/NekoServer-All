@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Setup itself, run for real on a PC (a GitHub runner): a fresh install, and upgrades from
 earlier releases, each ending with the apps connected, Byparr running, the download
-sites Cloudflare guards in Prowlarr and streaming in Jellyfin set up
-(.github/workflows/real-apps.yml, job real-setup).
+sites Cloudflare guards in Prowlarr, streaming in Jellyfin set up and Jellyfin able to
+delete films and shows (.github/workflows/real-apps.yml, job real-setup).
 
 Run in a NekoServer folder (the release being installed); my-config.json is the one there:
 
@@ -102,6 +102,20 @@ def setup_finished(data):
     check({'P2P Movies', 'P2P Shows'} <= set(made), "streaming's search folders are made", made)
 
 
+def jellyfin_can_delete():
+    """Films and shows can be deleted from Jellyfin's apps (1.2.3): its account (abc, the
+    PUID setup gives it) writes and removes a file in both library folders."""
+    for folder in ('/data/movies', '/data/tv'):
+        probe = f'{folder}/.nekoserver-delete-check'
+        done = subprocess.run(
+            ['docker', 'exec', '-u', 'abc', 'neko-jellyfin-jellyfin-1', 'sh', '-c', f'touch {probe} && rm {probe}'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        check(done.returncode == 0, f'Jellyfin can delete in {folder}', done.stderr.strip())
+
+
 def sources_added(key):
     """The recommended sources, Byparr's proxy and the apps Prowlarr hands them to;
     Prowlarr's sources by name."""
@@ -149,6 +163,7 @@ def check_server():
     data = Path(config['data_mount'])
     print(f'This folder holds NekoServer {neko_common.VERSION}')
     setup_finished(data)
+    jellyfin_can_delete()
     text = (data / 'appdata' / 'prowlarr' / 'config.xml').read_text()
     key = re.search(r'<ApiKey>([^<]+)</ApiKey>', text).group(1)
     indexers = sources_added(key)

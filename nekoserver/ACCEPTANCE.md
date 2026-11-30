@@ -11,7 +11,7 @@ Verify actual hardware compatibility and prices before ordering. The installer t
 
 Keep independent copies of important files. Use disposable photos/videos for deletion and interruption tests. A USB drive may be too small for a complete snapshot of a larger library; check its actual free space. A matched recovery snapshot on the source HDD is not protection against that HDD failing. Establish independent backup space before deleting phone originals or testing storage loss.
 
-Use your actual settings file, `my-config.json`, which setup made and confirmed (the copy kept on the SSD is `installer/releases/v1.2.1/config.json`). The `config.json` in a download is only the template: it contains blank UUIDs rather than machine-specific identities. Never replace your configured file with those defaults during an upgrade. The full profile also needs selected media sources/accounts, a pinned Immich deployment, external-backup identity, the intended desktop user and Samba credentials. Optional remote_access additionally requires Tailscale authentication.
+Use your actual settings file, `my-config.json`, which setup made and confirmed (the copy kept on the SSD is `installer/releases/v1.2.3/config.json`). The `config.json` in a download is only the template: it contains blank UUIDs rather than machine-specific identities. Never replace your configured file with those defaults during an upgrade. The full profile also needs selected media sources/accounts, a pinned Immich deployment, external-backup identity, the intended desktop user and Samba credentials. Optional remote_access additionally requires Tailscale authentication.
 
 ## Deploy and preserve the tools
 
@@ -29,12 +29,12 @@ The recovery module preserves the current scripts/configuration under the config
 ## Collect a baseline, then check after reboot
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v1.2.1/acceptance.py --profile full
+sudo python3 /srv/nekoserver/installer/releases/v1.2.3/acceptance.py --profile full
 # Inspection only: no report write.
-sudo python3 /srv/nekoserver/installer/releases/v1.2.1/acceptance.py --profile full --save
+sudo python3 /srv/nekoserver/installer/releases/v1.2.3/acceptance.py --profile full --save
 # Now reboot normally through the desktop or your normal system administration flow.
 # After reboot, return to the same directory and run:
-sudo python3 /srv/nekoserver/installer/releases/v1.2.1/acceptance.py --profile full --save
+sudo python3 /srv/nekoserver/installer/releases/v1.2.3/acceptance.py --profile full --save
 ```
 
 --config can select another actual configuration file. --profile defaults to full and uses that profile's dependency closure. Standard scopes are foundation, media, photos, network, networking, lan_access, remote_access, media_monitor, dashboard, tv and full. Custom configured profiles can be inspected in the CLI, but the dashboard summary only displays the standard scopes. The dashboard-only profile does not inspect absent media applications, Docker or backup jobs.
@@ -56,7 +56,7 @@ Default inspection only prints fixed results. --save replaces **reports/acceptan
 | Startup guard | Managed unit definition, guard code/config and currently loaded non-ignored ExecStartPre/mount dependencies agree. |
 | Checkpoint | Engine version, architecture, storage and configured UID/GID match the recovery checkpoint. |
 | Container logs | Every container's log has a size limit. When Docker cannot be asked (not installed or not running), this is not checked and does not pass. |
-| Containers | Exactly one expected project/service, running/non-unhealthy state, correct persistent source and destination, media network and localhost-only published ports. Jellyfin/music libraries retain required read-only mounts. |
+| Containers | Exactly one expected project/service, running/non-unhealthy state, correct persistent source and destination, media network and localhost-only published ports. Navidrome's music library is read-only; Jellyfin's films and shows are writable (it deletes them). |
 | Media configuration | Current GET-only API/library/provider checks, distinct from actual transfer/playback tests. |
 | Backups | Recent successful updated archive/database/external-copy report with active timer. No stored success is still pending. |
 | External identity | Intended external UUID/filesystem is connected for this check. Being disconnected between ordinary runs is expected; wrong UUID fails. |
@@ -71,7 +71,7 @@ A passing automatic check describes that evidence, not every possible behavior o
 The runner prints the tests required by the chosen profile. Perform each applicable test on the server, then use:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v1.2.1/acceptance.py --profile full --save --manual
+sudo python3 /srv/nekoserver/installer/releases/v1.2.3/acceptance.py --profile full --save --manual
 ```
 
 The command reruns automatic checks and, by default, opens relevant pages/apps and asks yes/no for each witnessed test. Yes records that specific test as user-reported; no repeats its instructions; a page or app it opened is not opened again unless you type `open` (in the setup window: Open again). Ctrl+D leaves that test pending. Confirmation timestamps and user_reported labels are retained. Do not confirm a planned/unperformed test. These answers never override an automatic failure. With guided_setup.enabled=false, the legacy explicit PASS exact_test_id / FAIL exact_test_id / Enter prompt remains available.
