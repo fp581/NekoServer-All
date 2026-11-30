@@ -15,6 +15,8 @@ class WordListsTests(unittest.TestCase):
         # A restore point's paths and the backup settings' folders. (The Media and Drives
         # pages' "folders" are rows, each a folder with its details, and use list() rightly.)
         wrong = re.findall(r'list\((?:p|point\?|chosen\(\)|settings)\.(?:paths|folders)\)', APP)
+        # The skipped files and the folders gone, on the backup card (lists of words too).
+        wrong += re.findall(r'list\((?:unreadable\.items|status\.missing_folders)\)', APP)
         self.assertEqual(wrong, [])
 
     def test_no_function_hides_words_and_then_calls_it(self):

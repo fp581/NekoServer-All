@@ -3028,13 +3028,27 @@ function nestPairCard() {
 function nestStatusLines(status) {
   const lines = [];
   const progress = object(status.progress);
-  if (status.state === 'uploading' && numeric(progress.percent)) {
+  // restic counts what it has read, not what has reached the nest: with an upload limit
+  // or a slow connection it read everything in seconds and the page said 100% for the
+  // whole upload (30 MB at 2 Mbps: two minutes at 100%, seen on a beta.2 VM). Once all
+  // is read, the page says the rest is on its way, without a number it does not have.
+  if (status.state === 'uploading' && numeric(progress.percent) && progress.percent < 1) {
     const left = numeric(progress.seconds_remaining)
       ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
       : '';
     lines.push(
       meter(progress.percent * 100),
-      el('p', '', bytes(progress.bytes_done) + ' of ' + bytes(progress.total_bytes) + left)
+      el('p', '', bytes(progress.bytes_done) + ' of ' + bytes(progress.total_bytes) + ' read and on its way' + left)
+    );
+  } else if (status.state === 'uploading' && numeric(progress.percent)) {
+    lines.push(
+      el(
+        'p',
+        '',
+        'All ' +
+          bytes(progress.total_bytes) +
+          ' read. Sending the last of it to the nest: with an upload speed limit or a slow connection this takes a while.'
+      )
     );
   }
   if (status.state === 'waiting_retry' && numeric(status.next_retry_at)) {
@@ -3043,12 +3057,12 @@ function nestStatusLines(status) {
   const unreadable = object(status.unreadable);
   if (numeric(unreadable.count) && unreadable.count > 0) {
     const items = el('ul', 'plain-list');
-    for (const item of list(unreadable.items)) {
+    for (const item of words(unreadable.items)) {
       items.append(el('li', '', item));
     }
     lines.push(el('p', 'reason', plural(unreadable.count, 'file or folder', 'files or folders') + ' skipped:'), items);
   }
-  const missing = list(status.missing_folders);
+  const missing = words(status.missing_folders);
   if (missing.length) {
     lines.push(el('p', 'reason', 'Not found, left out: ' + missing.join(', ')));
   }
