@@ -95,7 +95,7 @@ pub struct Invite {
 
 /// A Tailscale IPv4 address: in 100.64.0.0/10, where Tailscale gives them out.
 pub fn tailscale_ipv4(text: &str) -> bool {
-    let parts: Vec<_> = text.split('.').map(|p| p.parse::<u8>()).collect();
+    let parts: Vec<_> = text.split('.').map(str::parse::<u8>).collect();
     match parts.as_slice() {
         [Ok(100), Ok(b), Ok(_), Ok(_)]
             if text.split('.').all(|p| !p.is_empty() && p.len() <= 3) =>

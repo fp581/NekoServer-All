@@ -204,15 +204,18 @@ jobs:
       - name: restic 0.18.1 and rest-server 0.14.0
         run: |
           go version
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/restic/restic/cmd/restic@v0.18.1
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/restic/rest-server/cmd/rest-server@v0.14.0
+          # Each built from its tag with its own go.sum (-mod=readonly: no other versions).
+          git clone --quiet --depth 1 --branch v0.18.1 https://github.com/restic/restic "$RUNNER_TEMP/restic"
+          git clone --quiet --depth 1 --branch v0.14.0 https://github.com/restic/rest-server "$RUNNER_TEMP/rest-server"
+          (cd "$RUNNER_TEMP/restic" && go build -mod=readonly -o "$RUNNER_TEMP/bin/restic" ./cmd/restic)
+          (cd "$RUNNER_TEMP/rest-server" && go build -mod=readonly -o "$RUNNER_TEMP/bin/rest-server" ./cmd/rest-server)
           sudo apt-get install -y --no-install-recommends apache2-utils
       - name: Build the tests
         run: cargo test --locked --no-run
       - name: Family Nest tests
         run: |
           sudo RESTIC="$RUNNER_TEMP/bin/restic" REST_SERVER="$RUNNER_TEMP/bin/rest-server" \
-            BIN="$(cargo test --locked --no-run 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)" \
+            BIN="$(cargo test --locked --no-run --color never 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)" \
             bash ../tests/nest-real-tests.sh
 
   build-runtime:

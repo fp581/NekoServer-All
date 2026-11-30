@@ -636,7 +636,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
     let (pruned, low_space, message) = match prune_plan(total, free) {
         Some(extra) => {
             let mut prune = restic::args(&["prune"]);
-            prune.extend(extra.iter().map(|w| w.to_string()));
+            prune.extend(extra.iter().map(ToString::to_string));
             let done = restic.run(&prune, Duration::from_secs(12 * 3600))?;
             if done.code != 0 {
                 return Err(Error::new(&format!("The room of old backups could not be freed: {}", restic::reason(&done.stderr, &[&restic.password]))));

@@ -2987,18 +2987,12 @@ function nestStatusLines(status) {
   const lines = [];
   const progress = object(status.progress);
   if (status.state === 'uploading' && numeric(progress.percent)) {
-    lines.push(meter(progress.percent * 100));
+    const left = numeric(progress.seconds_remaining)
+      ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
+      : '';
     lines.push(
-      el(
-        'p',
-        '',
-        bytes(progress.bytes_done) +
-          ' of ' +
-          bytes(progress.total_bytes) +
-          (numeric(progress.seconds_remaining)
-            ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
-            : '')
-      )
+      meter(progress.percent * 100),
+      el('p', '', bytes(progress.bytes_done) + ' of ' + bytes(progress.total_bytes) + left)
     );
   }
   if (status.state === 'waiting_retry' && numeric(status.next_retry_at)) {
@@ -3056,13 +3050,9 @@ function nestBackupCard(c) {
   if (check.running) {
     card.append(el('p', '', 'Testing the connection…'));
   } else if (check.result) {
-    const path = check.connection
-      ? ' Connection: ' +
-        (check.connection === 'direct'
-          ? 'direct'
-          : 'relayed through Tailscale (' + text(check.relay, 'a relay') + ')') +
-        '.'
-      : '';
+    const how =
+      check.connection === 'direct' ? 'direct' : 'relayed through Tailscale (' + text(check.relay, 'a relay') + ')';
+    const path = check.connection ? ' Connection: ' + how + '.' : '';
     card.append(
       el('p', check.result === 'ok' ? '' : 'reason', text(check.message) + path + ' (' + ago(check.at) + ')')
     );
@@ -3490,9 +3480,12 @@ function renderNest() {
     }
   }
   if (h) {
-    nodes.push(el('h3', '', 'Family backups kept here'), nestNewSlotCard(h));
-    nodes.push(...list(h.slots).map(slot => nestSlotCard(h, slot)));
-    nodes.push(nestHostCard(h));
+    nodes.push(
+      el('h3', '', 'Family backups kept here'),
+      nestNewSlotCard(h),
+      ...list(h.slots).map(slot => nestSlotCard(h, slot)),
+      nestHostCard(h)
+    );
   }
   put('nest-page', nodes);
 }

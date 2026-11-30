@@ -589,6 +589,37 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
     Ok(runs)
 }
 
+/// One restic restore of `includes` from `snapshot` into `target`, each file checked as
+/// it is written: restic's last status or summary line.
+fn restore_into(
+    restic: &Restic,
+    invite: &Invite,
+    snapshot: &str,
+    target: &Path,
+    includes: &[String],
+) -> Result<Value> {
+    if target != Path::new("/") {
+        common::directory(target, 0o750)?;
+    }
+    let mut args = restic::args(&["restore", snapshot, "--json", "--verify", "--target"]);
+    args.push(target.display().to_string());
+    for path in includes {
+        args.extend(["--include".to_string(), path.clone()]);
+    }
+    let mut last = Value::Null;
+    let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            if v["message_type"] == "status" || v["message_type"] == "summary" {
+                last = v;
+            }
+        }
+    })?;
+    if done.code != 0 {
+        return Err(Error::new(&restic::reason(&done.stderr, &secrets(invite))));
+    }
+    Ok(last)
+}
+
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
 pub fn restore(place: &Place) -> Result<()> {
     let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
@@ -622,25 +653,7 @@ pub fn restore(place: &Place) -> Result<()> {
         let (mut files, mut bytes) = (0u64, 0u64);
         let mut places = vec![];
         for (target, includes) in runs {
-            if target != Path::new("/") {
-                common::directory(&target, 0o750)?;
-            }
-            let mut args = restic::args(&["restore", &snapshot, "--json", "--verify", "--target"]);
-            args.push(target.display().to_string());
-            for path in &includes {
-                args.extend(["--include".to_string(), path.clone()]);
-            }
-            let mut last = Value::Null;
-            let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
-                if let Ok(v) = serde_json::from_str::<Value>(line) {
-                    if v["message_type"] == "status" || v["message_type"] == "summary" {
-                        last = v;
-                    }
-                }
-            })?;
-            if done.code != 0 {
-                return Err(Error::new(&restic::reason(&done.stderr, &secrets(&invite))));
-            }
+            let last = restore_into(&restic, &invite, &snapshot, &target, &includes)?;
             files += last["files_restored"].as_u64().unwrap_or(0);
             bytes += last["bytes_restored"].as_u64().unwrap_or(0);
             places.push(if target == Path::new("/") {

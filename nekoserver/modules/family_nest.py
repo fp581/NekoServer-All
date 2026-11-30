@@ -163,6 +163,32 @@ def retire_all(ctx):
         subprocess.run([*compose(manifest), 'down'], capture_output=True, timeout=300, check=False)
 
 
+def planned(host, client):
+    """What the step would do, in words (a run without --apply)."""
+    parts = []
+    if client:
+        parts.append('backs this home\'s chosen folders up to a family member\'s server')
+    if host:
+        parts.append('keeps family members\' backups here, reachable over Tailscale only')
+    return ', and '.join(parts)
+
+
+def start_service(ctx, address, manifest, auth):
+    """The backup service (rest-server) on this server's Tailscale address only."""
+    template = (Path(__file__).resolve().parents[1] / 'compose' / 'family-nest.yaml').read_text(encoding='utf-8')
+    values = {
+        'NEST_BIND': address,
+        'NEST_PORT': str(NEST['port']),
+        'NEST_MOUNTS': NEST['mounts'],
+        'NEST_AUTH': str(auth),
+    }
+    atomic_write(manifest, render(template, values), 0o600)
+    auth_file = auth / '.htpasswd'
+    if not auth_file.exists():
+        atomic_write(auth_file, '', 0o640)
+    compose_up(compose(manifest), TITLE, ctx.log)
+
+
 def run(ctx):
     if not nest_enabled(ctx.config):
         if ctx.apply:
@@ -174,18 +200,7 @@ def run(ctx):
     host, client = wanted_sides(ctx.config)
     definitions(ctx.config, '/placeholder/runtime', SETTINGS)
     if not ctx.apply:
-        ctx.log(
-            f'{TITLE}: '
-            + ', and '.join(
-                part
-                for part, on in (
-                    ('backs this home\'s chosen folders up to a family member\'s server', client),
-                    ('keeps family members\' backups here, reachable over Tailscale only', host),
-                )
-                if on
-            )
-            + '; set it up on the dashboard\'s Family Nest page'
-        )
+        ctx.log(f'{TITLE}: ' + planned(host, client) + '; set it up on the dashboard\'s Family Nest page')
         return
     if os.geteuid() != 0:
         raise RuntimeError('Root required')
@@ -205,18 +220,7 @@ def run(ctx):
         ensure_directory(folder, 0o700)
     ensure_directory(NEST['mounts'], 0o755)
     if host and address:
-        template = (Path(__file__).resolve().parents[1] / 'compose' / 'family-nest.yaml').read_text(encoding='utf-8')
-        values = {
-            'NEST_BIND': address,
-            'NEST_PORT': str(NEST['port']),
-            'NEST_MOUNTS': NEST['mounts'],
-            'NEST_AUTH': str(auth),
-        }
-        atomic_write(manifest, render(template, values), 0o600)
-        auth_file = auth / '.htpasswd'
-        if not auth_file.exists():
-            atomic_write(auth_file, '', 0o640)
-        compose_up(compose(manifest), TITLE, ctx.log)
+        start_service(ctx, address, manifest, auth)
     elif host:
         ctx.log(
             f'{TITLE}: Tailscale is not connected, so this server can\'t keep family backups yet; '
@@ -311,50 +315,56 @@ def kit_label(kit):
     return f'{name} ({size / 1e9:.0f} GB)' if size >= 1e9 else name
 
 
+def typed_kit(ask=None):
+    """The kit's text, typed or pasted; '' when left."""
+    with questions.shown('nest_kit_text'):
+        return guided_setup.private_entry(
+            questions.terminal('nest_kit_text'),
+            lambda v: v.startswith(NEST['invite_prefix']),
+            'That is not a Recovery Kit: it starts with NEST1-. Copy it again and paste it.',
+            ask=ask,
+        )
+
+
+def unlocked_kit(ctx, binary, kit, ask=None):
+    """The invite in the kit file `kit`, its passphrase asked up to three times; None when left."""
+    for _ in range(3):
+        with questions.shown('nest_kit_passphrase'):
+            passphrase = guided_setup.private_entry(questions.terminal('nest_kit_passphrase'), bool, '', ask=ask)
+        if not passphrase:
+            return None
+        text = opened_kit(binary, kit, passphrase)
+        if text:
+            return text
+        ctx.log('That passphrase does not open this kit. Type it again, exactly as it was chosen.')
+    return None
+
+
 def invite_from_kit(ctx, binary, prompt=None, ask=None):
     """The invite of this home's Recovery Kit, from a USB key or typed; None when left."""
     for _ in range(5):
-        kits = found_kits(binary)
-        choices = [(str(n), 'USB key: ' + kit_label(kit)) for n, kit in enumerate(kits, 1)]
+        kits = {str(n): kit for n, kit in enumerate(found_kits(binary), 1)}
+        choices = [(n, 'USB key: ' + kit_label(kit)) for n, kit in kits.items()]
         choices += [('t', 'I will type the kit'), ('r', 'Look again'), ('s', 'Skip the restore')]
         try:
             answer = questions.ask('nest_kit_where', prompt, choices=choices).strip().lower()
         except EOFError:
-            return None
+            answer = 's'
         if answer == 's':
             return None
-        if answer == 'r' or not answer:
-            continue
-        if answer == 't':
-            with questions.shown('nest_kit_text'):
-                text = guided_setup.private_entry(
-                    questions.terminal('nest_kit_text'),
-                    lambda v: v.startswith(NEST['invite_prefix']),
-                    'That is not a Recovery Kit: it starts with NEST1-. Copy it again and paste it.',
-                    ask=ask,
-                )
-            if text:
-                return text
-            continue
-        if answer.isdecimal() and 1 <= int(answer) <= len(kits):
-            for _ in range(3):
-                with questions.shown('nest_kit_passphrase'):
-                    passphrase = guided_setup.private_entry(
-                        questions.terminal('nest_kit_passphrase'), lambda v: True, '', ask=ask
-                    )
-                if not passphrase:
-                    break
-                text = opened_kit(binary, kits[int(answer) - 1]['kit'], passphrase)
-                if text:
-                    return text
-                ctx.log('That passphrase does not open this kit. Type it again, exactly as it was chosen.')
+        text = typed_kit(ask) if answer == 't' else None
+        if answer in kits:
+            text = unlocked_kit(ctx, binary, kits[answer]['kit'], ask)
+        if text:
+            return text
     return None
 
 
 def restore_point_label(point):
     when = str(point.get('time', ''))[:16].replace('T', ' ')
-    paths = point.get('paths') or []
-    shown = ', '.join(paths[:3]) + (f' and {len(paths) - 3} more' if len(paths) > 3 else '')
+    paths = [str(path) for path in point.get('paths') or []]
+    first, rest = paths[:3], len(paths) - 3
+    shown = ', '.join(first) + (f' and {rest} more' if rest > 0 else '')
     return f'{when}: {shown}'
 
 
@@ -401,10 +411,11 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
     except EOFError:
         answer = 's'
-    if not answer.isdecimal() or not 1 <= int(answer) <= len(choices) - 1:
+    chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
+    if answer not in chosen:
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
-    point = points[int(answer) - 1]
+    point = chosen[answer]
     start_restore(folder, point)
     ctx.log(
         f'{TITLE}: restoring {", ".join(point.get("paths") or [])} in the background. '

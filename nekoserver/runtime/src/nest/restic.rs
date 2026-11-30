@@ -146,7 +146,7 @@ impl Restic {
 
 /// The words `args` makes from plain strings.
 pub fn args(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| w.to_string()).collect()
+    words.iter().map(ToString::to_string).collect()
 }
 
 /// restic's `--limit-upload` from a speed in megabits per second: restic counts in

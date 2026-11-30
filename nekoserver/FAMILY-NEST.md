@@ -217,7 +217,7 @@ machine, talking over 127.0.0.1 instead of Tailscale.
 | Acceptance test | Result |
 | --- | --- |
 | 1. Back up, restore, files are the same (checked by hash) | Passed (loopback, not over Tailscale) |
-| 2. An upload cut off mid-way is tried again, resends only what restic had not indexed, and is never shown as a success | See below |
+| 2. An upload cut off mid-way is tried again, resends only what restic had not indexed, and is never shown as a success | Passed: 800 MB at 6 Mbps, cut after restic saved its index (12 minutes in); the retry sent 287 MB, the rest was already at the nest. Not a success until the retry was confirmed |
 | 3. Only the restore points the dry run listed are removed, and the backing-up side can't remove any (append-only: 403) | Passed |
 | 4. A full slot says so, keeps its earlier restore points, and they still restore | Passed |
 

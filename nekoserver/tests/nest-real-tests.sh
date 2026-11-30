@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../runtime" || exit 2
   echo 'Run it as root: it makes and mounts disk images.' >&2
   exit 2
 }
-BIN=${BIN:-$(cargo test --no-run 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)}
+BIN=${BIN:-$(cargo test --no-run --color never 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)}
 [[ -x "$BIN" ]] || {
   echo 'The test binary was not built.' >&2
   exit 2
