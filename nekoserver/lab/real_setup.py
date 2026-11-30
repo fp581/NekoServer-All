@@ -54,6 +54,10 @@ def write_config():
     # The apps chosen on setup's first page (setup asks at a terminal for a group with no
     # answer): films and shows, and music (Lidarr is linked to Prowlarr too); no photos.
     config['media_apps'] = {'movies': True, 'music': True, 'photos': False}
+    # With the dashboard, as on every server set up with the guided setup: an upgrade
+    # (the dashboard's own button) is checked by the dashboard answering with the new
+    # release, so a server without it could never pass one.
+    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard']
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
     print(f'Settings for one disk ({fstype} {uuid[:8]}...) written to {SETTINGS}')
 

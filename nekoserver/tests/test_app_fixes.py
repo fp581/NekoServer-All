@@ -441,7 +441,9 @@ class QbitAutomaticModeTests(unittest.TestCase):
 
 
 class OnboardingReasonTests(unittest.TestCase):
-    def run_onboarding(self, d, code, checks, previous=None):
+    def run_onboarding(self, d, code, checks, previous=None, connecting=None):
+        """`code`: what the connecting program ends with; `connecting`: what it ends with
+        when it makes the connections without a terminal (`code` when not given)."""
         from modules import onboarding
 
         release = Path(d) / 'installer/releases' / ('v' + onboarding.VERSION)
@@ -449,7 +451,13 @@ class OnboardingReasonTests(unittest.TestCase):
         (release / 'onboard.py').write_text('')
         (Path(d) / 'reports').mkdir()
         (Path(d) / 'reports/onboarding.json').write_text(json.dumps({'checks': checks}))
-        logs = []
+        logs, commands = [], []
+
+        def ran(cmd, **kwargs):
+            commands.append(cmd)
+            made = '--configure' in cmd and connecting is not None
+            return mock.Mock(returncode=connecting if made else code)
+
         ctx = mock.Mock(
             apply=True,
             plan=(),
@@ -460,10 +468,13 @@ class OnboardingReasonTests(unittest.TestCase):
         with (
             mock.patch.object(onboarding.sys.stdin, 'isatty', return_value=False),
             mock.patch.object(onboarding.account_store, 'enabled', return_value=False),
-            mock.patch.object(onboarding.subprocess, 'run', return_value=mock.Mock(returncode=code)),
+            mock.patch.object(onboarding.subprocess, 'run', side_effect=ran),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
             mock.patch.object(onboarding.guided_setup, 'checkpoint', return_value=False),
         ):
-            return onboarding.run(ctx)
+            result = onboarding.run(ctx)
+        self.commands = commands
+        return result
 
     def test_a_failed_connector_is_a_step_left_with_its_reason(self):
         with tempfile.TemporaryDirectory() as d:
@@ -481,16 +492,25 @@ class OnboardingReasonTests(unittest.TestCase):
         self.assertIn('the download sources it was given', result['reason'])
         self.assertIn('retry this step', result['reason'])
 
-    def test_without_a_terminal_an_unfinished_step_is_not_passed(self):
+    def test_without_a_terminal_an_unfinished_step_is_not_passed_on_the_check_alone(self):
         """Seen on a VM upgraded from 0.47.6 (an upgrade runs setup without a terminal): the
-        step passed, with Lidarr's music folder still missing."""
+        step passed on the check alone, with Lidarr's music folder still missing. Since
+        1.2.3 the connections are made there, as at a terminal, asking nothing."""
         checks = [{'check': 'http:sonarr', 'status': 'pass'}]
+        unfinished = {'onboarding': {'status': 'needs_setup'}}
         with tempfile.TemporaryDirectory() as d:
-            left = self.run_onboarding(d, 0, checks, {'onboarding': {'status': 'needs_setup'}})
+            self.assertIsNone(self.run_onboarding(d, 0, checks, unfinished))
+        made = [cmd for cmd in self.commands if '--configure' in cmd]
+        self.assertEqual(len(made), 1)
+        self.assertIn('--apply', made[0])
+        with tempfile.TemporaryDirectory() as d:
+            left = self.run_onboarding(d, 0, checks, unfinished, connecting=1)
         self.assertEqual(left['status'], 'needs_setup')
-        self.assertIn('sudo bash install.sh  in a terminal', left['reason'])
+        self.assertIn('retry this step', left['reason'])
+        # Finished before: the check is enough, nothing is connected again.
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(self.run_onboarding(d, 0, checks, {'onboarding': {'status': 'success'}}))
+        self.assertFalse(any('--configure' in cmd for cmd in self.commands))
 
     def test_without_a_terminal_the_download_sources_are_set_up_too(self):
         """The user, upgraded from 1.0.0 without a terminal: Byparr ran, and Prowlarr never

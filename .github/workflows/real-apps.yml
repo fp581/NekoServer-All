@@ -235,33 +235,16 @@ jobs:
         # As the dashboard's "Upgrade NekoServer" button does: the old release's own
         # upgrade.py, kept on the SSD, downloads the new release (here: this commit, as
         # lab/dashboard_upgrade.py packs it), runs its setup without a terminal, checks it
-        # and puts the old release back if it fails.
+        # and puts the old release back if it fails. It must finish everything by itself,
+        # the apps' connections an earlier release left unfinished included: nobody runs
+        # setup at a terminal afterwards.
         if: matrix.from != ''
         working-directory: nekoserver
         run: |
           if [ -n "${NEKO_BOUND_MOUNTS:-}" ]; then sudo rm -f "$NEKO_BOUND_MOUNTS"; fi
           if [ -n "${NEKO_LSBLK:-}" ]; then sudo rm -f "$NEKO_LSBLK"; fi
           git checkout --quiet "$GITHUB_SHA"
-          done=0
-          sudo python3 lab/dashboard_upgrade.py </dev/null || done=$?
-          log="$(sudo sh -c 'ls -t /srv/nekoserver/installer/upgrades/*.log | head -n 1')"
-          sudo cat "$log" > "$RUNNER_TEMP/upgrade.out"
-          # The earlier release left connecting the apps unfinished (its sources behind
-          # Cloudflare, with no Byparr): without a terminal the upgrade says to run setup
-          # at one, as a person upgraded from the dashboard is told. The next step does.
-          left="$(grep -ohE '(FAILED|NEEDS SETUP|BLOCKED) [a-z_]+' "$RUNNER_TEMP/upgrade.out" | sort -u)"
-          echo "Left by the upgrade: ${left:-nothing}"
-          if [[ "$left" == 'NEEDS SETUP onboarding' ]] && grep -q 'it asks you questions' "$RUNNER_TEMP/upgrade.out"; then
-            echo "The upgrade asks for setup at a terminal"
-            echo FINISH_AT_A_TERMINAL=1 >> "$GITHUB_ENV"
-          fi
-          exit "$done"
-
-      - name: Setup at a terminal, as the upgrade asks
-        if: matrix.from != '' && env.FINISH_AT_A_TERMINAL == '1'
-        working-directory: nekoserver
-        timeout-minutes: 30
-        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 "$RUNNER_TEMP/at_a_terminal.py"
+          sudo python3 lab/dashboard_upgrade.py </dev/null
 
       - name: Add them (the dashboard's answer to the new recommended sources)
         working-directory: nekoserver
