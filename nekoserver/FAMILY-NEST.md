@@ -1,0 +1,233 @@
+# Family Nest
+
+Family Nest backs up the folders you choose to a family member's NekoServer in another
+house, and keeps room on your server for their backups in return. A fire, a flood or a
+burglary that takes your server leaves a copy across town.
+
+- **No router settings.** Both servers talk over Tailscale, which works behind any home
+  router, also behind a provider's shared address (CGNAT). No port is opened.
+- **Encrypted before it leaves.** restic encrypts every backup on your server. The family
+  member who keeps it sees only scrambled files and how much room they take.
+- **Backups can't be erased from your side.** Your server can only add backups. Old ones
+  are removed by the server that keeps them, on its own schedule, so a virus on your
+  computers can't delete them.
+- **A fixed amount of room.** Each family gets a *slot* with a size in GB that it can never
+  grow past, so one family can't fill the other's drive.
+
+Family Nest is new in 2.0.0 and is a **beta**: try it with folders you also keep
+elsewhere before you rely on it.
+
+## Words used here
+
+| Word | What it is |
+| --- | --- |
+| **Nest** | The server that keeps a family member's backups. |
+| **Slot** | The room one family has on a nest: a size in GB, a login and one backup repository. |
+| **Invite** | One line starting with `NEST1-` that the nest makes for a slot. Your server pastes it to pair. |
+| **Recovery Kit** | The same line, kept safe away from your server, so a new server can get your files back. |
+
+## What you need
+
+- NekoServer 2.0.0 or later on **both** servers, with Tailscale signed in (setup does it).
+- On the nest, free room on the media drive for the slot, plus 2 GB.
+- On setup's first page, under **Optional extras**, switch on **Family Nest - backups with
+  family** on both servers. Setup installs restic and OpenSSL, and on the nest starts the
+  backup service (rest-server) on its Tailscale address only.
+
+The family's computers (Windows, Mac, phones) are not set up directly. Your NekoServer
+backs up the folders on it: the shared folders your computers save to, Immich's photos,
+Nextcloud's files, or any folder you name.
+
+## Setting it up on two servers
+
+The two homes below are **Gran** (the nest) and **Dana** (who backs up). Each step is on
+the dashboard's **Family Nest** page, which asks for the dashboard PIN.
+
+### 1. Gran makes a slot
+
+1. On Gran's dashboard, **Family Nest**, under **Family backups kept here**, press
+   **New slot**.
+2. Fill in **Who it is for** (Dana's household name), **Size (GB)**, and optionally
+   **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
+   media drive at once.
+3. Press **Show the invite**. It is shown **once**, then deleted from Gran's server.
+   **Copy** it and send it to Dana by a private way (a message app, a phone call). Not
+   by email: anyone with the line can read Dana's backups.
+
+### 2. Gran shares the server with Dana over Tailscale
+
+Two homes usually have two Tailscale accounts. In Gran's Tailscale admin console:
+
+1. **Machines** → Gran's server → **Share**, and send the share to Dana's Tailscale login.
+   Dana accepts it. Dana's server can now see Gran's server, and nothing else of Gran's.
+2. **Access controls**: add the rule the slot shows under **Tailscale access rule**, so
+   Dana reaches only the backup service on port 8765:
+
+   ```json
+   {"grants": [{"src": ["dana@example.com"], "dst": ["100.101.102.103/32"], "ip": ["tcp:8765"]}]}
+   ```
+
+   (Merge the `grants` entry into the policy file that is there, with Dana's login and
+   Gran's Tailscale address.)
+
+If both servers are in one Tailscale account, skip the share and add the rule only.
+
+### 3. Dana pairs
+
+1. On Dana's dashboard, **Family Nest**, under **Back up this home to a family nest**,
+   paste the invite into **Invite or Recovery Kit** and press **Pair with this nest**.
+2. Press **Test the connection**. It tells these apart:
+   - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
+     works, only slower).
+   - **The nest is offline**: Gran's server is off or not on the internet. Or **this server
+     can't see the nest in Tailscale**: the share of step 2 is missing.
+   - **The nest is online, but its backup service does not answer**: Family Nest is off
+     on Gran's server, or the access rule leaves Dana out.
+   - **The nest refused this home's login** (or the repository key is wrong): the invite
+     was mistyped, or the slot was removed.
+3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
+   a time (or **Only when I press Back up now**), and optionally an **Upload speed limit
+   (Mbps)** so the backup leaves room on Dana's internet. Save.
+4. **Save the Recovery Kit** (next section). Then press **Back up now** for the first one.
+
+## The Recovery Kit
+
+If Dana's server is ever lost, a new server needs the kit to get the backups back.
+Without it nobody can open them, not even Gran. Keep it **away from Dana's server**.
+
+- **On a USB key** (recommended). Under **Recovery Kit**, plug in a USB key, press
+  **Look for USB keys**, choose it, and type a **passphrase** twice: 12 characters or more,
+  a few words you'll remember, **not** the dashboard PIN. The kit is saved as
+  `nekoserver-recovery.kit` on the key, encrypted with that passphrase, and read back to
+  check it. Keep the key in a drawer away from the server, or with Gran.
+- **On paper or in a password manager.** Press **Show the Recovery Kit** and keep a copy.
+  It is the same line as the invite, not encrypted: anyone with it can read the backups.
+
+### Opening a kit by hand
+
+The kit file is OpenSSL's AES-256 with a key made from the passphrase (PBKDF2, 600,000
+rounds), so any computer with OpenSSL opens it:
+
+```bash
+tail -n +3 nekoserver-recovery.kit | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -a
+```
+
+It asks for the passphrase and prints the `NEST1-` line.
+
+## What a backup does
+
+Every 10 minutes the server looks whether a backup is due. A backup:
+
+- shows **Looking at files**, then **Uploading** with how much is done;
+- saves a *restore point* (a restic snapshot) at Gran's;
+- shows **Backed up** once the restore point is confirmed there (asked back from Gran's
+  server). **Last successful backup** changes only then;
+- shows **Backed up, some files skipped** when files could not be read (open in another
+  program, no permission). The restore point holds everything else, and the page lists
+  the files skipped.
+
+**When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40 and then 60
+minutes, 8 tries in all, also across a restart of the server. Each try runs the same
+backup again; it never runs twice at once. The page says **Waiting to retry** and when.
+
+A cut-off upload loses little: restic saves the list of what reached Gran (its index)
+every 10 minutes, and the next try sends only what is not on that list. At most the last
+10 minutes or so of upload is sent again.
+
+Some failures are not tried again, because waiting changes nothing. They are shown at once:
+
+| The page says | What to do |
+| --- | --- |
+| **The slot is full. Your earlier backups are safe.** | Ask Gran for a bigger slot, or back up fewer folders. Nothing already at Gran's is touched. |
+| **The nest refused the login.** | The slot was removed or the invite changed. Ask Gran for a new invite. |
+| **The nest has no backup repository for this home.** | The slot was removed. Ask Gran for a new one. |
+
+At **95%** of the slot the page says **Nearly full**, on both servers.
+
+## Old backups (on the nest)
+
+Gran's server, not Dana's, removes old restore points: Dana's server can't remove anything.
+
+- Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
+  restore points.
+- **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
+  removes. The tidy-up removes those and nothing else; a backup that arrives after the dry
+  run is never removed by it.
+- The tidy-up runs once a day at the **Tidy-up time** (13:00 by default: family backups
+  run at night), never while a backup is coming in. **Tidy up now** runs it at once.
+- Before freeing the room, it checks the slot has room to do it. If not, it removes the
+  restore points and leaves the freeing of room to a later tidy-up, so the slot never
+  ends up half done.
+
+## Getting files back
+
+### On the same server
+
+**Restore files** → **Show the restore points**, choose one, tick the **Folders to
+restore**, and choose **Into this new folder**. Restored files always go to a new or empty
+folder, so nothing on the server is overwritten. Every file is checked as it is written.
+
+### On a new server, after the old one is lost
+
+You need: **the Recovery Kit** (the USB key and its passphrase, or the `NEST1-` line), and
+Gran's server reachable (shared with your new server's Tailscale account, step 2 above).
+
+1. Install NekoServer and switch on **Family Nest** on the first page.
+2. Right after Tailscale and the drives, before the apps, setup asks **Restore your
+   folders from a Family Nest?** Choose **Restore from a Family Nest**.
+3. **Where is your Recovery Kit?** Plug in the USB key and choose it from the list (press
+   **Look again** if you plugged it in just now), then type its passphrase. Or choose
+   **I will type the kit** and paste the `NEST1-` line.
+4. Setup pairs with Gran's slot, tests the connection, and lists the restore points,
+   newest first. Choose one.
+5. The restore runs in the background while setup goes on. Folders that are missing or
+   empty on the new server are restored in their places; a folder that already has files
+   gets its copy beside it, in a folder named `Restored from Family Nest <date>`, so
+   nothing is overwritten. The dashboard's Family Nest page shows how far it is.
+6. Backups go on to the same slot, with the same folders.
+
+Missed the question? The dashboard does the same: paste the kit under **Invite or
+Recovery Kit**, pair, then **Restore files**.
+
+**What to keep, so a new server can get everything back:**
+
+| Keep | Where | Why |
+| --- | --- | --- |
+| The Recovery Kit (USB key) **and** its passphrase | Away from the server | Opens the backups. Without both, nobody can. |
+| Or the `NEST1-` line | Password manager or paper, away from the server | The same, without a passphrase. |
+| Gran's Tailscale share | Gran's admin console | So the new server can reach Gran's. |
+
+## Security notes
+
+- Every slot has its own login; rest-server's `--private-repos` keeps each login to its
+  own repository, and `--append-only` lets a login add but never delete or overwrite.
+- The repository password and the login are kept on the server only in a root-only file
+  (`<app SSD>/nest/private`, mode 600). They are never in a command line, a log or
+  `my-config.json`; restic's own messages are cleaned of them before they are saved.
+- The nest's own login to each slot (to remove old backups) is a separate restic key that
+  never leaves the nest.
+- The backup service listens on the nest's Tailscale address only, never the home network.
+
+## Test results
+
+Checked on 2026-11-30 with restic 0.18.1 and rest-server 0.14.0 on one Linux machine
+(`tests/nest-real-tests.sh`, also run by CI). The two servers are two folders on the same
+machine, talking over 127.0.0.1 instead of Tailscale.
+
+| Acceptance test | Result |
+| --- | --- |
+| 1. Back up, restore, files are the same (checked by hash) | Passed (loopback, not over Tailscale) |
+| 2. An upload cut off mid-way is tried again, resends only what restic had not indexed, and is never shown as a success | See below |
+| 3. Only the restore points the dry run listed are removed, and the backing-up side can't remove any (append-only: 403) | Passed |
+| 4. A full slot says so, keeps its earlier restore points, and they still restore | Passed |
+
+**Still needs two real networks:** test 1 over Tailscale between two homes (behind two
+routers, one of them CGNAT), the **direct** and **relayed** answers of the connection
+test, and the Tailscale share and access rule keeping everyone else out. One machine
+can't show those.
+
+### restic versions
+
+restic 0.16 (Debian 12, Ubuntu 24.04) works. restic 0.17 and later stop at once on a full
+slot or a refused login; 0.16 tries again for about 15 minutes before it gives up, so on
+0.16 those failures show after that wait.

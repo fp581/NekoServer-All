@@ -1,4 +1,4 @@
-# NekoServer v1.2.1
+# NekoServer v2.0.0
 
 NekoServer turns a PC running **Arch Linux**, **Nyarch**, **Debian**, **Ubuntu**, **Fedora**, **RHEL** (and Rocky Linux, AlmaLinux) or **openSUSE** into a home media server: your own Netflix-style video library, photo backup from your phone, music streaming, and a private cloud drive. One command sets up the apps, creates their accounts, connects them together, sets up your phone, makes them reachable from anywhere through **Tailscale** (privately, only for your own devices) and schedules backups.
 
@@ -27,7 +27,7 @@ Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent come with **Also find an
 
 Also included: shared folders on your home network (Samba) and, if you want them, watching on a TV connected to the server (Steam Big Picture) and phone alerts when something fails (ntfy).
 
-**What you can switch on** (setup's first page): a TV connected to the server, phone alerts, outage alerts, the AI assistant, drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
+**What you can switch on** (setup's first page): a TV connected to the server, phone alerts, outage alerts, the AI assistant, **Family Nest** (your chosen folders backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
 
 ---
 
@@ -98,7 +98,7 @@ While it installs, a package source that does not answer is tried again a little
 
 </details>
 
-Then the setup wizard shows its first page, **What would you like this server to do?**: the apps (Photos and phone backup with Immich, Movies and shows with Jellyfin, Music with Navidrome, Personal files with Nextcloud) and the optional extras (a TV connected to this PC, alerts on your phone, a warning when the server stops checking in, a local AI assistant) and, under Storage, drives in a NAS and backup cards, each on a numbered line. Type a line's number to switch it on or off. Inside Movies and shows and inside Music there is one more line, **Also find and download new ones**: switched off, you get Jellyfin or Navidrome alone. Press Enter to go on: setup asks **where to store your apps and files** (below), then shows the review, **Ready to install NekoServer**: the apps that will be installed, where they and your files are kept, and what setup still stops to ask. Type `yes` to install (`back` returns to the first page; Enter alone approves nothing). Nothing is installed or mounted before that yes (a switch is written to `my-config.json` as you press it). No step asks "install this?" again afterwards: the switches are the answer.
+Then the setup wizard shows its first page, **What would you like this server to do?**: the apps (Photos and phone backup with Immich, Movies and shows with Jellyfin, Music with Navidrome, Personal files with Nextcloud) and the optional extras (a TV connected to this PC, alerts on your phone, a warning when the server stops checking in, a local AI assistant, Family Nest) and, under Storage, drives in a NAS and backup cards, each on a numbered line. Type a line's number to switch it on or off. Inside Movies and shows and inside Music there is one more line, **Also find and download new ones**: switched off, you get Jellyfin or Navidrome alone. Press Enter to go on: setup asks **where to store your apps and files** (below), then shows the review, **Ready to install NekoServer**: the apps that will be installed, where they and your files are kept, and what setup still stops to ask. Type `yes` to install (`back` returns to the first page; Enter alone approves nothing). Nothing is installed or mounted before that yes (a switch is written to `my-config.json` as you press it). No step asks "install this?" again afterwards: the switches are the answer.
 
 On a PC that already has NekoServer, setup first says what it found (the release that is set up, a setup that was cut off and where, or saved answers) and offers the choices that apply.
 
@@ -267,6 +267,7 @@ What is copied, where, and when (times are in your `timezone`):
 | The one app being updated, just before its update | HDD | On the update night (Wednesdays), only when a new version is installed |
 | Music, on servers with the music backup (the music on a drive of its own, a music folder of yours that setup backs up, or `"backup_enabled"` under `"music"`) | HDD | Every night |
 | Photos and videos (Immich) and Nextcloud files, with **Backup cards** switched on | SD cards or USB sticks you keep somewhere else | Every night a card of the set is plugged in |
+| The folders you choose, with **Family Nest** switched on | A family member's NekoServer in another house, encrypted, over Tailscale ([FAMILY-NEST.md](FAMILY-NEST.md)) | Every day at the time you choose |
 | **Movies and shows**, and music without the music backup | **Not backed up** | |
 
 - **Photos, videos and Nextcloud files are only ever added to the backup.** Nothing on it is overwritten or deleted. If you edit a file, the new version is saved next to the old one with a date in its name.
@@ -407,6 +408,7 @@ Good to know:
 | What is tested, experimental or not supported | [SUPPORT.md](SUPPORT.md) |
 | Drive layout and backup details | [STORAGE.md](STORAGE.md) |
 | Backup cards (SD cards and USB sticks kept elsewhere) | [BACKUP-CARDS.md](BACKUP-CARDS.md) |
+| Family Nest (backups at a family member's server) | [FAMILY-NEST.md](FAMILY-NEST.md) |
 | App accounts and passwords | [ACCOUNT-SETUP.md](ACCOUNT-SETUP.md) |
 | Each guided step | [GUIDED-SETUP.md](GUIDED-SETUP.md) |
 | Home and remote access, certificates | [GATEWAY.md](GATEWAY.md) |

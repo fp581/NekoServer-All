@@ -1,0 +1,811 @@
+//! The family member's side: back up the chosen folders to the nest, retry by itself
+//! when the connection breaks, list the restore points and restore one.
+//!
+//! What the page shows comes from `client/status.json`, which only this file writes:
+//!
+//! - `state`: `idle`, `scanning` (restic is looking at the files), `uploading`,
+//!   `waiting_retry` (the connection broke; `next_retry_at` says when it tries again),
+//!   `completed`, `completed_unreadable` (a backup was saved but some files could not be
+//!   read: `unreadable` names them) or `failed` (`error_kind` says why: `credentials`,
+//!   `storage_full`, `no_repository`, `folders`, `gave_up`);
+//! - `last_success`: the last backup restic saved with every file in it, and only after
+//!   the nest was asked again and listed it. A backup that was cut off is never one;
+//! - `progress`, `attempt`, `unreadable`, `usage` (the slot, nearly full at 95%).
+//!
+//! Only one backup runs at a time (a lock file); a backup that was running when the
+//! server stopped is found by the next tick and tried again. Trying again runs the same
+//! restic backup: what restic already saved in the repository's index is not sent again.
+use super::invite::Invite;
+use super::restic::{self, Event, Kind, Restic};
+use super::{read, write, Place};
+use crate::common::{self, Error, Result};
+use serde_json::{json, Value};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The waits before each new try, in minutes: about four hours in all. A nest still
+/// unreachable after that is left until the next scheduled backup, and said so.
+pub const RETRY_MINUTES: [u64; 8] = [2, 5, 10, 20, 40, 60, 60, 60];
+/// The slot is said to be nearly full from here on.
+pub const NEARLY_FULL: f64 = 0.95;
+/// The longest one restic backup may run before it is stopped (and tried again).
+const BACKUP_LIMIT: Duration = Duration::from_secs(20 * 3600);
+/// How often the page's progress is written while restic runs.
+const PROGRESS_EVERY: Duration = Duration::from_secs(3);
+/// The states a backup is at work in.
+const RUNNING: [&str; 2] = ["scanning", "uploading"];
+/// The tag on every Family Nest snapshot.
+const TAG: &str = "nekoserver-nest";
+
+/// Why a backup starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// "Back up now" on the page.
+    Asked,
+    /// The time chosen for it came.
+    Scheduled,
+    /// An earlier try failed on the way, and its wait is over.
+    Retry,
+}
+
+/// The invite this home was paired with, or None before pairing.
+pub fn paired(place: &Place) -> Option<Invite> {
+    Invite::from_value(&read(&place.private().join("client.json")))
+}
+
+/// restic, opening this home's repository at the nest.
+pub fn restic_for(place: &Place, invite: &Invite) -> Restic {
+    Restic {
+        program: place.restic.clone(),
+        repository: invite.repository(),
+        password: invite.key.clone(),
+        cache: place.cache(),
+    }
+}
+
+fn secrets(invite: &Invite) -> [&str; 2] {
+    [invite.password.as_str(), invite.key.as_str()]
+}
+
+/// The folders to back up, from the page's settings.
+pub fn folders(settings: &Value) -> Vec<PathBuf> {
+    settings["folders"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Which backup is due now, if any.
+pub fn due(
+    settings: &Value,
+    status: &Value,
+    today: &(String, u32),
+    now: u64,
+    asked: bool,
+) -> Option<Why> {
+    if asked {
+        return Some(Why::Asked);
+    }
+    if status["state"] == "waiting_retry" && status["next_retry_at"].as_u64().unwrap_or(0) <= now {
+        return Some(Why::Retry);
+    }
+    let time = settings["time"].as_str().unwrap_or("02:00");
+    let last = status["last_scheduled_day"].as_str().unwrap_or("");
+    (!folders(settings).is_empty() && super::daily_due(time, last, today)).then_some(Why::Scheduled)
+}
+
+/// A backup that says it is at work while nobody holds the lock was cut off (the
+/// server stopped, the service was killed): it waits to be tried again at once.
+pub fn cut_off(mut status: Value, now: u64) -> Value {
+    if RUNNING.contains(&status["state"].as_str().unwrap_or("")) {
+        status["state"] = json!("waiting_retry");
+        status["next_retry_at"] = json!(now);
+        status["message"] =
+            json!("The last backup was cut off before it finished. It starts again now.");
+    }
+    status
+}
+
+/// The wait before try number `attempt` (counted from 1 after the first failure), or
+/// None when there are no tries left.
+pub fn retry_wait(attempt: usize) -> Option<Duration> {
+    RETRY_MINUTES
+        .get(attempt.checked_sub(1)?)
+        .map(|m| Duration::from_secs(m * 60))
+}
+
+/// Every 10 minutes: a backup that is due runs now.
+pub fn tick(place: &Place) -> Result<()> {
+    let Some(invite) = paired(place) else {
+        return Ok(());
+    };
+    let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
+        return Ok(()); // a backup is at work
+    };
+    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let settings = read(&place.client_file("settings.json"));
+    let asked = place.client_file("run-now").exists();
+    match due(&settings, &status, &super::local_now(), super::now(), asked) {
+        Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
+        None => Ok(()),
+    }
+}
+
+/// "Back up now" (nekoserver-nest@backup.service, which the page starts).
+pub fn backup_now(place: &Place) -> Result<()> {
+    let invite = paired(place)
+        .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
+    let lock = common::lock(&place.client_file("backup.lock"))
+        .map_err(|_| Error::new("A backup is already running"))?;
+    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let settings = read(&place.client_file("settings.json"));
+    Backup::new(place, invite, settings, status, lock).run(Why::Asked)
+}
+
+/// One backup, with its tries.
+struct Backup<'a> {
+    place: &'a Place,
+    invite: Invite,
+    settings: Value,
+    status: Value,
+    _lock: File,
+}
+
+/// What one restic run ended with.
+struct Ended {
+    kind: Kind,
+    snapshot: String,
+    reason: String,
+    unreadable: Vec<String>,
+    unreadable_count: u64,
+    data_added: u64,
+    files_new: u64,
+}
+
+impl<'a> Backup<'a> {
+    fn new(place: &'a Place, invite: Invite, settings: Value, status: Value, lock: File) -> Self {
+        Backup {
+            place,
+            invite,
+            settings,
+            status,
+            _lock: lock,
+        }
+    }
+
+    fn save(&self) -> Result<()> {
+        write(&self.place.client_file("status.json"), &self.status)
+    }
+
+    fn say(&mut self, state: &str, message: &str) -> Result<()> {
+        self.status["state"] = json!(state);
+        self.status["message"] = json!(message);
+        self.status["at"] = json!(super::now());
+        self.save()
+    }
+
+    fn run(mut self, why: Why) -> Result<()> {
+        let _ = std::fs::remove_file(self.place.client_file("run-now"));
+        if why != Why::Retry {
+            self.status["attempt"] = json!(0);
+        }
+        if why == Why::Scheduled {
+            self.status["last_scheduled_day"] = json!(super::local_now().0);
+        }
+        restic::new_enough(&self.place.restic)?;
+        let (present, missing) = split_present(&folders(&self.settings));
+        if present.is_empty() {
+            self.status["error_kind"] = json!("folders");
+            let words = if missing.is_empty() {
+                "No folders are chosen to back up. Choose them on the Family Nest page.".to_string()
+            } else {
+                format!("None of the folders chosen to back up is there any more ({}). Choose them again on the Family Nest page.", list_words(&missing))
+            };
+            self.say("failed", &words)?;
+            return Ok(());
+        }
+        self.status["missing_folders"] = json!(missing
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>());
+        loop {
+            // Read again before each try: a speed limit changed while it waited counts.
+            let fresh = read(&self.place.client_file("settings.json"));
+            if !folders(&fresh).is_empty() {
+                self.settings = fresh;
+            }
+            self.status["started_at"] = json!(super::now());
+            self.status["progress"] = Value::Null;
+            self.say("scanning", "Looking at the files to back up.")?;
+            let ended = self.attempt(&present)?;
+            match ended.kind {
+                Kind::Done | Kind::DoneWithUnreadable => match self.confirmed(&ended.snapshot) {
+                    Ok(true) => return self.saved(&ended),
+                    Ok(false) => {
+                        let lost = Ended {
+                            kind: Kind::Other,
+                            reason: "The nest did not list the backup just saved".into(),
+                            ..ended
+                        };
+                        if !self.try_again(&lost)? {
+                            return Ok(());
+                        }
+                    }
+                    Err(e) => {
+                        let lost = Ended {
+                            kind: Kind::Network,
+                            reason: e.to_string(),
+                            ..ended
+                        };
+                        if !self.try_again(&lost)? {
+                            return Ok(());
+                        }
+                    }
+                },
+                kind if kind.transient() => {
+                    if !self.try_again(&ended)? {
+                        return Ok(());
+                    }
+                }
+                _ => return self.failed(&ended),
+            }
+        }
+    }
+
+    /// One restic backup, its progress written for the page as it goes.
+    fn attempt(&mut self, present: &[PathBuf]) -> Result<Ended> {
+        let restic = restic_for(self.place, &self.invite);
+        let mut args = restic::args(&[
+            "backup",
+            "--json",
+            "--host",
+            &self.invite.user,
+            "--tag",
+            TAG,
+        ]);
+        if let Some(kib) =
+            restic::upload_limit_kib(self.settings["limit_mbps"].as_f64().unwrap_or(0.0))
+        {
+            args.extend(["--limit-upload".to_string(), kib.to_string()]);
+        }
+        for exclude in ["*.tmp", ".Trash-*", "$RECYCLE.BIN"] {
+            args.extend(["--exclude".to_string(), exclude.to_string()]);
+        }
+        args.extend(present.iter().map(|p| p.display().to_string()));
+        let mut ended = Ended {
+            kind: Kind::Other,
+            snapshot: String::new(),
+            reason: String::new(),
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        };
+        let mut written = Instant::now();
+        let mut failure = String::new();
+        let status_path = self.place.client_file("status.json");
+        let status = &mut self.status;
+        let finished = restic.stream(&args, BACKUP_LIMIT, &mut |line| match restic::event(line) {
+            Event::Progress { percent, bytes_done, total_bytes, files_done, total_files, seconds_remaining } => {
+                let state = if bytes_done == 0 { "scanning" } else { "uploading" };
+                status["state"] = json!(state);
+                status["message"] = json!(if state == "scanning" { "Looking at the files to back up." } else { "Sending the backup to the nest." });
+                status["progress"] = json!({"percent": percent, "bytes_done": bytes_done, "total_bytes": total_bytes,
+                    "files_done": files_done, "total_files": total_files, "seconds_remaining": seconds_remaining});
+                if written.elapsed() >= PROGRESS_EVERY {
+                    status["at"] = json!(super::now());
+                    let _ = write(&status_path, status);
+                    written = Instant::now();
+                }
+            }
+            Event::Unreadable { item, .. } => {
+                ended.unreadable_count += 1;
+                if ended.unreadable.len() < 20 && !item.is_empty() {
+                    ended.unreadable.push(item);
+                }
+            }
+            Event::Summary { snapshot_id, data_added, files_new, .. } => {
+                ended.snapshot = snapshot_id;
+                ended.data_added = data_added;
+                ended.files_new = files_new;
+            }
+            Event::Failed { message } => failure = message,
+            Event::Other => {}
+        })?;
+        let said = format!("{}\n{failure}", finished.stderr);
+        ended.kind = restic::kind(finished.code, &said);
+        if matches!(ended.kind, Kind::Done | Kind::DoneWithUnreadable) && ended.snapshot.is_empty()
+        {
+            ended.kind = Kind::Other; // restic said done, but named no snapshot: not a backup
+        }
+        ended.reason = restic::reason(&said, &secrets(&self.invite));
+        Ok(ended)
+    }
+
+    /// The nest lists the snapshot restic just saved.
+    fn confirmed(&self, snapshot: &str) -> Result<bool> {
+        let restic = restic_for(self.place, &self.invite);
+        let done = restic.run(
+            &restic::args(&["snapshots", "--json", "--no-lock", snapshot]),
+            Duration::from_secs(300),
+        )?;
+        if done.code != 0 {
+            return Err(Error::new(&restic::reason(
+                &done.stderr,
+                &secrets(&self.invite),
+            )));
+        }
+        let listed: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(Value::Null);
+        Ok(listed.as_array().is_some_and(|list| {
+            list.iter()
+                .any(|s| s["id"] == snapshot || s["short_id"] == snapshot)
+        }))
+    }
+
+    fn saved(mut self, ended: &Ended) -> Result<()> {
+        let point = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
+        self.status["last_restore_point"] = point.clone();
+        self.status["attempt"] = json!(0);
+        self.status["next_retry_at"] = Value::Null;
+        self.status["error_kind"] = Value::Null;
+        self.status["progress"] = Value::Null;
+        self.status["usage"] = self.usage();
+        if ended.kind == Kind::Done {
+            self.status["last_success"] = point;
+            self.status["unreadable"] = Value::Null;
+            let words = format!("Backed up. {} new.", super::size_words(ended.data_added));
+            self.say("completed", &words)?;
+        } else {
+            self.status["unreadable"] =
+                json!({"count": ended.unreadable_count, "items": ended.unreadable});
+            let words = format!(
+                "Backed up, but {} could not be read and {} left out. A file that is open in another program, or that this server may not read, is skipped.",
+                common::plural(ended.unreadable_count, "file or folder", "files or folders"),
+                if ended.unreadable_count == 1 { "was" } else { "were" }
+            );
+            self.say("completed_unreadable", &words)?;
+        }
+        let _ = refresh_snapshots(self.place, &self.invite);
+        Ok(())
+    }
+
+    /// Wait and try again, or give up when there are no tries left. False: given up.
+    fn try_again(&mut self, ended: &Ended) -> Result<bool> {
+        let attempt = self.status["attempt"].as_u64().unwrap_or(0) as usize + 1;
+        self.status["attempt"] = json!(attempt);
+        self.status["last_error"] = json!(ended.reason);
+        let Some(wait) = retry_wait(attempt) else {
+            self.status["error_kind"] = json!("gave_up");
+            self.status["next_retry_at"] = Value::Null;
+            self.say("failed", &format!("The nest could not be reached for about four hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
+            return Ok(false);
+        };
+        let at = super::now() + wait.as_secs();
+        self.status["next_retry_at"] = json!(at);
+        let words = match ended.kind {
+            Kind::Locked => "The nest is tidying up its backups. This backup tries again by itself.".to_string(),
+            Kind::Interrupted => "The backup was cut off. It tries again by itself and does not send again what the nest already has.".to_string(),
+            _ => format!("The connection to the nest was lost. Trying again in {} by itself; what the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
+        };
+        self.say("waiting_retry", &words)?;
+        // Waits in steps, so "Back up now" during the wait starts it at once.
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            if self.place.client_file("run-now").exists() {
+                let _ = std::fs::remove_file(self.place.client_file("run-now"));
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
+        }
+        Ok(true)
+    }
+
+    fn failed(mut self, ended: &Ended) -> Result<()> {
+        let who = if self.invite.from.is_empty() {
+            "the host".to_string()
+        } else {
+            self.invite.from.clone()
+        };
+        let words = match ended.kind {
+            Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB {who} keeps for you. Your earlier backups are safe and can still be restored. Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb),
+            Kind::Credentials => format!("The nest refused this home's login or key. Test the connection, or ask {who} for a new invite."),
+            Kind::NoRepository => format!("The nest has no backups for this home any more. Ask {who} for a new invite."),
+            _ => format!("The backup failed: {}", ended.reason),
+        };
+        self.status["error_kind"] = json!(ended.kind.name());
+        self.status["last_error"] = json!(ended.reason);
+        self.status["next_retry_at"] = Value::Null;
+        self.status["progress"] = Value::Null;
+        self.say("failed", &words)
+    }
+
+    /// How full the slot is, as far as this home can tell: what its repository holds
+    /// (restic's index, no files read) against the slot's size.
+    fn usage(&self) -> Value {
+        let restic = restic_for(self.place, &self.invite);
+        let Ok(done) = restic.run(
+            &restic::args(&["stats", "--json", "--no-lock", "--mode", "raw-data"]),
+            Duration::from_secs(600),
+        ) else {
+            return Value::Null;
+        };
+        let stats: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(Value::Null);
+        let used = stats["total_size"].as_u64().unwrap_or(0);
+        usage_value(used, self.invite.quota_gb)
+    }
+}
+
+/// The slot's use in the page's words.
+pub fn usage_value(used: u64, quota_gb: u64) -> Value {
+    let quota = quota_gb.saturating_mul(1_000_000_000);
+    let share = if quota == 0 {
+        0.0
+    } else {
+        used as f64 / quota as f64
+    };
+    json!({"bytes": used, "quota_gb": quota_gb, "percent": (share * 1000.0).round() / 10.0, "nearly_full": share >= NEARLY_FULL})
+}
+
+/// The folders that are there, and those that are not.
+fn split_present(wanted: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    wanted
+        .iter()
+        .cloned()
+        .partition(|p| p.is_absolute() && p.is_dir())
+}
+
+fn list_words(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The restore points, newest first, written for the page (snapshots.json).
+pub fn refresh_snapshots(place: &Place, invite: &Invite) -> Result<()> {
+    let restic = restic_for(place, invite);
+    let done = restic.run(
+        &restic::args(&["snapshots", "--json", "--no-lock"]),
+        Duration::from_secs(600),
+    )?;
+    let found = if done.code == 0 {
+        let listed: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(json!([]));
+        json!({"at": super::now(), "snapshots": restore_points(&listed)})
+    } else {
+        let kind = restic::kind(done.code, &done.stderr);
+        let mut old = read(&place.client_file("snapshots.json"));
+        old["error"] = json!(restic::reason(&done.stderr, &secrets(invite)));
+        old["error_kind"] = json!(kind.name());
+        old["error_at"] = json!(super::now());
+        old
+    };
+    write(&place.client_file("snapshots.json"), &found)
+}
+
+/// restic's snapshot list as the page shows it: newest first, with what each holds.
+pub fn restore_points(listed: &Value) -> Vec<Value> {
+    let mut points: Vec<Value> = listed
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|s| json!({"id": s["id"], "short_id": s["short_id"], "time": s["time"], "paths": s["paths"], "host": s["hostname"]}))
+                .collect()
+        })
+        .unwrap_or_default();
+    points.sort_by(|a, b| b["time"].as_str().cmp(&a["time"].as_str()));
+    points
+}
+
+/// nekoserver-nest@snapshots.service
+pub fn snapshots(place: &Place) -> Result<()> {
+    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    refresh_snapshots(place, &invite)
+}
+
+/// nekoserver-nest@check.service: the connection test (connect.rs).
+pub fn check(place: &Place) -> Result<()> {
+    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let restic = restic_for(place, &invite);
+    let tailscale = place.settings["tailscale"]
+        .as_str()
+        .unwrap_or("tailscale")
+        .to_string();
+    write(
+        &place.client_file("check.json"),
+        &json!({"running": true, "at": super::now()}),
+    )?;
+    let found = super::connect::Test {
+        invite: &invite,
+        restic: &restic,
+        tailscale: &tailscale,
+    }
+    .run();
+    write(&place.client_file("check.json"), &found)
+}
+
+/// Where a restore may write: an absolute folder that is not there yet, or empty, and
+/// not one of the system's own. Restoring never overwrites a file.
+pub fn restore_target(target: &str) -> Result<PathBuf> {
+    let path = PathBuf::from(target);
+    if !path.is_absolute() {
+        return Err(Error::new("Choose a full folder path, starting with /"));
+    }
+    common::safe(&path)?;
+    for system in [
+        "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sbin", "/sys", "/usr",
+        "/var/lib", "/var/log",
+    ] {
+        if path == Path::new(system) || (system != "/" && path.starts_with(system)) {
+            return Err(Error::new("That is one of the system's own folders. Choose another folder for the restored files"));
+        }
+    }
+    if path.exists() && (!path.is_dir() || std::fs::read_dir(&path)?.next().is_some()) {
+        return Err(Error::new("That folder is not empty. Restored files go into a new or empty folder, so nothing is overwritten"));
+    }
+    Ok(path)
+}
+
+/// Where each folder of a backup goes back to on a new server (setup's "restore from a
+/// Family Nest"): its own place when that is not there yet or empty, else a new folder
+/// beside it, `Restored from Family Nest <day>`, so a file already there is never
+/// overwritten. As (restore folder, the backup's folders restored into it).
+pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<String>)>> {
+    let mut free = vec![];
+    let mut beside = vec![];
+    for path in paths {
+        let folder = Path::new(path);
+        if !folder.is_absolute() {
+            return Err(Error::new("A backed-up folder is not a full path"));
+        }
+        let taken =
+            (folder.is_dir() && std::fs::read_dir(folder)?.next().is_some()) || folder.is_file();
+        if taken {
+            let parent = folder.parent().unwrap_or(Path::new("/"));
+            beside.push((
+                restore_target(
+                    &parent
+                        .join(format!("Restored from Family Nest {day}"))
+                        .display()
+                        .to_string(),
+                )?,
+                vec![path.clone()],
+            ));
+        } else {
+            free.push(path.clone());
+        }
+    }
+    let mut runs = vec![];
+    if !free.is_empty() {
+        runs.push((PathBuf::from("/"), free));
+    }
+    runs.extend(beside);
+    Ok(runs)
+}
+
+/// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
+pub fn restore(place: &Place) -> Result<()> {
+    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let _lock = common::lock(&place.client_file("restore.lock"))
+        .map_err(|_| Error::new("A restore is already running"))?;
+    let request = read(&place.client_file("restore-request.json"));
+    let snapshot = request["snapshot"].as_str().unwrap_or("").to_string();
+    let mut state = json!({"state": "running", "snapshot": snapshot, "target": request["target"], "started_at": super::now(), "message": "Restoring."});
+    let result_path = place.client_file("restore.json");
+    write(&result_path, &state)?;
+    let outcome = (|| -> Result<Value> {
+        if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(Error::new("Choose a restore point"));
+        }
+        let paths: Vec<String> = request["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        let runs = if request["original"] == true {
+            original_places(&paths, &chrono::Local::now().format("%Y-%m-%d").to_string())?
+        } else {
+            vec![(
+                restore_target(request["target"].as_str().unwrap_or(""))?,
+                paths,
+            )]
+        };
+        let restic = restic_for(place, &invite);
+        let (mut files, mut bytes) = (0u64, 0u64);
+        let mut places = vec![];
+        for (target, includes) in runs {
+            if target != Path::new("/") {
+                common::directory(&target, 0o750)?;
+            }
+            let mut args = restic::args(&["restore", &snapshot, "--json", "--verify", "--target"]);
+            args.push(target.display().to_string());
+            for path in &includes {
+                args.extend(["--include".to_string(), path.clone()]);
+            }
+            let mut last = Value::Null;
+            let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
+                if let Ok(v) = serde_json::from_str::<Value>(line) {
+                    if v["message_type"] == "status" || v["message_type"] == "summary" {
+                        last = v;
+                    }
+                }
+            })?;
+            if done.code != 0 {
+                return Err(Error::new(&restic::reason(&done.stderr, &secrets(&invite))));
+            }
+            files += last["files_restored"].as_u64().unwrap_or(0);
+            bytes += last["bytes_restored"].as_u64().unwrap_or(0);
+            places.push(if target == Path::new("/") {
+                includes.join(", ")
+            } else {
+                target.display().to_string()
+            });
+        }
+        Ok(json!({"files": files, "bytes": bytes, "target": places.join("; ")}))
+    })();
+    state["finished_at"] = json!(super::now());
+    match outcome {
+        Ok(done) => {
+            state["state"] = json!("completed");
+            state["files"] = done["files"].clone();
+            state["bytes"] = done["bytes"].clone();
+            state["message"] = json!(format!(
+                "Restored into {}. Nothing was overwritten.",
+                done["target"].as_str().unwrap_or("")
+            ));
+        }
+        Err(e) => {
+            state["state"] = json!("failed");
+            state["message"] = json!(format!("The restore stopped: {e}. Files restored so far are kept; restoring again into a new folder starts over."));
+        }
+    }
+    write(&result_path, &state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn today() -> (String, u32) {
+        ("2026-11-30".to_string(), 3 * 60)
+    }
+
+    #[test]
+    fn backups_are_due_when_asked_retried_or_scheduled() {
+        let settings = json!({"folders": ["/srv/share/Photos"], "time": "02:00"});
+        let none = json!({"last_scheduled_day": "2026-11-30"});
+        assert_eq!(
+            due(&settings, &none, &today(), 1000, true),
+            Some(Why::Asked)
+        );
+        assert_eq!(due(&settings, &none, &today(), 1000, false), None);
+        let yesterday = json!({"last_scheduled_day": "2026-11-29"});
+        assert_eq!(
+            due(&settings, &yesterday, &today(), 1000, false),
+            Some(Why::Scheduled)
+        );
+        let waiting = json!({"state": "waiting_retry", "next_retry_at": 900, "last_scheduled_day": "2026-11-30"});
+        assert_eq!(
+            due(&settings, &waiting, &today(), 1000, false),
+            Some(Why::Retry)
+        );
+        assert_eq!(due(&settings, &waiting, &today(), 800, false), None);
+        // No folders chosen: nothing is scheduled. "off": only when asked.
+        assert_eq!(
+            due(&json!({"time": "02:00"}), &yesterday, &today(), 1000, false),
+            None
+        );
+        assert_eq!(
+            due(
+                &json!({"folders": ["/a"], "time": "off"}),
+                &yesterday,
+                &today(),
+                1000,
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_backup_cut_off_is_tried_again_at_once() {
+        let was = json!({"state": "uploading", "last_success": {"at": 5}});
+        let now = cut_off(was, 777);
+        assert_eq!(now["state"], "waiting_retry");
+        assert_eq!(now["next_retry_at"], 777);
+        // And it never became a success.
+        assert_eq!(now["last_success"]["at"], 5);
+        assert_eq!(
+            cut_off(json!({"state": "completed"}), 1)["state"],
+            "completed"
+        );
+    }
+
+    #[test]
+    fn retries_are_bounded() {
+        assert_eq!(retry_wait(0), None);
+        assert_eq!(retry_wait(1), Some(Duration::from_secs(120)));
+        assert_eq!(
+            retry_wait(RETRY_MINUTES.len()),
+            Some(Duration::from_secs(3600))
+        );
+        assert_eq!(retry_wait(RETRY_MINUTES.len() + 1), None);
+        assert!(RETRY_MINUTES.iter().sum::<u64>() <= 5 * 60);
+    }
+
+    #[test]
+    fn the_slot_is_nearly_full_at_95_percent() {
+        assert_eq!(usage_value(94_000_000_000, 100)["nearly_full"], false);
+        assert_eq!(usage_value(95_000_000_000, 100)["nearly_full"], true);
+        assert_eq!(usage_value(95_000_000_000, 100)["percent"], 95.0);
+        assert_eq!(usage_value(1, 0)["nearly_full"], false);
+    }
+
+    #[test]
+    fn restore_points_are_newest_first() {
+        let listed = json!([
+            {"id": "aa", "short_id": "a", "time": "2026-11-28T02:00:00Z", "paths": ["/x"], "hostname": "h"},
+            {"id": "bb", "short_id": "b", "time": "2026-11-30T02:00:00Z", "paths": ["/x"], "hostname": "h"}]);
+        let points = restore_points(&listed);
+        assert_eq!(points[0]["id"], "bb");
+        assert_eq!(points[1]["host"], "h");
+    }
+
+    #[test]
+    fn a_new_server_gets_its_folders_back_in_their_places() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-original-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (empty, gone, full) = (
+            root.join("Photos"),
+            root.join("Documents"),
+            root.join("Music"),
+        );
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(&full).unwrap();
+        std::fs::write(full.join("new.mp3"), "already here").unwrap();
+        let paths: Vec<String> = [&empty, &gone, &full]
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        let runs = original_places(&paths, "2026-11-30").unwrap();
+        assert_eq!(
+            runs[0],
+            (PathBuf::from("/"), vec![paths[0].clone(), paths[1].clone()])
+        );
+        assert_eq!(
+            runs[1],
+            (
+                root.join("Restored from Family Nest 2026-11-30"),
+                vec![paths[2].clone()]
+            )
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn restores_never_go_over_files() {
+        let dir = std::env::temp_dir().join(format!("nest-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(restore_target("relative/folder").is_err());
+        assert!(restore_target("/etc/restored").is_err());
+        assert!(restore_target("/").is_err());
+        assert!(restore_target(&dir.display().to_string()).is_ok());
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(restore_target(&dir.display().to_string()).is_ok());
+        std::fs::write(dir.join("kept.txt"), "mine").unwrap();
+        assert!(restore_target(&dir.display().to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("not empty"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

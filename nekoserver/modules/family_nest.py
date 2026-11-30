@@ -1,0 +1,427 @@
+"""Family Nest (2.0.0): this home's chosen folders backed up to a family member's
+NekoServer over Tailscale, and room on this server for a family member's backups.
+
+Switched on on setup's first page (explanations.EXTRAS "family_nest"); off, this step
+writes nothing and retires what it wrote before. Everything after setup is done on the
+dashboard's Family Nest page and by the runtime's `nest` job (runtime/src/nest/): this
+step installs restic, writes the job's settings and units, and, when this server keeps
+family backups ("host"), starts the backup service (compose/family-nest.yaml) on this
+server's Tailscale address. FAMILY-NEST.md is the guide.
+
+It runs right after Tailscale and the drives, before the apps: on a server that replaces
+one that was backed up to a nest, setup offers to restore its folders from there (the
+Recovery Kit, from a USB key or typed), so the apps start with them in place."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import guided_setup
+import native_runtime
+import questions
+from neko_common import (
+    SHARED,
+    SYSTEMD_UNITS,
+    VERSION,
+    atomic_json,
+    atomic_write,
+    check_units,
+    compose_up,
+    ensure_directory,
+    mount_path,
+    nest_enabled,
+    safe_path,
+    verify_storage,
+    write_units,
+)
+
+DEPENDENCIES = ['storage', 'docker', 'tailscale']
+DESCRIPTION = 'Family Nest: backups to and from a family member\'s NekoServer over Tailscale'
+
+TITLE = 'Family Nest'
+NEST = SHARED['nest']
+SETTINGS = Path(NEST['settings'])
+JOB = NEST['unit'] + '.service'  # nekoserver-nest@.service, one instance per job
+TICK_TIMER = NEST['timer']
+TICK = NEST['unit'] + 'tick.service'
+MOUNTS = NEST['mounts_unit']
+PROJECT = NEST['project']
+MANIFEST = 'compose.yaml'
+# Where setup mounts a USB key, read-only, to look for a Recovery Kit on it.
+KIT_MOUNTS = Path('/run/nekoserver-kit')
+UNITS = (JOB, TICK_TIMER, MOUNTS)
+
+
+def wanted_sides(config):
+    """(keeps family backups here, backs this home up to a nest). Both on with the
+    switch; "family_nest": {"host": false} leaves the backup service out."""
+    section = config.get('family_nest', {})
+    section = section if isinstance(section, dict) else {}
+    return section.get('host', True) is not False, section.get('client', True) is not False
+
+
+def folders(config):
+    """(the project folder of the backup service, its login folder) on the app SSD."""
+    data = mount_path(config['data_mount'])
+    return data / 'compose' / PROJECT, data / NEST['folder'] / 'auth'
+
+
+def compose(manifest):
+    return ['docker', 'compose', '-f', str(manifest), '-p', PROJECT]
+
+
+def render(template, values):
+    """The Compose file with this server's values in place of ${NEKO_...:-default}."""
+    import re
+
+    def value(match):
+        if match.group(1) not in values:
+            raise RuntimeError(f'the Family Nest template has no value for {match.group(1)}')
+        return values[match.group(1)]
+
+    return re.sub(r'\$\{NEKO_([A-Z_]+)(?::-[^}]*)?\}', value, template)
+
+
+def tailscale_address(run=subprocess.run):
+    """(this server's Tailscale IPv4 address, its Tailscale name), or (None, None) when
+    Tailscale is not connected."""
+    try:
+        status = run(['tailscale', 'status', '--json'], text=True, capture_output=True, timeout=20, check=False)
+        found = json.loads(status.stdout) if status.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, None
+    me = found.get('Self') or {}
+    ipv4 = next((ip for ip in me.get('TailscaleIPs') or [] if ip.count('.') == 3), None)
+    return ipv4, (me.get('DNSName') or '').rstrip('.') or None
+
+
+def settings(config, address, name, manifest, auth):
+    """What the runtime's nest job and the control service read (SETTINGS)."""
+    host, client = wanted_sides(config)
+    auth_file = auth / '.htpasswd'
+    found = {
+        'data_mount': config['data_mount'],
+        'media_mount': config.get('media_mount') or config['data_mount'],
+        'restic': '/usr/bin/restic',
+        'tailscale': 'tailscale',
+        'client': {'enabled': client},
+        'host': {'enabled': bool(host and address)},
+    }
+    if host and address:
+        found['host'].update(
+            {
+                'address': address,
+                'host_name': name or '',
+                'port': NEST['port'],
+                'auth_file': str(auth_file),
+                # The login of a new slot: its password on standard input, only the hash kept.
+                'htpasswd': ['docker', 'exec', '-i', NEST['container'], 'htpasswd', '-iB', '/auth/.htpasswd'],
+                'start': [*compose(manifest), 'up', '-d'],
+            }
+        )
+    return found
+
+
+def definitions(config, binary, guard):
+    """The job's service (one instance per job: nekoserver-nest@tick.service, @backup,
+    @restore...), the timer that looks every 10 minutes for a backup or a maintenance that
+    is due, and the service that mounts the host's slots at every start, before Docker."""
+    data, media = config['data_mount'], config.get('media_mount') or config['data_mount']
+    needs = f'RequiresMountsFor={data} {media}\n'
+    return {
+        JOB: (
+            '[Unit]\nDescription=NekoServer Family Nest (%i)\n'
+            + needs
+            + 'After=network-online.target tailscaled.service docker.service\nWants=network-online.target\n'
+            '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+            f'ExecStart={binary} nest --config {guard} --job %i\n'
+        ),
+        TICK_TIMER: (
+            '[Unit]\nDescription=NekoServer Family Nest backups and maintenance that are due\n'
+            f'[Timer]\nOnBootSec=3min\nOnCalendar=*:0/10\nUnit={TICK}\n'
+            '[Install]\nWantedBy=timers.target\n'
+        ),
+        MOUNTS: (
+            '[Unit]\nDescription=NekoServer Family Nest slots\n' + needs + 'Before=docker.service\n'
+            '[Service]\nType=oneshot\nRemainAfterExit=yes\n'
+            f'ExecStart={binary} nest --config {guard} --job mount\n'
+            '[Install]\nWantedBy=multi-user.target\n'
+        ),
+    }
+
+
+def retire_all(ctx):
+    from modules._schedules import retire
+
+    retire([SYSTEMD_UNITS / name for name in (TICK_TIMER, MOUNTS)], subprocess.run)
+    job = safe_path(SYSTEMD_UNITS / JOB)
+    if job.exists():
+        job.unlink()
+    manifest = folders(ctx.config)[0] / MANIFEST
+    if manifest.exists():
+        subprocess.run([*compose(manifest), 'down'], capture_output=True, timeout=300, check=False)
+
+
+def run(ctx):
+    if not nest_enabled(ctx.config):
+        if ctx.apply:
+            if os.geteuid() != 0:
+                raise RuntimeError('Root required')
+            retire_all(ctx)
+        ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
+        return
+    host, client = wanted_sides(ctx.config)
+    definitions(ctx.config, '/placeholder/runtime', SETTINGS)
+    if not ctx.apply:
+        ctx.log(
+            f'{TITLE}: '
+            + ', and '.join(
+                part
+                for part, on in (
+                    ('backs this home\'s chosen folders up to a family member\'s server', client),
+                    ('keeps family members\' backups here, reachable over Tailscale only', host),
+                )
+                if on
+            )
+            + '; set it up on the dashboard\'s Family Nest page'
+        )
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError('Root required')
+    verify_storage(ctx.config)
+    import host as host_os
+
+    host_os.current().install(['restic', 'openssl'])
+    binary = native_runtime.deploy(
+        Path(__file__).resolve().parents[1],
+        ctx.config,
+        Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
+    )
+    address, name = tailscale_address() if host else (None, None)
+    project, auth = folders(ctx.config)
+    manifest = project / MANIFEST
+    for folder in (project, auth):
+        ensure_directory(folder, 0o700)
+    ensure_directory(NEST['mounts'], 0o755)
+    if host and address:
+        template = (Path(__file__).resolve().parents[1] / 'compose' / 'family-nest.yaml').read_text(encoding='utf-8')
+        values = {
+            'NEST_BIND': address,
+            'NEST_PORT': str(NEST['port']),
+            'NEST_MOUNTS': NEST['mounts'],
+            'NEST_AUTH': str(auth),
+        }
+        atomic_write(manifest, render(template, values), 0o600)
+        auth_file = auth / '.htpasswd'
+        if not auth_file.exists():
+            atomic_write(auth_file, '', 0o640)
+        compose_up(compose(manifest), TITLE, ctx.log)
+    elif host:
+        ctx.log(
+            f'{TITLE}: Tailscale is not connected, so this server can\'t keep family backups yet; '
+            'run setup again once it is'
+        )
+    ensure_directory(SETTINGS.parent, 0o700)
+    atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth))
+    units = definitions(ctx.config, binary, SETTINGS)
+    check_units(units, TITLE)
+    write_units(units)
+    subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
+    subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
+    subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
+    if client and guided_setup.interactive(ctx) and not paired(ctx.config):
+        offer_restore(ctx, binary)
+    ctx.log(
+        f'{TITLE}: ready. '
+        + ('Family members can get a slot here (Tailscale address ' + address + '). ' if host and address else '')
+        + 'Set it up on the dashboard\'s Family Nest page (it asks for your PIN).'
+    )
+
+
+# ---- restoring this home's folders on a new server, during setup
+
+
+def nest_folder(config):
+    """The nest's own folder on the app SSD (the runtime's nest::Place)."""
+    return mount_path(config['data_mount']) / NEST['folder']
+
+
+def paired(config):
+    return (nest_folder(config) / 'private' / 'client.json').exists()
+
+
+def job(name, wait=True):
+    """Run the nest job `name` (nekoserver-nest@<name>.service); True when it succeeded."""
+    unit = f'{NEST["unit"]}{name}.service'
+    command = ['systemctl', 'start', *([] if wait else ['--no-block']), unit]
+    return subprocess.run(command, capture_output=True, timeout=3600, check=False).returncode == 0
+
+
+def read_json(path):
+    try:
+        found = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def found_kits(binary, run=subprocess.run):
+    """The USB keys with a Recovery Kit on them: [{"kit", "label", "size"}] (nest-kit
+    --find mounts the ones not mounted, read-only, under KIT_MOUNTS to look)."""
+    done = run([str(binary), 'nest-kit', '--find', str(KIT_MOUNTS)], text=True, capture_output=True, timeout=300)
+    kits = []
+    for line in done.stdout.splitlines() if done.returncode == 0 else []:
+        try:
+            kits.append(json.loads(line))
+        except ValueError:
+            continue
+    return [kit for kit in kits if isinstance(kit, dict) and kit.get('kit')]
+
+
+def forget_kits():
+    """Unmount the USB keys setup mounted to look for a kit."""
+    if not KIT_MOUNTS.is_dir():
+        return
+    for mount in KIT_MOUNTS.iterdir():
+        subprocess.run(['umount', str(mount)], capture_output=True, timeout=60, check=False)
+        try:
+            mount.rmdir()
+        except OSError:
+            pass
+
+
+def opened_kit(binary, kit, passphrase, run=subprocess.run):
+    """The invite inside the Recovery Kit file `kit`, or None when the passphrase is wrong
+    (the passphrase goes on standard input, never on the command line)."""
+    done = run(
+        [str(binary), 'nest-kit', '--kit', str(kit)],
+        input=passphrase + '\n',
+        text=True,
+        capture_output=True,
+        timeout=120,
+    )
+    text = done.stdout.strip()
+    return text if done.returncode == 0 and text.startswith(NEST['invite_prefix']) else None
+
+
+def kit_label(kit):
+    size = kit.get('size') or 0
+    name = kit.get('label') or 'USB key'
+    return f'{name} ({size / 1e9:.0f} GB)' if size >= 1e9 else name
+
+
+def invite_from_kit(ctx, binary, prompt=None, ask=None):
+    """The invite of this home's Recovery Kit, from a USB key or typed; None when left."""
+    for _ in range(5):
+        kits = found_kits(binary)
+        choices = [(str(n), 'USB key: ' + kit_label(kit)) for n, kit in enumerate(kits, 1)]
+        choices += [('t', 'I will type the kit'), ('r', 'Look again'), ('s', 'Skip the restore')]
+        try:
+            answer = questions.ask('nest_kit_where', prompt, choices=choices).strip().lower()
+        except EOFError:
+            return None
+        if answer == 's':
+            return None
+        if answer == 'r' or not answer:
+            continue
+        if answer == 't':
+            with questions.shown('nest_kit_text'):
+                text = guided_setup.private_entry(
+                    questions.terminal('nest_kit_text'),
+                    lambda v: v.startswith(NEST['invite_prefix']),
+                    'That is not a Recovery Kit: it starts with NEST1-. Copy it again and paste it.',
+                    ask=ask,
+                )
+            if text:
+                return text
+            continue
+        if answer.isdecimal() and 1 <= int(answer) <= len(kits):
+            for _ in range(3):
+                with questions.shown('nest_kit_passphrase'):
+                    passphrase = guided_setup.private_entry(
+                        questions.terminal('nest_kit_passphrase'), lambda v: True, '', ask=ask
+                    )
+                if not passphrase:
+                    break
+                text = opened_kit(binary, kits[int(answer) - 1]['kit'], passphrase)
+                if text:
+                    return text
+                ctx.log('That passphrase does not open this kit. Type it again, exactly as it was chosen.')
+    return None
+
+
+def restore_point_label(point):
+    when = str(point.get('time', ''))[:16].replace('T', ' ')
+    paths = point.get('paths') or []
+    shown = ', '.join(paths[:3]) + (f' and {len(paths) - 3} more' if len(paths) > 3 else '')
+    return f'{when}: {shown}'
+
+
+def offer_restore(ctx, binary, prompt=None, ask=None):
+    """Setup's "Restore from a Family Nest": pair with the nest the Recovery Kit names,
+    test the connection, choose a restore point and start restoring it in the background.
+    Asked once; the dashboard's Family Nest page does all of it later too."""
+    section = ctx.config.setdefault('family_nest', {})
+    if section.get('restore_offered'):
+        return
+    wanted = questions.yes_no('nest_restore', prompt)
+    section['restore_offered'] = True
+    guided_setup.save_settings(ctx)
+    if not wanted:
+        return
+    try:
+        text = invite_from_kit(ctx, binary, prompt, ask)
+    finally:
+        forget_kits()
+    if not text:
+        ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores from a kit later too.')
+        return
+    folder = nest_folder(ctx.config)
+    ensure_directory(folder / 'private', 0o700)
+    atomic_write(folder / 'private' / 'pair-request.txt', text, 0o600)
+    if not job('pair') or not paired(ctx.config):
+        ctx.log(f'{TITLE}: the Recovery Kit could not be used. Try it again on the dashboard\'s Family Nest page.')
+        return
+    ctx.log(f'{TITLE}: testing the connection to the family nest...')
+    job('check')
+    check = read_json(folder / 'client' / 'check.json')
+    if check.get('result') != 'ok':
+        ctx.log(f'{TITLE}: {check.get("message") or "the family nest did not answer"}')
+        ctx.log('This server is paired with it: restore from the dashboard\'s Family Nest page once it answers.')
+        return
+    job('snapshots')
+    points = read_json(folder / 'client' / 'snapshots.json').get('snapshots') or []
+    if not points:
+        ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
+        return
+    choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
+    choices.append(('s', 'Skip the restore'))
+    try:
+        answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
+    except EOFError:
+        answer = 's'
+    if not answer.isdecimal() or not 1 <= int(answer) <= len(choices) - 1:
+        ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
+        return
+    point = points[int(answer) - 1]
+    start_restore(folder, point)
+    ctx.log(
+        f'{TITLE}: restoring {", ".join(point.get("paths") or [])} in the background. '
+        'The dashboard\'s Family Nest page shows how far it is; backups to the nest go on '
+        'with the same folders once it is done.'
+    )
+
+
+def start_restore(folder, point):
+    """Ask the nest job to restore `point` into its folders' places, and back those folders
+    up from now on when no folders are chosen yet."""
+    client = folder / 'client'
+    paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
+    settings_file = client / 'settings.json'
+    chosen = read_json(settings_file)
+    if not chosen.get('folders'):
+        chosen['folders'] = paths
+        atomic_json(settings_file, chosen)
+    atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
+    job('restore', wait=False)

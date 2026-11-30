@@ -1,5 +1,5 @@
 {
-  "project_name": "NekoServer v1.2.1",
+  "project_name": "NekoServer v2.0.0",
   "timezone": "UTC",
   "data_mount": "/srv/nekoserver",
   "media_mount": "/mnt/nekoserver-media",
@@ -207,6 +207,7 @@
       "server_os",
       "docker",
       "recovery_checkpoint",
+      "family_nest",
       "media",
       "photos",
       "photo_preservation",
@@ -360,6 +361,16 @@
       "server_os",
       "docker",
       "assistant"
+    ],
+    "family_nest": [
+      "system",
+      "storage",
+      "recovery",
+      "server_os",
+      "docker",
+      "tailscale",
+      "dashboard",
+      "family_nest"
     ]
   },
   "networking": {

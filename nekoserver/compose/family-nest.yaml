@@ -1,0 +1,27 @@
+# Family Nest (modules/family_nest.py, FAMILY-NEST.md): rest-server keeps the restic
+# backups of the family members this server has a slot for. Each slot is a disk image of
+# its own size, mounted under /srv/nekoserver-nest/<slot> (the runtime's nest job mounts
+# them before Docker starts): rslave lets a slot made later appear here without a restart.
+# Append-only: a family member's login can add backups, never delete or change one. Old
+# backups are removed by this server's own maintenance job, with a key of its own.
+# Private repositories: each login reaches its own slot only. The logins (hashes only)
+# are in the auth folder on the app SSD.
+# Its port is on this server's Tailscale address only: nothing on the home network or
+# the internet can reach it, and Tailscale's access rules decide which family member
+# may. Setup fills in the NEKO_ values; the defaults after ":-" are only for
+# `docker compose config` in CI.
+services:
+  rest-server:
+    image: restic/rest-server:0.14.0
+    container_name: nekoserver-nest
+    ports:
+      - "${NEKO_NEST_BIND:-127.0.0.1}:${NEKO_NEST_PORT:-8765}:8000"
+    environment:
+      PASSWORD_FILE: /auth/.htpasswd
+      OPTIONS: "--append-only --private-repos"
+    volumes:
+      - "${NEKO_NEST_MOUNTS:-/srv/nekoserver-nest}:/data:rslave"
+      - "${NEKO_NEST_AUTH:-/srv/nekoserver/nest/auth}:/auth"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true

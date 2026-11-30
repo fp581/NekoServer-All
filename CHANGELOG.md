@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.2, ..., 2.0.0-rc.1, 2.0.0).
+
+## v2.0.0-beta.1 — (in progress)
+
+A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-beta.1` and offered only to servers on the beta channel. Each later beta gets the next number (`-beta.2`, `-beta.3`); a tag is never moved or reused once pushed.
+
+### Added
+- **Family Nest: backups at a family member's server.** Switch it on on setup's first page (Optional extras) on both servers. The folders you choose are backed up every day, encrypted by restic, to a family member's NekoServer in another house over Tailscale, with no port opened on either router. In return your server keeps room for theirs. Everything is on the dashboard's new **Family Nest** page (it asks for the PIN). Guide: [FAMILY-NEST.md](nekoserver/FAMILY-NEST.md).
+  - **Slots with a fixed size.** The nest makes a slot per family with a size in GB; the room is set aside on the media drive and can never grow past it. An invite (one line, shown once) pairs the other server. The page shows the Tailscale access rule that lets only that family reach the backup service.
+  - **Backups can't be erased from the family's side.** The backup service is append-only; only the nest removes old restore points, by its own daily/weekly/monthly rule, after a dry run that lists exactly what goes, never while a backup is coming in.
+  - **Clear states.** Looking at files, Uploading, Waiting to retry, Backed up, Backed up with some files skipped, Failed. The last successful backup changes only once the nest confirms the restore point. A cut-off backup is tried again by itself (2 minutes up to an hour apart, 8 tries, also after a restart). A full slot or a refused login is said at once, and the earlier backups stay safe. At 95% both servers say the slot is nearly full.
+  - **Connection test** that tells apart a nest that is offline, a backup service that does not answer, and a refused login, and says whether the connection is direct or through a Tailscale relay.
+  - **Upload speed limit** in Mbps, so a backup leaves room on the home's internet.
+  - **Restore** of any restore point into a new folder, checked file by file.
+  - **Recovery Kit**, saved encrypted with a passphrase on a USB key (or kept as a line of text), so a new server can get the backups back.
+- **Restore from a Family Nest during setup.** On a server that replaces a lost one, setup asks right after Tailscale and the drives, before the apps: choose the USB key with the Recovery Kit from a list (and type its passphrase), or type the kit. Setup pairs, tests the connection, lists the restore points and restores the chosen one into the folders' places in the background, never over files that are there.
+
 ## v1.2.1 — (in progress)
 
 A clear way to update a server that runs an older release.

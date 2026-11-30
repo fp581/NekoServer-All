@@ -71,6 +71,7 @@ STEPS = {
     'host_backup': 'Nightly settings backup',
     'maintenance': 'Weekly app updates and a monthly backup check',
     'backup_cards': 'Backup cards',
+    'family_nest': 'Family Nest',
 }
 
 # The headings the steps are shown under while setup runs (setup_stages.grouped), in
@@ -110,6 +111,7 @@ STEP_GROUPS = (
             'host_backup',
             'maintenance',
             'backup_cards',
+            'family_nest',
         ),
     ),
     ('Checks', ('media_monitor', 'heartbeat', 'notifications')),
@@ -389,7 +391,7 @@ def show_first_page(config, output, more=False):
         chosen = [extra['title'] for _, extra, on in folded if on]
         output(
             f'More options ({folded[0][0]} to {folded[-1][0]}): a TV, phone alerts, an outage warning, an AI '
-            'assistant, a NAS, backup cards. Type m to see them.'
+            'assistant, a Family Nest, a NAS, backup cards. Type m to see them.'
         )
         output('  Switched on: ' + (', '.join(chosen) if chosen else 'none') + '.')
     return explanations.shown()

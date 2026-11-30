@@ -709,6 +709,9 @@ mod tests {
         assert_eq!(release_version("0.47.4-beta"), Some(((0, 47, 4), true)));
         assert_eq!(release_version("v0.47.0-Beta"), Some(((0, 47, 0), true)));
         assert_eq!(release_version("0.48.0"), Some(((0, 48, 0), false)));
+        // The numbered pre-releases from 2.0.0 on: never moved, the next one gets the next number.
+        assert_eq!(release_version("v2.0.0-beta.1"), Some(((2, 0, 0), true)));
+        assert_eq!(release_version("v2.0.0-rc.1"), Some(((2, 0, 0), true)));
         for typo in [
             "v0.47.4-bata",
             "V0.47.4",
