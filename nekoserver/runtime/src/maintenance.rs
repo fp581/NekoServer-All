@@ -2012,8 +2012,8 @@ fn resumable(journal: &Value, cfg: &Value) -> bool {
         && journal["media_mount"] == cfg["media_mount"]
         && journal["version"]
             .as_str()
-            .and_then(release)
-            .is_some_and(|v| Some(v) <= release(VERSION))
+            .and_then(crate::updates::release_rank)
+            .is_some_and(|v| Some(v) <= crate::updates::release_rank(VERSION))
         && journal["phase"].as_str().is_some_and(|p| {
             [
                 "snapshot",
@@ -2045,12 +2045,6 @@ fn finish_committed(journal: &Value, snapshot: &Path, data: &Path) {
             println!("App update: {app} is installed, but it could not be noted ({e}); the next check notes it");
         }
     }
-}
-/// "0.39.5" as (0, 39, 5), to compare releases.
-fn release(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.split('.').map(|p| p.parse::<u64>().ok());
-    let found = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(found)
 }
 /// The update stands: finish opening the apps up, never roll back.
 fn resume_committed(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
@@ -8708,8 +8702,12 @@ pub(crate) mod tests {
         let mut strange = journal.clone();
         strange["phase"] = json!("migrating");
         assert!(!resumable(&strange, &cfg));
-        assert_eq!(release("0.39.5"), Some((0, 39, 5)));
-        assert_eq!(release("0.39"), None);
+        // A journal a beta wrote is read by that beta and those after it (2.0.0-beta.2 here).
+        let mut beta = journal.clone();
+        beta["version"] = json!("2.0.0-beta.1");
+        assert!(resumable(&beta, &cfg));
+        beta["version"] = json!("0.39");
+        assert!(!resumable(&beta, &cfg));
         let mut other = journal.clone();
         other["storage"]["data_ssd"]["uuid"] = json!("b");
         assert!(!resumable(&other, &cfg));

@@ -26,7 +26,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from neko_common import MY_SETTINGS, SHARED, VERSION
+from neko_common import MY_SETTINGS, RELEASE_NUMBER, SHARED, VERSION, tag_rank
 
 ROOT = Path(__file__).resolve().parent
 # The list the dashboard's daily check reads (runtime/src/updates.rs RELEASES).
@@ -38,34 +38,31 @@ TAG = re.compile(SHARED['release_tag'])
 
 
 def version(tag):
-    """((1, 2, 0), beta) from a release's tag, or None for a tag that is no release."""
+    """(rank, beta) of a release's tag: the rank as neko_common.tag_rank gives it, and
+    whether the tag is a beta or a release candidate. None for a tag that is no release."""
     match = TAG.fullmatch(str(tag))
-    if not match:
-        return None
-    return tuple(int(n) for n in match.groups()[:3]), match.group(4) is not None
-
-
-def numbers(text):
-    return tuple(int(n) for n in text.split('.'))
+    return (tag_rank(tag), match.group(4) is not None) if match else None
 
 
 def newest(releases, channel, current):
     """The tag of the newest release newer than `current` on `channel`, or None: the
     dashboard's rule (updates.rs newest_release). Never a draft; on the stable channel
-    never a beta, nor a release GitHub marks as a pre-release."""
+    never a beta, nor a release GitHub marks as a pre-release. A server on 2.0.0-beta.1 is
+    offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0."""
     best = None
+    here = tag_rank(current)
     for release in releases if isinstance(releases, list) else []:
         if not isinstance(release, dict) or release.get('draft'):
             continue
         found = version(release.get('tag_name', ''))
-        if found is None:
+        if found is None or here is None:
             continue
-        found_numbers, beta = found
+        rank, beta = found
         if channel != 'beta' and (beta or release.get('prerelease')):
             continue
-        rank = (found_numbers, not beta)
-        if found_numbers > numbers(current) and (best is None or rank > best[0]):
-            best = (rank, release['tag_name'])
+        # Of an old beta and a release of the same numbers ("v0.47.0-Beta", "v0.47.0"), the release.
+        if rank > here and (best is None or (rank, not beta) > best[0]):
+            best = ((rank, not beta), release['tag_name'])
     return best[1] if best else None
 
 
@@ -112,7 +109,7 @@ def folder_version(root=ROOT):
         text = (root / 'neko_common.py').read_text()
     except OSError:
         return None
-    match = re.search(r"^VERSION = '(\d+\.\d+\.\d+)'", text, re.MULTILINE)
+    match = re.search(r"^VERSION = '(" + RELEASE_NUMBER + ")'", text, re.MULTILINE)
     return match.group(1) if match else None
 
 
@@ -122,7 +119,7 @@ def brought_up_to_date(root, tag, run=subprocess.run):
     user = owner(root)
     pulled = git(root, 'pull', '--ff-only', '--quiet', run=run, user=user)
     now = folder_version(root)
-    if pulled.returncode == 0 and now is not None and numbers(now) >= version(tag)[0]:
+    if pulled.returncode == 0 and now is not None and tag_rank(now) >= tag_rank(tag):
         print(f'This folder now holds NekoServer {now}.')
         return True
     why = (pulled.stderr or pulled.stdout or '').strip().splitlines()

@@ -7,7 +7,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 DynamicUser=yes
-ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime serve --assets /usr/local/lib/nekoserver-dashboard/v2.0.0/dashboard --prefs /var/lib/private/nekoserver-dashboard-prefs --status /run/nekoserver-dashboard/status.json --port 8787
+ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0-beta.2/nekoserver-runtime serve --assets /usr/local/lib/nekoserver-dashboard/v2.0.0-beta.2/dashboard --prefs /var/lib/private/nekoserver-dashboard-prefs --status /run/nekoserver-dashboard/status.json --port 8787
 StateDirectory=nekoserver-dashboard-prefs
 StateDirectoryMode=0700
 Restart=always

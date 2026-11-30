@@ -201,6 +201,7 @@
     "fix_copies": "Fix damaged backup copies",
     "cards": "From backup cards"
   },
+  "release_number": "([0-9]{1,6})\\.([0-9]{1,6})\\.([0-9]{1,6})(?:-(beta|rc)\\.([0-9]{1,6}))?",
   "release_tag": "v?([0-9]{1,6})\\.([0-9]{1,6})\\.([0-9]{1,6})(-?[Bb]eta(?:\\.[0-9]{1,6})?|-rc\\.[0-9]{1,6})?",
   "immich_targets": {
     "_about": "Where Immich's containers see the photo library (older and newer image) and the database. Checked by the snapshot's Compose rules (maintenance.rs immich_binds_ok) and by the acceptance check of the running containers (acceptance.py containers).",

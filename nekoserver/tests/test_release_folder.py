@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import release_folder
-from neko_common import VERSION
+from neko_common import VERSION, release_rank
 
 
 def release(tag, prerelease=False, draft=False):
@@ -22,7 +22,7 @@ def release(tag, prerelease=False, draft=False):
 
 
 def bumped(by=1):
-    major, minor, patch = (int(n) for n in VERSION.split('.'))
+    major, minor, patch = release_rank(VERSION)[:3]
     return f'v{major}.{minor + by}.0'
 
 

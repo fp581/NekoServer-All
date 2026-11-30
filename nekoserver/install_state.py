@@ -17,10 +17,20 @@ value: only what kind of thing was found, where, which release, and which steps 
 
 import json
 import os
-import re
 from pathlib import Path
 
-from neko_common import OPTIONAL_STEPS, MY_SETTINGS, RECOVERY, SETTINGS_TEMPLATE, SYSTEMD_UNITS, VERSION, mount_path
+from neko_common import (
+    MY_SETTINGS,
+    OPTIONAL_STEPS,
+    RECOVERY,
+    RELEASE_IN_PATH,
+    SETTINGS_TEMPLATE,
+    SYSTEMD_UNITS,
+    VERSION,
+    mount_path,
+    release_name,
+    release_rank,
+)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -41,8 +51,6 @@ DATA_MOUNT = '/srv/nekoserver'  # the app drive's folder when the settings name 
 BY_UUID = Path('/dev/disk/by-uuid')  # each connected filesystem by its UUID (storage.BY_UUID)
 DRIVE_ROLES = ('data_ssd', 'media_hdd')  # the two drives of the settings (storage.DRIVES)
 JOURNALS = ((UPGRADE, RECOVERY['upgrade'][0]), (DRIVE_MOVE, MIGRATE_JOURNAL))
-RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
-RELEASE_IN_UNIT = re.compile(r'/v(\d{1,9})\.(\d{1,9})\.(\d{1,9})/')  # as upgrade.RELEASE_IN_PATH
 BUNDLE_MANIFEST = 'release-manifest.json'  # beside each release kept on the app drive
 # How a step ended that needs nothing more (wizard.settled), and one that waits for the
 # person, which a server can live with (wizard.sorted_steps "waiting").
@@ -52,13 +60,13 @@ LONGEST_FILE = 2_000_000
 
 
 def numbers(text):
-    """(0, 50, 0) from "0.50.0" or "v0.50.0"; None for anything else."""
-    match = RELEASE.fullmatch('v' + str(text).lstrip('v'))
-    return tuple(int(n) for n in match.groups()) if match else None
+    """A release's rank (neko_common.release_rank) from "0.50.0", "v0.50.0" or
+    "v2.0.0-beta.2"; None for anything else."""
+    return release_rank('v' + str(text).lstrip('v'))
 
 
 def words(version):
-    return '.'.join(str(n) for n in version) if version else None
+    return release_name(version) if version else None
 
 
 def read_object(path):
@@ -113,7 +121,7 @@ def unit_versions(units):
             text = unit.read_text(errors='replace') if unit.is_file() else ''
         except OSError:
             continue
-        found.update(tuple(int(n) for n in match) for match in RELEASE_IN_UNIT.findall(text))
+        found.update(release_rank(number) for number in RELEASE_IN_PATH.findall(text))
     return any_unit, sorted(found)
 
 

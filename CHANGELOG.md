@@ -2,11 +2,17 @@
 
 ## [Unreleased]
 
-Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.2, ..., 2.0.0-rc.1, 2.0.0).
+Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.3, ..., 2.0.0-rc.1, 2.0.0).
 
+## v2.0.0-beta.2 — (in progress)
+
+### Fixed
 - **Every fix of 1.2.3 is in the beta too** (see v1.2.3 below): upgrades from the dashboard finish connecting the apps, streaming and its TMDB key after an upgrade, deleting films and shows in Jellyfin, an upgrade with a backup switched off, and the dashboard's **Add them** and TMDB key buttons.
+- **A server on a beta is offered the next one.** The code now knows which beta it is (2.0.0-beta.2, not only 2.0.0), so a server on 2.0.0-beta.1 is offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. Each beta keeps its own folder on the SSD (`installer/releases/v2.0.0-beta.2`), so a beta that fails its check puts the one before back, as a release does.
 
-## v2.0.0-beta.1 — (in progress)
+## v2.0.0-beta.1
+
+**Use 2.0.0-beta.2 instead.** The `v2.0.0-beta.1` tag was made from `main` (1.2.1), not from the beta, so it holds 1.2.1's code. No server is offered it (1.2.1 does not read numbered beta tags), and an upgrade to it by hand stops with "The download says it is 1.2.1", changing nothing.
 
 A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-beta.1` and offered only to servers on the beta channel. Each later beta gets the next number (`-beta.2`, `-beta.3`); a tag is never moved or reused once pushed.
 

@@ -278,7 +278,8 @@ RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
 
 
 def made_with(config):
-    """The release whose template the settings file was made from ("project_name"), or None."""
+    """The numbers of the release whose template the settings file was made from
+    ("project_name": "NekoServer v2.0.0-beta.2" gives (2, 0, 0)), or None."""
     match = RELEASE.search(str(config.get('project_name', '')))
     return tuple(int(n) for n in match.groups()) if match else None
 

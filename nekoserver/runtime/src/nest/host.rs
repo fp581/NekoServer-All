@@ -437,8 +437,12 @@ fn start_service(place: &Place) -> Result<()> {
     tool(&up, "", 600)
 }
 
-/// nekoserver-nest@mount.service, at every start: each slot mounted, then the service.
-pub fn mount_all(place: &Place) -> Result<()> {
+/// Each slot mounted (a slot mounted already is left as it is); with `start`, then the
+/// backup service started too. nekoserver-nest@mount.service runs this at every start,
+/// before Docker, so without `start`: Docker starts the service itself, and the tick
+/// (every 10 minutes) starts it again when it could not bind its Tailscale address yet
+/// because Tailscale came up after Docker.
+pub fn mount_all(place: &Place, start: bool) -> Result<()> {
     let list = slots(place);
     let mut failed = vec![];
     for slot in &list {
@@ -447,7 +451,7 @@ pub fn mount_all(place: &Place) -> Result<()> {
             failed.push(format!("{id}: {e}"));
         }
     }
-    if !list.is_empty() {
+    if start && !list.is_empty() {
         start_service(place)?;
     }
     match failed.is_empty() {
@@ -677,7 +681,7 @@ pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
-    let _ = mount_all(place);
+    let _ = mount_all(place, true);
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
     let time = settings["maintenance_time"]

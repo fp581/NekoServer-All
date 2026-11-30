@@ -166,7 +166,7 @@ pub fn run(args: &Args) -> Result<()> {
         "slot" => host::create_requested(&place),
         "preview" => host::preview_requested(&place),
         "maintain" => host::maintain_all(&place, true),
-        "mount" => host::mount_all(&place),
+        "mount" => host::mount_all(&place, false),
         "pair" => page::pair_requested(&place),
         _ => Err(Error::new("Unknown Family Nest job")),
     }

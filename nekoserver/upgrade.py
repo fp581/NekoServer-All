@@ -45,6 +45,8 @@ from neko_common import (
     DASHBOARD_DEFAULT_PORT,
     MAINTENANCE_JOURNAL,
     OPERATION_LOCK,
+    RELEASE_IN_PATH,
+    RELEASE_NUMBER,
     VERSION,
     atomic_json,
     atomic_write,
@@ -57,8 +59,10 @@ from neko_common import (
     hold_operation,
     mount_path,
     read_journal,
+    release_name,
     safe_path,
     settings_path,
+    tag_rank,
 )
 from neko_common import mounted_here
 
@@ -88,9 +92,8 @@ CUT_OFF = (
 
 
 def numbers(text):
-    """(1, 0, 0) from "v1.0.0" or "1.0.0"; None for anything else."""
-    match = TAG.fullmatch(text)
-    return tuple(int(n) for n in match.groups()[:3]) if match else None
+    """A release's rank from its tag or number (neko_common.tag_rank)."""
+    return tag_rank(text)
 
 
 def record(phase, journal=JOURNAL, **more):
@@ -183,7 +186,7 @@ def download(tag, work, get=fetch):
     if len(tops) != 1 or not (tops[0] / 'nekoserver/install.sh').is_file():
         raise RuntimeError(f'The download of {tag} is not a NekoServer release; nothing was changed')
     project = tops[0] / 'nekoserver'
-    found = re.search(r"^VERSION = '([0-9.]+)'$", (project / 'neko_common.py').read_text(), re.MULTILINE)
+    found = re.search(r"^VERSION = '([0-9a-z.-]+)'$", (project / 'neko_common.py').read_text(), re.MULTILINE)
     if not found or numbers(found[1]) != numbers(tag):
         raise RuntimeError(
             f'The download says it is {found[1] if found else "no release"}, not {tag}; nothing was changed'
@@ -197,10 +200,10 @@ def ssd(config):
 
 
 def kept_release(config, folder):
-    """A release's copy on the SSD (installer/releases/v<numbers>), checked to be one."""
+    """A release's copy on the SSD (installer/releases/v<number>), checked to be one."""
     releases = ssd(config) / RELEASES
     path = safe_path(Path(folder))
-    if path.parent != releases or not re.fullmatch(r'v\d+\.\d+\.\d+', path.name):
+    if path.parent != releases or not re.fullmatch('v' + RELEASE_NUMBER, path.name):
         raise RuntimeError(f'Not a kept NekoServer release: {folder}')
     return path
 
@@ -369,7 +372,7 @@ def works_on(config, tag, before, version_now, running_now):
     lost = sorted(set(before) - steps_done(config) - {ASSISTANT})
     if lost:
         return 'these steps worked before and do not now: ' + ', '.join(lost)
-    wanted = '.'.join(str(n) for n in numbers(tag))
+    wanted = release_name(numbers(tag))
     if version_now(wanted) != wanted:
         return f'the dashboard does not answer with {wanted}'
     behind = running_now(wanted)
@@ -398,9 +401,6 @@ def dashboard_version(config, version, timeout=10):
             return json.loads(answer.read(4_000_000)).get('version')
     except (OSError, ValueError):
         return None
-
-
-RELEASE_IN_PATH = re.compile(r'/v(\d+\.\d+\.\d+)/')
 
 
 def services_behind(version, units=UNITS):
@@ -534,7 +534,7 @@ def units_before(saved, previous, units=None):
     added (ADDED_SINCE)."""
     if isinstance(saved.get('units'), list):
         return set(saved['units'])
-    older = numbers(previous.name) or (0, 0, 0)
+    older = (numbers(previous.name) or (0, 0, 0))[:3]
     return {u.name for u in installed_units(units) if ADDED_SINCE.get(u.name, (0, 0, 0)) <= older}
 
 

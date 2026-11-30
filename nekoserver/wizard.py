@@ -28,6 +28,7 @@ from neko_common import (
     dashboard_port,
     media_services,
     mount_path,
+    release_rank,
     safe_path,
     settings_path,
 )
@@ -35,7 +36,6 @@ from neko_common import (
 ROOT = Path(__file__).resolve().parent
 SETTINGS = 'my-config.json'
 TEMPLATE = 'config.json'  # the settings template; also the name of the copy on the SSD
-RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
 
 STEPS = {
     'system': 'System check',
@@ -195,9 +195,10 @@ def prepare_settings(root=ROOT, account=None):
 
 
 def release_version(name, prefix=''):
-    """(major, minor, patch) of a folder named prefix + 'v1.2.3', else None."""
-    match = RELEASE.fullmatch(name[len(prefix) :]) if name.startswith(prefix) else None
-    return tuple(int(n) for n in match.groups()) if match else None
+    """The rank (neko_common.release_rank) of a folder named prefix + 'v1.2.3' (or
+    'v2.0.0-beta.2'), else None."""
+    rest = name[len(prefix) :] if name.startswith(prefix) else ''
+    return release_rank(rest) if rest.startswith('v') else None
 
 
 def earlier_candidates(root=ROOT):

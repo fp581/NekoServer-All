@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0'
+VERSION = '2.0.0-beta.2'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -165,6 +165,44 @@ def unknown_zone(value):
 # The facts setup shares with the runtime (runtime/src/shared.json, built into it): one
 # copy, so the two can never disagree.
 SHARED = json.loads((Path(__file__).resolve().parent / 'runtime/src/shared.json').read_text())
+
+# A release's number as the code and its folders name it: 2.0.0, or a numbered pre-release
+# from 2.0.0 on, 2.0.0-beta.2 or 2.0.0-rc.1 (shared.json "release_number"; a tag adds "v").
+RELEASE_NUMBER = SHARED['release_number']
+PRE_RELEASE_STAGES = {'beta': 0, 'rc': 1}  # then the release itself
+
+
+def release_rank(text):
+    """(2, 0, 0, 0, 2) from "2.0.0-beta.2" or "v2.0.0-beta.2": the numbers, the stage
+    (0 a beta, 1 a release candidate, 2 the release itself) and the pre-release's own
+    number. Ranks sort as SemVer does: 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-rc.1 < 2.0.0.
+    None for anything else."""
+    match = re.fullmatch('v?' + RELEASE_NUMBER, str(text))
+    if not match:
+        return None
+    major, minor, patch, stage, number = match.groups()
+    return int(major), int(minor), int(patch), PRE_RELEASE_STAGES.get(stage, 2), int(number or 0)
+
+
+def tag_rank(text):
+    """A release's rank from its tag or number: "v2.0.0-beta.2", "1.0.0". The tags of the
+    betas before 2.0.0 ("v0.46.1-beta", "v0.43.0Beta") rank as the release of their
+    numbers, as they always did. None for anything else (a typo is no release)."""
+    found = release_rank(text)
+    match = None if found else re.fullmatch(SHARED['release_tag'], str(text))
+    return found or (tuple(int(n) for n in match.groups()[:3]) + (2, 0) if match else None)
+
+
+def release_name(rank):
+    """ "2.0.0-beta.2" from (2, 0, 0, 0, 2): release_rank the other way. Numbers alone,
+    (1, 2, 3), are that release."""
+    major, minor, patch, stage, number = (*rank, 2, 0)[:5]
+    stages = {n: name for name, n in PRE_RELEASE_STAGES.items()}
+    return f'{major}.{minor}.{patch}' + (f'-{stages[stage]}.{number}' if stage in stages else '')
+
+
+# A release's own folder in a path, with its number in the one group: /v1.1.0/, /v2.0.0-beta.2/.
+RELEASE_IN_PATH = re.compile(r'/v(\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:beta|rc)\.\d{1,6})?)/')
 # Every app NekoServer can install: {id: (name, what it's for, local port)}. The one
 # list the installer, checks, dashboard and runtime take names and ports from.
 APPS = {app['id']: (app['name'], app['role'], app['port']) for app in SHARED['apps']}
