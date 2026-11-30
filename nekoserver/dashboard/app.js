@@ -3065,6 +3065,11 @@ function nestUsage(usage, words) {
   }
   return nodes;
 }
+// A slot's size in GB, which the server sends as a number: text() takes only words, and
+// gave the person "601 KB of ? GB used" for a 2 GB slot (seen on a beta.2 VM).
+function slotSize(n) {
+  return Number.isFinite(n) ? String(n) : '?';
+}
 function nestBackupCard(c) {
   const status = object(c.status),
     nest = object(c.nest);
@@ -3075,7 +3080,7 @@ function nestBackupCard(c) {
   card.append(...nestStatusLines(status));
   card.append(el('p', '', 'Last successful backup: ' + when(object(status.last_success).at)));
   const used = object(status.usage);
-  card.append(...nestUsage(used, bytes(used.bytes) + ' of ' + text(nest.quota_gb, '?') + ' GB used'));
+  card.append(...nestUsage(used, bytes(used.bytes) + ' of ' + slotSize(nest.quota_gb ?? used.quota_gb) + ' GB used'));
   const run = keyed(
     button('Back up now', () => void nestAsk('nest-backup'), 'button small'),
     'nest-backup'
@@ -3467,7 +3472,7 @@ function nestSlotChange(slot) {
   box.append(
     el('summary', '', 'Change size or remove'),
     field(
-      'New size (GB), now ' + text(slot.quota_gb, '?') + ' GB',
+      'New size (GB), now ' + slotSize(slot.quota_gb) + ' GB',
       grown,
       'A slot only grows. Tell ' + text(slot.name, 'them') + ' the new size: they enter it under their own settings.'
     ),
