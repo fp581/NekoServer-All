@@ -190,11 +190,14 @@ def prowlarr_call(key, path, method='GET', payload=None, seconds=180):
 
 
 def answers_directly(key, entry):
-    """Whether Prowlarr's test of the source passes without Byparr's tag."""
+    """Whether Prowlarr's test of the source passes without Byparr's tag. A refusal is
+    the answer "no": prowlarr_call raises Failed for it (never HTTPError, which this
+    waited for), so a site Cloudflare did turn away stopped the whole check instead of
+    being counted (CI, 2026-11-30: "Unable to access apibay.org, blocked by CloudFlare")."""
     try:
         prowlarr_call(key, '/api/v1/indexer/test', 'POST', {**entry, 'tags': []})
         return True
-    except urllib.error.HTTPError:
+    except Failed:
         return False
 
 
