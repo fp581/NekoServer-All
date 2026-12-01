@@ -722,6 +722,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     if stuck:
         # The older setup never runs beside a newer release's service still at work (it
         # ran first before, and the failure was only said after it: the review of 0.47.2).
+        # Still "going_back": some services may be removed already, and resume finishes it.
         out(
             'These services of the newer release did not stop: '
             + ', '.join(stuck)
@@ -746,6 +747,9 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
             f'The upgrade to {to} {why}'
         )
         return 1
+    # Said apart from a way back cut off (still "going_back"): this one ended, and a person
+    # who then sets a release up by hand may close the record at the next start (settled).
+    record('back_failed', journal)
     out(
         f'Putting {previous.name} back did not pass either: {problem}. Run  sudo bash install.sh  in {previous} '
         f'(it carries on where it stopped); the log: {log_file}. App updates and the monthly check wait until then.'
@@ -832,7 +836,17 @@ def resume_held(settings, out, setup, journal):
     out('An upgrade was cut off before it was checked; putting ' + previous.name + ' back')
     log_file = upgrade_log(ssd(config) / UPGRADES, saved.get('to') or 'resume')
     before = [step for step in saved.get('before') or [] if isinstance(step, str)]
+    settings = settings_of(previous, settings)
     return go_back(previous, settings, owner(config), log_file, out, setup, journal, before)
+
+
+def settings_of(release, settings):
+    """The settings file the way back gives `release`'s setup: the one in its own folder.
+    The resume service runs from the newer release once its setup has rewritten it, with
+    that release's settings file, written in its own format; the older setup was handed
+    it. The file given (`settings`) when the release has none of that name."""
+    own = release / Path(str(settings)).name
+    return own if own.is_file() else settings
 
 
 def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=False):
@@ -855,6 +869,12 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     wanted, here = numbers(str(saved.get('to') or '')), numbers(VERSION)
     back = by_hand and here == numbers(Path(str(saved.get('previous') or '')).name)
     if not wanted or not (here >= wanted or back):
+        return False
+    if not by_hand and saved.get('phase') == 'going_back':
+        # The way back had begun: it may have removed the newer release's services already
+        # (added_units). Cut off then (a power cut), the next start found the newer release
+        # passing its check and closed the record on it, with those services gone. A way
+        # back that began is finished. (One that ended without passing is "back_failed".)
         return False
     if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
         # At a start, the release running this may be the failed one itself: the way back
