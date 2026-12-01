@@ -650,6 +650,14 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
                 "The backup names {path}, one of the system's own folders: Family Nest never backs those up, so this restore is refused"
             )));
         }
+        // Its folder's parent missing: the drive it lived on (or the account) is not on this
+        // server. Restored in its place, restic made the whole path on the system disk and
+        // could fill it: refused, with what to do.
+        if !folder.parent().is_some_and(Path::is_dir) {
+            return Err(Error::new(&format!(
+                "{path} was on a drive (or in an account) this server does not have. Connect that drive and try again, or restore it from the dashboard's Family Nest page into a folder you choose"
+            )));
+        }
         let taken =
             (folder.is_dir() && std::fs::read_dir(folder)?.next().is_some()) || folder.is_file();
         if taken {
