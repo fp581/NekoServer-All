@@ -6,11 +6,11 @@ burglary that takes your server leaves a copy across town.
 
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
   router, also behind a provider's shared address (CGNAT). No port is opened.
-- **Encrypted before it leaves.** restic encrypts every backup on your server, so nothing
-  readable travels or lies on the nest's drive. **But the nest can open them:** to remove
-  old backups, the nest's server keeps a restic key of its own for each slot, and with it
-  (and root on that server) your files can be read. Use Family Nest with someone you would
-  trust with a spare key to your home.
+- **Encrypted before it leaves.** Your files are encrypted on your server before they are
+  sent. The person who keeps your nest can't browse or open them from their dashboard or
+  their file folders. Their server keeps a key only to remove your old backups; using it
+  would take their server's admin password and working by hand in a terminal. Choose a
+  nest you trust.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.
@@ -224,8 +224,8 @@ Recovery Kit**, pair, then **Restore files**.
   (`<app SSD>/nest/private`, mode 600). They are never in a command line, a log or
   `my-config.json`; restic's own messages are cleaned of them before they are saved.
 - The nest's own login to each slot (to remove old backups) is a separate restic key that
-  never leaves the nest. It opens the slot's backups like the family's own key does
-  (restic has one master key per repository), so the nest's owner could read them.
+  never leaves the nest (root only). Like the family's own key, it opens the slot's
+  repository: restic has one master key per repository.
 - The backup service listens on the nest's Tailscale address only, never the home network.
 
 ## Test results
