@@ -927,7 +927,7 @@ class UpgradeTests(unittest.TestCase):
         Cut off before the older setup marked a step running (a power cut, systemctl stop),
         the next start found the server whole and closed the record (settled), so the link
         stayed at the copy's name for good: the guard could not see this release, and every
-        later setup of it refused the link ("Refusing symlink path"). Since 2.0.0-rc.1 a
+        later setup of it refused the link ("Refusing symlink path"). Since 1.2.7 a
         way back cut off is finished (it may have removed the newer release's services), and
         the copy gets its name back when it ends."""
         copy = self.hidden_by_a_cut_off_way_back(linked=True)

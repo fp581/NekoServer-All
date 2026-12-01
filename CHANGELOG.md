@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.2.7
+
+Three fixes to the monthly check and upgrades, found while testing 2.0.0.
+
+### Fixed
+- **A monthly check that did not finish is said on the dashboard.** One stuck for hours (tried again every hour, with the nightly backups and setup waiting for it) showed nothing; its row on Backups now fails with the step it stopped at and what waits for it, and Needs attention lists it.
+- **The three monthly snapshots kept are of three different months.** A monthly check run again in the same month (by hand, or on the next nights after a failure) pushed earlier months' snapshots out; it now replaces that month's.
+- **An upgrade cut off while it was being undone is finished.** The next start could close it on the newer release with its services already removed. And the older release's setup now gets its own settings file on the way back, not the newer release's.
+
+### Tests
+- Setup for real upgrades from **v1.2.6** too.
+
 ## v1.2.6
 
 The monthly check and upgrades recover well on a slow or busy server, and the dashboard's PIN is harder to wear down.
