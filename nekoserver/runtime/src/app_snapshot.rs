@@ -674,8 +674,11 @@ fn no_other_writer(containers: &[Value], names: &[String], data: &Path) -> Resul
 }
 /// The running apps stopped, and every app stopped cleanly (not killed, not out of memory).
 fn stop_cleanly(running: &[Value], containers: &[Value]) -> Result<()> {
+    // Two minutes to stop: a big Jellyfin or Arr database took longer than the 30 seconds
+    // there were on a slow PC, was killed at the limit (exit 137), and the night's whole
+    // backup failed. A killed app is still refused below: never a copy of a half write.
     for row in running {
-        docker(&["stop", "--time", "30", row["id"].as_str().unwrap()])?;
+        docker(&["stop", "--time", "120", row["id"].as_str().unwrap()])?;
     }
     for row in containers {
         let v = inspect(row["id"].as_str().unwrap())?;
