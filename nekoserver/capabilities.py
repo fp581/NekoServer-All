@@ -324,7 +324,7 @@ def upgrade_runs_setup_from(root, journal=None):
         return False
     if not isinstance(saved, dict) or saved.get('format') != 'neko-upgrade-v1':
         return False
-    if saved.get('phase') not in ('installing', 'verifying', 'failed', 'going_back'):
+    if saved.get('phase') not in ('installing', 'verifying', 'failed', 'going_back', 'back_failed'):
         return False
     named = [saved.get(key) for key in ('project', 'previous')]
     return any(isinstance(p, str) and p and Path(p).resolve() == Path(root).resolve() for p in named)

@@ -1631,7 +1631,38 @@ fn job_row(
     // schedule's, an upgrade's own instance).
     let mut row = json!({"id":key,"name":name,"status":state,"last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":reason,"restore":restore_tests(cfg,key),"unit":format!("{}.service", job.unit)});
     job.mark(&mut row, state, away);
+    if let Some(stuck) = unfinished_night(Path::new(common::journal("maintenance")), key, now) {
+        row["status"] = json!("fail");
+        row["reason"] = json!(stuck);
+        row["unit"] = json!(common::SHARED["recovery"]["maintenance"]["service"]);
+    }
     row
+}
+/// How long the monthly check's or the update night's record may stand before the page
+/// calls it stuck: a night that goes well closes it within a few hours.
+const NIGHT_RECORD_STUCK: f64 = 4.0 * 3600.0;
+/// Why the row of `key` ("maintenance" or "updates") fails when that night's record has
+/// stood for hours. A monthly check stuck this way (a health check that never passed)
+/// was tried every hour all day while every nightly backup and setup waited for it, and
+/// the dashboard said nothing (1.2.4, on a real server).
+fn unfinished_night(journal: &Path, key: &str, now: f64) -> Option<String> {
+    let since = modified_at(journal)?;
+    if now - since < NIGHT_RECORD_STUCK {
+        return None;
+    }
+    let record = common::json(journal, 2_000_000);
+    let audit = record["kind"] == "audit";
+    if key != if audit { "maintenance" } else { "updates" } {
+        return None;
+    }
+    let what = if audit {
+        "The monthly check"
+    } else {
+        "The update night"
+    };
+    let phase = record["phase"].as_str().unwrap_or("its last step");
+    let hours = ((now - since) / 3600.0).floor();
+    Some(format!("{what} did not finish: it stopped at \"{phase}\" {hours:.0} hours ago and is tried again every hour. Until it finishes, the nightly backups and setup wait for it. Its log: sudo journalctl -u {}", common::SHARED["recovery"]["maintenance"]["service"].as_str().unwrap_or("nekoserver-maintenance-resume.service")))
 }
 /// What the dashboard knows of one job: its report, its schedule and whether it is
 /// overdue.
@@ -4554,6 +4585,43 @@ mod os_tests {
         let beside = json!({"music": {"backup_enabled": false}, "locations": {"music": "media"}});
         assert!(retired(&beside, "music").is_some());
     }
+    #[test]
+    fn a_monthly_record_left_for_hours_is_said_on_its_row() {
+        let dir = std::env::temp_dir().join(format!("neko-stuck-night-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("maintenance-resume.json");
+        fs::write(&record, r#"{"kind": "audit", "phase": "restoring"}"#).unwrap();
+        let written = modified_at(&record).unwrap();
+        // Fresh: a night at work, not stuck.
+        assert_eq!(
+            unfinished_night(&record, "maintenance", written + 60.0),
+            None
+        );
+        let later = written + 5.0 * 3600.0;
+        let said = unfinished_night(&record, "maintenance", later).unwrap();
+        assert!(
+            said.starts_with("The monthly check did not finish"),
+            "{said}"
+        );
+        assert!(said.contains("\"restoring\" 5 hours ago"), "{said}");
+        assert!(said.contains("nightly backups and setup wait"), "{said}");
+        // Said on the monthly check's row only; an update night's on the updates row.
+        assert_eq!(unfinished_night(&record, "updates", later), None);
+        fs::write(&record, r#"{"kind": "update", "phase": "updating"}"#).unwrap();
+        let said = unfinished_night(
+            &record,
+            "updates",
+            modified_at(&record).unwrap() + 5.0 * 3600.0,
+        );
+        assert!(said.unwrap().starts_with("The update night did not finish"));
+        // No record: nothing to say.
+        assert_eq!(
+            unfinished_night(&dir.join("none.json"), "maintenance", later),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn jobs_of_a_switched_off_app_are_retired_not_overdue() {
         let both = json!({"photos":{"deploy_immich":true},"nextcloud":{"enabled":true}});
