@@ -1036,6 +1036,19 @@ class UpgradeReportTests(unittest.TestCase):
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
 
+    def test_a_second_start_refused_leaves_the_running_upgrade_s_report_alone(self):
+        # The update night upgrading to one release, the Upgrade button pressed for another:
+        # the second start is refused by the lock, and its report wrote "fail" over the
+        # running one's (the dashboard called a working upgrade failed).
+        running = self.report(0, 'started')  # stands for the report of the one at work
+        self.journal.write_text(json.dumps({'to': NEWER}))
+        other = 'nekoserver-upgrade@v999.0.0'
+        got = upgrade.reported(
+            self.config, other, lambda out: 2, journal=self.journal, now=self.now, out=lambda line: None
+        )
+        self.assertEqual(got, 2)
+        self.assertEqual(json.loads(self.path.read_text()), running)
+
     def test_the_service_fails_only_when_the_upgrade_needs_you(self):
         """Seen on the rig (0.47.5): an upgrade cut off and put back at the next start ended
         its service with 1. The service stayed failed, and the dashboard showed "Its

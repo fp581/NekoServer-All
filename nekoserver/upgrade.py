@@ -895,6 +895,13 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         old = json.loads(path.read_text())
     except (OSError, ValueError):
         old = {}
+    # Another upgrade at work (its record names another release): this start is refused
+    # by the lock, and its report must not stand for the one at work. It wrote "running",
+    # then "fail" over the running upgrade's report: the dashboard called it failed.
+    at_work = read(journal) if journal.exists() else None
+    tag = unit.split('@', 1)[1] if '@' in unit else None
+    if at_work and tag and str(at_work.get('to') or '') != tag:
+        return work(out)
     said = []
 
     def told(line):
