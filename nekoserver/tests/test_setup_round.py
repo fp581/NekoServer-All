@@ -331,7 +331,6 @@ class WindowPackageTests(unittest.TestCase):
                 'notifications': {'wanted': False},
                 'heartbeat': {'wanted': False},
                 'assistant': {'wanted': False},
-                'family_nest': {'enabled': False},
                 'network_storage': {'wanted': False},
                 'cards': {'enabled': False},
             },

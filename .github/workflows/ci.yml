@@ -187,38 +187,6 @@ jobs:
             exit 1
           fi
 
-  family-nest:
-    # Family Nest with the real tools (tests/nest-real-tests.sh): restic and rest-server
-    # built from their tagged sources (Go is on the runner), slots made as a host makes
-    # them (ext4 in a loop device, so as root). Acceptance tests 1 (on one machine), 3
-    # and 4; test 2 takes about 20 minutes and runs by hand (NEST_LONG=1).
-    name: Family Nest (restic, rest-server)
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: ${{ env.RELEASE_DIR }}/runtime
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - name: restic 0.18.1 and rest-server 0.14.0
-        run: |
-          go version
-          # Each built from its tag with its own go.sum (-mod=readonly: no other versions).
-          git clone --quiet --depth 1 --branch v0.18.1 https://github.com/restic/restic "$RUNNER_TEMP/restic"
-          git clone --quiet --depth 1 --branch v0.14.0 https://github.com/restic/rest-server "$RUNNER_TEMP/rest-server"
-          (cd "$RUNNER_TEMP/restic" && go build -mod=readonly -o "$RUNNER_TEMP/bin/restic" ./cmd/restic)
-          (cd "$RUNNER_TEMP/rest-server" && go build -mod=readonly -o "$RUNNER_TEMP/bin/rest-server" ./cmd/rest-server)
-          sudo apt-get install -y --no-install-recommends apache2-utils dosfstools exfatprogs
-      - name: Build the tests
-        run: cargo test --locked --no-run
-      - name: Family Nest tests
-        run: |
-          sudo RESTIC="$RUNNER_TEMP/bin/restic" REST_SERVER="$RUNNER_TEMP/bin/rest-server" \
-            BIN="$(cargo test --locked --no-run --color never 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)" \
-            bash ../tests/nest-real-tests.sh
-
   build-runtime:
     # The runtime builds the way install.sh builds it on a server: with the oldest Rust
     # Cargo.toml allows (a distribution's own), for the PC itself; and the static release

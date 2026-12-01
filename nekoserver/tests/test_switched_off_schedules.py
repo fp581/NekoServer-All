@@ -54,6 +54,18 @@ class SwitchedOffTests(unittest.TestCase):
         self.assertIn(['systemctl', 'stop', 'nekoserver-music-backup.service'], self.ran)
         self.assertEqual(self.ran[-1], ['systemctl', 'daemon-reload'])
 
+    def test_a_beta_s_folder_moves_to_this_release_too(self):
+        # 1.2.5: an upgrade to the 2.0.0 beta that fails is put back to this release, and the
+        # beta's setup had already pointed switched-off schedules at /v2.0.0-beta.2/. Not
+        # read as a release folder (1.2.4's rule), they stayed there and the put-back ended
+        # as "needs you" ("these services do not run 1.2.4").
+        unit = self.units / 'nekoserver-music-backup.service'
+        unit.write_text(SERVICE.replace('/v1.1.0/', '/v2.0.0-beta.2/'))
+        with mock.patch.object(upgrade, 'UNITS', self.units):
+            self.retire()
+            self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
+        self.assertIn(f'/installer/runtime/v{VERSION}/nekoserver-runtime music-backup', unit.read_text())
+
     def test_a_schedule_that_is_not_there_is_left_alone(self):
         (self.units / 'nekoserver-music-backup.service').unlink()
         (self.units / 'nekoserver-music-backup.timer').unlink()

@@ -255,6 +255,15 @@ class ComposeTests(unittest.TestCase):
         self.assertIn('no-new-privileges:true', byparr)
         self.assertIn('- neko-media', byparr)
 
+    def test_byparr_says_it_is_healthy_soon_after_a_start(self):
+        # Its image looks every 15 minutes: the monthly check and the update night, which
+        # wait 5 minutes for every container to be healthy, failed on it after every restart.
+        text = (ROOT / 'compose' / 'prowlarr.yaml').read_text()
+        byparr = text[text.index('  byparr:') : text.index('\nnetworks:')]
+        self.assertIn('healthcheck:', byparr)
+        self.assertIn('interval: 30s', byparr)
+        self.assertIn('http://127.0.0.1:8191/health', byparr)
+
 
 if __name__ == '__main__':
     unittest.main()

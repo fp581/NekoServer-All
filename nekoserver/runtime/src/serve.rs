@@ -355,33 +355,6 @@ const MEDIA_FIELDS: [&str; 11] = [
     "drive",
     "when_full",
 ];
-/// The Family Nest page's fields (nest/page.rs checks each one): the slot it makes or
-/// changes, the invite it pairs with, what is backed up and when, a restore, the Recovery
-/// Kit's USB key and passphrase, and the nest's tidy-up. Not passed on, 2.0.0-beta.2's
-/// page could not make a slot ("Give the slot a name", with the name typed in) nor pair,
-/// save or restore on a real server: only its tests, which call the page directly, worked.
-const NEST_FIELDS: [&str; 20] = [
-    "name",
-    "quota_gb",
-    "login",
-    "household",
-    "slot",
-    "change",
-    "confirm",
-    "daily",
-    "weekly",
-    "monthly",
-    "maintenance_time",
-    "invite",
-    "folders",
-    "time",
-    "limit_mbps",
-    "snapshot",
-    "target",
-    "paths",
-    "drive",
-    "passphrase",
-];
 /// The request the control service gets: only the fields it knows, plus who is asking.
 /// `local` is decided here, never taken from the page.
 pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -> Value {
@@ -433,13 +406,6 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     // checks each one).
     if op.starts_with("app_media_") {
         for key in MEDIA_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
-    }
-    if op.starts_with("nest_") {
-        for key in NEST_FIELDS {
             if let Some(v) = body.get(key) {
                 request[key] = v.clone();
             }
@@ -985,24 +951,6 @@ fn control(
             "cards-write" => "cards_write",
             "cards-take-back" => "cards_take_back",
             "cards-check" => "cards_check",
-            // The Family Nest page (nest/page.rs).
-            "nest-state" => "nest_state",
-            "nest-slot-create" => "nest_slot_create",
-            "nest-slot-change" => "nest_slot_change",
-            "nest-invite" => "nest_invite",
-            "nest-retention" => "nest_retention",
-            "nest-host-settings" => "nest_host_settings",
-            "nest-preview" => "nest_preview",
-            "nest-maintain" => "nest_maintain",
-            "nest-pair" => "nest_pair",
-            "nest-settings" => "nest_settings",
-            "nest-backup" => "nest_backup",
-            "nest-check" => "nest_check",
-            "nest-snapshots" => "nest_snapshots",
-            "nest-restore" => "nest_restore",
-            "nest-kit-drives" => "nest_kit_drives",
-            "nest-kit-save" => "nest_kit_save",
-            "nest-kit-text" => "nest_kit_text",
             _ => return Err("E40"),
         },
         _ => return Err("E42"),
@@ -2010,26 +1958,6 @@ mod tests {
     }
     /// Fan and light requests reach the control service only from the page itself,
     /// with `local` decided by the server and never by the page.
-    #[test]
-    fn the_family_nest_fields_reach_the_control_service_for_its_own_requests_only() {
-        let who = Who {
-            local: true,
-            source: None,
-        };
-        let body = json!({"name": "Dana", "quota_gb": 2, "household": "Gran", "invite": "NEST1-x",
-            "folders": ["/srv/share"], "passphrase": "a long passphrase"});
-        let slot = control_request("nest_slot_create", &body, &who, None);
-        assert_eq!(slot["name"], "Dana");
-        assert_eq!(slot["quota_gb"], 2);
-        assert_eq!(slot["household"], "Gran");
-        let pair = control_request("nest_pair", &body, &who, None);
-        assert_eq!(pair["invite"], "NEST1-x");
-        assert_eq!(pair["folders"][0], "/srv/share");
-        // Another page's request never carries them: a passphrase stays with Family Nest.
-        let other = control_request("app_recommended_sources", &body, &who, None);
-        assert!(other.get("passphrase").is_none() && other.get("invite").is_none());
-    }
-
     #[test]
     fn the_sources_answer_and_the_tmdb_key_reach_the_control_service_for_their_own_request_only() {
         let who = Who {

@@ -40,7 +40,6 @@ PHONE = 'Reaching the server from your phone'
 CONNECTING = 'Connecting your apps'
 ALERTS = 'Alerts on your phone'
 YOUR_MEDIA = 'Media you already have'
-NEST = 'Family Nest'
 
 # The questions. For each:
 #   title   the question itself
@@ -444,44 +443,6 @@ Q = {
         'yes': 'Yes, I saw it work',
         'no': NOT_YET,
         'example': {'name': 'A photo taken on the phone appears in Immich'},
-    },
-    # ---- Family Nest: restoring this home's folders on a new server (modules/family_nest.py)
-    'nest_restore': {
-        'screen': NEST,
-        'title': 'Restore your folders from a Family Nest?',
-        'hint': 'Choose this when this server replaces one that was backed up to a family member\'s server. '
-        'You need its Recovery Kit: the USB key it was saved on, or the kit\'s text.',
-        'kind': 'yesno',
-        'yes': 'Restore from a Family Nest',
-        'no': 'No, this is a new home',
-    },
-    'nest_kit_where': {
-        'screen': NEST,
-        'title': 'Where is your Recovery Kit?',
-        'hint': 'Choose the USB key it was saved on, or type the kit\'s text (it starts with NEST1-). '
-        'A USB key plugged in just now shows after "Look again".',
-        'kind': 'choice',
-    },
-    'nest_kit_passphrase': {
-        'screen': NEST,
-        'title': 'What is the passphrase of the Recovery Kit?',
-        'hint': 'The passphrase chosen when the kit was saved (12 characters or more), not the dashboard\'s PIN.',
-        'kind': 'secret',
-        'send': 'Open the kit',
-    },
-    'nest_kit_text': {
-        'screen': NEST,
-        'title': 'Paste the Recovery Kit',
-        'hint': 'The text that starts with NEST1-, from the Family Nest page of the server that was backed up.',
-        'kind': 'secret',
-        'send': 'Connect',
-    },
-    'nest_restore_point': {
-        'screen': NEST,
-        'title': 'Which backup should come back?',
-        'hint': 'The newest is first. Folders that are empty or missing here are restored in their places; '
-        'a folder with files in it gets its copy beside it, so nothing here is overwritten.',
-        'kind': 'choice',
     },
     # ---- recovery
     # Section 2, "Review this restore": the one approval of a restore, asked under the

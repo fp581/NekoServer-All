@@ -16,8 +16,6 @@ The installer and configuration modules remain Python. The dashboard browser UI 
 | app-snapshot | Nightly private media app state snapshots on the separate HDD |
 | app-resume | Restart original containers after failure/interruption or reboot |
 | archive / copy / database | Direct archive, copy and logical dump helpers |
-| nest | Family Nest jobs ([FAMILY-NEST.md](FAMILY-NEST.md)), one systemd instance each (`nekoserver-nest@<job>.service`): `tick` (every 10 minutes: a backup or a tidy-up that is due), `backup`, `check` (the connection test), `snapshots`, `restore`, `slot` (make a slot), `preview` and `maintain` (old backups on the nest), `mount` (the slots, at every start), `pair`. They run restic and read restic's JSON |
-| nest-kit | Opens a Recovery Kit for setup (`--kit <file>`, the passphrase on standard input), or lists the USB keys that hold one (`--find <folder>`) |
 
 Interactive application API onboarding, recovery/acceptance tools and installer orchestration stay Python. The scheduled media API audit runs natively; it is a bounded timer job, not a permanent daemon. Jellyfin, Immich, Navidrome, Caddy, Tailscale and Docker retain their own implementations. PostgreSQL still performs pg_dump inside its database container; the Rust worker coordinates and verifies its output.
 

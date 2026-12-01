@@ -26,6 +26,16 @@ services:
     tmpfs:
       - /tmp:exec,mode=1777,size=1G
     restart: unless-stopped
+    # Byparr's own image looks every 15 minutes, and its first look comes 5 seconds after
+    # a start, before it is ready: it then stayed "starting" for 15 minutes after every
+    # restart, and the monthly check and the update night, which wait 5 minutes for every
+    # container to be healthy, failed on it every time (and undid the night's work).
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8191/health"]
+      interval: 30s
+      timeout: 20s
+      start_period: 2m
+      retries: 3
     security_opt:
       - no-new-privileges:true
     networks:

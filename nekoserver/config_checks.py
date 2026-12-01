@@ -187,7 +187,6 @@ SETTINGS_BEYOND_TEMPLATE = {
         ),
         'existing_media_answered',  # existing_page.ANSWERED
         'cards',  # the backup cards switch (explanations.EXTRAS "backup_cards"), saved once chosen
-        'family_nest',  # the Family Nest switch and its sides (modules/family_nest.py), saved once chosen
     ),
     'docker': ('persistent_root',),
     'photos': (
@@ -279,8 +278,7 @@ RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
 
 
 def made_with(config):
-    """The numbers of the release whose template the settings file was made from
-    ("project_name": "NekoServer v2.0.0-beta.2" gives (2, 0, 0)), or None."""
+    """The release whose template the settings file was made from ("project_name"), or None."""
     match = RELEASE.search(str(config.get('project_name', '')))
     return tuple(int(n) for n in match.groups()) if match else None
 
