@@ -43,6 +43,7 @@ from neko_common import (
     SETUP_LOCK,
     SHARED,
     DASHBOARD_DEFAULT_PORT,
+    LOCK_WAIT,
     MAINTENANCE_JOURNAL,
     OPERATION_LOCK,
     RELEASE_IN_PATH,
@@ -264,6 +265,10 @@ def setup_profile(config, modules=None):
     return min(fits)[2] if fits else 'full'
 
 
+# How long the upgrade's setup waits for the backups' lock (as storage_jobs.SETUP_LOCK_WAIT).
+SETUP_LOCK_WAIT = 600
+
+
 def run_setup(project, settings, account, log_file, run=subprocess.run):
     """That release's setup, with the saved settings, without questions and without
     updating the system, for the steps this server is set up with (setup_profile).
@@ -272,7 +277,11 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
     profile = setup_profile(json.loads(settings_path(settings).read_text()))
     chosen = ['--profile', profile] if profile else []
     atomic_write(project / 'my-config.json', Path(settings).read_bytes(), 0o600)
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1'}
+    # Waiting for the backups' lock as a Drives job does (storage_jobs SETUP_LOCK_WAIT):
+    # without a terminal setup did not wait at all, so a nightly job that took the lock
+    # for a moment while giving way failed a step, and the release was put back (or, on
+    # the way back, the server was left needing you).
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT)}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:

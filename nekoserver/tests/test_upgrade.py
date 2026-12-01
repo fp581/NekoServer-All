@@ -975,6 +975,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(seen['argv'][2:], ['--profile', 'full', '--apply'])
         self.assertIs(seen['stdin'], upgrade.subprocess.DEVNULL)
         self.assertEqual(seen['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
+        # It waits for the backups' lock like a Drives job: a nightly job giving way took it
+        # for a moment, and a setup that did not wait failed a step (second review).
+        self.assertEqual(seen['env']['NEKOSERVER_LOCK_WAIT'], str(upgrade.SETUP_LOCK_WAIT))
         self.assertEqual(seen['env']['SUDO_USER'], 'neko')
         self.assertEqual((project / 'my-config.json').read_text(), self.settings.read_text())
         # install.sh and host.py honour it: no "pacman -Syu", no new package on Arch.
