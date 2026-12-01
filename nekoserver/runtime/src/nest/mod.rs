@@ -162,6 +162,7 @@ pub fn run(args: &Args) -> Result<()> {
         "maintain" => host::maintain_all(&place, true),
         "mount" => host::mount_all(&place, false),
         "pair" => page::pair_requested(&place),
+        "kit" => page::kit_requested(&place),
         _ => Err(Error::new("Unknown Family Nest job")),
     }
 }

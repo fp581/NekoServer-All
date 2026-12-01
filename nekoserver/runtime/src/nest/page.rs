@@ -125,6 +125,7 @@ pub fn state(place: &Place) -> Value {
             "snapshots": read(&place.client_file("snapshots.json")),
             "restore": read(&place.client_file("restore.json")),
             "kit": read(&place.client_file("kit.json")),
+            "kit_result": read(&place.client_file("kit-result.json")),
         }),
     });
     json!({"ok": true, "host": host, "client": client})
@@ -460,41 +461,143 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
 
 /// The USB keys plugged in that the Recovery Kit may be saved on: removable, mounted,
 /// not one of NekoServer's own drives.
+/// The USB keys a Recovery Kit can be saved on: plugged in, with a filesystem, mounted or
+/// not. Only mounted ones were listed, and a server without a desktop mounts nothing by
+/// itself, so a key plugged into one was never offered ("No USB key is plugged in and
+/// mounted", on a test server). The kit job mounts one that is not (kit_requested).
 fn kit_drives(cfg: &Value) -> Result<Value> {
-    let own = crate::cards::drives::own_uuids(cfg);
-    let drives: Vec<Value> = crate::cards::drives::plugged_in()?
+    let drives: Vec<Value> = usable_keys(cfg)?
         .into_iter()
-        .filter(|d| d.removable && !d.system && d.mount.is_some() && !own.contains(&d.uuid))
         .map(|d| {
-            let mount = d.mount.clone().unwrap_or_default();
-            json!({"path": d.path, "label": d.label, "size": d.size, "mount": mount,
-                "has_kit": mount.join(kit::FILE_NAME).exists()})
+            let has_kit = d
+                .mount
+                .as_ref()
+                .is_some_and(|m| m.join(kit::FILE_NAME).exists());
+            json!({"path": d.path, "label": d.label, "size": d.size, "has_kit": has_kit})
         })
         .collect();
     Ok(json!({"ok": true, "drives": drives}))
 }
 
+fn usable_keys(cfg: &Value) -> Result<Vec<crate::cards::drives::Drive>> {
+    let own = crate::cards::drives::own_uuids(cfg);
+    Ok(crate::cards::drives::plugged_in()?
+        .into_iter()
+        .filter(|d| d.removable && !d.system && !d.fstype.is_empty() && !own.contains(&d.uuid))
+        .collect())
+}
+
+/// Where the kit job mounts a key that is not mounted, while it saves the kit on it.
+const KIT_MOUNTS: &str = "/run/nekoserver-kit-save";
+
+/// The control service may not mount (it has no CAP_SYS_ADMIN), so the kit is saved by
+/// the kit job: the passphrase waits in the private folder (root only) until it starts.
 fn kit_save(place: &Place, cfg: &Value, request: &Value) -> Result<Value> {
+    client::paired(place).ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
+    let wanted = request["drive"].as_str().unwrap_or("");
+    if !usable_keys(cfg)?.iter().any(|d| d.path == wanted) {
+        return Err(Error::new(
+            "That USB key is not plugged in any more. Plug it in and choose it again",
+        ));
+    }
+    let passphrase = request["passphrase"].as_str().unwrap_or("");
+    kit::check_passphrase(passphrase)?;
+    if read(&place.client_file("kit-result.json"))["state"] == "running" {
+        return Err(Error::new(
+            "The kit is being saved already. Wait for it to finish",
+        ));
+    }
+    let asked = json!({"drive": wanted, "passphrase": passphrase});
+    common::atomic(
+        &place.private().join("kit-request.json"),
+        asked.to_string().as_bytes(),
+        0o600,
+    )?;
+    write(
+        &place.client_file("kit-result.json"),
+        &json!({"state": "running", "at": super::now()}),
+    )?;
+    start(place, "kit", "Saving the Recovery Kit on the USB key.")
+}
+
+/// The kit job: the kit saved on the USB key the page chose, mounted here when it is not,
+/// read back to check it, and the key unmounted again when it was mounted here.
+pub fn kit_requested(place: &Place) -> Result<()> {
+    let path = place.private().join("kit-request.json");
+    let asked: Value = serde_json::from_slice(&common::bytes(&path, 8192)?).unwrap_or(json!({}));
+    let _ = std::fs::remove_file(&path);
+    let result = match kit_saved(place, &asked) {
+        Ok((file, label)) => {
+            write(
+                &place.client_file("kit.json"),
+                &json!({"saved_at": super::now(), "label": label}),
+            )?;
+            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key, as {file}. You can take the key out now. Keep it away from this server, and remember the passphrase: without it the kit can't be opened.")})
+        }
+        Err(e) => json!({"state": "failed", "at": super::now(), "message": e.to_string()}),
+    };
+    write(&place.client_file("kit-result.json"), &result)
+}
+
+fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
     let invite = client::paired(place)
         .ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
-    let wanted = request["drive"].as_str().unwrap_or("");
-    let listed = kit_drives(cfg)?;
-    let drive = listed["drives"]
-        .as_array()
+    let wanted = asked["drive"].as_str().unwrap_or("");
+    let drive = crate::cards::drives::plugged_in()?
         .into_iter()
-        .flatten()
-        .find(|d| d["path"] == wanted)
+        .find(|d| d.path == wanted && d.removable && !d.system)
         .ok_or_else(|| {
             Error::new("That USB key is not plugged in any more. Plug it in and choose it again")
         })?;
-    let mount = PathBuf::from(drive["mount"].as_str().unwrap_or(""));
-    let passphrase = request["passphrase"].as_str().unwrap_or("");
-    let path = kit::save(&invite, passphrase, &mount, &place.private())?;
-    write(
-        &place.client_file("kit.json"),
-        &json!({"saved_at": super::now(), "label": drive["label"]}),
-    )?;
-    Ok(ok(&format!("The Recovery Kit is saved on the USB key, as {}. Keep the key away from this server, and remember the passphrase: without it the kit can't be opened.", path.display())))
+    let (mount, ours) = match &drive.mount {
+        Some(mount) => (mount.clone(), false),
+        None => (mounted_for_kit(&drive)?, true),
+    };
+    let saved = kit::save(
+        &invite,
+        asked["passphrase"].as_str().unwrap_or(""),
+        &mount,
+        &place.private(),
+    );
+    if ours {
+        let _ = common::command(&["sync"], 60);
+        let _ = common::command(&["umount", &mount.to_string_lossy()], 60);
+        let _ = std::fs::remove_dir(&mount);
+    }
+    let file = saved?;
+    Ok((
+        file.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string(),
+        drive.label,
+    ))
+}
+
+/// A key that is not mounted, mounted for writing under KIT_MOUNTS (named by its device).
+fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
+    let name = Path::new(&drive.path)
+        .file_name()
+        .ok_or_else(|| Error::new("That USB key has no device name"))?;
+    let mount = Path::new(KIT_MOUNTS).join(name);
+    std::fs::create_dir_all(&mount)
+        .map_err(|e| Error::new(&format!("{} could not be made: {e}", mount.display())))?;
+    match common::command(
+        &[
+            "mount",
+            "-o",
+            "nosuid,nodev,noexec",
+            &drive.path,
+            &mount.to_string_lossy(),
+        ],
+        60,
+    ) {
+        Ok((0, _)) => Ok(mount),
+        _ => {
+            let _ = std::fs::remove_dir(&mount);
+            Err(Error::new("The USB key could not be opened. Is it formatted (FAT, exFAT or ext4)? Try another USB key"))
+        }
+    }
 }
 
 /// The Recovery Kit as text, for a password manager or paper.
