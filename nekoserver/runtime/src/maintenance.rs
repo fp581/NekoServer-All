@@ -4465,7 +4465,22 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let cut_in = load(Path::new(*JOURNAL))
         .ok()
         .and_then(|j| j["phase"].as_str().map(str::to_string));
-    resume(&cfgpath, &cfg)?;
+    // A night that fails here, before its report opens, is reported all the same and gets
+    // its next night: it returned with neither, the dashboard kept saying "tries again on
+    // <the night that failed>", and the next try was next month.
+    let reported = |why: Error| -> Result<()> {
+        let said = format!("{why}; {}", again_next_night(&cfg));
+        backup::execute_with(
+            Some(&data),
+            "maintenance",
+            &cfgpath,
+            || -> Result<backup::Outcome> { Err(Error::new(&said)) },
+        )
+        .map(|_| ())
+    };
+    if let Err(e) = resume(&cfgpath, &cfg) {
+        return if recover { Err(e) } else { reported(e) };
+    }
     if recover {
         for job in ["maintenance", "updates"] {
             finish_report(
@@ -4477,7 +4492,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         return Ok(());
     }
     if !night(&cfg) {
-        return Err(Error::new(
+        return reported(Error::new(
             "Maintenance runs only within the configured night window",
         ));
     }
