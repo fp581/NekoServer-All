@@ -304,14 +304,11 @@ pub fn kind(code: i32, said: &str) -> Kind {
         "no key found",
     ]) {
         Kind::Credentials
-    } else if has(&[
-        "is there a repository at the following location",
-        "unable to open config file",
-        "repository does not exist",
-    ]) {
-        Kind::NoRepository
-    } else if has(&["repository is already locked", "unable to create lock"]) {
-        Kind::Locked
+    // An unreachable nest comes before "no repository": restic ends a failed look at the
+    // repository with "Is there a repository at the following location?" whatever the
+    // cause, so a nest switched off for the night was taken as "the nest has no backups
+    // for this home any more" (never tried again; ask for a new invite), seen on a test
+    // nest. A repository that is really gone answers 404 with none of these words.
     } else if has(&[
         "connection refused",
         "no route to host",
@@ -329,6 +326,14 @@ pub fn kind(code: i32, said: &str) -> Kind {
         "(504)",
     ]) {
         Kind::Network
+    } else if has(&[
+        "is there a repository at the following location",
+        "unable to open config file",
+        "repository does not exist",
+    ]) {
+        Kind::NoRepository
+    } else if has(&["repository is already locked", "unable to create lock"]) {
+        Kind::Locked
     } else if has(&["signal interrupt", "context canceled", "terminated"]) {
         Kind::Interrupted
     } else {
@@ -467,6 +472,16 @@ mod tests {
         assert_eq!(
             kind(1, "Fatal: unable to open repository: Get \"http://100.64.0.2:8765/x/config\": dial tcp 100.64.0.2:8765: connect: connection refused"),
             Kind::Network
+        );
+        // A nest switched off: restic adds its hint about the repository all the same.
+        assert_eq!(
+            kind(1, "Fatal: unable to open config file: Stat: Head \"http://100.64.0.2:8765/x/config\": dial tcp 100.64.0.2:8765: i/o timeout\nIs there a repository at the following location?\nrest:http://100.64.0.2:8765/x/"),
+            Kind::Network
+        );
+        // A repository that is really gone: 404, and no network words.
+        assert_eq!(
+            kind(1, "Fatal: unable to open config file: <config/> does not exist\nIs there a repository at the following location?\nrest:http://100.64.0.2:8765/x/"),
+            Kind::NoRepository
         );
         assert_eq!(
             kind(1, "Fatal: wrong password or no key found"),
