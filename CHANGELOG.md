@@ -4,8 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
-### Licence
-- **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
+### Fixed (found by the rc.1 soak on two VMs)
+- **The host backup no longer fails on a server with nothing to share.** With no media apps setup writes no Samba settings, but the backup asked for them whenever Samba was installed, and failed every night.
+- **The daily update check no longer fails on a server without apps.** It said "No maintenance applications selected" every day, and missed new NekoServer releases with it.
 
 ## v2.0.0-rc.1
 

@@ -84,9 +84,19 @@ fn names(cfg: &Value) -> Result<Vec<String>> {
         names.push("nextcloud".into());
     }
     if names.is_empty() {
-        return Err(Error::new("No maintenance applications selected"));
+        return Err(Error::new(NO_APPS));
     }
     Ok(names)
+}
+const NO_APPS: &str = "No maintenance applications selected";
+/// The apps to look at, none on a server set up without any (`names` refuses that, for
+/// the monthly snapshot). The daily update check failed every day on such a server, and
+/// with it its look for a new NekoServer release (the 2.0.0-rc.1 VMs).
+fn names_or_none(cfg: &Value) -> Result<Vec<String>> {
+    match names(cfg) {
+        Err(e) if e.to_string() == NO_APPS => Ok(vec![]),
+        other => other,
+    }
 }
 fn roots(names: &[String]) -> (Vec<String>, Vec<String>) {
     let mut data = vec![];
@@ -4835,7 +4845,7 @@ pub fn check_updates(a: &Args) -> Result<()> {
 const NOTES: &str = "notes";
 const WORK: &str = "work";
 fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String>> {
-    let names = names(cfg)?;
+    let names = names_or_none(cfg)?;
     let mut models = json!({});
     for name in &names {
         models[name] = model(cfg, name)?;
@@ -5290,7 +5300,7 @@ fn install_due(
     let (mut done, mut failed) = (vec![], vec![]);
     let apps = match only {
         Some((app, _)) => vec![app.to_string()],
-        None => names(cfg)?,
+        None => names_or_none(cfg)?,
     };
     for app in apps {
         let ready = |sig: &str| {
@@ -8392,6 +8402,9 @@ pub(crate) mod tests {
             names(&json!({})).unwrap_err().to_string(),
             "No maintenance applications selected"
         );
+        // The update check and the weekly updates: no apps, nothing to look at.
+        assert!(names_or_none(&json!({})).unwrap().is_empty());
+        assert!(names_or_none(&cfg(json!([7]))).is_err());
         let all = json!({"media": {"services": ["navidrome"]}, "photos": {"deploy_immich": true}, "nextcloud": {"enabled": true}});
         assert_eq!(names(&all).unwrap(), ["navidrome", "immich", "nextcloud"]);
         let flags = json!({"photos": {"deploy_immich": "yes"}, "nextcloud": {"enabled": true}});
