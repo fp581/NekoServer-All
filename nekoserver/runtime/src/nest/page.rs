@@ -293,13 +293,14 @@ fn retention(place: &Place, request: &Value) -> Result<Value> {
             "Keep at least one backup: set one of the numbers above 0",
         ));
     }
-    let mut all = read(&place.host_file("slots.json"));
-    let slot = all["slots"]
-        .as_array_mut()
-        .and_then(|list| list.iter_mut().find(|s| s["id"] == wanted))
-        .ok_or_else(|| Error::new("No such slot"))?;
-    slot["retention"] = policy;
-    write(&place.host_file("slots.json"), &all)?;
+    host::change_slots(place, |all| {
+        let slot = all["slots"]
+            .as_array_mut()
+            .and_then(|list| list.iter_mut().find(|s| s["id"] == wanted))
+            .ok_or_else(|| Error::new("No such slot"))?;
+        slot["retention"] = policy;
+        Ok(())
+    })?;
     // A dry run for the old numbers no longer says what will happen.
     let _ = std::fs::remove_file(place.host_file(&format!("preview-{wanted}.json")));
     Ok(ok(
@@ -312,9 +313,10 @@ fn host_settings(place: &Place, request: &Value) -> Result<Value> {
     if super::minutes(time).is_none() {
         return Err(Error::new("Choose a time like 13:00"));
     }
-    let mut all = read(&place.host_file("slots.json"));
-    all["maintenance_time"] = json!(time);
-    write(&place.host_file("slots.json"), &all)?;
+    host::change_slots(place, |all| {
+        all["maintenance_time"] = json!(time);
+        Ok(())
+    })?;
     Ok(ok("Saved."))
 }
 
