@@ -5,6 +5,7 @@
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.3, ..., 2.0.0-rc.1, 2.0.0).
 
 ### Fixed
+- **A monthly check that fails no longer stops every app every hour.** The monthly check installs nothing, but a failure was undone like a failed update: every app stopped and its data put back from the snapshot, every hour, until one try passed (a real server, 2026-12-01). It now only starts the apps again and looks at them; an app still slow to be healthy is said, and the check's record is closed, so backups, updates and setup are not held back.
 - **The monthly check and the update night no longer fail on Byparr** (as in 1.2.5): Byparr said "starting" for 15 minutes after every restart, the checks wait 5, and they failed and retried every hour, stopping the apps each time. Byparr gets a health check every 30 seconds.
 - **A nest that is switched off is no longer taken for lost backups.** restic ends any failed look at the nest with "Is there a repository at the following location?", so a nest off for the night made the family's server say "The nest has no backups for this home any more. Ask for a new invite" and stop trying. It now says the nest can't be reached and tries again by itself.
 - **The Recovery Kit can be saved on a USB key on a server without a desktop.** Only keys already mounted were offered, and such a server mounts nothing by itself, so the page said "No USB key is plugged in". The kit is now saved by a job that opens the key itself, saves and checks the kit, and closes the key again.
