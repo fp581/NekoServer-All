@@ -94,3 +94,33 @@ class HostSwitchedOffTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SetupAgainTests(unittest.TestCase):
+    """Setup run again: Tailscale down must not switch the nest side off, and switching
+    Family Nest off unmounts its slots."""
+
+    def test_the_nest_keeps_its_last_address_when_tailscale_is_down(self):
+        import json
+
+        folder = Path(tempfile.mkdtemp())
+        saved = folder / 'settings.json'
+        saved.write_text(json.dumps({'host': {'enabled': True, 'address': '100.1.2.3', 'host_name': 'gran'}}))
+        self.assertEqual(family_nest.address_kept(saved), ('100.1.2.3', 'gran'))
+        saved.write_text(json.dumps({'host': {'enabled': False}}))
+        self.assertIsNone(family_nest.address_kept(saved))
+        self.assertIsNone(family_nest.address_kept(folder / 'missing.json'))
+
+    def test_switched_off_its_mounted_slots_are_unmounted(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / 'nest-a').mkdir()
+        (folder / 'nest-b').mkdir()
+        ran = []
+
+        def run(argv, **_):
+            ran.append(argv)
+            return SimpleNamespace(returncode=0, stderr='')
+
+        with mock.patch.object(family_nest.os.path, 'ismount', side_effect=lambda p: str(p).endswith('nest-a')):
+            family_nest.unmount_slots(SimpleNamespace(log=mock.Mock()), folder, run)
+        self.assertEqual(ran, [['umount', str(folder / 'nest-a')]])

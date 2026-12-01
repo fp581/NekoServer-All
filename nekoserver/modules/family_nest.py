@@ -167,6 +167,18 @@ def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, sys
     return str(kept)
 
 
+def address_kept(path=SETTINGS):
+    """(address, name) of the nest's last settings, when it kept family backups, or None."""
+    try:
+        saved = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    host = saved.get('host') if isinstance(saved, dict) else None
+    if isinstance(host, dict) and host.get('enabled') and host.get('address'):
+        return str(host['address']), str(host.get('host_name') or '')
+    return None
+
+
 def settings(config, address, name, manifest, auth, restic=SYSTEM_RESTIC):
     """What the runtime's nest job and the control service read (SETTINGS)."""
     host, client = wanted_sides(config)
@@ -201,9 +213,12 @@ def definitions(config, binary, guard):
     data, media = config['data_mount'], config.get('media_mount') or config['data_mount']
     needs = f'RequiresMountsFor={data} {media}\n'
     return {
+        # The jobs need the app SSD only: this home's backups never touch the media drive,
+        # and a missing one kept them from starting at all. The nest's jobs check the media
+        # drive themselves (a slot not mounted is said, and tried again).
         JOB: (
             '[Unit]\nDescription=NekoServer Family Nest (%i)\n'
-            + needs
+            + f'RequiresMountsFor={data}\n'
             + 'After=network-online.target tailscaled.service docker.service\nWants=network-online.target\n'
             '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
             f'ExecStart={binary} nest --config {guard} --job %i\n'
@@ -232,6 +247,22 @@ def retire_all(ctx):
     manifest = folders(ctx.config)[0] / MANIFEST
     if manifest.exists():
         subprocess.run([*compose(manifest), 'down'], capture_output=True, timeout=300, check=False)
+    unmount_slots(ctx)
+
+
+def unmount_slots(ctx, mounts=None, run=subprocess.run):
+    """The slots unmounted once the backup service is down: switched off, they stayed
+    mounted until the next restart. Their images and backups are kept."""
+    folder = Path(mounts or NEST['mounts'])
+    if not folder.is_dir():
+        return
+    for slot in sorted(folder.iterdir()):
+        if slot.is_dir() and os.path.ismount(slot):
+            done = run(['umount', str(slot)], capture_output=True, text=True, timeout=120, check=False)
+            if done.returncode != 0:
+                ctx.log(
+                    f'{TITLE}: {slot} could not be unmounted ({(done.stderr or "").strip()[:200]}); it is at the next restart'
+                )
 
 
 def planned(host, client):
@@ -315,12 +346,20 @@ def run(ctx):
         Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
     )
     address, name = tailscale_address() if host else (None, None)
+    kept = None if address or not host else address_kept(SETTINGS)
     project, auth = folders(ctx.config)
     manifest = project / MANIFEST
     for folder in (project, auth):
         ensure_directory(folder, 0o700)
     ensure_directory(NEST['mounts'], 0o755)
-    backup_service(ctx, host, address, manifest, auth)
+    if kept:
+        # Tailscale down while setup runs again: the nest keeps its address and its running
+        # backup service. Written without one, the nest side was switched off quietly (the
+        # slots left the page, the daily tidy-up stopped) while rest-server went on.
+        address, name = kept
+        ctx.log(f'{TITLE}: Tailscale is not connected now; the nest keeps its address {address} and its backup service')
+    else:
+        backup_service(ctx, host, address, manifest, auth)
     ensure_directory(SETTINGS.parent, 0o700)
     atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth, restic))
     units = definitions(ctx.config, binary, SETTINGS)
