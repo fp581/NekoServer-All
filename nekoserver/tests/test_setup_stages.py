@@ -63,8 +63,9 @@ class GroupStatusTests(unittest.TestCase):
             self.assertEqual(setup_stages.group_status(steps, asking), expected, statuses)
 
     def test_an_optional_step_that_failed_does_not_fail_its_group(self):
+        # Nor is it "completed": the terminal lists it under "Needs a look".
         steps = [{'id': 'media', 'status': 'success'}, {'id': 'assistant', 'status': 'failed', 'optional': True}]
-        self.assertEqual(setup_stages.group_status(steps), 'completed')
+        self.assertEqual(setup_stages.group_status(steps), setup_stages.NEEDS_YOU)
         steps[1]['optional'] = False
         self.assertEqual(setup_stages.group_status(steps), 'failed')
 
@@ -227,7 +228,7 @@ class FailureCardTests(unittest.TestCase):
     def test_an_unknown_failure_says_what_to_do_in_general(self):
         lines = self.lines(self.card('the wobbler wobbled'))
         self.assertIn(
-            'Setup offers to retry it once the other steps are done. Or retry later', lines['What you can do']
+            'Setup asks whether to retry it. Or retry later', lines['What you can do']
         )
         self.assertIn('sudo bash install.sh', lines['What you can do'])
         self.assertTrue(lines['Is it safe to retry'].startswith('Yes. A retry runs only this step and the 2 steps'))
