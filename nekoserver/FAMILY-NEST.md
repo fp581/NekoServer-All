@@ -202,7 +202,9 @@ Gran's server reachable (shared with your new server's Tailscale account, step 2
 5. The restore runs in the background while setup goes on. Folders that are missing or
    empty on the new server are restored in their places; a folder that already has files
    gets its copy beside it, in a folder named `Restored from Family Nest <date>`, so
-   nothing is overwritten. The dashboard's Family Nest page says when it has finished.
+   nothing is overwritten. Setup waits for the restore and says how long it has run, so
+   the apps start with their files in place (Ctrl+C lets it go on in the background, and
+   the dashboard's Family Nest page then says when it has finished).
 6. Backups go on to the same slot, with the same folders.
 
 Missed the question? The dashboard does the same: paste the kit under **Invite or

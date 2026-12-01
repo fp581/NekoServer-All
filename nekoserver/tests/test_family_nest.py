@@ -66,16 +66,41 @@ class RestorePointTests(unittest.TestCase):
         self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c and 2 more')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
 
-    def test_the_restore_keeps_the_folders_chosen_or_takes_the_restored_ones(self):
+    def test_the_restored_folders_are_backed_up_only_once_the_restore_worked(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest, 'job') as job:
             folder = Path(folder)
             (folder / 'client').mkdir()
             family_nest.start_restore(folder, {'id': 'ab12', 'paths': ['/srv/photos']})
-            settings = family_nest.read_json(folder / 'client' / 'settings.json')
             request = family_nest.read_json(folder / 'client' / 'restore-request.json')
-            self.assertEqual(settings['folders'], ['/srv/photos'])
             self.assertEqual(request, {'snapshot': 'ab12', 'paths': ['/srv/photos'], 'original': True})
             job.assert_called_once_with('restore', wait=False)
+            # Not before it worked: a failed restore must not leave empty folders backed up.
+            self.assertEqual(family_nest.read_json(folder / 'client' / 'settings.json'), {})
+            family_nest.back_up_restored(folder, ['/srv/photos'])
+            settings = family_nest.read_json(folder / 'client' / 'settings.json')
+            self.assertEqual(settings['folders'], ['/srv/photos'])
+            # Folders chosen already are kept.
+            family_nest.back_up_restored(folder, ['/elsewhere'])
+            self.assertEqual(family_nest.read_json(folder / 'client' / 'settings.json')['folders'], ['/srv/photos'])
+
+    def test_setup_waits_for_the_restore_and_says_how_it_goes(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            result = folder / 'client' / 'restore.json'
+            result.write_text(json.dumps({'state': 'running'}))
+            said, now = [], [0.0]
+
+            def sleep(seconds):
+                now[0] += seconds
+                if now[0] > 200:
+                    result.write_text(json.dumps({'state': 'completed', 'message': 'Restored into /.'}))
+
+            ended = family_nest.wait_for_restore(folder, said.append, sleep=sleep, clock=lambda: now[0])
+            self.assertEqual(ended['state'], 'completed')
+            self.assertTrue(any('still restoring' in line for line in said))
 
 
 class HostSwitchedOffTests(unittest.TestCase):

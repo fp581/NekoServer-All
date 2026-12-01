@@ -15,6 +15,7 @@ Recovery Kit, from a USB key or typed), so the apps start with them in place."""
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import guided_setup
@@ -550,23 +551,65 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
     point = chosen[answer]
+    paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     start_restore(folder, point)
     ctx.log(
-        f'{TITLE}: restoring {", ".join(point.get("paths") or [])} in the background. '
-        'The dashboard\'s Family Nest page shows how far it is; backups to the nest go on '
-        'with the same folders once it is done.'
+        f'{TITLE}: restoring {", ".join(paths)}. The apps are started once it is done, so '
+        'they find their files in place (a big backup can take hours). Press Ctrl+C to let '
+        'it go on in the background instead.'
     )
+    try:
+        ended = wait_for_restore(folder, ctx.log)
+    except KeyboardInterrupt:
+        ctx.log(
+            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is done.'
+        )
+        return
+    if ended.get('state') == 'completed':
+        back_up_restored(folder, paths)
+        ctx.log(
+            f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
+        )
+    else:
+        ctx.log(
+            f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). '
+            'Try it again on the dashboard\'s Family Nest page; nothing is backed up over your backups meanwhile.'
+        )
 
 
 def start_restore(folder, point):
-    """Ask the nest job to restore `point` into its folders' places, and back those folders
-    up from now on when no folders are chosen yet."""
+    """Ask the nest job to restore `point` into its folders' places."""
     client = folder / 'client'
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
-    settings_file = client / 'settings.json'
+    atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
+    job('restore', wait=False)
+
+
+def back_up_restored(folder, paths):
+    """The restored folders backed up to the nest from now on, when none are chosen yet.
+    Only after the restore worked: chosen before it, a failed restore left the next night's
+    backup to save the empty folders as the newest restore point."""
+    settings_file = folder / 'client' / 'settings.json'
     chosen = read_json(settings_file)
     if not chosen.get('folders'):
         chosen['folders'] = paths
         atomic_json(settings_file, chosen)
-    atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
-    job('restore', wait=False)
+
+
+def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60):
+    """The restore job's result once it has ended (restore.json "completed" or "failed"),
+    with a line now and then while it works. Setup's restore ran in the background while
+    the apps started, often in the very folders being restored: they began with empty data
+    beside half-restored files, and restic then overwrote what they had written."""
+    result = folder / 'client' / 'restore.json'
+    started = clock()
+    said = started
+    sleep(5)  # the job writes "running" first
+    while True:
+        found = read_json(result)
+        if found.get('state') in ('completed', 'failed'):
+            return found
+        if clock() - said >= every:
+            said = clock()
+            log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')
+        sleep(10)
