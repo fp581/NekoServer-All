@@ -22,8 +22,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from neko_common import release_rank  # noqa: E402
 
 HERE = Path.cwd()
 
@@ -33,12 +31,25 @@ def new_version():
     return re.search(r"^VERSION = '([0-9a-z.-]+)'$", text, re.MULTILINE)[1]
 
 
+def rank(name):
+    """A release folder's place in order (neko_common.release_rank's rule: a beta, then a
+    release candidate, then the release). Not imported from neko_common: this tool then
+    runs the OLD release's upgrade.py in this same Python, and an earlier import of the new
+    neko_common made 1.2.4's upgrade read the new VERSION ("v2.0.0-beta.2 is not newer
+    than this release (2.0.0-beta.2)", CI on #127)."""
+    found = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?', name)
+    if not found:
+        return (0,)
+    major, minor, patch, stage, number = found.groups()
+    return (int(major), int(minor), int(patch), {'beta': 0, 'rc': 1}.get(stage, 2), int(number or 0))
+
+
 def installed_release(data):
     """The release the server runs now: the newest one kept on the SSD."""
     kept = sorted(
         (p for p in (data / 'installer' / 'releases').glob('v*') if (p / 'upgrade.py').is_file()),
         # By release rank: all the digits in a row put v2.0.0-beta.2 after v2.0.0.
-        key=lambda p: release_rank(p.name) or (0,),
+        key=lambda p: rank(p.name),
     )
     if not kept:
         sys.exit(f'No release is kept in {data}/installer/releases: install one first')
