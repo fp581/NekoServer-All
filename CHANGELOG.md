@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.3, ..., 2.0.0-rc.1, 2.0.0).
 
+### Fixed
+- **A full Family Nest slot is tidied again.** A backup that did not fit leaves files nothing uses. With under 64 MB free the nest's tidy-up freed nothing, so the slot stayed full until it was made bigger. It now deletes those files from 8 MB free (they need no room to remove): on a test nest a 2 GB slot went from 99% to 7% full.
+
 ## v2.0.0-beta.2 — (in progress)
 
 ### Added

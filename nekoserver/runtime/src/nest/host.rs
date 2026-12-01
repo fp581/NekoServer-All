@@ -738,14 +738,22 @@ fn current_preview(place: &Place, slot: &Value) -> Result<Value> {
     }
 }
 
+/// The least room a prune that rewrites nothing needs: restic then writes only its new
+/// index (88 KB for a full 2 GB slot on a test nest), so a few MB are plenty.
+const ROOM_FOR_INDEX: u64 = 8_000_000;
+
 /// How to prune with `free` of `total` bytes left: Some(extra restic words), or None
-/// when there is too little room to prune safely.
+/// when there is too little room to prune safely. With little room, only whole files
+/// nothing uses are deleted and none is rewritten (rewriting needs room). That is what
+/// a backup cut off by a full slot leaves behind: on a test nest a 2 GB slot was left
+/// 99% full (29 MB free) by an upload that did not fit, the tidy-up freed nothing
+/// below 64 MB, and the slot stayed full until it was made bigger. Deleting those files
+/// freed 1.6 GB.
 pub fn prune_plan(total: u64, free: u64) -> Option<Vec<&'static str>> {
     if free >= (total / 10).max(1_000_000_000) {
         Some(vec![])
-    } else if free >= 64_000_000 {
-        // Only whole files nothing uses are deleted; none is rewritten, which needs room.
-        Some(vec!["--max-unused", "unlimited"])
+    } else if free >= ROOM_FOR_INDEX {
+        Some(vec!["--max-unused", "unlimited", "--max-repack-size", "1K"])
     } else {
         None
     }
@@ -794,7 +802,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
                 return Err(Error::new(&format!("The room of old backups could not be freed: {}", restic::reason(&done.stderr, &[&restic.password]))));
             }
             let low = !extra.is_empty();
-            (true, low, if low { "Tidied up. The slot was nearly full, so only room nothing used was freed." } else { "Tidied up." })
+            (true, low, if low { "Tidied up. The slot was nearly full, so only room nothing used was freed (such as what a backup that did not fit left behind)." } else { "Tidied up." })
         }
         None => (false, true, "Old backups were removed, but the slot is too full to free their room safely. Make the slot bigger (Change size)."),
     };
@@ -894,16 +902,14 @@ mod tests {
     fn pruning_looks_at_the_room_first() {
         let gb = 1_000_000_000;
         assert_eq!(prune_plan(100 * gb, 20 * gb), Some(vec![]));
-        assert_eq!(
-            prune_plan(100 * gb, 5 * gb),
-            Some(vec!["--max-unused", "unlimited"])
-        );
-        assert_eq!(prune_plan(100 * gb, 10_000_000), None);
+        let only_unused = Some(vec!["--max-unused", "unlimited", "--max-repack-size", "1K"]);
+        assert_eq!(prune_plan(100 * gb, 5 * gb), only_unused);
         // A small slot needs a whole GB free for a full prune.
-        assert_eq!(
-            prune_plan(5 * gb, gb / 2),
-            Some(vec!["--max-unused", "unlimited"])
-        );
+        assert_eq!(prune_plan(5 * gb, gb / 2), only_unused);
+        // A 2 GB slot left 99% full by a backup that did not fit (29 MB free) is still
+        // tidied: whole unused files are deleted, which needs room for the index only.
+        assert_eq!(prune_plan(2 * gb, 29_000_000), only_unused);
+        assert_eq!(prune_plan(100 * gb, 1_000_000), None);
     }
 
     #[test]
