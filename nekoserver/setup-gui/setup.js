@@ -766,7 +766,11 @@
         type: 'button',
         // The first stands out where Enter alone takes it in the terminal (a yes or no, and
         // a choice of two whose first is the default): the window says the same default.
-        class: (page.kind === 'yesno' || page.first) && index === 0 ? 'primary' : 'secondary',
+        // The question's own main answer when it has one (a yes/no whose default, or safe
+        // answer, is no: a drive lost for good, a restore, a NAS disk's password).
+        class: (page.main ? choice.answer === page.main : (page.kind === 'yesno' || page.first) && index === 0)
+          ? 'primary'
+          : 'secondary',
         text: choice.label
       });
       button.addEventListener('click', () => {
