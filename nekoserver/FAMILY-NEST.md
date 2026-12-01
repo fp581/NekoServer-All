@@ -11,6 +11,10 @@ burglary that takes your server leaves a copy across town.
   their file folders. Their server keeps a key only to remove your old backups; using it
   would take their server's admin password and working by hand in a terminal. Choose a
   nest you trust.
+- **You can see what they can see.** Under **What <their name> can see** on your backup
+  card: your slot's size, how much of it is used and when your last backup came in. If
+  your backups stop for 3 days, their dashboard (and their phone alerts) tell them, so they
+  can ask you.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.

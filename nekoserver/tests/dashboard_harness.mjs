@@ -106,7 +106,8 @@ const DETAILED = new Set([
   'nekoserverWords',
   'nestReach',
   'nestShare',
-  'nestLast'
+  'nestLast',
+  'nestVisible'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -127,7 +128,8 @@ const ASK_PAGE = [
   // Family Nest's Tailscale help (nestReach, nestShare below).
   'nestReachHelp',
   'nestShareHelp',
-  'nestLastBackup'
+  'nestLastBackup',
+  'nestVisibleHelp'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -683,6 +685,12 @@ SPECIAL.nestShare = ({ nest, check }) => {
 SPECIAL.nestLast = ({ host, slot }) => {
   keptPage();
   return app.nestLastBackup(host, slot).map(shown);
+};
+
+// The backing-up card's "What <name> can see": the nest as the page gets it.
+SPECIAL.nestVisible = nest => {
+  keptPage();
+  return shown(app.nestVisibleHelp(nest));
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

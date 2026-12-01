@@ -3153,8 +3153,39 @@ function nestBackupCard(c) {
       el('p', check.result === 'ok' ? '' : 'reason', text(check.message) + path + ' (' + ago(check.at) + ')')
     );
   }
-  card.append(nestShareHelp(nest, check));
+  card.append(nestShareHelp(nest, check), nestVisibleHelp(nest));
   return card;
+}
+/* What the person keeping the nest can see of this home's backups, said as plainly as the
+   guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their dashboard shows sizes
+   and dates, never files; their server keeps a key only to remove old backups. The idea
+   is Backup Buddies' "what your buddy sees" (docs/AFTER-2.0.md). */
+function nestVisibleHelp(nest) {
+  const who = text(nest.from, 'the nest\u2019s owner');
+  const box = el('details');
+  box.append(
+    el('summary', '', 'What ' + who + ' can see'),
+    el(
+      'p',
+      '',
+      'On their dashboard: how big your slot is' +
+        (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
+        ', how much of it is used, and when your last backup came in. If your backups stop for 3 days, it tells them, so they can ask you.'
+    ),
+    el(
+      'p',
+      '',
+      'Not your files. They are encrypted on this server before they are sent, so ' +
+        who +
+        ' can\u2019t browse or open them from their dashboard or their file folders.'
+    ),
+    el(
+      'p',
+      '',
+      'Their server keeps a key only to remove your old backups; using it would take their server\u2019s admin password and working by hand in a terminal. Choose a nest you trust.'
+    )
+  );
+  return box;
 }
 /* How this server reaches the nest over Tailscale, in the nest's own name: accept its
    share in your own Tailscale account, and look for it in Machines. Open while the test

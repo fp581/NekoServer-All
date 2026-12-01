@@ -8,6 +8,7 @@ share and links to Machines. Both use each server's own names, never an example 
 import shutil
 import time
 import unittest
+from pathlib import Path
 
 from test_dashboard_page import page
 
@@ -114,3 +115,24 @@ class LastBackupTests(unittest.TestCase):
     def test_a_slot_not_mounted_says_nothing_here(self):
         [lines] = page(('nestLast', {'host': {}, 'slot': {'usage': {'mounted': False}, 'created': 1}}))
         self.assertEqual(lines, [])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class WhatTheNestSeesTests(unittest.TestCase):
+    """The backing-up card says what the person keeping the nest can see, as honestly as
+    FAMILY-NEST.md does: sizes and dates, not files, and the key their server keeps."""
+
+    def test_it_names_them_and_says_the_key_plainly(self):
+        [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
+        self.assertIn('What The Levi house can see', words)
+        self.assertIn('how big your slot is (50 GB)', words)
+        self.assertIn('can’t browse or open them from their dashboard or their file folders', words)
+        self.assertIn('keeps a key only to remove your old backups', words)
+        self.assertIn('Choose a nest you trust', words)
+
+    def test_the_page_and_the_guide_say_the_same_about_the_key(self):
+        guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
+        flat = ' '.join(guide.split())
+        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', flat)
+        [words] = page(('nestVisible', {}))
+        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', words)
