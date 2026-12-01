@@ -190,7 +190,15 @@ def tag_rank(text):
     numbers, as they always did. None for anything else (a typo is no release)."""
     found = release_rank(text)
     match = None if found else re.fullmatch(SHARED['release_tag'], str(text))
-    return found or (tuple(int(n) for n in match.groups()[:3]) + (2, 0) if match else None)
+    if found or not match:
+        return found
+    numbers = tuple(int(n) for n in match.groups()[:3])
+    # From 2.0.0 every beta is numbered: an unnumbered or mistyped beta tag there
+    # ("v2.0.0-Beta.3") ranks before every numbered one, never as the release itself (it
+    # was offered as 2.0.0, above every beta and release candidate).
+    if match.group(4) and numbers >= (2, 0, 0):
+        return numbers + (0, 0)
+    return numbers + (2, 0)
 
 
 def release_name(rank):

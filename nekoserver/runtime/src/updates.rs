@@ -348,8 +348,15 @@ pub(crate) fn release_rank(text: &str) -> Option<Rank> {
         };
         return Some((n(1)?, n(2)?, n(3)?, stage, n(5)?));
     }
-    let ((major, minor, patch), _) = release_version(text)?;
-    Some((major, minor, patch, 2, 0))
+    let ((major, minor, patch), beta) = release_version(text)?;
+    // From 2.0.0 every beta is numbered: an unnumbered or mistyped beta tag there
+    // ("v2.0.0-Beta.3") ranks before every numbered one, never as the release itself.
+    let stage = if beta && (major, minor, patch) >= (2, 0, 0) {
+        0
+    } else {
+        2
+    };
+    Some((major, minor, patch, stage, 0))
 }
 /// The release channel (maintenance.nekoserver_channel): "stable" (the default since
 /// 1.0.0) offers stable releases only, "beta" stable and beta releases.
@@ -772,7 +779,10 @@ mod tests {
         .collect();
         assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
         assert_eq!(release_rank("v0.46.1-beta"), Some((0, 46, 1, 2, 0)));
-        assert_eq!(release_rank("v2.0.0-beta"), Some((2, 0, 0, 2, 0)));
+        // From 2.0.0 an unnumbered beta tag is a beta, before every numbered one.
+        assert_eq!(release_rank("v2.0.0-beta"), Some((2, 0, 0, 0, 0)));
+        assert_eq!(release_rank("v2.0.0-Beta.3"), Some((2, 0, 0, 0, 0)));
+        assert!(release_rank("v2.0.0-Beta.3") < release_rank("v2.0.0-beta.1"));
         assert_eq!(release_rank("v2.0.0-beta.x"), None);
         // A server on a beta is offered the next one, and the release after it.
         assert!(newer("v2.0.0-beta.2", "2.0.0-beta.1"));
