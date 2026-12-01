@@ -5190,7 +5190,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // the apps' night went well, and after this run lets go of its locks (the upgrade
     // takes them itself). It checks the result and puts the previous release back when
     // it fails, as Upgrade NekoServer on the dashboard does.
-    let release = (only.is_none() && result.is_ok())
+    // Only while the night lasts: the apps' updates can take hours, and an upgrade started
+    // after them (a build, two setup runs, every app restarted twice) began in the morning
+    // while people used the server. A release not started now waits for the next night.
+    let release = (only.is_none() && result.is_ok() && night(&cfg))
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten();
     drop((_usb, _lock));
