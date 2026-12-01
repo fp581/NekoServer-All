@@ -66,6 +66,9 @@ NO_BUILD = (
     'reach it): {waits}. Setup tries again when it runs next'
 )
 WAITS = 'searching and asking for films in Jellyfin waits; Seerr itself works as before'
+NOT_DOWNLOADED = 'Jellyfin could not download {name} from GitHub just now: {waits}. Setup tries again when it runs next'
+DOWNLOAD_TRIES = 3
+DOWNLOAD_PAUSE = 30  # seconds between the tries
 
 
 def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITORY, waits=WAITS):
@@ -78,14 +81,24 @@ def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITO
     if not any(isinstance(r, dict) and r.get('Url') == repository for r in repositories):
         client.call('/Repositories', 'POST', [*repositories, {'Name': name, 'Url': repository, 'Enabled': True}])
     query = urllib.parse.urlencode({'assemblyGuid': guid, 'repositoryUrl': repository})
-    try:
-        client.call(f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', 'POST')
-    except RuntimeError as exc:
-        if str(exc) != 'jellyfin: HTTP 404':
-            raise
-        # Jellyfin finds no build of it for this Jellyfin (a new Jellyfin, a day before
-        # the plugin's build for it), or could not read the plugin's repository.
-        raise SetupRequired(NO_BUILD.format(name=name, waits=waits)) from None
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            client.call(f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', 'POST')
+            break
+        except RuntimeError as exc:
+            if str(exc) == 'jellyfin: HTTP 404':
+                # Jellyfin finds no build of it for this Jellyfin (a new Jellyfin, a day
+                # before the plugin's build for it), or could not read the repository.
+                raise SetupRequired(NO_BUILD.format(name=name, waits=waits)) from None
+            if str(exc) != 'jellyfin: HTTP 500':
+                raise
+            # Jellyfin downloads the plugin from GitHub, and answers 500 when that download
+            # is refused or cut off: 2 of 3 CI runs on 2026-12-01, with the same Jellyfin
+            # and plugin as runs that passed. Tried again after a pause, then left for later.
+            if attempt == DOWNLOAD_TRIES:
+                raise SetupRequired(NOT_DOWNLOADED.format(name=name, waits=waits)) from None
+            log(f'jellyfin: {name} could not be downloaded yet; trying again in {DOWNLOAD_PAUSE} seconds')
+            sleep(DOWNLOAD_PAUSE)
     wait_for(f'install {name}', lambda: installed(client, guid), clock, sleep)
     log(f'jellyfin: {name} installed; Jellyfin starts again for it (a minute)')
     client.call('/System/Restart', 'POST')
