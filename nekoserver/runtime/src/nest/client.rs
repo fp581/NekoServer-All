@@ -128,6 +128,12 @@ pub fn tick(place: &Place) -> Result<()> {
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
         return Ok(()); // a backup is at work
     };
+    // Not while a restore is at work: setup's restore puts the snapshot's folders in the
+    // settings before it has finished, and a backup of half-restored folders would be
+    // saved as the newest restore point (and called "Backed up").
+    if read(&place.client_file("restore.json"))["state"] == "running" {
+        return Ok(());
+    }
     let status = cut_off(read(&place.client_file("status.json")), super::now());
     let settings = read(&place.client_file("settings.json"));
     let asked = place.client_file("run-now").exists();
@@ -198,7 +204,13 @@ impl<'a> Backup<'a> {
         if why == Why::Scheduled {
             self.status["last_scheduled_day"] = json!(super::local_now().0);
         }
-        restic::new_enough(&self.place.restic)?;
+        // Said on the page: missing or too old, it failed in the journal only, and the
+        // tick tried again every 10 minutes while the page still said "Backed up".
+        if let Err(e) = restic::new_enough(&self.place.restic) {
+            self.status["error_kind"] = json!("restic");
+            self.say("failed", &format!("{e}. Run  sudo bash install.sh  on this server: setup installs a restic Family Nest can use."))?;
+            return Ok(());
+        }
         let (present, missing) = split_present(&folders(&self.settings));
         if present.is_empty() {
             self.status["error_kind"] = json!("folders");
@@ -394,7 +406,9 @@ impl<'a> Backup<'a> {
         let words = match ended.kind {
             Kind::Locked => "The nest is tidying up its backups. This backup tries again by itself.".to_string(),
             Kind::Interrupted => "The backup was cut off. It tries again by itself and does not send again what the nest already has.".to_string(),
-            _ => format!("The connection to the nest was lost. Trying again in {} by itself; what the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
+            Kind::Network => format!("The connection to the nest was lost. Trying again in {} by itself; what the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
+            // Not every failure is the connection: said with restic's own reason.
+            _ => format!("The backup stopped ({}). Trying again in {} by itself; what the nest already has is not sent again.", ended.reason, common::plural(wait.as_secs() / 60, "minute", "minutes")),
         };
         self.say("waiting_retry", &words)?;
         // Waits in steps, so "Back up now" during the wait starts it at once.
@@ -456,11 +470,16 @@ pub fn usage_value(used: u64, quota_gb: u64) -> Value {
 }
 
 /// The folders that are there, and those that are not.
+/// The chosen folders that are there, and those that are not. An empty folder counts as
+/// not there: on a drive that is not connected only its empty mount point is left, and it
+/// was backed up empty as "Backed up"; a week of those and the nest's tidy-up dropped the
+/// good daily restore points.
 fn split_present(wanted: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    wanted
-        .iter()
-        .cloned()
-        .partition(|p| p.is_absolute() && p.is_dir())
+    wanted.iter().cloned().partition(|p| {
+        p.is_absolute()
+            && p.is_dir()
+            && std::fs::read_dir(p).is_ok_and(|mut entries| entries.next().is_some())
+    })
 }
 
 fn list_words(paths: &[PathBuf]) -> String {

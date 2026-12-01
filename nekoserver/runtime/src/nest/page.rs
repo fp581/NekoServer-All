@@ -396,7 +396,14 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
             )));
         }
     }
-    if path == Path::new("/") || path.starts_with(&place.folder) || path.starts_with(&place.mounts)
+    // Inside the nest's own folders, or a folder that holds them (the media drive's top
+    // folder holds the families' slot images: chosen on a server that is a nest too, other
+    // families' backups, hundreds of GB, were sent into this home's slot).
+    let nest_own = [&place.folder, &place.mounts, &place.images];
+    if path == Path::new("/")
+        || nest_own
+            .iter()
+            .any(|own| path.starts_with(own) || own.starts_with(&path))
     {
         return Err(Error::new(&format!(
             "{} can't be backed up to the nest",

@@ -3072,7 +3072,7 @@ function nestStatusLines(status) {
   }
   const missing = words(status.missing_folders);
   if (missing.length) {
-    lines.push(el('p', 'reason', 'Not found, left out: ' + missing.join(', ')));
+    lines.push(el('p', 'reason', 'Not found or empty (a drive not connected?), left out: ' + missing.join(', ')));
   }
   return lines;
 }

@@ -287,10 +287,12 @@ pub fn kind(code: i32, said: &str) -> Kind {
         130 => return Kind::Interrupted,
         _ => {}
     }
+    // The nest's answers only: "no space left on device" alone is this server's own disk
+    // (restic's cache, /tmp), which a bigger slot at the nest would not help; it was said
+    // as "the nest is full, ask for more room" and never tried again.
     if has(&[
         "insufficient storage",
         "(507)",
-        "no space left on device",
         "(413)",
         "request entity too large",
     ]) {
@@ -472,6 +474,11 @@ mod tests {
         assert_eq!(
             kind(1, "Fatal: unable to open repository: Get \"http://100.64.0.2:8765/x/config\": dial tcp 100.64.0.2:8765: connect: connection refused"),
             Kind::Network
+        );
+        // This server's own disk full (restic's cache): not the nest's slot.
+        assert_eq!(
+            kind(1, "Fatal: unable to save snapshot: write /srv/nekoserver/nest/cache/x: no space left on device"),
+            Kind::Other
         );
         // A nest switched off: restic adds its hint about the repository all the same.
         assert_eq!(
