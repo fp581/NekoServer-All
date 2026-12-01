@@ -1,9 +1,8 @@
 """Retire only recognized NekoServer units, preserving custom administrator units."""
 
-import re
 import subprocess
 
-from neko_common import SYSTEMD_UNITS, safe_path
+from neko_common import RELEASE_IN_PATH, SYSTEMD_UNITS, safe_path
 
 TIMER = '.timer'
 
@@ -36,10 +35,6 @@ def retire(paths, run):
         run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=60)
 
 
-# A release's own folder in a unit's paths: /installer/runtime/v1.1.0/, /releases/v1.1.0/.
-RELEASE_FOLDER = re.compile(r'/v\d+\.\d+\.\d+/')
-
-
 def of_this_release(path):
     """A schedule switched off keeps its files (the dashboard shows it as switched off, and
     switching it back on needs no new setup), but they now name this release's folders.
@@ -52,7 +47,7 @@ def of_this_release(path):
     from neko_common import VERSION
 
     text = path.read_text()
-    moved = RELEASE_FOLDER.sub(f'/v{VERSION}/', text)
+    moved = RELEASE_IN_PATH.sub(f'/v{VERSION}/', text)
     if moved != text:
         path.write_text(moved)
 

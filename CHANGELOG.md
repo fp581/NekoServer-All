@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.5 — (in progress)
+
+Moving between 1.2 and the 2.0 beta works both ways.
+
+### Fixed
+- **The monthly check and the update night no longer fail on Byparr.** Byparr's own image looks at its health every 15 minutes, and its first look comes before it is ready, so it said "starting" for 15 minutes after every restart. The monthly check and the update night wait 5 minutes for every app to be healthy, so they failed on it every time ("prowlarr was not ready after 5 minutes"), undid the night's work, and retried every hour, stopping the apps each time. NekoServer now gives Byparr a health check every 30 seconds.
+- **A failed upgrade to the beta is put back cleanly.** The beta's setup points switched-off schedules (a music backup switched off, say) at its own folder, `/v2.0.0-beta.2/`. 1.2.4 did not read that as a release folder, so after a failed upgrade to the beta the put-back ended as "needs you" ("these services do not run 1.2.4"). 1.2.5 uses the beta's own rule for release folders.
+- **An old download folder never sets itself up over the beta.** 1.2.4 read a beta's folder name as no release, so `sudo bash install.sh` in an old NekoServer-All folder would have set 1.2.4 up over a server running the beta. 1.2.5 refuses with "this server already runs 2.0.0-beta.x … run git pull". Old beta folders are also cleaned up like any other.
+- **A release folder is matched as a whole path part:** "v2.0.0" was found inside "v2.0.0-beta.3", so its folders were kept for good.
+- **A Jellyfin plugin download that GitHub turns away is tried again** (three times, 30 seconds apart), then left for the next run with the reason.
+
+### Tests
+- Setup for real also upgrades from **v1.2.4**. CI retries its download of the shell formatter, the release-name check reads numbered betas, the download-sources check no longer fails on sites Cloudflare blocks now and then, and no test reads the machine's own monthly-check record.
+
 ## v1.2.4 — (in progress)
 
 The way to the 2.0.0 beta, and a button to join it.

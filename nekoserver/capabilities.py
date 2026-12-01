@@ -339,7 +339,7 @@ def newer_installed(root=None, version=None, units=None, journal=None):
     (installer/runtime/v<release>) that an installed service still points at. Not while the
     upgrade tool itself runs this folder's setup (upgrade_runs_setup_from)."""
     import native_runtime
-    from neko_common import VERSION
+    from neko_common import VERSION, release_name
 
     root = Path(root or Path(__file__).resolve().parent)
     units = units or native_runtime.SYSTEMD_UNITS
@@ -355,7 +355,7 @@ def newer_installed(root=None, version=None, units=None, journal=None):
     this = native_runtime.release_number('v' + (version or VERSION))
     newest = max(running, default=None)
     if newest and this and newest > this:
-        return '.'.join(str(n) for n in newest)
+        return release_name(newest)
     return None
 
 
