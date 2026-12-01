@@ -2940,6 +2940,7 @@ function nestBusy(a = NEST.answer) {
     ['scanning', 'uploading'].includes(object(c.status).state) ||
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
+    object(c.kit_result).state === 'running' ||
     object(h.slot_result).state === 'running' ||
     list(h.slots).some(slot => NEST.previewing[slot.id] > (object(slot.preview).at || 0))
   );
@@ -3283,6 +3284,15 @@ function nestKitCard(c) {
     );
   }
   card.append(el('h4', '', 'Save it on a USB key'));
+  // The kit is saved by a job (it may mount the key first): its result, as the job said it.
+  const result = object(c.kit_result);
+  if (result.state === 'running') {
+    card.append(el('p', '', 'Saving the kit on the USB key…'));
+    return card;
+  }
+  if (result.state === 'failed' || result.state === 'completed') {
+    card.append(el('p', result.state === 'failed' ? 'reason' : '', text(result.message)));
+  }
   const keys = NEST.keys;
   if (!keys) {
     card.append(
@@ -3296,7 +3306,7 @@ function nestKitCard(c) {
   }
   if (!keys.length) {
     card.append(
-      empty('No USB key is plugged in and mounted.'),
+      empty('No USB key is plugged in. Plug one in, then look again.'),
       button(
         'Look again',
         () => void nestAsk('nest-kit-drives', {}, a => (NEST.keys = list(a.drives))),
