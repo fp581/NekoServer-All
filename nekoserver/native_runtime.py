@@ -140,7 +140,7 @@ def hand_over(root):
     owner = root.stat()
     for path in (root / 'bin', root / 'bin' / NAME, root / BUILD_RECORD):
         try:
-            os.chown(path, owner.st_uid, owner.st_gid)
+            os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
         except OSError:
             pass
 
