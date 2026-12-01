@@ -29,7 +29,9 @@ class TailscaleHelpTests(unittest.TestCase):
         words = help_['words']
         self.assertIn("Let Amy reach this server (Tailscale)", words)
         self.assertIn('Share this server with Amy', words)
-        self.assertIn('find nest-box', words)
+        # The name the Machines list shows, not the full address (seen on the VMs).
+        self.assertIn('find nest-box,', words)
+        self.assertNotIn('ts.net', words)
         self.assertIn('amy@example.org', words)
         self.assertIn('Amy must accept it', words)
         self.assertIn(RULE, words)
@@ -50,7 +52,7 @@ class TailscaleHelpTests(unittest.TestCase):
         self.assertFalse(help_['open'])
 
     def test_the_backing_up_card_says_how_to_accept_the_share(self):
-        nest = {'from': 'The Levi house', 'host_name': 'nest-box'}
+        nest = {'from': 'The Levi house', 'host_name': 'nest-box.tail4772a4.ts.net'}
         quiet, missing = page(
             ('nestShare', {'nest': nest, 'check': {'result': 'ok'}}),
             ('nestShare', {'nest': nest, 'check': {'result': 'not_shared'}}),

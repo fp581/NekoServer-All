@@ -3161,7 +3161,7 @@ function nestBackupCard(c) {
    says the share is missing, or before any backup has come through. */
 function nestShareHelp(nest, check) {
   const who = text(nest.from, 'the nest\u2019s owner');
-  const server = nest.host_name ? text(nest.host_name) : who + '\u2019s server';
+  const server = nest.host_name ? machineName(nest.host_name) : who + '\u2019s server';
   const box = el('details');
   box.open = check.result === 'not_shared' || check.result === 'no_access';
   box.append(
@@ -3567,6 +3567,11 @@ function nestSlotCard(h, slot) {
 /* Tailscale's admin console, where the nest's owner shares this server and adds the rule. */
 const TAILSCALE_MACHINES = 'https://login.tailscale.com/admin/machines';
 const TAILSCALE_ACCESS = 'https://login.tailscale.com/admin/acls/file';
+/* A server's name as Tailscale's Machines list shows it: "nekotest", not its full
+   address "nekotest.tail4772a4.ts.net". */
+function machineName(name) {
+  return text(name).split('.')[0];
+}
 /* A name at the start of a sentence: "the family member" becomes "The family member". */
 function sentenceStart(words) {
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -3598,7 +3603,7 @@ function nestReachHelp(h, slot) {
       '1. Share this server with ' +
         who +
         '. In Machines, find ' +
-        text(h.host_name, 'this server') +
+        (h.host_name ? machineName(h.host_name) : 'this server') +
         ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
         (login || who + '\u2019s Tailscale login (their email)') +
         '. ' +
