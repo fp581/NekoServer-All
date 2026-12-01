@@ -1103,6 +1103,20 @@ fn ask(
     who: &Who,
     token: Option<&str>,
 ) {
+    // A device that has not unlocked does not take the one turn first: the turn was taken
+    // before the PIN was checked, so one posting without the PIN, again and again, held it
+    // while each check ran, and real questions got "Neko is still answering".
+    let unlocked = matches!(token, Some(t) if !t.is_empty());
+    if !who.local && !unlocked {
+        let locked = json!({"ok": false, "error": "E43", "message": "Enter your PIN to ask Neko"});
+        return reply(
+            stream,
+            status_of("E43"),
+            locked.to_string().as_bytes(),
+            "application/json",
+            false,
+        );
+    }
     let Some(turn) = assist::Turn::take() else {
         let busy = json!({"ok": false, "error": "E47", "message": assist::busy()});
         return reply(
