@@ -4,6 +4,11 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-rc.1, 2.0.0).
 
+### Fixed
+- **A monthly check that did not finish is said on the dashboard.** One stuck for hours (tried again every hour, with the nightly backups and setup waiting for it) showed nothing; its row on Backups now fails with the step it stopped at and what waits for it, and Needs attention lists it.
+- **The three monthly snapshots kept are of three different months.** A monthly check run again in the same month (by hand, or on the next nights after a failure) pushed earlier months' snapshots out; it now replaces that month's.
+- **An upgrade cut off while it was being undone is finished.** The next start could close it on the newer release with its services already removed. And the older release's setup now gets its own settings file on the way back, not the newer release's.
+
 ## v2.0.0-beta.4
 
 Help with Family Nest's Tailscale steps, tested between two Tailscale accounts. Still a beta.
