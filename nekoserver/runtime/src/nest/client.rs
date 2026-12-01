@@ -127,6 +127,18 @@ pub fn due(
 /// server stopped, the service was killed): it waits to be tried again at once.
 pub fn cut_off(mut status: Value, now: u64) -> Value {
     if RUNNING.contains(&status["state"].as_str().unwrap_or("")) {
+        // Counted as a try: a backup that stops the same way before restic even runs (its
+        // status not written, restic not starting) was started again every 10 minutes
+        // for ever, saying "cut off, starts again now".
+        let attempt = status["attempt"].as_u64().unwrap_or(0) + 1;
+        status["attempt"] = json!(attempt);
+        if retry_wait(attempt as usize).is_none() {
+            status["state"] = json!("failed");
+            status["error_kind"] = json!("gave_up");
+            status["next_retry_at"] = Value::Null;
+            status["message"] = json!("The backup was cut off again and again before it finished. The next scheduled backup tries again; earlier backups are safe.");
+            return status;
+        }
         status["state"] = json!("waiting_retry");
         status["next_retry_at"] = json!(now);
         status["message"] =
@@ -834,6 +846,17 @@ mod tests {
             cut_off(json!({"state": "completed"}), 1)["state"],
             "completed"
         );
+        // Cut off again and again (it never reached restic): counted, and it ends.
+        let mut status = json!({"state": "scanning"});
+        for _ in 0..20 {
+            status = cut_off(status, 1);
+            if status["state"] == "failed" {
+                break;
+            }
+            status["state"] = json!("scanning");
+        }
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["error_kind"], "gave_up");
     }
 
     #[test]
