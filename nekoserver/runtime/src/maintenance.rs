@@ -2192,7 +2192,12 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
     if phase == "committed" {
         return resume_committed(cfg, &journal, &snapshot);
     }
-    if ["updating", "restoring"].contains(&phase.as_str()) {
+    // The monthly check installs nothing: its apps' data is as the snapshot has it, apart
+    // from what they wrote since they started again. Undoing it put the snapshot back over
+    // that, stopping every app, every hour (a real server, 2026-12-01, while one app's
+    // health check was slow). Its apps are only started again and looked at.
+    let audit = journal["kind"] == "audit";
+    if ["updating", "restoring"].contains(&phase.as_str()) && !audit {
         roll_back(cfg, &mut journal, &snapshot, &phase)?;
     }
     if phase == "snapshot" {
@@ -2201,7 +2206,14 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         // restart an app it was asked to stop). Each stop finishes first.
         stop_every_app(&journal, &snapshot)?;
     }
-    start_old_apps(cfg, &journal, &snapshot, &phase)?;
+    if let Err(e) = start_old_apps(cfg, &journal, &snapshot, &phase) {
+        if !audit {
+            return Err(e);
+        }
+        // Nothing was installed, so an app slow to be healthy is no reason to hold every
+        // backup, update and setup back: said, and the record closed.
+        println!("Monthly check: every app was started again, but {e}. Nothing was changed by the check; look at that app on the dashboard");
+    }
     if phase != "snapshot" && phase != "backed_up" {
         remove_spent_stages(cfg, &journal, &snapshot)?;
     }
@@ -2235,31 +2247,40 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) ->
         &|archive| docker(&["load", "--input", archive]).map(|_| ()),
     )?;
     let apps = journal["models"].as_object().unwrap();
+    // Every app is started, and every one looked at, before a failure is said: stopping at
+    // the first left the apps after it (in name order) stopped until the next try.
+    let mut failed = vec![];
     for (name, _) in apps {
         let file = snapshot.join(format!("{name}-old.json"));
-        compose(
+        if let Err(e) = compose(
             &file,
             &format!("neko-{name}"),
             &["up", "-d", "--pull", "never"],
-        )?;
+        ) {
+            failed.push(format!("{name} could not be started ({e})"));
+        }
     }
-    if phase == "snapshot" {
-        return Ok(());
+    if phase != "snapshot" {
+        for (name, _) in apps {
+            let file = snapshot.join(format!("{name}-old.json"));
+            if let Err(e) = health(
+                &file,
+                &format!("neko-{name}"),
+                name,
+                cfg["maintenance"]["health_wait_seconds"]
+                    .as_u64()
+                    .unwrap_or(300),
+                false,
+                snapshot,
+            ) {
+                failed.push(e.to_string());
+            }
+        }
     }
-    for (name, _) in apps {
-        let file = snapshot.join(format!("{name}-old.json"));
-        health(
-            &file,
-            &format!("neko-{name}"),
-            name,
-            cfg["maintenance"]["health_wait_seconds"]
-                .as_u64()
-                .unwrap_or(300),
-            false,
-            snapshot,
-        )?;
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(Error::new(&failed.join("; "))),
     }
-    Ok(())
 }
 /// Rolled back and healthy: the stages the old data came from are spent, also the stage
 /// of an app installed on another drive, on that drive.
@@ -4453,7 +4474,22 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let cut_in = load(Path::new(*JOURNAL))
         .ok()
         .and_then(|j| j["phase"].as_str().map(str::to_string));
-    resume(&cfgpath, &cfg)?;
+    // A night that fails here, before its report opens, is reported all the same and gets
+    // its next night: it returned with neither, the dashboard kept saying "tries again on
+    // <the night that failed>", and the next try was next month.
+    let reported = |why: Error| -> Result<()> {
+        let said = format!("{why}; {}", again_next_night(&cfg));
+        backup::execute_with(
+            Some(&data),
+            "maintenance",
+            &cfgpath,
+            || -> Result<backup::Outcome> { Err(Error::new(&said)) },
+        )
+        .map(|_| ())
+    };
+    if let Err(e) = resume(&cfgpath, &cfg) {
+        return if recover { Err(e) } else { reported(e) };
+    }
     if recover {
         for job in ["maintenance", "updates"] {
             finish_report(
@@ -4465,7 +4501,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         return Ok(());
     }
     if !night(&cfg) {
-        return Err(Error::new(
+        return reported(Error::new(
             "Maintenance runs only within the configured night window",
         ));
     }
@@ -5154,7 +5190,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // the apps' night went well, and after this run lets go of its locks (the upgrade
     // takes them itself). It checks the result and puts the previous release back when
     // it fails, as Upgrade NekoServer on the dashboard does.
-    let release = (only.is_none() && result.is_ok())
+    // Only while the night lasts: the apps' updates can take hours, and an upgrade started
+    // after them (a build, two setup runs, every app restarted twice) began in the morning
+    // while people used the server. A release not started now waits for the next night.
+    let release = (only.is_none() && result.is_ok() && night(&cfg))
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten();
     drop((_usb, _lock));

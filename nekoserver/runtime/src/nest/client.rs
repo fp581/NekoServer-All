@@ -54,6 +54,29 @@ pub fn paired(place: &Place) -> Option<Invite> {
     Invite::from_value(&read(&place.private().join("client.json")))
 }
 
+/// The pairing for a job that reaches the nest, at the nest's address now: Tailscale is
+/// asked for the address of the nest's name, and a new one (the nest added to Tailscale
+/// again) is followed and kept. The invite, and the Recovery Kit, hold the old address,
+/// and the family's backups stopped with "connection lost" for good.
+fn paired_now(place: &Place) -> Option<Invite> {
+    let mut invite = paired(place)?;
+    if invite.host_name.is_empty() {
+        return Some(invite);
+    }
+    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
+    let (code, said) = common::probe(&[tool, "ip", "-4", &invite.host_name], 20);
+    let now = said.lines().next().unwrap_or("").trim().to_string();
+    if code == 0 && now != invite.address && crate::nest::invite::tailscale_ipv4(&now) {
+        println!(
+            "Family Nest: the nest {} is at {now} now (was {}); following it",
+            invite.host_name, invite.address
+        );
+        invite.address = now;
+        let _ = common::atomic_json(&place.private().join("client.json"), &invite.to_value());
+    }
+    Some(invite)
+}
+
 /// restic, opening this home's repository at the nest.
 pub fn restic_for(place: &Place, invite: &Invite) -> Restic {
     Restic {
@@ -104,6 +127,18 @@ pub fn due(
 /// server stopped, the service was killed): it waits to be tried again at once.
 pub fn cut_off(mut status: Value, now: u64) -> Value {
     if RUNNING.contains(&status["state"].as_str().unwrap_or("")) {
+        // Counted as a try: a backup that stops the same way before restic even runs (its
+        // status not written, restic not starting) was started again every 10 minutes
+        // for ever, saying "cut off, starts again now".
+        let attempt = status["attempt"].as_u64().unwrap_or(0) + 1;
+        status["attempt"] = json!(attempt);
+        if retry_wait(attempt as usize).is_none() {
+            status["state"] = json!("failed");
+            status["error_kind"] = json!("gave_up");
+            status["next_retry_at"] = Value::Null;
+            status["message"] = json!("The backup was cut off again and again before it finished. The next scheduled backup tries again; earlier backups are safe.");
+            return status;
+        }
         status["state"] = json!("waiting_retry");
         status["next_retry_at"] = json!(now);
         status["message"] =
@@ -122,7 +157,7 @@ pub fn retry_wait(attempt: usize) -> Option<Duration> {
 
 /// Every 10 minutes: a backup that is due runs now.
 pub fn tick(place: &Place) -> Result<()> {
-    let Some(invite) = paired(place) else {
+    let Some(invite) = paired_now(place) else {
         return Ok(());
     };
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
@@ -145,7 +180,7 @@ pub fn tick(place: &Place) -> Result<()> {
 
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
 pub fn backup_now(place: &Place) -> Result<()> {
-    let invite = paired(place)
+    let invite = paired_now(place)
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
@@ -226,11 +261,18 @@ impl<'a> Backup<'a> {
             .iter()
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>());
+        let mut present = present;
         loop {
-            // Read again before each try: a speed limit changed while it waited counts.
+            // Read again before each try: a speed limit changed while it waited counts, and
+            // so do the folders (one removed while it waited was still backed up, one added
+            // was not).
             let fresh = read(&self.place.client_file("settings.json"));
             if !folders(&fresh).is_empty() {
                 self.settings = fresh;
+                let (now_present, _) = split_present(&folders(&self.settings));
+                if !now_present.is_empty() {
+                    present = now_present;
+                }
             }
             self.status["started_at"] = json!(super::now());
             self.status["progress"] = Value::Null;
@@ -389,10 +431,25 @@ impl<'a> Backup<'a> {
 
     /// Wait and try again, or give up when there are no tries left. False: given up.
     fn try_again(&mut self, ended: &Ended) -> Result<bool> {
+        // Stopped by the 20-hour limit of one run: not a failure. A big first backup (1 TB
+        // at a 10 Mbps limit takes days) used up every try that way and then "gave up"; it
+        // goes on now, each run sending what the nest does not have yet.
+        let ran = super::now().saturating_sub(self.status["started_at"].as_u64().unwrap_or(0));
+        if ended.kind == Kind::Interrupted && ran + 60 >= BACKUP_LIMIT.as_secs() {
+            self.status["attempt"] = json!(0);
+        }
         let attempt = self.status["attempt"].as_u64().unwrap_or(0) as usize + 1;
         self.status["attempt"] = json!(attempt);
         self.status["last_error"] = json!(ended.reason);
         let Some(wait) = retry_wait(attempt) else {
+            if ended.kind == Kind::NoRepository {
+                // Still no repository after about four hours: the slot is gone.
+                self.status["error_kind"] = json!("no_repository");
+                self.status["next_retry_at"] = Value::Null;
+                let who = self.invite.from.clone();
+                self.say("failed", &format!("The nest has had no backups for this home for about four hours: the slot was removed, or its drive is not connected at the nest. Ask {who}."))?;
+                return Ok(false);
+            }
             self.status["error_kind"] = json!("gave_up");
             self.status["next_retry_at"] = Value::Null;
             self.say("failed", &format!("The nest could not be reached for about four hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
@@ -406,6 +463,7 @@ impl<'a> Backup<'a> {
         let words = match ended.kind {
             Kind::Locked => "The nest is tidying up its backups. This backup tries again by itself.".to_string(),
             Kind::Interrupted => "The backup was cut off. It tries again by itself and does not send again what the nest already has.".to_string(),
+            Kind::NoRepository => format!("The nest has no backups for this home right now (its slot may not be connected yet). Trying again in {} by itself.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
             Kind::Network => format!("The connection to the nest was lost. Trying again in {} by itself; what the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
             // Not every failure is the connection: said with restic's own reason.
             _ => format!("The backup stopped ({}). Trying again in {} by itself; what the nest already has is not sent again.", ended.reason, common::plural(wait.as_secs() / 60, "minute", "minutes")),
@@ -530,13 +588,13 @@ pub fn restore_points(listed: &Value) -> Vec<Value> {
 
 /// nekoserver-nest@snapshots.service
 pub fn snapshots(place: &Place) -> Result<()> {
-    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     refresh_snapshots(place, &invite)
 }
 
 /// nekoserver-nest@check.service: the connection test (connect.rs).
 pub fn check(place: &Place) -> Result<()> {
-    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     let restic = restic_for(place, &invite);
     let tailscale = place.settings["tailscale"]
         .as_str()
@@ -557,19 +615,26 @@ pub fn check(place: &Place) -> Result<()> {
 
 /// Where a restore may write: an absolute folder that is not there yet, or empty, and
 /// not one of the system's own. Restoring never overwrites a file.
+/// One of the system's own folders, or a folder inside one (never restored into).
+pub fn system_folder(path: &Path) -> bool {
+    [
+        "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin",
+        "/sys", "/usr", "/var/lib", "/var/log",
+    ]
+    .iter()
+    .any(|system| path == Path::new(system) || (*system != "/" && path.starts_with(system)))
+}
+
 pub fn restore_target(target: &str) -> Result<PathBuf> {
     let path = PathBuf::from(target);
     if !path.is_absolute() {
         return Err(Error::new("Choose a full folder path, starting with /"));
     }
     common::safe(&path)?;
-    for system in [
-        "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sbin", "/sys", "/usr",
-        "/var/lib", "/var/log",
-    ] {
-        if path == Path::new(system) || (system != "/" && path.starts_with(system)) {
-            return Err(Error::new("That is one of the system's own folders. Choose another folder for the restored files"));
-        }
+    if system_folder(&path) {
+        return Err(Error::new(
+            "That is one of the system's own folders. Choose another folder for the restored files",
+        ));
     }
     if path.exists() && (!path.is_dir() || std::fs::read_dir(&path)?.next().is_some()) {
         return Err(Error::new("That folder is not empty. Restored files go into a new or empty folder, so nothing is overwritten"));
@@ -588,6 +653,22 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
         let folder = Path::new(path);
         if !folder.is_absolute() {
             return Err(Error::new("A backed-up folder is not a full path"));
+        }
+        // The folders come from the snapshot, which the nest stores: a made-up one naming
+        // /usr/local/sbin or /root/.ssh (empty on a new server) was restored there as root.
+        // Family Nest backs up the home's own folders, never the system's.
+        if system_folder(folder) {
+            return Err(Error::new(&format!(
+                "The backup names {path}, one of the system's own folders: Family Nest never backs those up, so this restore is refused"
+            )));
+        }
+        // Its folder's parent missing: the drive it lived on (or the account) is not on this
+        // server. Restored in its place, restic made the whole path on the system disk and
+        // could fill it: refused, with what to do.
+        if !folder.parent().is_some_and(Path::is_dir) {
+            return Err(Error::new(&format!(
+                "{path} was on a drive (or in an account) this server does not have. Connect that drive and try again, or restore it from the dashboard's Family Nest page into a folder you choose"
+            )));
         }
         let taken =
             (folder.is_dir() && std::fs::read_dir(folder)?.next().is_some()) || folder.is_file();
@@ -647,7 +728,7 @@ fn restore_into(
 
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
 pub fn restore(place: &Place) -> Result<()> {
-    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     let _lock = common::lock(&place.client_file("restore.lock"))
         .map_err(|_| Error::new("A restore is already running"))?;
     let request = read(&place.client_file("restore-request.json"));
@@ -765,6 +846,17 @@ mod tests {
             cut_off(json!({"state": "completed"}), 1)["state"],
             "completed"
         );
+        // Cut off again and again (it never reached restic): counted, and it ends.
+        let mut status = json!({"state": "scanning"});
+        for _ in 0..20 {
+            status = cut_off(status, 1);
+            if status["state"] == "failed" {
+                break;
+            }
+            status["state"] = json!("scanning");
+        }
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["error_kind"], "gave_up");
     }
 
     #[test]
@@ -827,6 +919,17 @@ mod tests {
             )
         );
         std::fs::remove_dir_all(&root).unwrap();
+        // A backup naming a system folder (only a made-up one could) is never restored.
+        for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
+            assert!(
+                original_places(&[system.to_string()], "2026-11-30").is_err(),
+                "{system}"
+            );
+        }
+        // A folder of a drive this server does not have (its parent missing): not restored
+        // onto the system disk.
+        let elsewhere = "/srv/an-old-drive-not-here/Photos".to_string();
+        assert!(original_places(&[elsewhere], "2026-11-30").is_err());
     }
 
     #[test]

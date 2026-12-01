@@ -78,9 +78,15 @@ impl Restic {
             .stderr
             .take()
             .ok_or_else(|| Error::new("No restic output"))?;
+        let (send, lines) = mpsc::channel();
+        // restic --json writes its "error" lines (the files it could not read) to its error
+        // output, not with the progress: they are handed on with the progress too, or the
+        // page's list of skipped files was always empty.
+        let send_errors = send.clone();
         let errors = thread::spawn(move || {
             let mut kept = Vec::new();
             let mut chunk = [0u8; 4096];
+            let mut partial = Vec::new();
             while let Ok(n) = stderr.read(&mut chunk) {
                 if n == 0 {
                     break;
@@ -89,10 +95,20 @@ impl Restic {
                 if kept.len() > STDERR_KEPT {
                     kept.drain(..kept.len() - STDERR_KEPT);
                 }
+                partial.extend_from_slice(&chunk[..n]);
+                while let Some(end) = partial.iter().position(|b| *b == b'\n') {
+                    let text = String::from_utf8_lossy(&partial[..end]).into_owned();
+                    partial.drain(..=end);
+                    if text.starts_with("{\"message_type\":\"error\"") {
+                        let _ = send_errors.send(text);
+                    }
+                }
+                if partial.len() > 1 << 20 {
+                    partial.clear(); // a line that long is no JSON line of restic's
+                }
             }
             String::from_utf8_lossy(&kept).into_owned()
         });
-        let (send, lines) = mpsc::channel();
         let reader = thread::spawn(move || {
             for read in BufReader::new(stdout).lines() {
                 let Ok(text) = read else { break };
@@ -253,9 +269,13 @@ pub enum Kind {
 impl Kind {
     /// Worth trying again soon by itself: it may well work in a few minutes.
     pub fn transient(self) -> bool {
+        // NoRepository too: a slot the nest has not mounted (its drive late or missing)
+        // answers "no repository" as a removed one does. Taken for removed at once, the
+        // family's backups stopped for good ("ask for a new invite"); tried again, the
+        // slot is back once the nest mounts it, and only then is it said to be gone.
         matches!(
             self,
-            Kind::Locked | Kind::Network | Kind::Interrupted | Kind::Other
+            Kind::Locked | Kind::Network | Kind::Interrupted | Kind::Other | Kind::NoRepository
         )
     }
     pub fn name(self) -> &'static str {

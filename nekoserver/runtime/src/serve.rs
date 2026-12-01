@@ -530,7 +530,11 @@ fn plain(ip: IpAddr) -> IpAddr {
 }
 /// The account that owns the other end of a connection made on this computer: the
 /// `uid` column of the client's own socket (its address is `client`, connected to
-/// `server`) in the connection tables. None when it is not listed.
+/// `server`) in the connection tables. None when it is not listed. Only a connection that
+/// is still open (state 01) has a true owner: one its program closed at once is listed
+/// as root's while it closes, and a program of any account sent Tailscale's headers that
+/// way and was taken for Tailscale (wrong PINs counted against every device). A closing
+/// one answers UNTRUSTED.
 pub fn peer_uid(tables: &[String], client: SocketAddr, server: SocketAddr) -> Option<u32> {
     let (client, server) = (
         SocketAddr::new(plain(client.ip()), client.port()),
@@ -545,9 +549,17 @@ pub fn peer_uid(tables: &[String], client: SocketAddr, server: SocketAddr) -> Op
                 table_address(fields.get(1)?)?,
                 table_address(fields.get(2)?)?,
             );
-            (local == client && remote == server).then(|| fields.get(7)?.parse().ok())?
+            if local != client || remote != server {
+                return None;
+            }
+            match *fields.get(3)? {
+                "01" => fields.get(7)?.parse().ok(),
+                _ => Some(UNTRUSTED),
+            }
         })
 }
+/// The owner said of a connection that is closing: never root, never anyone.
+pub const UNTRUSTED: u32 = u32::MAX;
 /// Who sent a request with Tailscale's headers: Tailscale Serve (its service runs as
 /// root), or a program of another account on this computer pretending to be it. Such a
 /// program is counted on its own (`program:<account>`), so it can't use up the wrong
@@ -1091,6 +1103,20 @@ fn ask(
     who: &Who,
     token: Option<&str>,
 ) {
+    // A device that has not unlocked does not take the one turn first: the turn was taken
+    // before the PIN was checked, so one posting without the PIN, again and again, held it
+    // while each check ran, and real questions got "Neko is still answering".
+    let unlocked = matches!(token, Some(t) if !t.is_empty());
+    if !who.local && !unlocked {
+        let locked = json!({"ok": false, "error": "E43", "message": "Enter your PIN to ask Neko"});
+        return reply(
+            stream,
+            status_of("E43"),
+            locked.to_string().as_bytes(),
+            "application/json",
+            false,
+        );
+    }
     let Some(turn) = assist::Turn::take() else {
         let busy = json!({"ok": false, "error": "E47", "message": assist::busy()});
         return reply(
@@ -1903,7 +1929,14 @@ mod tests {
             mapped(53412),
             mapped(8787)
         );
-        assert_eq!(peer_uid(&[String::new(), v6], client, server), Some(0));
+        assert_eq!(
+            peer_uid(&[String::new(), v6.clone()], client, server),
+            Some(0)
+        );
+        // The same connection closing (TIME_WAIT, 06): the kernel lists root as its owner,
+        // which is not Tailscale's proxy.
+        let closing = v6.replace(" 01 00000000", " 06 00000000");
+        assert_eq!(peer_uid(&[closing], client, server), Some(UNTRUSTED));
         assert_eq!(
             peer_uid(&[format!("{TABLE_HEAD}\n garbage\n")], client, server),
             None

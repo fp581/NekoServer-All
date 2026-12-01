@@ -2,7 +2,6 @@
 was installed is copied from the next week on (and a switched-off Immich is not)."""
 
 import json
-import re
 import sys
 import tempfile
 import unittest
@@ -13,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import installer  # noqa: E402
-from neko_common import VERSION  # noqa: E402
+from neko_common import RELEASE_IN_PATH, VERSION  # noqa: E402
 from modules import photo_backup  # noqa: E402
 
 BIN = '/srv/nekoserver/installer/runtime/v0.39.2/nekoserver-runtime'
@@ -150,7 +149,7 @@ class RefreshTests(unittest.TestCase):
         self.assertIn(['systemctl', 'stop', self.unit.name], commands)
         # Kept (the dashboard shows it switched off), naming this release's folder since 1.2.3:
         # left naming an older one, an upgrade's last check put the old release back.
-        self.assertEqual(self.unit.read_text(), re.sub(r'/v\d+\.\d+\.\d+/', f'/v{VERSION}/', before))
+        self.assertEqual(self.unit.read_text(), RELEASE_IN_PATH.sub(f'/v{VERSION}/', before))
         self.assertIn('switched off', self.logged[-1])
 
     def test_the_step_itself_switches_it_off_too(self):

@@ -3601,6 +3601,19 @@ function nestHostCard(h) {
     ),
     button('Tidy up now', () => void nestAsk('nest-maintain'), 'button small secondary')
   );
+  if (text(h.address_changed)) {
+    card.append(
+      el(
+        'p',
+        'reason',
+        "This server's Tailscale address is now " +
+          text(h.address_changed) +
+          ', not ' +
+          text(h.address) +
+          ', so family members cannot reach their backups. Run  sudo bash install.sh  on this server: setup moves the backup service to the new address, and the family members\u2019 servers follow it by themselves.'
+      )
+    );
+  }
   if (h.address) {
     card.append(
       hint(

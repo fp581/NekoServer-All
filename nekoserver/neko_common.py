@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-beta.2'
+VERSION = '2.0.0-beta.3'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -190,7 +190,15 @@ def tag_rank(text):
     numbers, as they always did. None for anything else (a typo is no release)."""
     found = release_rank(text)
     match = None if found else re.fullmatch(SHARED['release_tag'], str(text))
-    return found or (tuple(int(n) for n in match.groups()[:3]) + (2, 0) if match else None)
+    if found or not match:
+        return found
+    numbers = tuple(int(n) for n in match.groups()[:3])
+    # From 2.0.0 every beta is numbered: an unnumbered or mistyped beta tag there
+    # ("v2.0.0-Beta.3") ranks before every numbered one, never as the release itself (it
+    # was offered as 2.0.0, above every beta and release candidate).
+    if match.group(4) and numbers >= (2, 0, 0):
+        return numbers + (0, 0)
+    return numbers + (2, 0)
 
 
 def release_name(rank):
@@ -201,7 +209,7 @@ def release_name(rank):
     return f'{major}.{minor}.{patch}' + (f'-{stages[stage]}.{number}' if stage in stages else '')
 
 
-# A release's own folder in a path, with its number in the one group: /v1.1.0/, /v2.0.0-beta.2/.
+# A release's own folder in a path, with its number in the one group: /v1.1.0/, /v2.0.0-beta.3/.
 RELEASE_IN_PATH = re.compile(r'/v(\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:beta|rc)\.\d{1,6})?)/')
 # Every app NekoServer can install: {id: (name, what it's for, local port)}. The one
 # list the installer, checks, dashboard and runtime take names and ports from.

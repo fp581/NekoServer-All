@@ -172,6 +172,7 @@ pub fn state(place: &Place) -> Value {
             .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
             "room_gb": room_gb,
+            "address_changed": read(&place.host_file("address.json"))["now"],
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],
             "slots": slots, "slot_result": read(&place.host_file("slot-result.json"))})
     });
@@ -265,6 +266,11 @@ fn slot_change(place: &Place, request: &Value) -> Result<Value> {
 /// The invite of a new slot, once: it is deleted from this server as it is shown.
 fn invite_once(place: &Place, request: &Value) -> Result<Value> {
     let slot = request["slot"].as_str().unwrap_or("");
+    // A slot of the list only, as every other slot request: the name goes into a file
+    // path (private/invite-<slot>.txt) that root reads, returns and deletes.
+    if !host::slots(place).iter().any(|s| s["id"] == slot) {
+        return Err(Error::new("No such slot"));
+    }
     match host::take_invite(place, slot) {
         Some(text) => Ok(json!({"ok": true, "invite": text})),
         None => Err(Error::new("This slot's invite was shown already, and is not kept. Remove the slot and make a new one to give a new invite")),
@@ -293,13 +299,14 @@ fn retention(place: &Place, request: &Value) -> Result<Value> {
             "Keep at least one backup: set one of the numbers above 0",
         ));
     }
-    let mut all = read(&place.host_file("slots.json"));
-    let slot = all["slots"]
-        .as_array_mut()
-        .and_then(|list| list.iter_mut().find(|s| s["id"] == wanted))
-        .ok_or_else(|| Error::new("No such slot"))?;
-    slot["retention"] = policy;
-    write(&place.host_file("slots.json"), &all)?;
+    host::change_slots(place, |all| {
+        let slot = all["slots"]
+            .as_array_mut()
+            .and_then(|list| list.iter_mut().find(|s| s["id"] == wanted))
+            .ok_or_else(|| Error::new("No such slot"))?;
+        slot["retention"] = policy;
+        Ok(())
+    })?;
     // A dry run for the old numbers no longer says what will happen.
     let _ = std::fs::remove_file(place.host_file(&format!("preview-{wanted}.json")));
     Ok(ok(
@@ -312,9 +319,10 @@ fn host_settings(place: &Place, request: &Value) -> Result<Value> {
     if super::minutes(time).is_none() {
         return Err(Error::new("Choose a time like 13:00"));
     }
-    let mut all = read(&place.host_file("slots.json"));
-    all["maintenance_time"] = json!(time);
-    write(&place.host_file("slots.json"), &all)?;
+    host::change_slots(place, |all| {
+        all["maintenance_time"] = json!(time);
+        Ok(())
+    })?;
     Ok(ok("Saved."))
 }
 
@@ -398,13 +406,14 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
             named()
         ))
     })?;
-    for system in ["/proc", "/sys", "/dev", "/run", "/tmp"] {
-        if path.starts_with(system) {
-            return Err(Error::new(&format!(
-                "{} is one of the system's own folders",
-                named()
-            )));
-        }
+    // The folders a restore refuses too (client::system_folder): chosen here, one of them
+    // in a backup made the whole restore on a new server refuse (/root/Documents beside the
+    // photos, say). /tmp is never backed up either.
+    if path.starts_with("/tmp") || client::system_folder(&path) {
+        return Err(Error::new(&format!(
+            "{} is one of the system's own folders",
+            named()
+        )));
     }
     // Inside the nest's own folders, or a folder that holds them (the media drive's top
     // folder holds the families' slot images: chosen on a server that is a nest too, other
@@ -698,6 +707,9 @@ mod tests {
         );
         assert!(valid_folder(&p, "share/Photos").is_err());
         assert!(valid_folder(&p, "/proc/1").is_err());
+        // The folders a restore refuses are refused here too.
+        assert!(valid_folder(&p, "/root/Documents").is_err());
+        assert!(valid_folder(&p, "/etc").is_err());
         assert!(valid_folder(&p, "/").is_err());
         assert!(valid_folder(&p, &root.join("missing").display().to_string()).is_err());
         assert!(valid_folder(&p, &root.join("nest/private").display().to_string()).is_err());

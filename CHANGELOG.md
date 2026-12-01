@@ -2,15 +2,34 @@
 
 ## [Unreleased]
 
-Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.3, ..., 2.0.0-rc.1, 2.0.0).
+Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.4, ..., 2.0.0-rc.1, 2.0.0).
 
-### Fixed
-- **A nest that is switched off is no longer taken for lost backups.** restic ends any failed look at the nest with "Is there a repository at the following location?", so a nest off for the night made the family's server say "The nest has no backups for this home any more. Ask for a new invite" and stop trying. It now says the nest can't be reached and tries again by itself.
-- **The Recovery Kit can be saved on a USB key on a server without a desktop.** Only keys already mounted were offered, and such a server mounts nothing by itself, so the page said "No USB key is plugged in". The kit is now saved by a job that opens the key itself, saves and checks the kit, and closes the key again.
-- **A Jellyfin plugin download that GitHub turns away is tried again.** Jellyfin downloads Jellyfin Enhanced (and Streamyfin's plugin) from GitHub, and answers "HTTP 500" when that download is refused, so setup said "Jellyfin Enhanced could not be set up: jellyfin: HTTP 500". It now tries three times, 30 seconds apart, and otherwise says GitHub could not be reached just now and that setup tries again when it runs next.
-- **A full Family Nest slot is tidied again.** A backup that did not fit leaves files nothing uses. With under 64 MB free the nest's tidy-up freed nothing, so the slot stayed full until it was made bigger. It now deletes those files from 8 MB free (they need no room to remove): on a test nest a 2 GB slot went from 99% to 7% full.
+## v2.0.0-beta.3
 
-## v2.0.0-beta.2 — (in progress)
+Family Nest works end to end on real servers, and about 80 fixes from testing it on two of them and from a review of the code. Still a beta.
+
+### Family Nest
+- **The buttons work on a real server**, and so do saving, restoring and the Recovery Kit (the web server dropped the page's fields).
+- **It runs on Debian 12**: setup installs restic 0.18.1 from restic's own releases, checked against its published checksum, when the system's is too old.
+- **A slot keeps the room it promises** (formatting gave the room back to the drive), suggested sizes fit the drive, and a full slot is tidied (what a backup that did not fit left behind).
+- **Backups say what really happened**: a nest switched off is "lost connection, trying again", not "your backups are gone"; this server's own full disk is not "the nest is full"; skipped files are listed; progress no longer sits at 100% while the upload goes on.
+- **Backups go on through hard times**: a long first backup is not given up after 20 hours; a nest whose Tailscale address changed is followed; a slot not mounted yet is waited for; a stale lock is cleared; a daily time after 23:50 runs.
+- **Restoring is safe**: the apps start after setup's restore (not on half-restored folders); a failed restore never leaves empty folders backed up; a folder of a missing drive, or a system folder, is never restored onto the system disk; the restore question is asked again until answered.
+- **The page keeps what you type**, shows the folders you chose, follows a backup you start, and forgets the Recovery Kit and invites when it locks.
+- **The guide is honest about the nest's own key**: the person who keeps your nest can't open your files from their dashboard, but their server holds a key to remove old backups. Choose a nest you trust.
+
+### Monthly check, updates and upgrades
+- **A monthly check that fails no longer stops every app every hour**: it starts them again and closes its record, so backups and setup are not held back. Byparr's health check no longer fails the check after every restart.
+- A failed night is reported with its next night; one app that will not start no longer leaves the others stopped; an app has two minutes to stop for the nightly backup.
+- An upgrade that was put back is not tried again every week; an upgrade waits for the backups' lock, needs room on the SSD, starts only while the night lasts, and a second start no longer marks the running one failed.
+- Numbered betas everywhere: release folders are matched exactly, a mistyped beta tag is never taken for the release, and **Join the beta** works before the first release check.
+
+### Setup and the dashboard
+- The setup window and the terminal agree: the same default buttons (the safe answer for a lost drive, a NAS password, a restore), the failure card's words, and an optional step that failed shows as needing a look.
+- The dashboard's PIN: a program on the server can no longer pose as a Tailscale device to use up every device's tries, wrong PINs are remembered over a restart of the control service, and Ask Neko cannot be kept busy without the PIN.
+- On a beta, the Help guides keep their ready-to-copy commands and the support file names the version.
+
+## v2.0.0-beta.2
 
 ### Added
 - **Join the beta from the dashboard.** **Join the beta** and **Leave the beta** on the Updates page's NekoServer tab, with the PIN, as in 1.2.4. The choice is kept on the SSD and read first, so a server that joined the beta on 1.2.4 is offered beta.3 and the release candidates after this upgrade too.

@@ -360,6 +360,8 @@ ASKED_DURING = {
     'heartbeat': 'the check-in address of your outage service',
     'assistant': 'which AI model to use',
     'phone': 'signing in to Tailscale, and setting up your phone',
+    # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
+    'family_nest': 'whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
 }
 
 

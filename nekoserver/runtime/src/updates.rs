@@ -348,8 +348,15 @@ pub(crate) fn release_rank(text: &str) -> Option<Rank> {
         };
         return Some((n(1)?, n(2)?, n(3)?, stage, n(5)?));
     }
-    let ((major, minor, patch), _) = release_version(text)?;
-    Some((major, minor, patch, 2, 0))
+    let ((major, minor, patch), beta) = release_version(text)?;
+    // From 2.0.0 every beta is numbered: an unnumbered or mistyped beta tag there
+    // ("v2.0.0-Beta.3") ranks before every numbered one, never as the release itself.
+    let stage = if beta && (major, minor, patch) >= (2, 0, 0) {
+        0
+    } else {
+        2
+    };
+    Some((major, minor, patch, stage, 0))
 }
 /// The release channel (maintenance.nekoserver_channel): "stable" (the default since
 /// 1.0.0) offers stable releases only, "beta" stable and beta releases.
@@ -391,7 +398,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-beta.2`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-beta.3`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -460,6 +467,16 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
     }
     let shown = release_shown(data, current);
     let tag = shown["available"]["tag"].as_str()?;
+    // A release whose upgrade already failed and was put back is not tried again by the
+    // update night: it was, every week, each time building it, running two setups and
+    // restarting every app twice. The Upgrade button still installs it.
+    let last = common::json(
+        &data.join("reports/jobs/upgrade.json"),
+        common::REPORT_LIMIT,
+    );
+    if last["tag"] == tag && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or("")) {
+        return None;
+    }
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
     let first_seen = saved["available"]["first_seen"].as_f64()?;
     (now - first_seen >= settle_days(cfg) as f64 * DAY).then(|| tag.to_string())
@@ -537,6 +554,17 @@ mod tests {
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
             Some("v1.3.0")
         );
+        // Tried once and put back: not again by itself (the Upgrade button still can).
+        let report = data.join("reports/jobs/upgrade.json");
+        std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+        std::fs::write(&report, r#"{"tag": "v1.3.0", "status": "partial"}"#).unwrap();
+        assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
+        std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
+            Some("v1.3.0")
+        );
+        std::fs::remove_file(&report).unwrap();
         // Switched off, or already running it: never.
         let off = json!({"maintenance": {"nekoserver_auto_upgrade": false}});
         assert_eq!(
@@ -772,7 +800,10 @@ mod tests {
         .collect();
         assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
         assert_eq!(release_rank("v0.46.1-beta"), Some((0, 46, 1, 2, 0)));
-        assert_eq!(release_rank("v2.0.0-beta"), Some((2, 0, 0, 2, 0)));
+        // From 2.0.0 an unnumbered beta tag is a beta, before every numbered one.
+        assert_eq!(release_rank("v2.0.0-beta"), Some((2, 0, 0, 0, 0)));
+        assert_eq!(release_rank("v2.0.0-Beta.3"), Some((2, 0, 0, 0, 0)));
+        assert!(release_rank("v2.0.0-Beta.3") < release_rank("v2.0.0-beta.1"));
         assert_eq!(release_rank("v2.0.0-beta.x"), None);
         // A server on a beta is offered the next one, and the release after it.
         assert!(newer("v2.0.0-beta.2", "2.0.0-beta.1"));

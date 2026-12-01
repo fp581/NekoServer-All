@@ -15,6 +15,7 @@ Recovery Kit, from a USB key or typed), so the apps start with them in place."""
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import guided_setup
@@ -167,6 +168,18 @@ def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, sys
     return str(kept)
 
 
+def address_kept(path=SETTINGS):
+    """(address, name) of the nest's last settings, when it kept family backups, or None."""
+    try:
+        saved = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    host = saved.get('host') if isinstance(saved, dict) else None
+    if isinstance(host, dict) and host.get('enabled') and host.get('address'):
+        return str(host['address']), str(host.get('host_name') or '')
+    return None
+
+
 def settings(config, address, name, manifest, auth, restic=SYSTEM_RESTIC):
     """What the runtime's nest job and the control service read (SETTINGS)."""
     host, client = wanted_sides(config)
@@ -201,9 +214,12 @@ def definitions(config, binary, guard):
     data, media = config['data_mount'], config.get('media_mount') or config['data_mount']
     needs = f'RequiresMountsFor={data} {media}\n'
     return {
+        # The jobs need the app SSD only: this home's backups never touch the media drive,
+        # and a missing one kept them from starting at all. The nest's jobs check the media
+        # drive themselves (a slot not mounted is said, and tried again).
         JOB: (
             '[Unit]\nDescription=NekoServer Family Nest (%i)\n'
-            + needs
+            + f'RequiresMountsFor={data}\n'
             + 'After=network-online.target tailscaled.service docker.service\nWants=network-online.target\n'
             '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
             f'ExecStart={binary} nest --config {guard} --job %i\n'
@@ -232,6 +248,22 @@ def retire_all(ctx):
     manifest = folders(ctx.config)[0] / MANIFEST
     if manifest.exists():
         subprocess.run([*compose(manifest), 'down'], capture_output=True, timeout=300, check=False)
+    unmount_slots(ctx)
+
+
+def unmount_slots(ctx, mounts=None, run=subprocess.run):
+    """The slots unmounted once the backup service is down: switched off, they stayed
+    mounted until the next restart. Their images and backups are kept."""
+    folder = Path(mounts or NEST['mounts'])
+    if not folder.is_dir():
+        return
+    for slot in sorted(folder.iterdir()):
+        if slot.is_dir() and os.path.ismount(slot):
+            done = run(['umount', str(slot)], capture_output=True, text=True, timeout=120, check=False)
+            if done.returncode != 0:
+                ctx.log(
+                    f'{TITLE}: {slot} could not be unmounted ({(done.stderr or "").strip()[:200]}); it is at the next restart'
+                )
 
 
 def planned(host, client):
@@ -315,12 +347,20 @@ def run(ctx):
         Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
     )
     address, name = tailscale_address() if host else (None, None)
+    kept = None if address or not host else address_kept(SETTINGS)
     project, auth = folders(ctx.config)
     manifest = project / MANIFEST
     for folder in (project, auth):
         ensure_directory(folder, 0o700)
     ensure_directory(NEST['mounts'], 0o755)
-    backup_service(ctx, host, address, manifest, auth)
+    if kept:
+        # Tailscale down while setup runs again: the nest keeps its address and its running
+        # backup service. Written without one, the nest side was switched off quietly (the
+        # slots left the page, the daily tidy-up stopped) while rest-server went on.
+        address, name = kept
+        ctx.log(f'{TITLE}: Tailscale is not connected now; the nest keeps its address {address} and its backup service')
+    else:
+        backup_service(ctx, host, address, manifest, auth)
     ensure_directory(SETTINGS.parent, 0o700)
     atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth, restic))
     units = definitions(ctx.config, binary, SETTINGS)
@@ -425,7 +465,9 @@ def unlocked_kit(ctx, binary, kit, ask=None):
     """The invite in the kit file `kit`, its passphrase asked up to three times; None when left."""
     for _ in range(3):
         with questions.shown('nest_kit_passphrase'):
-            passphrase = guided_setup.private_entry(questions.terminal('nest_kit_passphrase'), bool, '', ask=ask)
+            passphrase = guided_setup.private_entry(
+                questions.terminal('nest_kit_passphrase'), bool, '', ask=ask, exact=True
+            )
         if not passphrase:
             return None
         text = opened_kit(binary, kit, passphrase)
@@ -471,10 +513,11 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     if section.get('restore_offered'):
         return
     wanted = questions.yes_no('nest_restore', prompt)
-    section['restore_offered'] = True
-    guided_setup.save_settings(ctx)
     if not wanted:
+        mark_restore_offered(ctx)
         return
+    # Marked once the restore has started (start_restore below), not at "yes": Ctrl+C at the
+    # kit, or a pairing that failed, left it marked, and setup never asked again.
     try:
         text = invite_from_kit(ctx, binary, prompt, ask)
     finally:
@@ -496,38 +539,100 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         ctx.log('This server is paired with it: restore from the dashboard\'s Family Nest page once it answers.')
         return
     job('snapshots')
-    points = read_json(folder / 'client' / 'snapshots.json').get('snapshots') or []
+    listed = read_json(folder / 'client' / 'snapshots.json')
+    points = listed.get('snapshots') or []
+    # A failed listing (a slow relay, a lock on the nest) was said as "no backup of this
+    # home yet": the person took their backups for gone.
+    if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
+        ctx.log(f'{TITLE}: the restore points could not be listed ({listed["error"]}).')
+        ctx.log('This server is paired with the nest: restore from the dashboard\'s Family Nest page once it answers.')
+        return
     if not points:
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
     choices.append(('s', 'Skip the restore'))
-    try:
-        answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
-    except EOFError:
-        answer = 's'
     chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
+    # A typo is asked again (it dropped the restore at once); Enter or "s" skips it.
+    answer = 's'
+    for _ in range(3):
+        try:
+            answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
+        except EOFError:
+            answer = 's'
+        if answer in chosen or answer in ('s', ''):
+            break
+        ctx.log('Type one of the numbers listed, or s to skip the restore.')
     if answer not in chosen:
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
     point = chosen[answer]
+    paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     start_restore(folder, point)
+    mark_restore_offered(ctx)
     ctx.log(
-        f'{TITLE}: restoring {", ".join(point.get("paths") or [])} in the background. '
-        'The dashboard\'s Family Nest page shows how far it is; backups to the nest go on '
-        'with the same folders once it is done.'
+        f'{TITLE}: restoring {", ".join(paths)}. The apps are started once it is done, so '
+        'they find their files in place (a big backup can take hours). Press Ctrl+C to let '
+        'it go on in the background instead.'
     )
+    try:
+        ended = wait_for_restore(folder, ctx.log)
+    except KeyboardInterrupt:
+        ctx.log(
+            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is done.'
+        )
+        return
+    if ended.get('state') == 'completed':
+        back_up_restored(folder, paths)
+        ctx.log(
+            f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
+        )
+    else:
+        ctx.log(
+            f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). '
+            'Try it again on the dashboard\'s Family Nest page; nothing is backed up over your backups meanwhile.'
+        )
+
+
+def mark_restore_offered(ctx):
+    """Setup asks about a restore no more: answered no, or the restore has started."""
+    ctx.config.setdefault('family_nest', {})['restore_offered'] = True
+    guided_setup.save_settings(ctx)
 
 
 def start_restore(folder, point):
-    """Ask the nest job to restore `point` into its folders' places, and back those folders
-    up from now on when no folders are chosen yet."""
+    """Ask the nest job to restore `point` into its folders' places."""
     client = folder / 'client'
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
-    settings_file = client / 'settings.json'
+    atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
+    job('restore', wait=False)
+
+
+def back_up_restored(folder, paths):
+    """The restored folders backed up to the nest from now on, when none are chosen yet.
+    Only after the restore worked: chosen before it, a failed restore left the next night's
+    backup to save the empty folders as the newest restore point."""
+    settings_file = folder / 'client' / 'settings.json'
     chosen = read_json(settings_file)
     if not chosen.get('folders'):
         chosen['folders'] = paths
         atomic_json(settings_file, chosen)
-    atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
-    job('restore', wait=False)
+
+
+def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60):
+    """The restore job's result once it has ended (restore.json "completed" or "failed"),
+    with a line now and then while it works. Setup's restore ran in the background while
+    the apps started, often in the very folders being restored: they began with empty data
+    beside half-restored files, and restic then overwrote what they had written."""
+    result = folder / 'client' / 'restore.json'
+    started = clock()
+    said = started
+    sleep(5)  # the job writes "running" first
+    while True:
+        found = read_json(result)
+        if found.get('state') in ('completed', 'failed'):
+            return found
+        if clock() - said >= every:
+            said = clock()
+            log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')
+        sleep(10)

@@ -53,10 +53,16 @@ pub fn slots(place: &Place) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn save_slots(place: &Place, list: Vec<Value>) -> Result<()> {
+/// A change to slots.json, read and written under its lock. The control service (keep
+/// numbers, tidy-up time) and the slot job (make, grow, remove) each read the whole file
+/// and wrote it back: saving the keep numbers while a slot was being made could lose the
+/// new slot, or bring back one being removed.
+pub fn change_slots<T>(place: &Place, change: impl FnOnce(&mut Value) -> Result<T>) -> Result<T> {
+    let _held = common::lock_wait(&place.host_file("slots.lock"), Duration::from_secs(60))?;
     let mut all = read(&place.host_file("slots.json"));
-    all["slots"] = json!(list);
-    write(&place.host_file("slots.json"), &all)
+    let done = change(&mut all)?;
+    write(&place.host_file("slots.json"), &all)?;
+    Ok(done)
 }
 
 /// The host's own settings: the household's name and the maintenance time.
@@ -345,14 +351,15 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     }
     tool(&restic::args(&["losetup", "-c", &device]), "", 120)?;
     tool(&restic::args(&["resize2fs", &device]), "", 3600)?;
-    let mut all = read(&place.host_file("slots.json"));
-    if let Some(entry) = all["slots"]
-        .as_array_mut()
-        .and_then(|list| list.iter_mut().find(|s| s["id"] == id))
-    {
-        entry["quota_gb"] = json!(quota_gb);
-    }
-    write(&place.host_file("slots.json"), &all)?;
+    change_slots(place, |all| {
+        if let Some(entry) = all["slots"]
+            .as_array_mut()
+            .and_then(|list| list.iter_mut().find(|s| s["id"] == id))
+        {
+            entry["quota_gb"] = json!(quota_gb);
+        }
+        Ok(())
+    })?;
     Ok(id.to_string())
 }
 
@@ -406,8 +413,12 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     let _ = fs::remove_file(key_of(place, id));
     let _ = fs::remove_file(invite_file(place, id));
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
-    let list = slots(place).into_iter().filter(|s| s["id"] != id).collect();
-    save_slots(place, list)?;
+    change_slots(place, |all| {
+        if let Some(list) = all["slots"].as_array_mut() {
+            list.retain(|s| s["id"] != id);
+        }
+        Ok(())
+    })?;
     let mut state = read(&place.host_file("maintenance.json"));
     if let Some(found) = state["slots"].as_object_mut() {
         found.remove(id);
@@ -539,19 +550,21 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
         invite.to_text().as_bytes(),
         0o600,
     )?;
-    let mut list = slots(place);
-    list.push(json!({
-        "id": slot, "name": request.name, "quota_gb": request.quota_gb, "login": request.login,
-        "created": super::now(),
-        "retention": {"daily": DEFAULT_RETENTION.0, "weekly": DEFAULT_RETENTION.1, "monthly": DEFAULT_RETENTION.2},
-    }));
-    save_slots(place, list)?;
-    if !request.household.is_empty() {
-        let mut all = read(&place.host_file("slots.json"));
-        all["household"] = json!(request.household);
-        write(&place.host_file("slots.json"), &all)?;
-    }
-    Ok(())
+    change_slots(place, |all| {
+        let entry = json!({
+            "id": slot, "name": request.name, "quota_gb": request.quota_gb, "login": request.login,
+            "created": super::now(),
+            "retention": {"daily": DEFAULT_RETENTION.0, "weekly": DEFAULT_RETENTION.1, "monthly": DEFAULT_RETENTION.2},
+        });
+        match all["slots"].as_array_mut() {
+            Some(list) => list.push(entry),
+            None => all["slots"] = json!([entry]),
+        }
+        if !request.household.is_empty() {
+            all["household"] = json!(request.household);
+        }
+        Ok(())
+    })
 }
 
 /// What a slot that could not be made left behind is taken away again.
@@ -584,7 +597,10 @@ fn undo(place: &Place, slot: &str) {
 /// Mount one slot's image, if it is not mounted yet.
 fn mount_one(place: &Place, slot: &str) -> Result<()> {
     let mount = mount_of(place, slot);
-    if common::mounted(&mount) {
+    // The kernel's own table, read at once: findmnt waits on a busy media drive, and its
+    // timeout counted as "not mounted", so the 10-minute look mounted the image a second
+    // time on top (a removal then unmounted only the top one).
+    if common::mount_table_entry(&mount).is_some() || common::mounted(&mount) {
         return Ok(());
     }
     fs::create_dir_all(&mount)?;
@@ -872,12 +888,33 @@ pub fn maintain_now(place: &Place) -> Result<()> {
     maintain_all(place, true)
 }
 
+/// Whether this server's Tailscale address is still the one the backup service listens
+/// on (set by setup). After the machine was added to Tailscale again with a new address,
+/// rest-server could not start on the old one, and the tick's error was thrown away: the
+/// families' backups stopped and nothing said why. The page says it now (address.json).
+fn note_address(place: &Place) {
+    let file = place.host_file("address.json");
+    let expected = place.settings["host"]["address"].as_str().unwrap_or("");
+    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
+    let (code, said) = common::probe(&[tool, "ip", "-4"], 20);
+    let now = said.lines().next().unwrap_or("").trim().to_string();
+    if code != 0 || now.is_empty() || expected.is_empty() || now == expected {
+        let _ = fs::remove_file(&file);
+        return;
+    }
+    let _ = write(
+        &file,
+        &json!({"expected": expected, "now": now, "at": super::now()}),
+    );
+}
+
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
     let _ = mount_all(place, true);
+    note_address(place);
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
     let time = settings["maintenance_time"]

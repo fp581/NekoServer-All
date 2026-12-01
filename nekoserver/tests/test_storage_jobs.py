@@ -550,7 +550,12 @@ class OutOfTheWayTests(unittest.TestCase):
     def test_a_whole_drive_move_waits_for_a_drives_job_that_is_not_finished(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'journal.json').write_text('{}')
-            with mock.patch.object(storage_jobs, 'STATE', Path(tmp)):
+            # Never this PC's own record of an unfinished monthly check (the test laptop's
+            # answered first).
+            with (
+                mock.patch.object(storage_jobs, 'STATE', Path(tmp)),
+                mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', Path(tmp) / 'no-maintenance.json'),
+            ):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
         self.assertEqual(why, 'A change on the Drives page is not finished yet (restart the computer)')
 
