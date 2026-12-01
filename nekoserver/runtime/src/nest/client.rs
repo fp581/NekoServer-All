@@ -249,11 +249,18 @@ impl<'a> Backup<'a> {
             .iter()
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>());
+        let mut present = present;
         loop {
-            // Read again before each try: a speed limit changed while it waited counts.
+            // Read again before each try: a speed limit changed while it waited counts, and
+            // so do the folders (one removed while it waited was still backed up, one added
+            // was not).
             let fresh = read(&self.place.client_file("settings.json"));
             if !folders(&fresh).is_empty() {
                 self.settings = fresh;
+                let (now_present, _) = split_present(&folders(&self.settings));
+                if !now_present.is_empty() {
+                    present = now_present;
+                }
             }
             self.status["started_at"] = json!(super::now());
             self.status["progress"] = Value::Null;
@@ -412,6 +419,13 @@ impl<'a> Backup<'a> {
 
     /// Wait and try again, or give up when there are no tries left. False: given up.
     fn try_again(&mut self, ended: &Ended) -> Result<bool> {
+        // Stopped by the 20-hour limit of one run: not a failure. A big first backup (1 TB
+        // at a 10 Mbps limit takes days) used up every try that way and then "gave up"; it
+        // goes on now, each run sending what the nest does not have yet.
+        let ran = super::now().saturating_sub(self.status["started_at"].as_u64().unwrap_or(0));
+        if ended.kind == Kind::Interrupted && ran + 60 >= BACKUP_LIMIT.as_secs() {
+            self.status["attempt"] = json!(0);
+        }
         let attempt = self.status["attempt"].as_u64().unwrap_or(0) as usize + 1;
         self.status["attempt"] = json!(attempt);
         self.status["last_error"] = json!(ended.reason);
