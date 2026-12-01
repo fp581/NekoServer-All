@@ -1127,6 +1127,9 @@ class MoveTests(unittest.TestCase):
         with (
             mock.patch.object(upgrade, 'OPERATION_LOCK', self.dir / 'operation.lock'),
             mock.patch.object(upgrade, 'MIGRATE_JOURNAL', self.journal),
+            # Never this PC's own record of an unfinished monthly check: on the test laptop
+            # it answered first ("An app update or the monthly check is not finished").
+            mock.patch.object(upgrade, 'MAINTENANCE_JOURNAL', self.dir / 'no-maintenance.json'),
         ):
             migrate.record(self.journal, phase='copying')
             said = []
