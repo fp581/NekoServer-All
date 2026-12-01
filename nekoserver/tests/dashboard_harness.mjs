@@ -103,7 +103,9 @@ const DETAILED = new Set([
   'mediaSignedOut',
   'askInTurn',
   'wordsIn',
-  'nekoserverWords'
+  'nekoserverWords',
+  'nestReach',
+  'nestShare'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -120,7 +122,10 @@ const ASK_PAGE = [
   // The Media folders page (mediaFlow, mediaSignedOut below).
   'MEDIA',
   'renderMedia',
-  'mediaState'
+  'mediaState',
+  // Family Nest's Tailscale help (nestReach, nestShare below).
+  'nestReachHelp',
+  'nestShareHelp'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -649,6 +654,27 @@ SPECIAL.mediaSignedOut = async () => {
 SPECIAL.nekoserverWords = s => {
   keptPage();
   return app.nekoserverTab(s).map(shown).join('\n');
+};
+
+/* Family Nest's Tailscale help: its words, its links, and whether it shows open. */
+function helpShown(box) {
+  const links = [];
+  const walk = node => {
+    if (node.href) links.push(node.href);
+    node.children.forEach(walk);
+  };
+  walk(box);
+  return { words: shown(box), links, open: box.open === true };
+}
+// The nest's slot card: { host, slot } as the page gets them.
+SPECIAL.nestReach = ({ host, slot }) => {
+  keptPage();
+  return helpShown(app.nestReachHelp(host, slot));
+};
+// The backing-up server's card: { nest, check } as the page gets them.
+SPECIAL.nestShare = ({ nest, check }) => {
+  keptPage();
+  return helpShown(app.nestShareHelp(nest, check));
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

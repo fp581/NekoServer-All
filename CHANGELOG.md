@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.4, ..., 2.0.0-rc.1, 2.0.0).
 
+### Family Nest
+- **Help with the Tailscale steps, in your own names.** The slot's card on the nest says the two steps (share the server with the family member's Tailscale login, which they must accept; add the access rule, with a Copy button) with links to Tailscale's admin console. The other server's backup card says how to accept the share, with a link to Machines. **Test the connection** says which step is missing: "Step 1 is missing" (the share is not there or not accepted) or "Step 2 is missing" (the access rule).
+
 ## v2.0.0-beta.3
 
 Family Nest works end to end on real servers, and about 80 fixes from testing it on two of them and from a review of the code. Still a beta.
