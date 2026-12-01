@@ -38,6 +38,7 @@ class Jellyfin:
         )
         self.changes = []
         self.available = True  # the plugin's repository has a build for this Jellyfin
+        self.download_fails = 0  # how many tries of the download GitHub turns away (HTTP 500)
         self.keeps_settings = True
         self.comes_back = True
         self.down = False
@@ -65,6 +66,9 @@ class Jellyfin:
             assert any(r['Url'] == jellyfin_requests.REPOSITORY for r in self.repositories), 'repository first'
             if not self.available:
                 raise RuntimeError('jellyfin: HTTP 404')
+            if self.download_fails:
+                self.download_fails -= 1
+                raise RuntimeError('jellyfin: HTTP 500')
             self.plugin = 'Restart'
             return {}
         if path == '/System/Restart':
@@ -222,6 +226,23 @@ class SearchAndRequestTests(unittest.TestCase):
         # Reported, never holding setup up: Seerr works without it.
         self.assertEqual(onboard.readiness_exit([only, {'check': 'jellyfin:current_libraries', 'status': 'pass'}]), 0)
         self.assertIn('jellyfin:search_and_request', media_readiness.REPORTED_ONLY)
+
+    def test_a_download_github_turns_away_is_tried_again(self):
+        # 2 of 3 CI runs on 2026-12-01: Jellyfin answered 500 while GitHub refused the
+        # download, with the same Jellyfin and plugin as runs that passed.
+        jellyfin = Jellyfin()
+        jellyfin.download_fails = 2
+        rows = self.rows(jellyfin)
+        self.assertEqual([r['status'] for r in rows if r['check'] == 'jellyfin:search_and_request'], ['pass'])
+        self.assertEqual(jellyfin.plugin, 'Active')
+
+    def test_a_download_that_keeps_failing_is_left_for_the_next_run_and_said(self):
+        jellyfin = Jellyfin()
+        jellyfin.download_fails = jellyfin_requests.DOWNLOAD_TRIES
+        (only,) = self.rows(jellyfin)
+        self.assertEqual(only['status'], 'needs_setup')
+        self.assertIn('could not download Jellyfin Enhanced from GitHub just now', only['reason'])
+        self.assertIn('Setup tries again when it runs next', only['reason'])
 
     def test_a_plugin_jellyfin_will_not_run_is_said_as_jellyfin_says_it(self):
         (only,) = self.rows(Jellyfin(plugin='NotSupported'))
