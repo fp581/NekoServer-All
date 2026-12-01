@@ -903,6 +903,10 @@ mod tests {
                 "{system}"
             );
         }
+        // A folder of a drive this server does not have (its parent missing): not restored
+        // onto the system disk.
+        let elsewhere = "/srv/an-old-drive-not-here/Photos".to_string();
+        assert!(original_places(&[elsewhere], "2026-11-30").is_err());
     }
 
     #[test]
