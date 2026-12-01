@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
-Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-rc.1, 2.0.0).
+Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
+
+## v2.0.0-rc.1
+
+The first release candidate of 2.0.0: the four fixes still due, and nothing new.
 
 ### Fixed
 - **A monthly check that did not finish is said on the dashboard.** One stuck for hours (tried again every hour, with the nightly backups and setup waiting for it) showed nothing; its row on Backups now fails with the step it stopped at and what waits for it, and Needs attention lists it.

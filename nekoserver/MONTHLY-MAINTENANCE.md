@@ -49,7 +49,7 @@ The daily check also looks for new NekoServer releases on GitHub, on your channe
 - **Stable**, the default since 1.0.0, offers stable releases only.
 - **Beta** offers the newest release, stable or beta. Betas get new features first and will have bugs.
 
-To change it, open **Updates**, the **NekoServer** tab, and press **Join the beta** (or **Leave the beta**). It asks for the PIN, then looks for the newest beta at once. Leaving the beta keeps the server on the release it runs until a newer stable one comes out. The choice is kept on the SSD (`backups/updates/release-channel.json`) and wins over `"nekoserver_channel"` under `"maintenance"` in `my-config.json`, so running setup again does not undo it. From 1.2.4 on, servers read the numbered betas of 2.0.0 (`v2.0.0-beta.4`); 1.2.3 and older do not see them.
+To change it, open **Updates**, the **NekoServer** tab, and press **Join the beta** (or **Leave the beta**). It asks for the PIN, then looks for the newest beta at once. Leaving the beta keeps the server on the release it runs until a newer stable one comes out. The choice is kept on the SSD (`backups/updates/release-channel.json`) and wins over `"nekoserver_channel"` under `"maintenance"` in `my-config.json`, so running setup again does not undo it. From 1.2.4 on, servers read the numbered betas of 2.0.0 (`v2.0.0-rc.1`); 1.2.3 and older do not see them.
 
 A server set up before 1.0.0 has `"beta"` in its settings (it was the default then). The upgrade to 1.0.0 moves it to `"stable"` once, without asking, and setup says so in its output and in the upgrade's log. To be offered betas again, press **Join the beta** on the **NekoServer** tab; from then on your choice is kept through setup runs and upgrades.
 
