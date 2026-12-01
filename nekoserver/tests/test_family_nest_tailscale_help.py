@@ -6,6 +6,7 @@ links to Tailscale's admin console. The backing-up server's card says how to acc
 share and links to Machines. Both use each server's own names, never an example name."""
 
 import shutil
+import time
 import unittest
 
 from test_dashboard_page import page
@@ -78,3 +79,38 @@ class TailscaleHelpTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class LastBackupTests(unittest.TestCase):
+    """The nest's slot card says when the last backup came in, and warns once a family
+    member's backups have stopped for the server's limit (3 days)."""
+
+    def test_a_recent_backup_is_said_and_no_warning(self):
+        now = time.time()
+        [lines] = page(
+            ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 3600}})
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('Last backup received: '))
+
+    def test_backups_that_stopped_are_said_with_the_name(self):
+        now = time.time()
+        [lines] = page(
+            ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 4 * 86400}})
+        )
+        self.assertIn('No backup from Amy since', lines[1])
+        self.assertIn('The backups kept here are safe', lines[1])
+
+    def test_a_slot_never_used_is_late_after_the_limit_since_it_was_made(self):
+        now = time.time()
+        fresh, old = page(
+            ('nestLast', {'host': {}, 'slot': {'name': 'Amy', 'created': now - 3600}}),
+            ('nestLast', {'host': {}, 'slot': {'name': '', 'created': now - 5 * 86400}}),
+        )
+        self.assertEqual(fresh, ['Last backup received: none yet'])
+        self.assertIn('No backup from the family member yet', old[1])
+
+    def test_a_slot_not_mounted_says_nothing_here(self):
+        [lines] = page(('nestLast', {'host': {}, 'slot': {'usage': {'mounted': False}, 'created': 1}}))
+        self.assertEqual(lines, [])

@@ -672,6 +672,51 @@ pub fn policy(login: &str, address: &str, port: u16) -> String {
     json!({"grants": [{"src": [who], "dst": [format!("{address}/32")], "ip": [format!("tcp:{port}")]}]}).to_string()
 }
 
+/// How long a slot may go without a backup before its owner is told: 3 days, the daily
+/// backups missed twice with a day to spare.
+pub const LATE_AFTER: u64 = 3 * 86_400;
+
+/// When the slot last received a backup: the newest file in its repository's `snapshots`
+/// folder. restic writes one there for each backup; its time needs no key to read, so the
+/// nest knows without opening anything. None for a slot with no backup yet.
+pub fn last_backup(mount: &Path) -> Option<u64> {
+    fs::read_dir(mount.join("snapshots"))
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok()?.modified().ok())
+        .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .max()
+}
+
+/// The slots whose backups have stopped, for the page and Needs attention: no backup for
+/// `LATE_AFTER` (or none since the slot was made that long ago). Only the backing-up side
+/// knew when its backups stopped; the person keeping them now hears it too (the idea from
+/// Backup Buddies' "stale" badge, docs/AFTER-2.0.md). A slot not mounted is said by its own
+/// message, not here.
+pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
+    slots(place)
+        .into_iter()
+        .filter_map(|slot| {
+            let id = slot["id"].as_str()?.to_string();
+            let mount = mount_of(place, &id);
+            if !common::mounted(&mount) {
+                return None;
+            }
+            let last = last_backup(&mount);
+            let since = last.or_else(|| slot["created"].as_u64())?;
+            late(since, now).then(
+                || json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()}),
+            )
+        })
+        .collect()
+}
+
+/// Whether a slot last heard of at `since` is late at `now`.
+pub fn late(since: u64, now: u64) -> bool {
+    now.saturating_sub(since) >= LATE_AFTER
+}
+
 /// Whether a backup is at work in the slot: a restic lock younger than `FRESH_LOCK`.
 pub fn backup_at_work(mount: &Path) -> bool {
     let Ok(locks) = fs::read_dir(mount.join("locks")) else {
@@ -1020,5 +1065,20 @@ mod tests {
         fs::write(dir.join("locks").join("abc"), "lock").unwrap();
         assert!(backup_at_work(&dir));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_backup_is_the_newest_snapshot_file_and_three_days_make_it_late() {
+        let dir = std::env::temp_dir().join(format!("neko-nest-last-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(last_backup(&dir), None); // no repository yet
+        fs::create_dir_all(dir.join("snapshots")).unwrap();
+        assert_eq!(last_backup(&dir), None); // a repository with no backup
+        fs::write(dir.join("snapshots/aa"), b"x").unwrap();
+        let written = last_backup(&dir).unwrap();
+        assert!(super::super::now().abs_diff(written) < 60);
+        assert!(!late(written, written + LATE_AFTER - 1));
+        assert!(late(written, written + LATE_AFTER));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

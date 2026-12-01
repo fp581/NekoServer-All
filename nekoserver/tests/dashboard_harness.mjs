@@ -105,7 +105,8 @@ const DETAILED = new Set([
   'wordsIn',
   'nekoserverWords',
   'nestReach',
-  'nestShare'
+  'nestShare',
+  'nestLast'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -125,7 +126,8 @@ const ASK_PAGE = [
   'mediaState',
   // Family Nest's Tailscale help (nestReach, nestShare below).
   'nestReachHelp',
-  'nestShareHelp'
+  'nestShareHelp',
+  'nestLastBackup'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -675,6 +677,12 @@ SPECIAL.nestReach = ({ host, slot }) => {
 SPECIAL.nestShare = ({ nest, check }) => {
   keptPage();
   return helpShown(app.nestShareHelp(nest, check));
+};
+
+// The slot card's last-backup lines: { host, slot } as the page gets them.
+SPECIAL.nestLast = ({ host, slot }) => {
+  keptPage();
+  return app.nestLastBackup(host, slot).map(shown);
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

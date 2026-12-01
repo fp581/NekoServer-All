@@ -47,6 +47,15 @@ fn label(id: &str) -> Option<String> {
         _ => {}
     }
     let (kind, key) = id.split_once(':')?;
+    if kind == "nest" {
+        // nest:late:<slot id> (collect.rs nest_alerts): said without the person's name.
+        let plain = key.strip_prefix("late:").is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+        return plain.then(|| "Family Nest: a family member's backups have stopped".to_string());
+    }
     if kind == "nas" {
         // nas:<target's iSCSI name>: only a plain name is said.
         let plain = !key.is_empty()

@@ -154,6 +154,7 @@ pub fn state(place: &Place) -> Value {
                     "id": id, "name": slot["name"], "quota_gb": slot["quota_gb"], "login": slot["login"],
                     "created": slot["created"], "retention": slot["retention"],
                     "usage": host::usage(place, &id),
+                    "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
                     "invite_waiting": host::invite_file(place, &id).exists(),
@@ -171,6 +172,7 @@ pub fn state(place: &Place) -> Value {
             .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
             .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
+            "late_after": host::LATE_AFTER,
             "room_gb": room_gb,
             "address_changed": read(&place.host_file("address.json"))["now"],
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],

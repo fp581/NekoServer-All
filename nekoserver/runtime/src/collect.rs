@@ -3104,7 +3104,31 @@ pub(crate) fn alerts(s: &Value) -> Value {
     integrity_alerts(&mut out, s);
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
+    nest_alerts(&mut out, s);
     json!(out.0)
+}
+/// A family member whose backups to this nest have stopped (nest::host::late_slots):
+/// the person keeping them hears it too, not only the person backing up.
+fn nest_alerts(out: &mut Alerts, s: &Value) {
+    let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
+    for slot in s["nest"]["late"].as_array().into_iter().flatten() {
+        let name = match text(&slot["name"]) {
+            "" => "a family member",
+            named => named,
+        };
+        let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
+        let title = if slot["never"] == true {
+            format!("No backup from {name} yet, {days} days after their slot was made")
+        } else {
+            format!("No backup from {name} for {days} days")
+        };
+        out.add(
+            format!("nest:late:{}", text(&slot["id"])),
+            "warning",
+            title,
+            &format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe."),
+        );
+    }
 }
 /// The alerts the dashboard shows, in the order they are raised.
 #[derive(Default)]
@@ -3953,6 +3977,13 @@ pub fn run(a: &Args) -> Result<()> {
     }
     if cfg["nest"]["enabled"] == true {
         result["nest"] = json!({"enabled": true}); // Family Nest switched on (2.0.0)
+                                                   // The slots kept here whose backups have stopped, for Needs attention and the phone.
+        let settings = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+        if let Ok(place) = crate::nest::Place::from_settings(&settings) {
+            if place.host_enabled() {
+                result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+            }
+        }
     }
     result["backup_key"] = json!(backup_key_ready());
     result["backup_place"] = backup_place(&cfg);
@@ -7395,5 +7426,28 @@ mod split_tests {
             "{said}"
         );
         assert!(!said.contains("Another drive is mounted"), "{said}");
+    }
+
+    #[test]
+    fn a_slot_whose_backups_stopped_is_an_alert_naming_the_person() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"enabled": true, "late": [
+            {"id": "ab12", "name": "Amy", "since": 6 * day, "never": false},
+            {"id": "cd34", "name": "", "since": 5 * day, "never": true},
+        ]}});
+        let mut out = Alerts::default();
+        nest_alerts(&mut out, &s);
+        assert_eq!(out.0[0]["id"], "nest:late:ab12");
+        assert_eq!(out.0[0]["title"], "No backup from Amy for 4 days");
+        assert_eq!(out.0[0]["level"], "warning");
+        assert_eq!(
+            out.0[1]["title"],
+            "No backup from a family member yet, 5 days after their slot was made"
+        );
+        // The phone says it without the name.
+        assert_eq!(
+            crate::notify::label_of("nest:late:ab12").unwrap(),
+            "Family Nest: a family member's backups have stopped"
+        );
     }
 }

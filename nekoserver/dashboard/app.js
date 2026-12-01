@@ -3492,6 +3492,33 @@ function nestPreview(preview) {
   }
   return nodes;
 }
+/* When the slot last received a backup, and a warning once that is longer ago than the
+   server's limit (host.rs LATE_AFTER, 3 days): the person keeping the backups hears it too
+   when a family member's backups stop. */
+function nestLastBackup(h, slot) {
+  if (object(slot.usage).mounted === false) {
+    return [];
+  }
+  const who = text(slot.name, 'the family member');
+  const last = slot.last_backup;
+  const since = numeric(last) ? last : slot.created;
+  const limit = numeric(h.late_after) ? h.late_after : 3 * 86400;
+  const late = numeric(since) && Date.now() / 1000 - since >= limit;
+  const lines = [el('p', '', 'Last backup received: ' + (numeric(last) ? when(last) : 'none yet'))];
+  if (late) {
+    lines.push(
+      el(
+        'p',
+        'reason',
+        (numeric(last) ? 'No backup from ' + who + ' since ' + when(last) : 'No backup from ' + who + ' yet') +
+          '. Their server may be switched off, or its backups stopped: ask ' +
+          who +
+          '. The Family Nest page on their dashboard says why. The backups kept here are safe.'
+      )
+    );
+  }
+  return lines;
+}
 function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
   const card = el('article', 'card');
@@ -3505,6 +3532,7 @@ function nestSlotCard(h, slot) {
     card.append(el('p', 'reason', 'This slot is not mounted. Restart the server, or check the media drive.'));
   }
   card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
+  card.append(...nestLastBackup(h, slot));
   if (slot.invite_waiting) {
     card.append(
       el('p', '', 'The invite is ready. It is shown once, then deleted from this server.'),
