@@ -513,10 +513,11 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     if section.get('restore_offered'):
         return
     wanted = questions.yes_no('nest_restore', prompt)
-    section['restore_offered'] = True
-    guided_setup.save_settings(ctx)
     if not wanted:
+        mark_restore_offered(ctx)
         return
+    # Marked once the restore has started (start_restore below), not at "yes": Ctrl+C at the
+    # kit, or a pairing that failed, left it marked, and setup never asked again.
     try:
         text = invite_from_kit(ctx, binary, prompt, ask)
     finally:
@@ -551,17 +552,24 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
     choices.append(('s', 'Skip the restore'))
-    try:
-        answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
-    except EOFError:
-        answer = 's'
     chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
+    # A typo is asked again (it dropped the restore at once); Enter or "s" skips it.
+    answer = 's'
+    for _ in range(3):
+        try:
+            answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
+        except EOFError:
+            answer = 's'
+        if answer in chosen or answer in ('s', ''):
+            break
+        ctx.log('Type one of the numbers listed, or s to skip the restore.')
     if answer not in chosen:
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
     point = chosen[answer]
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     start_restore(folder, point)
+    mark_restore_offered(ctx)
     ctx.log(
         f'{TITLE}: restoring {", ".join(paths)}. The apps are started once it is done, so '
         'they find their files in place (a big backup can take hours). Press Ctrl+C to let '
@@ -584,6 +592,12 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
             f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). '
             'Try it again on the dashboard\'s Family Nest page; nothing is backed up over your backups meanwhile.'
         )
+
+
+def mark_restore_offered(ctx):
+    """Setup asks about a restore no more: answered no, or the restore has started."""
+    ctx.config.setdefault('family_nest', {})['restore_offered'] = True
+    guided_setup.save_settings(ctx)
 
 
 def start_restore(folder, point):

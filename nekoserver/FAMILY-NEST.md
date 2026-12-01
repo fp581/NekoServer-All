@@ -193,7 +193,10 @@ Gran's server reachable (shared with your new server's Tailscale account, step 2
 
 1. Install NekoServer and switch on **Family Nest** on the first page.
 2. Right after Tailscale and the drives, before the apps, setup asks **Restore your
-   folders from a Family Nest?** Choose **Restore from a Family Nest**.
+   folders from a Family Nest?** Choose **Restore from a Family Nest**. Sign in to
+   Tailscale when setup asks: the restore needs it. Left for later, the apps are set up
+   first, and the question comes when you run setup again; a folder an app has filled by
+   then gets its copy beside it, so sign in first on a server that replaces a lost one.
 3. **Where is your Recovery Kit?** Plug in the USB key and choose it from the list (press
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
