@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-beta.2'
+VERSION = '2.0.0-beta.3'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -209,7 +209,7 @@ def release_name(rank):
     return f'{major}.{minor}.{patch}' + (f'-{stages[stage]}.{number}' if stage in stages else '')
 
 
-# A release's own folder in a path, with its number in the one group: /v1.1.0/, /v2.0.0-beta.2/.
+# A release's own folder in a path, with its number in the one group: /v1.1.0/, /v2.0.0-beta.3/.
 RELEASE_IN_PATH = re.compile(r'/v(\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:beta|rc)\.\d{1,6})?)/')
 # Every app NekoServer can install: {id: (name, what it's for, local port)}. The one
 # list the installer, checks, dashboard and runtime take names and ports from.
