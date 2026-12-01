@@ -888,12 +888,33 @@ pub fn maintain_now(place: &Place) -> Result<()> {
     maintain_all(place, true)
 }
 
+/// Whether this server's Tailscale address is still the one the backup service listens
+/// on (set by setup). After the machine was added to Tailscale again with a new address,
+/// rest-server could not start on the old one, and the tick's error was thrown away: the
+/// families' backups stopped and nothing said why. The page says it now (address.json).
+fn note_address(place: &Place) {
+    let file = place.host_file("address.json");
+    let expected = place.settings["host"]["address"].as_str().unwrap_or("");
+    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
+    let (code, said) = common::probe(&[tool, "ip", "-4"], 20);
+    let now = said.lines().next().unwrap_or("").trim().to_string();
+    if code != 0 || now.is_empty() || expected.is_empty() || now == expected {
+        let _ = fs::remove_file(&file);
+        return;
+    }
+    let _ = write(
+        &file,
+        &json!({"expected": expected, "now": now, "at": super::now()}),
+    );
+}
+
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
     let _ = mount_all(place, true);
+    note_address(place);
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
     let time = settings["maintenance_time"]

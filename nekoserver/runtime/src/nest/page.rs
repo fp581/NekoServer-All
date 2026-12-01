@@ -172,6 +172,7 @@ pub fn state(place: &Place) -> Value {
             .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
             "room_gb": room_gb,
+            "address_changed": read(&place.host_file("address.json"))["now"],
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],
             "slots": slots, "slot_result": read(&place.host_file("slot-result.json"))})
     });

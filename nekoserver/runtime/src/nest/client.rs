@@ -54,6 +54,29 @@ pub fn paired(place: &Place) -> Option<Invite> {
     Invite::from_value(&read(&place.private().join("client.json")))
 }
 
+/// The pairing for a job that reaches the nest, at the nest's address now: Tailscale is
+/// asked for the address of the nest's name, and a new one (the nest added to Tailscale
+/// again) is followed and kept. The invite, and the Recovery Kit, hold the old address,
+/// and the family's backups stopped with "connection lost" for good.
+fn paired_now(place: &Place) -> Option<Invite> {
+    let mut invite = paired(place)?;
+    if invite.host_name.is_empty() {
+        return Some(invite);
+    }
+    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
+    let (code, said) = common::probe(&[tool, "ip", "-4", &invite.host_name], 20);
+    let now = said.lines().next().unwrap_or("").trim().to_string();
+    if code == 0 && now != invite.address && crate::nest::invite::tailscale_ipv4(&now) {
+        println!(
+            "Family Nest: the nest {} is at {now} now (was {}); following it",
+            invite.host_name, invite.address
+        );
+        invite.address = now;
+        let _ = common::atomic_json(&place.private().join("client.json"), &invite.to_value());
+    }
+    Some(invite)
+}
+
 /// restic, opening this home's repository at the nest.
 pub fn restic_for(place: &Place, invite: &Invite) -> Restic {
     Restic {
@@ -122,7 +145,7 @@ pub fn retry_wait(attempt: usize) -> Option<Duration> {
 
 /// Every 10 minutes: a backup that is due runs now.
 pub fn tick(place: &Place) -> Result<()> {
-    let Some(invite) = paired(place) else {
+    let Some(invite) = paired_now(place) else {
         return Ok(());
     };
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
@@ -145,7 +168,7 @@ pub fn tick(place: &Place) -> Result<()> {
 
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
 pub fn backup_now(place: &Place) -> Result<()> {
-    let invite = paired(place)
+    let invite = paired_now(place)
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
@@ -539,13 +562,13 @@ pub fn restore_points(listed: &Value) -> Vec<Value> {
 
 /// nekoserver-nest@snapshots.service
 pub fn snapshots(place: &Place) -> Result<()> {
-    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     refresh_snapshots(place, &invite)
 }
 
 /// nekoserver-nest@check.service: the connection test (connect.rs).
 pub fn check(place: &Place) -> Result<()> {
-    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     let restic = restic_for(place, &invite);
     let tailscale = place.settings["tailscale"]
         .as_str()
@@ -656,7 +679,7 @@ fn restore_into(
 
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
 pub fn restore(place: &Place) -> Result<()> {
-    let invite = paired(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     let _lock = common::lock(&place.client_file("restore.lock"))
         .map_err(|_| Error::new("A restore is already running"))?;
     let request = read(&place.client_file("restore-request.json"));
