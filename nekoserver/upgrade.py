@@ -27,6 +27,7 @@ import errno
 import http.client
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -592,12 +593,37 @@ def tidy_after(work, journal, out=print):
         out(f'The finished upgrade\'s files could not be tidied ({exc}); they stay in ' + UPGRADES)
 
 
+# The room an upgrade needs on the SSD: the download, the runtime's build (gigabytes) and
+# the new release's folders, with some to spare for the apps.
+UPGRADE_ROOM = 6 * 1000**3
+
+
+def room_short(config, free=None):
+    """Why the SSD has too little room for an upgrade, or None. Nothing looked first: a
+    nearly full SSD failed the build part-way, the old setup then ran on a full SSD, and a
+    way back that did not pass left the download and the build on it."""
+    try:
+        left = free if free is not None else shutil.disk_usage(ssd(config)).free
+    except OSError:
+        return None
+    if left >= UPGRADE_ROOM:
+        return None
+    return (
+        f'The app SSD has {left / 1000**3:.1f} GB free, and an upgrade needs about {UPGRADE_ROOM // 1000**3} GB '
+        '(its download and build); nothing was changed. Free some room on it, then start the upgrade again'
+    )
+
+
 def upgrade_held(
     tag, settings, out=print, get=fetch, setup=run_setup, check=None, journal=JOURNAL, recovery=None, lock=SETUP_LOCK
 ):
     config = json.loads(settings_path(settings).read_text())
     if not numbers(tag) or numbers(tag) <= numbers(VERSION):
         out(f'{tag} is not newer than this release ({VERSION}); nothing was changed')
+        return 2
+    short = room_short(config)
+    if short:
+        out(short)
         return 2
     busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery) or restart_pending()
     if busy:

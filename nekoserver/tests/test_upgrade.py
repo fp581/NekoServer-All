@@ -1036,6 +1036,13 @@ class UpgradeReportTests(unittest.TestCase):
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
 
+    def test_an_upgrade_needs_room_on_the_ssd_first(self):
+        config = {'data_mount': '/srv/nekoserver'}
+        self.assertIsNone(upgrade.room_short(config, free=upgrade.UPGRADE_ROOM))
+        said = upgrade.room_short(config, free=2 * 1000**3)
+        self.assertIn('2.0 GB free', said)
+        self.assertIn('nothing was changed', said)
+
     def test_a_second_start_refused_leaves_the_running_upgrade_s_report_alone(self):
         # The update night upgrading to one release, the Upgrade button pressed for another:
         # the second start is refused by the lock, and its report wrote "fail" over the
