@@ -536,7 +536,7 @@ class UpgradeTests(unittest.TestCase):
 
         self.assertEqual(self.upgrade(never_starts), 2)
         saved = json.loads(self.journal.read_text())
-        self.assertEqual((saved['phase'], 'bash is not there' in saved['problem']), ('going_back', True))
+        self.assertEqual((saved['phase'], 'bash is not there' in saved['problem']), ('back_failed', True))
 
     def test_opensuse_python_repair_never_updates_the_system_during_an_upgrade(self):
         script = (ROOT / 'install.sh').read_text()
@@ -813,13 +813,46 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('a link to a file outside', found)
         self.assertEqual(len(logs), 1)  # setup was not run
 
+    def test_a_way_back_cut_off_is_finished_not_closed_on_the_newer_release(self):
+        # The way back had removed the newer release's services when the power went: the
+        # newer release passed its check at the next start and the record was closed on it.
+        older = self.data / 'installer/releases/v0.1.0'
+        older.mkdir()
+        (older / 'install.sh').write_text('#!/bin/bash\n')
+        upgrade.record('going_back', self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
+        self.assertEqual(self.ran[-1][0], 'v0.1.0')
+        self.assertFalse(self.journal.exists())
+
+    def test_the_way_back_gives_the_older_setup_its_own_settings_file(self):
+        # The resume service runs from the newer release with that release's settings
+        # file; the older setup was handed it.
+        (self.previous / self.settings.name).write_text(self.settings.read_text())
+        upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
+        given = []
+
+        def setup(project, settings, account, log_file):
+            given.append(Path(settings))
+            return 0
+
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, setup, self.journal), 1)
+        self.assertEqual(given, [self.previous / self.settings.name])
+        # A release folder with no settings file of that name: the file given, as before.
+        self.assertEqual(upgrade.settings_of(self.dir / 'elsewhere', self.settings), self.settings)
+
+    def test_a_way_back_that_ended_without_passing_says_so_in_its_record(self):
+        upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
+        self.back_problem = 'the dashboard does not answer'
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
+        self.assertEqual(upgrade.read(self.journal)['phase'], 'back_failed')
+
     def test_a_release_installed_by_hand_over_a_failed_upgrade_is_not_put_back(self):
         """Seen on the rig: an upgrade from 0.46.2 failed and could not go back, 0.46.3 was
         then set up by hand, and at the next start its own resume service put 0.46.2 back
         over it. A server that runs the release the upgrade was for, whole, is done."""
         older = self.data / 'installer/releases/v0.1.0'
         older.mkdir()
-        upgrade.record('going_back', self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
+        upgrade.record('back_failed', self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 0)
         self.assertEqual((self.ran, self.verified), ([], [('v' + VERSION, ['storage'])]))
         self.assertFalse(self.journal.exists())
@@ -894,10 +927,13 @@ class UpgradeTests(unittest.TestCase):
         Cut off before the older setup marked a step running (a power cut, systemctl stop),
         the next start found the server whole and closed the record (settled), so the link
         stayed at the copy's name for good: the guard could not see this release, and every
-        later setup of it refused the link ("Refusing symlink path")."""
+        later setup of it refused the link ("Refusing symlink path"). Since 1.2.7 a
+        way back cut off is finished (it may have removed the newer release's services), and
+        the copy gets its name back when it ends."""
         copy = self.hidden_by_a_cut_off_way_back(linked=True)
-        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 0)
-        self.assertEqual(self.ran, [])
+        (copy.parent.parent / 'releases/v0.1.0/install.sh').write_text('#!/bin/bash\n')
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
+        self.assertEqual(self.ran[-1][0], 'v0.1.0')
         self.assert_own_name_back(copy)
 
     def test_a_copy_left_with_nothing_at_its_name_gets_it_back_after_setup_by_hand(self):
