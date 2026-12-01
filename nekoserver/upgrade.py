@@ -896,6 +896,9 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     row = {
         'job': 'upgrade',
         'unit': unit,
+        # The release it tried: the update night does not try one that was put back again
+        # (updates.rs release_due), only the Upgrade button does.
+        'tag': unit.split('@', 1)[1] if '@' in unit else None,
         'status': 'running',
         'started_at': now(),
         'finished_at': None,
