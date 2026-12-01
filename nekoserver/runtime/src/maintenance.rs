@@ -3181,6 +3181,7 @@ fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) ->
         .filter(|r| hdd.join(r).join("manifest.json").is_file())
         .collect();
     let mut removed = vec![];
+    let complete = one_per_month((data, &hdd), complete, &protected, &mut removed)?;
     let (kept, held_back) = prune_hdd((data, media), &complete, keep, &protected, &mut removed)?;
     reclaim_ssd_copies(data, &hdd, &complete, &protected, &mut removed)?;
     let unmanaged: Vec<String> = monthly_runs(media)?
@@ -3190,6 +3191,43 @@ fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) ->
     Ok(
         json!({"keep":keep,"kept":kept,"removed":removed,"incomplete_not_removed":unmanaged,"held_back":held_back}),
     )
+}
+/// The month a run (`<microseconds>-<pid>`) was made in, by this server's clock.
+fn run_month(run: &str) -> Option<(i32, u32)> {
+    use chrono::{Datelike, TimeZone};
+    let micros: i64 = run.split('-').next()?.parse().ok()?;
+    let at = chrono::Local
+        .timestamp_opt(micros / 1_000_000, 0)
+        .single()?;
+    Some((at.year(), at.month()))
+}
+/// The complete runs, with any older run of a month that has a newer intact one removed:
+/// the snapshots kept are of different months. A monthly check run again (by hand, or
+/// on the next nights after a failure) made a complete snapshot each time, and three in
+/// one week pushed every earlier month's snapshot out of the three kept.
+fn one_per_month(
+    (data, hdd): (&Path, &Path),
+    complete: Vec<String>,
+    protected: &dyn Fn(&str) -> bool,
+    removed: &mut Vec<Value>,
+) -> Result<Vec<String>> {
+    let mut kept: Vec<String> = vec![];
+    // Newest first: the newest run of each month stays.
+    for run in complete.into_iter().rev() {
+        let newer_same_month = kept
+            .iter()
+            .find(|k| run_month(k).is_some() && run_month(k) == run_month(&run));
+        let replaced = newer_same_month.is_some_and(|newer| verify(&hdd.join(newer)).is_ok());
+        if replaced && !protected(&run) {
+            remove_run(&hdd.join(&run))?;
+            removed.push(json!({"run":run,"drive":"hdd","same_month":true}));
+            remove_failed_copies(data, &run, removed)?;
+            continue;
+        }
+        kept.push(run);
+    }
+    kept.reverse();
+    Ok(kept)
 }
 /// The HDD's monthly runs beyond the newest `keep` complete ones removed (none while
 /// `keep` is 0, or while a kept one is damaged): the runs kept, and why older ones were
@@ -7416,94 +7454,221 @@ pub(crate) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
-    fn monthly_retention_keeps_newest_complete_runs_on_the_hdd() {
-        let root = scratch("keep");
-        for run in ["100-1", "200-1", "300-1", "400-1", "1000-1"] {
+    fn runs_are_ordered_by_number_not_by_text() {
+        let root = scratch("order");
+        for run in ["200-1", "1000-1", "300-1"] {
             snapshot(&root, "hdd", run, true);
         }
-        snapshot(&root, "usb", "100-1", false);
+        assert_eq!(runs(&root, "hdd"), ["200-1", "300-1", "1000-1"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn snapshots_kept_are_of_different_months() {
+        // Three complete runs in one week of December (a monthly check run again on the
+        // next nights) and one each in October and November: the three kept were the
+        // three of December, and October's and November's went.
+        let root = scratch("months");
+        let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000); // 1 Dec 2025
+        let october = day(-50);
+        let november = day(-20);
+        let december = [day(1), day(2), day(3)];
+        for run in [
+            &october,
+            &november,
+            &december[0],
+            &december[1],
+            &december[2],
+        ] {
+            snapshot(&root, "hdd", run, true);
+        }
         let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
-        // Numeric, not lexical, order: 1000-1 is the newest.
-        assert_eq!(runs(&root, "hdd"), ["300-1", "400-1", "1000-1"]);
+        assert_eq!(runs(&root, "hdd"), [october, november, december[2].clone()]);
+        let same_month = report["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["same_month"] == true)
+            .count();
+        assert_eq!(same_month, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn an_older_run_of_the_month_stays_while_the_newer_one_is_damaged() {
+        let root = scratch("damaged-month");
+        let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000);
+        snapshot(&root, "hdd", &day(1), true);
+        snapshot(&root, "hdd", &day(2), true);
+        fs::write(
+            root.join("hdd/backups/monthly")
+                .join(day(2))
+                .join("data.tar"),
+            b"bit rot",
+        )
+        .unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
+        assert!(report["removed"].as_array().unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn monthly_retention_keeps_newest_complete_runs_on_the_hdd() {
+        let root = scratch("keep");
+        for run in [
+            "1500864000000000-1",
+            "1531104000000000-1",
+            "1561344000000000-1",
+            "1591584000000000-1",
+            "1773024000000000-1",
+        ] {
+            snapshot(&root, "hdd", run, true);
+        }
+        snapshot(&root, "usb", "1500864000000000-1", false);
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        // Runs a month or more apart: the newest three stay.
+        assert_eq!(
+            runs(&root, "hdd"),
+            [
+                "1561344000000000-1",
+                "1591584000000000-1",
+                "1773024000000000-1"
+            ]
+        );
         assert_eq!(report["removed"].as_array().unwrap().len(), 2);
         // Monthly maintenance never touches the USB drive.
-        assert_eq!(runs(&root, "usb"), ["100-1"]);
+        assert_eq!(runs(&root, "usb"), ["1500864000000000-1"]);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn a_retired_run_takes_the_failed_update_data_it_set_aside_with_it() {
         let root = scratch("failed");
         let ssd = root.join("ssd");
-        for run in ["100-1", "200-1"] {
+        for run in ["1500864000000000-1", "1531104000000000-1"] {
             snapshot(&root, "hdd", run, true);
             for folder in ["appdata/jellyfin", "compose/jellyfin"] {
                 fs::create_dir_all(ssd.join(format!("{folder}.neko-failed-{run}/x"))).unwrap();
             }
         }
         fs::create_dir_all(ssd.join("appdata/jellyfin")).unwrap();
-        fs::create_dir_all(ssd.join("appdata/notes.neko-failed-100-1-keep")).unwrap();
+        fs::create_dir_all(ssd.join("appdata/notes.neko-failed-1500864000000000-1-keep")).unwrap();
         prune_monthly(&ssd, &root.join("hdd"), 1, None).unwrap();
-        assert!(!ssd.join("appdata/jellyfin.neko-failed-100-1").exists());
-        assert!(!ssd.join("compose/jellyfin.neko-failed-100-1").exists());
+        assert!(!ssd
+            .join("appdata/jellyfin.neko-failed-1500864000000000-1")
+            .exists());
+        assert!(!ssd
+            .join("compose/jellyfin.neko-failed-1500864000000000-1")
+            .exists());
         // The kept run's copy, the live app and anything merely similar stay.
-        assert!(ssd.join("appdata/jellyfin.neko-failed-200-1/x").exists());
+        assert!(ssd
+            .join("appdata/jellyfin.neko-failed-1531104000000000-1/x")
+            .exists());
         assert!(ssd.join("appdata/jellyfin").exists());
-        assert!(ssd.join("appdata/notes.neko-failed-100-1-keep").exists());
+        assert!(ssd
+            .join("appdata/notes.neko-failed-1500864000000000-1-keep")
+            .exists());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn monthly_retention_removes_unfinished_runs_like_complete_ones_of_their_age() {
         let root = scratch("safe");
-        snapshot(&root, "hdd", "100-1", true);
-        snapshot(&root, "hdd", "150-1", false); // cut off, older than the kept run: goes
-        snapshot(&root, "hdd", "200-1", true);
-        snapshot(&root, "hdd", "300-1", true);
-        snapshot(&root, "hdd", "350-1", false); // newer than every kept run: stays
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, Some("200-1")).unwrap();
-        assert_eq!(runs(&root, "hdd"), ["200-1", "300-1", "350-1"]);
-        assert_eq!(report["incomplete_not_removed"], json!(["350-1"]));
+        snapshot(&root, "hdd", "1500864000000000-1", true);
+        snapshot(&root, "hdd", "1515984000000000-1", false); // cut off, older than the kept run: goes
+        snapshot(&root, "hdd", "1531104000000000-1", true);
+        snapshot(&root, "hdd", "1561344000000000-1", true);
+        snapshot(&root, "hdd", "1576464000000000-1", false); // newer than every kept run: stays
+        let report = prune_monthly(
+            &root.join("ssd"),
+            &root.join("hdd"),
+            1,
+            Some("1531104000000000-1"),
+        )
+        .unwrap();
+        assert_eq!(
+            runs(&root, "hdd"),
+            [
+                "1531104000000000-1",
+                "1561344000000000-1",
+                "1576464000000000-1"
+            ]
+        );
+        assert_eq!(
+            report["incomplete_not_removed"],
+            json!(["1576464000000000-1"])
+        );
         assert!(report["removed"]
             .as_array()
             .unwrap()
-            .contains(&json!({"run":"150-1","drive":"hdd","unfinished":true})));
+            .contains(&json!({"run":"1515984000000000-1","drive":"hdd","unfinished":true})));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn unfinished_runs_stay_while_fewer_complete_runs_than_kept_or_when_not_ours() {
         let root = scratch("unfinished");
-        snapshot(&root, "hdd", "150-1", false);
-        snapshot(&root, "hdd", "200-1", true);
-        snapshot(&root, "hdd", "300-1", true);
+        snapshot(&root, "hdd", "1515984000000000-1", false);
+        snapshot(&root, "hdd", "1531104000000000-1", true);
+        snapshot(&root, "hdd", "1561344000000000-1", true);
         // Only two complete runs of the three kept: the unfinished one may still matter.
         prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
-        assert_eq!(runs(&root, "hdd"), ["150-1", "200-1", "300-1"]);
+        assert_eq!(
+            runs(&root, "hdd"),
+            [
+                "1515984000000000-1",
+                "1531104000000000-1",
+                "1561344000000000-1"
+            ]
+        );
         // The current run, and a folder that is not the worker's own, are never removed.
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, Some("150-1")).unwrap();
-        assert_eq!(runs(&root, "hdd"), ["150-1", "300-1"]);
-        let foreign = root.join("hdd/backups/monthly/150-1");
+        prune_monthly(
+            &root.join("ssd"),
+            &root.join("hdd"),
+            1,
+            Some("1515984000000000-1"),
+        )
+        .unwrap();
+        assert_eq!(
+            runs(&root, "hdd"),
+            ["1515984000000000-1", "1561344000000000-1"]
+        );
+        let foreign = root.join("hdd/backups/monthly/1515984000000000-1");
         fs::set_permissions(
             &foreign,
             <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
         )
         .unwrap();
         let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
-        assert_eq!(runs(&root, "hdd"), ["150-1", "300-1"]);
-        assert_eq!(report["incomplete_not_removed"], json!(["150-1"]));
+        assert_eq!(
+            runs(&root, "hdd"),
+            ["1515984000000000-1", "1561344000000000-1"]
+        );
+        assert_eq!(
+            report["incomplete_not_removed"],
+            json!(["1515984000000000-1"])
+        );
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn a_monthly_run_dated_ahead_counts_as_the_oldest() {
         let root = scratch("ahead");
-        for run in ["100-1", "99999999999999999-1", "200-1"] {
+        for run in [
+            "1500864000000000-1",
+            "99999999999999999-1",
+            "1531104000000000-1",
+        ] {
             snapshot(&root, "hdd", run, true);
         }
         assert_eq!(
             runs(&root, "hdd"),
-            ["99999999999999999-1", "100-1", "200-1"]
+            [
+                "99999999999999999-1",
+                "1500864000000000-1",
+                "1531104000000000-1"
+            ]
         );
         // Keep 2: the run made while the clock was far ahead goes first.
         prune_monthly(&root.join("ssd"), &root.join("hdd"), 2, None).unwrap();
-        assert_eq!(runs(&root, "hdd"), ["100-1", "200-1"]);
+        assert_eq!(
+            runs(&root, "hdd"),
+            ["1500864000000000-1", "1531104000000000-1"]
+        );
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -7548,20 +7713,26 @@ pub(crate) mod tests {
     #[test]
     fn monthly_retention_zero_keeps_everything_and_reclaims_old_ssd_copies() {
         let root = scratch("ssd");
-        for run in ["100-1", "200-1"] {
+        for run in ["1500864000000000-1", "1531104000000000-1"] {
             snapshot(&root, "hdd", run, true);
             snapshot(&root, "ssd", run, false);
         }
-        snapshot(&root, "ssd", "300-1", false); // only on the SSD: the only copy, keep it
+        snapshot(&root, "ssd", "1561344000000000-1", false); // only on the SSD: the only copy, keep it
         fs::write(
-            root.join("ssd/backups/monthly/200-1/manifest.json"),
+            root.join("ssd/backups/monthly/1531104000000000-1/manifest.json"),
             b"different",
         )
         .unwrap();
         prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None).unwrap();
-        assert_eq!(runs(&root, "hdd"), ["100-1", "200-1"]);
-        // 200-1 on the SSD differs from the HDD copy, so it is not ours to delete.
-        assert_eq!(runs(&root, "ssd"), ["200-1", "300-1"]);
+        assert_eq!(
+            runs(&root, "hdd"),
+            ["1500864000000000-1", "1531104000000000-1"]
+        );
+        // 1531104000000000-1 on the SSD differs from the HDD copy, so it is not ours to delete.
+        assert_eq!(
+            runs(&root, "ssd"),
+            ["1531104000000000-1", "1561344000000000-1"]
+        );
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
