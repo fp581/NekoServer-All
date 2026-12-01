@@ -123,17 +123,20 @@ def group_of(table, name):
 
 def group_status(steps, asking=None):
     """One status for a group: 'failed' when a step that is not optional failed, 'needs
-    you' when one waits for the person (or asks a question now: `asking` is that step),
-    'running' while one runs, 'waiting' while one is still to run, 'completed' when every
-    step is done (an optional one that failed, and one this PC cannot have, aside), 'not
+    you' when one waits for the person (or asks a question now: `asking` is that step) or
+    an optional one failed, 'running' while one runs, 'waiting' while one is still to run,
+    'completed' when every step is done (one this PC cannot have aside), 'not
     on this PC' when none of them can be had here. `steps`: [{'id', 'status', 'optional'}]."""
     found = set()
     for step in steps:
         word = WORDS.get(step['status'], 'waiting')
         if step['id'] == asking and word in ('running', 'waiting'):
             word = NEEDS_YOU
+        # An optional step that failed is not "completed": the terminal lists it under
+        # "Needs a look", and the window said its group was done. It needs a look, not
+        # the whole setup's attention (it never counts as a failed group).
         if word == 'failed' and step.get('optional'):
-            word = 'completed'
+            word = NEEDS_YOU
         found.add(word)
     if found == {NOT_HERE}:
         return NOT_HERE

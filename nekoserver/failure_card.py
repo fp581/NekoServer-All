@@ -114,9 +114,10 @@ def you_can_do(reason, fix, tried_out, waits=False):
         ]
     return [
         CAN_DO,
-        # Not "Retry now": while setup runs there is no button for it yet (1.1.0 review);
-        # the retry is offered once the other steps are done.
-        f'Setup offers to retry it once the other steps are done. Or retry later: run  {RUN_AGAIN}  again '
+        # The same words wherever the card is shown: at a terminal setup asks "Retry this
+        # step now?" right under it, which "offers to retry it once the other steps are
+        # done" contradicted; in the window the retry comes once the others are done.
+        f'Setup asks whether to retry it. Or retry later: run  {RUN_AGAIN}  again '
         'and it tries only what did not finish. The details say what the step reported.',
     ]
 

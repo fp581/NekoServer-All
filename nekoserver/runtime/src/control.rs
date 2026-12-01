@@ -338,6 +338,36 @@ impl Gate {
                 }
             }
         }
+        // The wrong PINs and lockouts too, whatever the PIN: they were kept in memory only,
+        // and every restart of this service (each setup run, upgrade or Drives job) gave
+        // every device fresh tries and the shared 50 again.
+        if found["format"] == "neko-unlocks-v1" {
+            for (source, row) in found["strikes"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .take(MAX_SOURCES)
+            {
+                let for_secs = row["locked_for"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(LONGEST_LOCKOUT.as_secs());
+                self.strikes.insert(
+                    source.clone(),
+                    Strikes {
+                        failures: row["failures"].as_u64().unwrap_or(0).min(MAX_TRIES as u64)
+                            as usize,
+                        lockouts: row["lockouts"].as_u64().unwrap_or(0).min(32) as u32,
+                        locked_until: (for_secs > 0)
+                            .then(|| Instant::now() + Duration::from_secs(for_secs)),
+                        last: Some(Instant::now()),
+                    },
+                );
+            }
+            if let Some(left) = found["shared_left"].as_f64() {
+                self.shared.left = left.clamp(0.0, SHARED_TRIES);
+            }
+        }
         self.kept = Some(file);
         self
     }
@@ -357,12 +387,31 @@ impl Gate {
             let age = made.elapsed().as_secs();
             unlocks.insert(fingerprint(token), json!(now.saturating_sub(age)));
         }
-        let record =
-            json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks});
+        let strikes: serde_json::Map<String, Value> = self
+            .strikes
+            .iter()
+            .filter(|(_, s)| !s.quiet())
+            .map(|(source, s)| {
+                let locked_for = s.wait().map_or(0, |d| d.as_secs());
+                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_for": locked_for}))
+            })
+            .collect();
+        let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
+            "strikes": strikes, "shared_left": self.shared.left});
         let _ = common::atomic(file, record.to_string().as_bytes(), 0o600);
     }
     /// The record for this source, making room when the list is full.
     fn strikes_for(&mut self, source: &str) -> &mut Strikes {
+        // One account, one count: a program counted as "local:<uid>" without Tailscale's
+        // headers and as "remote:program:<uid>" with them, and so had two sets of tries.
+        let own;
+        let source = match source.strip_prefix(PROGRAM) {
+            Some(uid) => {
+                own = format!("{LOCAL}:{uid}");
+                own.as_str()
+            }
+            None => source,
+        };
         if !self.strikes.contains_key(source) && self.strikes.len() >= MAX_SOURCES {
             self.strikes.retain(|_, s| !s.quiet());
         }
@@ -408,11 +457,14 @@ impl Gate {
             ));
         };
         if !valid_pin(pin) || !pin_matches(record, pin) {
-            let strikes = self.strikes_for(&source);
-            strikes.failed();
-            let (mut left, wait) = (strikes.left(), strikes.wait());
+            self.strikes_for(&source).failed();
             if shares {
                 self.shared.left -= 1.0;
+            }
+            self.keep();
+            let strikes = self.strikes_for(&source);
+            let (mut left, wait) = (strikes.left(), strikes.wait());
+            if shares {
                 // The tries all devices share can run out first.
                 if wait.is_none() && self.shared.left < 1.0 {
                     return Some(refuse_waiting(
@@ -427,6 +479,10 @@ impl Gate {
         }
         // The right PIN starts this device over; the shared allowance only refills with time.
         self.strikes.remove(&source);
+        if let Some(uid) = source.strip_prefix(PROGRAM) {
+            self.strikes.remove(&format!("{LOCAL}:{uid}"));
+        }
+        self.keep();
         None
     }
     pub fn allowed(&mut self, request: &Value) -> bool {
@@ -3613,6 +3669,26 @@ mod tests {
     /// A quick PIN record for tests that type many PINs (the real one is slow on purpose).
     fn quick_pin(pin: &str) -> Value {
         json!({"format": "neko-pin-v1", "salt": "s", "rounds": 1000, "hash": pin_hash("s", pin, 1000)})
+    }
+    /// Wrong PINs were kept in memory only: each restart of this service (setup, an upgrade,
+    /// a Drives job) gave every device fresh tries and the shared 50 again.
+    #[test]
+    fn wrong_pins_and_a_lockout_last_over_a_restart_of_the_service() {
+        let folder = std::env::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("unlocks.json");
+        let phone = json!({"source": "phone@example.com"});
+        let mut gate = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        for _ in 0..MAX_TRIES {
+            assert_eq!(gate.unlock("0000", &phone)["ok"], false);
+        }
+        let left = gate.shared.left;
+        let mut again = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        // Still locked out after the restart, even with the right PIN, and the shared tries
+        // the devices used are still used.
+        assert_eq!(again.unlock("4321", &phone)["ok"], false);
+        assert!(again.shared.left <= left);
+        fs::remove_dir_all(&folder).unwrap();
     }
     /// 1.1.0: a job of the Drives page starts this service again (it runs setup), and the
     /// page asked for the PIN a second time in the middle of adding a drive.

@@ -975,6 +975,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(seen['argv'][2:], ['--profile', 'full', '--apply'])
         self.assertIs(seen['stdin'], upgrade.subprocess.DEVNULL)
         self.assertEqual(seen['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
+        # It waits for the backups' lock like a Drives job: a nightly job giving way took it
+        # for a moment, and a setup that did not wait failed a step (second review).
+        self.assertEqual(seen['env']['NEKOSERVER_LOCK_WAIT'], str(upgrade.SETUP_LOCK_WAIT))
         self.assertEqual(seen['env']['SUDO_USER'], 'neko')
         self.assertEqual((project / 'my-config.json').read_text(), self.settings.read_text())
         # install.sh and host.py honour it: no "pacman -Syu", no new package on Arch.
@@ -1032,6 +1035,26 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertEqual(refused['status'], 'partial')
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
+
+    def test_an_upgrade_needs_room_on_the_ssd_first(self):
+        config = {'data_mount': '/srv/nekoserver'}
+        self.assertIsNone(upgrade.room_short(config, free=upgrade.UPGRADE_ROOM))
+        said = upgrade.room_short(config, free=2 * 1000**3)
+        self.assertIn('2.0 GB free', said)
+        self.assertIn('nothing was changed', said)
+
+    def test_a_second_start_refused_leaves_the_running_upgrade_s_report_alone(self):
+        # The update night upgrading to one release, the Upgrade button pressed for another:
+        # the second start is refused by the lock, and its report wrote "fail" over the
+        # running one's (the dashboard called a working upgrade failed).
+        running = self.report(0, 'started')  # stands for the report of the one at work
+        self.journal.write_text(json.dumps({'format': upgrade.FORMAT, 'to': NEWER}))
+        other = 'nekoserver-upgrade@v999.0.0'
+        got = upgrade.reported(
+            self.config, other, lambda out: 2, journal=self.journal, now=self.now, out=lambda line: None
+        )
+        self.assertEqual(got, 2)
+        self.assertEqual(json.loads(self.path.read_text()), running)
 
     def test_the_service_fails_only_when_the_upgrade_needs_you(self):
         """Seen on the rig (0.47.5): an upgrade cut off and put back at the next start ended

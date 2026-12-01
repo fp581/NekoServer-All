@@ -27,6 +27,7 @@ import errno
 import http.client
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -43,6 +44,7 @@ from neko_common import (
     SETUP_LOCK,
     SHARED,
     DASHBOARD_DEFAULT_PORT,
+    LOCK_WAIT,
     MAINTENANCE_JOURNAL,
     OPERATION_LOCK,
     RELEASE_IN_PATH,
@@ -264,6 +266,10 @@ def setup_profile(config, modules=None):
     return min(fits)[2] if fits else 'full'
 
 
+# How long the upgrade's setup waits for the backups' lock (as storage_jobs.SETUP_LOCK_WAIT).
+SETUP_LOCK_WAIT = 600
+
+
 def run_setup(project, settings, account, log_file, run=subprocess.run):
     """That release's setup, with the saved settings, without questions and without
     updating the system, for the steps this server is set up with (setup_profile).
@@ -272,7 +278,11 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
     profile = setup_profile(json.loads(settings_path(settings).read_text()))
     chosen = ['--profile', profile] if profile else []
     atomic_write(project / 'my-config.json', Path(settings).read_bytes(), 0o600)
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1'}
+    # Waiting for the backups' lock as a Drives job does (storage_jobs SETUP_LOCK_WAIT):
+    # without a terminal setup did not wait at all, so a nightly job that took the lock
+    # for a moment while giving way failed a step, and the release was put back (or, on
+    # the way back, the server was left needing you).
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT)}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:
@@ -582,12 +592,37 @@ def tidy_after(work, journal, out=print):
         out(f'The finished upgrade\'s files could not be tidied ({exc}); they stay in ' + UPGRADES)
 
 
+# The room an upgrade needs on the SSD: the download, the runtime's build (gigabytes) and
+# the new release's folders, with some to spare for the apps.
+UPGRADE_ROOM = 6 * 1000**3
+
+
+def room_short(config, free=None):
+    """Why the SSD has too little room for an upgrade, or None. Nothing looked first: a
+    nearly full SSD failed the build part-way, the old setup then ran on a full SSD, and a
+    way back that did not pass left the download and the build on it."""
+    try:
+        left = free if free is not None else shutil.disk_usage(ssd(config)).free
+    except OSError:
+        return None
+    if left >= UPGRADE_ROOM:
+        return None
+    return (
+        f'The app SSD has {left / 1000**3:.1f} GB free, and an upgrade needs about {UPGRADE_ROOM // 1000**3} GB '
+        '(its download and build); nothing was changed. Free some room on it, then start the upgrade again'
+    )
+
+
 def upgrade_held(
     tag, settings, out=print, get=fetch, setup=run_setup, check=None, journal=JOURNAL, recovery=None, lock=SETUP_LOCK
 ):
     config = json.loads(settings_path(settings).read_text())
     if not numbers(tag) or numbers(tag) <= numbers(VERSION):
         out(f'{tag} is not newer than this release ({VERSION}); nothing was changed')
+        return 2
+    short = room_short(config)
+    if short:
+        out(short)
         return 2
     busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery) or restart_pending()
     if busy:
@@ -886,6 +921,13 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         old = json.loads(path.read_text())
     except (OSError, ValueError):
         old = {}
+    # Another upgrade at work (its record names another release): this start is refused
+    # by the lock, and its report must not stand for the one at work. It wrote "running",
+    # then "fail" over the running upgrade's report: the dashboard called it failed.
+    at_work = read(journal) if journal.exists() else None
+    tag = unit.split('@', 1)[1] if '@' in unit else None
+    if at_work and tag and str(at_work.get('to') or '') != tag:
+        return work(out)
     said = []
 
     def told(line):
@@ -895,6 +937,9 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     row = {
         'job': 'upgrade',
         'unit': unit,
+        # The release it tried: the update night does not try one that was put back again
+        # (updates.rs release_due), only the Upgrade button does.
+        'tag': unit.split('@', 1)[1] if '@' in unit else None,
         'status': 'running',
         'started_at': now(),
         'finished_at': None,
