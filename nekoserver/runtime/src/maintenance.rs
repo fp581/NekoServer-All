@@ -2192,7 +2192,12 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
     if phase == "committed" {
         return resume_committed(cfg, &journal, &snapshot);
     }
-    if ["updating", "restoring"].contains(&phase.as_str()) {
+    // The monthly check installs nothing: its apps' data is as the snapshot has it, apart
+    // from what they wrote since they started again. Undoing it put the snapshot back over
+    // that, stopping every app, every hour (a real server, 2026-12-01, while one app's
+    // health check was slow). Its apps are only started again and looked at.
+    let audit = journal["kind"] == "audit";
+    if ["updating", "restoring"].contains(&phase.as_str()) && !audit {
         roll_back(cfg, &mut journal, &snapshot, &phase)?;
     }
     if phase == "snapshot" {
@@ -2201,7 +2206,14 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         // restart an app it was asked to stop). Each stop finishes first.
         stop_every_app(&journal, &snapshot)?;
     }
-    start_old_apps(cfg, &journal, &snapshot, &phase)?;
+    if let Err(e) = start_old_apps(cfg, &journal, &snapshot, &phase) {
+        if !audit {
+            return Err(e);
+        }
+        // Nothing was installed, so an app slow to be healthy is no reason to hold every
+        // backup, update and setup back: said, and the record closed.
+        println!("Monthly check: every app was started again, but {e}. Nothing was changed by the check; look at that app on the dashboard");
+    }
     if phase != "snapshot" && phase != "backed_up" {
         remove_spent_stages(cfg, &journal, &snapshot)?;
     }
