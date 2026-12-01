@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-beta.2'
+VERSION = '1.2.5'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -2567,14 +2567,6 @@ def cards_enabled(config):
     import explanations
 
     return explanations.extra_state(config, explanations.EXTRA_BY_ID['backup_cards']) is True
-
-
-def nest_enabled(config):
-    """Family Nest is switched on (setup's first page, explanations.EXTRAS
-    "family_nest"). Off without an answer, also on a server set up before 2.0.0."""
-    import explanations
-
-    return explanations.extra_state(config, explanations.EXTRA_BY_ID['family_nest']) is True
 
 
 def cards_settings(config):

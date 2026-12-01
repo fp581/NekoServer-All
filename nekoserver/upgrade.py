@@ -73,8 +73,7 @@ ARCHIVE_SUFFIX = '.tar.gz'
 MIGRATE_JOURNAL = Path('/etc/nekoserver-backups/migrate.json')  # migrate.py JOURNAL
 FORMAT = 'neko-upgrade-v1'
 ARCHIVE = 'https://codeload.github.com/fp581/NekoServer-All/tar.gz/refs/tags/{tag}'
-# A release's tag, the ways one was really written (v0.46.1-beta, 0.47.4-beta) and the numbered
-# pre-releases from 2.0.0 on (v2.0.0-beta.1, v2.0.0-rc.1): the runtime's rule too.
+# A release's tag, the ways one was really written (v0.46.1-beta, 0.47.4-beta): the runtime's rule too.
 TAG = re.compile(SHARED['release_tag'])
 # The status the installer records for a step that worked (installer.py
 # complete_status); a step waiting for you (Tailscale's sign-in, say) was waiting

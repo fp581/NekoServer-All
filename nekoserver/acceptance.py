@@ -179,7 +179,7 @@ def guard_check(config):
         root = Path(config['data_mount']) / 'installer/guards'
         if (
             runtime.parent != root
-            or not re.fullmatch('v' + neko_common.RELEASE_NUMBER, runtime.name)
+            or not re.fullmatch(r'v\d+\.\d+\.\d+', runtime.name)
             or args[3] != str(runtime / 'storage.json')
         ):
             return False

@@ -23,7 +23,6 @@ mod media;
 mod media_folders;
 mod music_backup;
 mod nas_watch;
-mod nest;
 mod nextcloud_nightly;
 mod notify;
 mod openrgb;
@@ -36,7 +35,6 @@ mod storage;
 mod updates;
 mod usb_app_settings;
 use common::{Error, Result};
-use nest::kit;
 use std::{collections::BTreeMap, env, path::PathBuf};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Default)]
@@ -122,7 +120,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, check-compose, check-drives, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, check-compose, check-drives, job-states\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -137,8 +135,6 @@ fn entry() -> Result<()> {
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
         "job-states" => vec!["config"],
-        "nest" => vec!["config", "job"],
-        "nest-kit" => vec!["kit", "find"],
         "notify" => vec!["config", "snapshot", "state", "runtime", "test"],
         "media-health" => vec!["config", "output", "checking"],
         "serve" => vec![
@@ -224,8 +220,6 @@ fn entry() -> Result<()> {
         "check-compose" => maintenance::check_compose(&a),
         "check-drives" => backup::check_drives(&a),
         "job-states" => collect::job_states(&a),
-        "nest" => nest::run(&a),
-        "nest-kit" => kit::read_command(&a),
         "hdd-policy" => os_policy::run(&a),
         "music-backup" => music_backup::run(&a),
         "cards" => cards::job::run(&a),

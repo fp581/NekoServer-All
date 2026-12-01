@@ -1180,6 +1180,8 @@ class SnapshotRestartTests(unittest.TestCase):
     def test_the_boot_resume_waits_for_a_backup_holding_the_lock(self):
         """The review of 0.47.0: at boot, with no terminal, resume gave up at once when a
         caught-up nightly backup held the lock, and Immich stayed stopped until the next restart."""
+        import neko_common
+
         hook = self.rt.snapshot_hook({'data_mount': str(self.root)}, self.root / 'config.json')
         self.assertIn('TimeoutStartSec=' + str(self.rt.RESUME_WAIT + 1800), hook)
         waited = []
@@ -1187,6 +1189,9 @@ class SnapshotRestartTests(unittest.TestCase):
         with (
             mock.patch.object(self.rt, 'require_root'),
             mock.patch.object(self.rt, 'mounts'),
+            # Never this PC's own record of an unfinished monthly check (the test laptop's
+            # stopped this test: "A monthly update started by an earlier NekoServer ...").
+            mock.patch.object(neko_common, 'MAINTENANCE_JOURNAL', self.root / 'no-maintenance.json'),
             mock.patch.object(self.rt, 'restart_owed', return_value=[]),
             mock.patch.object(
                 self.rt, 'wait_for', side_effect=lambda stream, patient, limit: waited.append((patient, limit))
@@ -1956,9 +1961,7 @@ class ReleaseIdentityTests(unittest.TestCase):
         if ci.is_file():  # not shipped inside a release folder copied on its own
             self.assertIn('RELEASE_DIR: nekoserver\n', ci.read_text())
         for doc in project.glob('*.md'):
-            for found in re.findall(
-                r'(?:releases|nekoserver-[a-z]+)/v(\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?)', doc.read_text()
-            ):
+            for found in re.findall(r'(?:releases|nekoserver-[a-z]+)/v(\d+\.\d+\.\d+)', doc.read_text()):
                 self.assertEqual(found, VERSION, doc.name)
 
 

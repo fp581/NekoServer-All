@@ -51,10 +51,6 @@ modules/capacity.py
 modules/dashboard.py
     PIN:
     Same PIN again:
-modules/family_nest.py
-    nest_kit_where
-    nest_restore
-    nest_restore_point
 modules/heartbeat.py
     The check-in address (hidden; Enter alone sets this up later):
 modules/notifications.py

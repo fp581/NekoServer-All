@@ -275,7 +275,6 @@ TRUSTED = {
     'host_backup': OWN_REPORT,
     'maintenance': OWN_REPORT,
     'backup_cards': 'cards printed or saved by you',
-    'family_nest': 'its own jobs check their state each time they run',
 }
 
 
