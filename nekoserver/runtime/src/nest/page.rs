@@ -266,6 +266,11 @@ fn slot_change(place: &Place, request: &Value) -> Result<Value> {
 /// The invite of a new slot, once: it is deleted from this server as it is shown.
 fn invite_once(place: &Place, request: &Value) -> Result<Value> {
     let slot = request["slot"].as_str().unwrap_or("");
+    // A slot of the list only, as every other slot request: the name goes into a file
+    // path (private/invite-<slot>.txt) that root reads, returns and deletes.
+    if !host::slots(place).iter().any(|s| s["id"] == slot) {
+        return Err(Error::new("No such slot"));
+    }
     match host::take_invite(place, slot) {
         Some(text) => Ok(json!({"ok": true, "invite": text})),
         None => Err(Error::new("This slot's invite was shown already, and is not kept. Remove the slot and make a new one to give a new invite")),
