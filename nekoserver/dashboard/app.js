@@ -3153,7 +3153,34 @@ function nestBackupCard(c) {
       el('p', check.result === 'ok' ? '' : 'reason', text(check.message) + path + ' (' + ago(check.at) + ')')
     );
   }
+  card.append(nestShareHelp(nest, check));
   return card;
+}
+/* How this server reaches the nest over Tailscale, in the nest's own name: accept its
+   share in your own Tailscale account, and look for it in Machines. Open while the test
+   says the share is missing, or before any backup has come through. */
+function nestShareHelp(nest, check) {
+  const who = text(nest.from, 'the nest\u2019s owner');
+  const server = nest.host_name ? machineName(nest.host_name) : who + '\u2019s server';
+  const box = el('details');
+  box.open = check.result === 'not_shared' || check.result === 'no_access';
+  box.append(
+    el('summary', '', nest.from ? 'Reaching ' + who + ' over Tailscale' : 'Reaching the nest over Tailscale'),
+    el(
+      'p',
+      '',
+      sentenceStart(who) +
+        ' shares their server with your Tailscale login, and Tailscale emails you a link. Open it and accept the share, signed in to the Tailscale account this server uses. If both servers are in the same Tailscale account, there is nothing to accept.'
+    ),
+    el('p', '', 'Then ' + server + ' is in your Machines list, under the machines shared with you:'),
+    outsideLink('Open Machines', TAILSCALE_MACHINES),
+    hint(
+      'Test the connection says which step is missing: step 1 is the share (accepted here), step 2 is the access rule (' +
+        who +
+        ' adds it on their side).'
+    )
+  );
+  return box;
 }
 function nestSettingsCard(c) {
   const settings = object(c.settings);
@@ -3534,16 +3561,78 @@ function nestSlotCard(h, slot) {
       el('p', done.result === 'failed' ? 'reason' : '', 'Last tidy-up ' + ago(done.at) + ': ' + text(done.message))
     );
   }
-  const rule = el('details');
-  rule.append(
-    el('summary', '', 'Tailscale access rule'),
-    hint(
-      'Share this server with their Tailscale account (Machines → Share), then add this to your tailnet policy file (Access controls), so only they reach the backup service:'
-    ),
-    commandBox(text(slot.policy))
-  );
-  card.append(rule, nestSlotChange(slot, h.room_gb));
+  card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
+}
+/* Tailscale's admin console, where the nest's owner shares this server and adds the rule. */
+const TAILSCALE_MACHINES = 'https://login.tailscale.com/admin/machines';
+const TAILSCALE_ACCESS = 'https://login.tailscale.com/admin/acls/file';
+/* A server's name as Tailscale's Machines list shows it: "nekotest", not its full
+   address "nekotest.tail4772a4.ts.net". */
+function machineName(name) {
+  return text(name).split('.')[0];
+}
+/* A name at the start of a sentence: "the family member" becomes "The family member". */
+function sentenceStart(words) {
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+function outsideLink(label, address) {
+  const a = el('a', 'open-link', label + ' ↗');
+  a.href = address;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  return a;
+}
+/* How the family member reaches this server over Tailscale, in this slot's own names: the
+   share (their Tailscale login, and that they must accept it) and the access rule (with
+   its Copy button). Open until backups have come in, then folded away. */
+function nestReachHelp(h, slot) {
+  const who = text(slot.name, 'the family member');
+  const login = text(slot.login);
+  const box = el('details');
+  // An empty slot shows some 18 MB (its file system): open until backups have come in.
+  box.open = !(Number(object(slot.usage).used) > 64e6);
+  box.append(
+    el('summary', '', 'Let ' + who + ' reach this server (Tailscale)'),
+    hint(
+      'Two steps in Tailscale\u2019s admin console, once. If ' + who + ' uses your own Tailscale account, skip step 1.'
+    ),
+    el(
+      'p',
+      '',
+      '1. Share this server with ' +
+        who +
+        '. In Machines, find ' +
+        (h.host_name ? machineName(h.host_name) : 'this server') +
+        ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
+        (login || who + '\u2019s Tailscale login (their email)') +
+        '. ' +
+        sentenceStart(who) +
+        ' must accept it in their own Tailscale account, or their server cannot see this one.'
+    ),
+    outsideLink('Open Machines', TAILSCALE_MACHINES),
+    el(
+      'p',
+      '',
+      '2. Let only ' +
+        who +
+        ' reach the backup service. In Access controls, add this rule to the policy file (inside its "grants" list, or as that list if there is none), then save:'
+    ),
+    commandBox(text(slot.policy)),
+    outsideLink('Open Access controls', TAILSCALE_ACCESS)
+  );
+  if (!login) {
+    box.append(
+      el(
+        'p',
+        'reason',
+        'No Tailscale login was given for ' +
+          who +
+          ': in the rule, put their Tailscale email in place of family-member@example.com.'
+      )
+    );
+  }
+  return box;
 }
 /* Make a slot bigger, or remove it with its backups (the name typed to confirm). */
 function nestSlotChange(slot, room) {

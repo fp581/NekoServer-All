@@ -46,8 +46,10 @@ Nextcloud's files, or any folder you name.
 
 ## Setting it up on two servers
 
-The two homes below are **Gran** (the nest) and **Dana** (who backs up). Each step is on
-the dashboard's **Family Nest** page, which asks for the dashboard PIN.
+The two homes below are **Gran** (the nest) and **Dana** (who backs up): an example
+only. The dashboard uses your own names: the slot's **Who it is for** on the nest, and the
+household name in the invite on the other server. Each step is on the dashboard's
+**Family Nest** page, which asks for the dashboard PIN.
 
 ### 1. Gran makes a slot
 
@@ -62,21 +64,33 @@ the dashboard's **Family Nest** page, which asks for the dashboard PIN.
 
 ### 2. Gran shares the server with Dana over Tailscale
 
-Two homes usually have two Tailscale accounts. In Gran's Tailscale admin console:
+Two homes usually have two Tailscale accounts. The slot's card on Gran's dashboard has
+these steps under **Let Dana reach this server (Tailscale)**, open until backups come in,
+with links to Tailscale's admin console:
 
-1. **Machines** → Gran's server → **Share**, and send the share to Dana's Tailscale login.
-   Dana accepts it. Dana's server can now see Gran's server, and nothing else of Gran's.
-2. **Access controls**: add the rule the slot shows under **Tailscale access rule**, so
-   Dana reaches only the backup service on port 8765:
+1. **Share this server with Dana.** **Open Machines**, find Gran's server, open its **⋯**
+   menu, choose **Share…**, and send the share to Dana's Tailscale login (the slot's
+   **Their Tailscale login**, if you gave one). **Dana must accept it** (next step), or
+   Dana's server cannot see Gran's. Dana's server then sees Gran's server, and nothing
+   else of Gran's.
+2. **Let only Dana reach the backup service.** **Open Access controls**, and add the rule
+   shown (its **Copy** button copies it) to the policy file, inside its `grants` list, or
+   as that list if there is none. Then save. It looks like this:
 
    ```json
    {"grants": [{"src": ["dana@example.com"], "dst": ["100.101.102.103/32"], "ip": ["tcp:8765"]}]}
    ```
 
-   (Merge the `grants` entry into the policy file that is there, with Dana's login and
-   Gran's Tailscale address.)
+   Dana reaches port 8765 (the backup service) only. With no login given for the slot,
+   the rule says `family-member@example.com`: put Dana's Tailscale email in its place.
 
 If both servers are in one Tailscale account, skip the share and add the rule only.
+
+**On Dana's side: accept the share.** Tailscale emails Dana a link. Dana opens it,
+signed in to the Tailscale account Dana's server uses, and accepts. Gran's server is then
+in Dana's **Machines** list, among the machines shared with Dana. Dana's dashboard says
+this under **Reaching Gran over Tailscale** on the backup card, with an **Open Machines**
+link to check.
 
 ### 3. Dana pairs
 
@@ -85,10 +99,13 @@ If both servers are in one Tailscale account, skip the share and add the rule on
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
-   - **The nest is offline**: Gran's server is off or not on the internet. Or **this server
-     can't see the nest in Tailscale**: the share of step 2 is missing.
-   - **The nest is online, but its backup service does not answer**: Family Nest is off
-     on Gran's server, or the access rule leaves Dana out.
+   - **Step 1 is missing: Gran's server is not in your Tailscale**: Gran has not shared
+     the server with Dana's Tailscale login, or Dana has not accepted the share.
+   - **Step 2 is missing: Gran's server is in your Tailscale and online, but its backup
+     service does not let this home in**: the access rule is missing (or leaves Dana out),
+     or Family Nest is off on Gran's server.
+   - **The nest is offline**: Gran's server is off or not on the internet. Backups wait
+     and try again by themselves.
    - **The nest refused this home's login** (or the repository key is wrong): the invite
      was mistyped, or the slot was removed.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**

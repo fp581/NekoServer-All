@@ -7,6 +7,6 @@ Requires=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=3h30min
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-beta.3/nekoserver-runtime cloud-resume --config /etc/nekoserver-backups/storage.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-beta.4/nekoserver-runtime cloud-resume --config /etc/nekoserver-backups/storage.json
 [Install]
 WantedBy=multi-user.target

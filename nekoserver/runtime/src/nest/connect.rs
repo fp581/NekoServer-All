@@ -155,18 +155,24 @@ pub fn verdict(
     login: Option<u16>,
     key: Option<restic::Kind>,
 ) -> Value {
-    let who = if who.is_empty() { "the host" } else { who };
+    let who = if who.is_empty() {
+        "the nest's owner"
+    } else {
+        who
+    };
     let (result, message) = match (&peer, port, login, key) {
         (_, true, Some(200), Some(restic::Kind::Done)) => ("ok", "Connected. Backups can reach the nest.".to_string()),
         (_, true, Some(200), Some(restic::Kind::Credentials)) => ("invalid_credentials", "The nest took the login, but the repository key in the invite is wrong. Paste the invite again exactly as it was given.".to_string()),
         (_, true, Some(200), _) => ("service_unreachable", "The nest answered, but its backups could not be opened. Try again in a few minutes.".to_string()),
         (_, true, Some(401 | 403), _) => ("invalid_credentials", format!("The nest refused this home's login. Ask {who} whether the slot was removed, or for a new invite.")),
         (_, true, Some(404), _) => ("invalid_credentials", format!("The nest has no slot for this home any more. Ask {who} for a new invite.")),
-        (_, true, _, _) => ("service_unreachable", "Something answered on the nest's port, but not its backup service. Ask the host to restart their server.".to_string()),
+        (_, true, _, _) => ("service_unreachable", format!("Something answered on the nest's port, but not its backup service. Ask {who} to restart their server.")),
         (Peer::NoTailscale, false, _, _) => ("offline", "Tailscale is not running on this server. Connect it again (run setup), then test again.".to_string()),
-        (Peer::Unknown, false, _, _) => ("offline", format!("This server can't see the nest in Tailscale. Ask {who} to share their server with your Tailscale account, then test again.")),
+        // Which of the two Tailscale steps is missing, said plainly (FAMILY-NEST.md): the
+        // share (step 1), or the access rule (step 2).
+        (Peer::Unknown, false, _, _) => ("not_shared", format!("Step 1 is missing: {who}'s server is not in your Tailscale. Ask {who} to share it with your Tailscale login, then accept the share in your own Tailscale account (Tailscale emails you a link). Then test again.")),
         (Peer::Offline, false, _, _) => ("offline", format!("The nest is offline: {who}'s server is switched off or not connected to the internet. Backups wait and try again by themselves.")),
-        (Peer::Online, false, _, _) => ("service_unreachable", format!("The nest is online, but its backup service does not answer. Ask {who} to check Family Nest on their dashboard, and that the Tailscale policy lets this home in.")),
+        (Peer::Online, false, _, _) => ("no_access", format!("Step 2 is missing: {who}'s server is in your Tailscale and online, but its backup service does not let this home in. Ask {who} to add the access rule shown on your slot on their dashboard (Tailscale's Access controls), and to check Family Nest is on there. Then test again.")),
     };
     let (connection, relay) = path.unwrap_or_default();
     json!({
@@ -217,6 +223,28 @@ mod tests {
     }
 
     #[test]
+    fn the_missing_tailscale_step_is_named_with_the_nest_s_own_name() {
+        let said = |peer| {
+            verdict("Grandma's house", peer, None, false, None, None)["message"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let share = said(Peer::Unknown);
+        assert!(share.starts_with("Step 1 is missing"), "{share}");
+        assert!(share.contains("Grandma's house's server is not in your Tailscale"));
+        assert!(share.contains("accept the share"));
+        let rule = said(Peer::Online);
+        assert!(rule.starts_with("Step 2 is missing"), "{rule}");
+        assert!(rule.contains("access rule"));
+        // No name in the invite: neutral words, never an example name.
+        let unnamed = verdict("", Peer::Unknown, None, false, None, None);
+        let text = unnamed["message"].as_str().unwrap();
+        assert!(text.contains("the nest's owner"), "{text}");
+        assert!(!text.contains("Gran") && !text.contains("host"));
+    }
+
+    #[test]
     fn each_failure_has_its_own_verdict() {
         let r = |v: Value| v["result"].as_str().unwrap().to_string();
         assert_eq!(
@@ -225,11 +253,11 @@ mod tests {
         );
         assert_eq!(
             r(verdict("Gran", Peer::Unknown, None, false, None, None)),
-            "offline"
+            "not_shared"
         );
         assert_eq!(
             r(verdict("Gran", Peer::Online, None, false, None, None)),
-            "service_unreachable"
+            "no_access"
         );
         assert_eq!(
             r(verdict("Gran", Peer::Online, None, true, Some(401), None)),
