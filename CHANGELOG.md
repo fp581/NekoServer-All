@@ -1,6 +1,20 @@
 # Changelog
 
-## v1.2.5 — (in progress)
+## v1.2.6
+
+The monthly check and upgrades recover well on a slow or busy server, and the dashboard's PIN is harder to wear down.
+
+### Fixed
+- **A monthly check that fails no longer stops every app every hour.** The monthly check installs nothing, but a failure was undone like a failed update: every app stopped and its data put back from the snapshot, every hour, until one try passed, and its record held back every backup and setup. It now starts the apps again, says which one was slow, and closes its record.
+- A monthly night that fails early is reported with its next night (the dashboard promised a retry that was never set); one app that will not start no longer leaves the others stopped; an app has two minutes to stop for the nightly backup, not 30 seconds.
+- **Upgrades:** a release that was put back is not tried again every week; the upgrade's setup waits for the backups' lock instead of failing at random; it needs room on the SSD first; it starts on the update night only while the night lasts; a second start no longer marks the running upgrade as failed.
+- **The dashboard's PIN:** a program on the server can no longer pose as a Tailscale device to use up every device's tries; wrong PINs and lockouts are remembered over a restart of the control service; one account has one count. Ask Neko cannot be kept busy without the PIN.
+- **Setup:** the setup window highlights the safe answer where the terminal's default is no (a drive lost for good, a NAS disk's password); the failure card no longer contradicts "Retry this step now?"; an optional step that failed no longer shows as "completed".
+
+### Tests
+- Setup for real upgrades from **v1.2.5** too.
+
+## v1.2.5
 
 Moving between 1.2 and the 2.0 beta works both ways.
 

@@ -53,6 +53,8 @@ YOUR_MEDIA = 'Media you already have'
 #   example values for the {names} in the words, for tests that show the question
 #   above   the question is about what setup listed just before it: the window shows that list too
 #   screen  where in setup it comes
+#   main    the answer the window shows as its main button, when it is not "yes": the
+#           terminal's default, or the safe answer (a drive lost for good)
 Q = {
     # ---- before setup starts
     'keep_fewer': {
@@ -107,6 +109,8 @@ Q = {
             'apps drive with empty settings, and the recovery menu '
             '(sudo bash install.sh --recover) can bring their settings back from a backup.'
         ),
+        # The safe answer stands out: "lost" sets the apps up again with empty settings.
+        'main': 'no',
         'kind': 'yesno',
         'yes': 'It is lost: set them up again',
         'no': 'No, I will connect it',
@@ -144,6 +148,8 @@ Q = {
         'screen': NAS,
         'title': 'Does your NAS ask for a user name and password for this disk?',
         'hint': 'Most do not: only if you gave this disk a password on the NAS (the NAS calls it CHAP). The disk is {iqn}.',
+        # As the terminal: Enter alone means no (most disks have no password).
+        'main': 'no',
         'kind': 'yesno',
         'yes': 'Yes, it has a password',
         'no': 'This disk does not require a login.',
@@ -548,6 +554,9 @@ def window(key, choices=None, **values):
         'skip_label': asked['skip_label'] or SKIP,
         # Enter alone takes the first in the terminal: the window shows it as the main button.
         'first': asked['how'] == FIRST_OF_TWO,
+        # The answer shown as the main button: the window highlighted "yes" for every
+        # yes/no, also where the terminal's default (or the safe answer) is no.
+        'main': Q[key].get('main', 'yes' if asked['kind'] == 'yesno' else None),
     }
     if asked['kind'] == 'yesno':
         page['choices'] = [{'answer': 'yes', 'label': asked['yes']}, {'answer': 'no', 'label': asked['no']}]
