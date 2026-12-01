@@ -22,6 +22,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from neko_common import release_rank  # noqa: E402
+
 HERE = Path.cwd()
 
 
@@ -34,7 +37,8 @@ def installed_release(data):
     """The release the server runs now: the newest one kept on the SSD."""
     kept = sorted(
         (p for p in (data / 'installer' / 'releases').glob('v*') if (p / 'upgrade.py').is_file()),
-        key=lambda p: [int(n) for n in re.findall(r'\d+', p.name)],
+        # By release rank: all the digits in a row put v2.0.0-beta.2 after v2.0.0.
+        key=lambda p: release_rank(p.name) or (0,),
     )
     if not kept:
         sys.exit(f'No release is kept in {data}/installer/releases: install one first')

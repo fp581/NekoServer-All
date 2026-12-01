@@ -1,7 +1,7 @@
 """Verify the native runtime built for this release (by install.sh on this PC, or the
 static release build) and deploy it without compiling as root."""
 
-import hashlib, json, os, platform, subprocess, sys
+import hashlib, json, os, platform, re, subprocess, sys
 from pathlib import Path
 from neko_common import RECOVERY, SYSTEMD_UNITS, VERSION, atomic_json, atomic_write, release_rank, safe_path
 
@@ -180,10 +180,12 @@ def in_use(folder, units=SYSTEMD_UNITS):
     """Some installed service definition, or a drop-in for one, still names this folder:
     Docker's start guard is named only in docker.service.d, and Docker does not start
     without it."""
-    text = str(folder)
+    # The folder as a whole path part: "/v2.0.0" is also the start of "/v2.0.0-beta.3/", so a
+    # plain text match took a beta's units for the release's (and kept its folders for good).
+    named = re.compile(re.escape(str(folder).rstrip('/')) + r'(?=/|\s|$|["\'])', re.MULTILINE)
     for unit in [*Path(units).glob('*'), *Path(units).glob('*.d/*')]:
         try:
-            if unit.is_file() and text in unit.read_text(errors='replace'):
+            if unit.is_file() and named.search(unit.read_text(errors='replace')):
                 return True
         except OSError:
             return True
