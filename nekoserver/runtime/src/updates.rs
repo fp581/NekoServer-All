@@ -460,6 +460,16 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
     }
     let shown = release_shown(data, current);
     let tag = shown["available"]["tag"].as_str()?;
+    // A release whose upgrade already failed and was put back is not tried again by the
+    // update night: it was, every week, each time building it, running two setups and
+    // restarting every app twice. The Upgrade button still installs it.
+    let last = common::json(
+        &data.join("reports/jobs/upgrade.json"),
+        common::REPORT_LIMIT,
+    );
+    if last["tag"] == tag && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or("")) {
+        return None;
+    }
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
     let first_seen = saved["available"]["first_seen"].as_f64()?;
     (now - first_seen >= settle_days(cfg) as f64 * DAY).then(|| tag.to_string())
@@ -535,6 +545,17 @@ mod tests {
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
             Some("v1.3.0")
         );
+        // Tried once and put back: not again by itself (the Upgrade button still can).
+        let report = data.join("reports/jobs/upgrade.json");
+        std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+        std::fs::write(&report, r#"{"tag": "v1.3.0", "status": "partial"}"#).unwrap();
+        assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
+        std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
+            Some("v1.3.0")
+        );
+        std::fs::remove_file(&report).unwrap();
         // Switched off, or already running it: never.
         let off = json!({"maintenance": {"nekoserver_auto_upgrade": false}});
         assert_eq!(
