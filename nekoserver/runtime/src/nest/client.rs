@@ -388,6 +388,9 @@ impl<'a> Backup<'a> {
         };
         let at = super::now() + wait.as_secs();
         self.status["next_retry_at"] = json!(at);
+        // error_kind says why a backup *failed*; a wait to try again is not that, and the
+        // kind of an earlier failure ("no_repository") was left beside "Trying again".
+        self.status["error_kind"] = Value::Null;
         let words = match ended.kind {
             Kind::Locked => "The nest is tidying up its backups. This backup tries again by itself.".to_string(),
             Kind::Interrupted => "The backup was cut off. It tries again by itself and does not send again what the nest already has.".to_string(),
