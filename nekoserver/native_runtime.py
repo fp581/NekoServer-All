@@ -1,9 +1,19 @@
 """Verify the native runtime built for this release (by install.sh on this PC, or the
 static release build) and deploy it without compiling as root."""
 
-import hashlib, json, os, platform, re, subprocess, sys
+import hashlib, json, os, platform, re, subprocess, sys, time
 from pathlib import Path
-from neko_common import RECOVERY, SYSTEMD_UNITS, VERSION, atomic_json, atomic_write, release_rank, safe_path
+from neko_common import (
+    RECOVERY,
+    SHARED,
+    SYSTEMD_UNITS,
+    VERSION,
+    atomic_json,
+    atomic_write,
+    fetch,
+    release_rank,
+    safe_path,
+)
 
 TARGET = 'x86_64-unknown-linux-musl'  # the static release build
 TARGETS = (TARGET, 'x86_64-unknown-linux-gnu')  # ... or this PC's own, as install.sh builds it
@@ -47,6 +57,92 @@ def build_needed(project, run=subprocess.run):
         return not runs_here(root / 'bin' / NAME, run)
     except (OSError, ValueError, AttributeError):
         return True
+
+
+# ---- The runtime the release build made, downloaded instead of compiled ----------------
+# Each published release carries the static runtime CI built from its tag, with its build
+# record (.github/workflows/release-runtime.yml). Compiling it here takes most of an
+# upgrade's 13 minutes; the download takes seconds. It is used only when its record says
+# it was built from exactly the sources in this folder (each file's checksum), for this
+# release and as the static build, and the binary is the one the record describes and
+# runs here. Anything else, or no download, and it is compiled here as before. The
+# trust is the same as for the release's own files: both come from the project's GitHub.
+RELEASE_DOWNLOAD = 'https://github.com/fp581/NekoServer-All/releases/download/v{version}/{name}'
+RELEASE_BINARY = 'nekoserver-runtime-x86_64-linux-musl'
+RELEASE_RECORD = RELEASE_BINARY + '.build.json'
+LARGEST_RUNTIME = 100 * 1024 * 1024
+LARGEST_RECORD = 64 * 1024
+
+
+def release_build_problem(root, record, blob):
+    """Why the downloaded build is not this folder's runtime, or None when it is: the
+    static build of this release, from these very sources, and the binary its record
+    describes."""
+    if not isinstance(record, dict):
+        return 'its build record is not one'
+    if record.get('version') != VERSION:
+        return f'it was built for {record.get("version")}, not {VERSION}'
+    if record.get('target') != TARGET or record.get('static') is not True:
+        return 'it is not the static release build'
+    if hashlib.sha256(blob).hexdigest() != record.get('binary_sha256') or blob[:6] != b'\x7fELF\x02\x01':
+        return 'the program is not the one its build record describes'
+    hashes = record.get('source_sha256')
+    if not isinstance(hashes, dict) or set(hashes) != expected_sources(root):
+        return 'its build record lists other source files than this folder has'
+    for rel in sorted(hashes):
+        if hashlib.sha256((root / rel).read_bytes()).hexdigest() != hashes[rel]:
+            return f'it was built from another {rel} than this folder has'
+    return None
+
+
+def tell_progress(**state):
+    """How far an upgrade is, for the dashboard (runtime/build.py writes the same file
+    while it compiles); never stops anything when it cannot be written."""
+    try:
+        atomic_write(Path(SHARED['upgrade_progress']), json.dumps({**state, 'at': time.time()}).encode(), 0o644)
+    except (OSError, RuntimeError):
+        pass
+
+
+def take_release_build(project, get=fetch, run=subprocess.run, say=print):
+    """Put the release build's runtime and its record in this folder (runtime/bin and
+    build.json), when it can be downloaded and passes every check; True then. Otherwise
+    says why in one line and changes nothing: install.sh compiles it."""
+    root = Path(project) / 'runtime'
+    url = lambda name: RELEASE_DOWNLOAD.format(version=VERSION, name=name)  # noqa: E731
+    try:
+        record = json.loads(get(url(RELEASE_RECORD), 'The runtime\'s build record', LARGEST_RECORD, timeout=60))
+        blob = get(url(RELEASE_BINARY), 'The release\'s runtime', LARGEST_RUNTIME, timeout=600)
+        problem = release_build_problem(root, record, blob)
+    except (RuntimeError, OSError, ValueError) as exc:
+        problem = f'it could not be downloaded ({exc})'
+    if problem is None:
+        (root / 'bin').mkdir(exist_ok=True)
+        trial = root / 'bin' / ('.' + NAME + '.download')
+        atomic_write(trial, blob, 0o755)
+        if runs_here(trial, run):
+            os.replace(trial, root / 'bin' / NAME)
+            # The record last, as build.py writes it: a copy cut off between the two is built again.
+            atomic_write(root / BUILD_RECORD, (json.dumps(record, indent=2) + '\n').encode(), 0o644)
+            hand_over(root)
+            tell_progress(runtime='ready', source='downloaded')
+            say(f'Using the runtime the release build made for {VERSION} (checked against its build record).')
+            return True
+        trial.unlink(missing_ok=True)
+        problem = 'it does not start on this PC'
+    say(f'The release\'s ready-made runtime is not used: {problem}. It is compiled here instead.')
+    return False
+
+
+def hand_over(root):
+    """The downloaded files belong to whoever owns the folder (the person who downloaded
+    NekoServer), as a build of their own would: a later build as them can replace them."""
+    owner = root.stat()
+    for path in (root / 'bin', root / 'bin' / NAME, root / BUILD_RECORD):
+        try:
+            os.chown(path, owner.st_uid, owner.st_gid)
+        except OSError:
+            pass
 
 
 def backend(config):
@@ -678,8 +774,12 @@ def acceptance_checks(config, modules):
 
 
 if __name__ == '__main__':
-    # install.sh asks: exit 0 when the runtime must be built (none yet, or other sources).
-    if sys.argv[1:] != ['needs-build']:
-        print('usage: python3 native_runtime.py needs-build', file=sys.stderr)
-        sys.exit(2)
-    sys.exit(0 if build_needed(Path(__file__).resolve().parent) else 1)
+    # install.sh asks: exit 0 when the runtime must be built (none yet, or other sources);
+    # take-release-build: exit 0 when the release build's runtime is now in place.
+    here = Path(__file__).resolve().parent
+    if sys.argv[1:] == ['needs-build']:
+        sys.exit(0 if build_needed(here) else 1)
+    if sys.argv[1:] == ['take-release-build']:
+        sys.exit(0 if take_release_build(here) else 1)
+    print('usage: python3 native_runtime.py needs-build | take-release-build', file=sys.stderr)
+    sys.exit(2)

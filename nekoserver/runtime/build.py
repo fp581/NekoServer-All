@@ -143,6 +143,105 @@ def cargo_step(argv, what):
         raise RuntimeError(f'{what} failed (the lines above say why). Fix that, then run  sudo bash install.sh  again.')
 
 
+# ---- How far the compile is: crates compiled of those Cargo.lock holds for this build ----
+# An upgrade from the dashboard spends most of its time here (about 10 of 13 minutes on a
+# real server), and nothing said how far it was. The dashboard shows it from this file
+# (shared.json "upgrade_progress"); a run without a terminal (the upgrade's log) says it
+# in a line every tenth of the way. At a terminal, cargo's own progress bar says it.
+PROGRESS_KEY = 'upgrade_progress'
+SAY_EVERY = 10  # percent
+
+
+def progress_file(shared=None):
+    """Where the dashboard reads how far an upgrade is, or None when this build cannot
+    write there (an ordinary user's build at a terminal: cargo's own bar says it then)."""
+    if os.geteuid() != 0:
+        return None
+    try:
+        return Path(json.loads((shared or ROOT / 'src/shared.json').read_text())[PROGRESS_KEY])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def tell_progress(path, **state):
+    """`state` for the dashboard in `path`, whole or not at all; a file that cannot be
+    written never stops the build."""
+    if path is None:
+        return
+    try:
+        replace_file(path, json.dumps({**state, 'at': time.time()}).encode(), 0o644)
+    except OSError:
+        pass
+
+
+def crates_to_build(cargo, target, run=None):
+    """How many crates this build compiles: Cargo.lock's packages that `target` uses
+    (cargo metadata; 41 of Cargo.lock's 71 for this PC's own build in 1.2.8), else every
+    package Cargo.lock holds."""
+    done = (run or subprocess.run)(
+        [cargo, 'metadata', '--locked', '--offline', '--format-version', '1', '--filter-platform', target],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        return len(json.loads(done.stdout)['resolve']['nodes'])
+    except (ValueError, KeyError, TypeError):
+        pass
+    try:
+        return (ROOT / 'Cargo.lock').read_text().count('[[package]]')
+    except OSError:
+        return 0  # not known: the count grows with what is compiled
+
+
+class Compiled:
+    """Counts the crates cargo has compiled (its compiler-artifact messages, one package
+    once, those already built before included) and says how far it is."""
+
+    def __init__(self, total, path=None, say=print, tty=None):
+        self.total, self.path, self.say = max(total, 1), path, say
+        self.tty = sys.stderr.isatty() if tty is None else tty
+        self.packages, self.said, self.written = set(), 0, 0.0
+
+    def line(self, text):
+        """One line of cargo's standard output: a JSON message, or a build script's own
+        line, which is passed on as cargo would print it."""
+        try:
+            message = json.loads(text)
+        except ValueError:
+            self.say(text.rstrip('\n'))
+            return
+        if not isinstance(message, dict) or message.get('reason') != 'compiler-artifact':
+            return
+        self.packages.add(message.get('package_id'))
+        done = len(self.packages)
+        # A crate built for both the build machine and the target can be counted past the
+        # total Cargo.lock gives: the total then grows with it.
+        self.total = max(self.total, done)
+        if time.monotonic() - self.written >= 1:
+            self.written = time.monotonic()
+            tell_progress(self.path, runtime='building', crates_done=done, crates_total=self.total)
+        percent = done * 100 // self.total
+        if not self.tty and percent >= self.said + SAY_EVERY:
+            self.said = percent - percent % SAY_EVERY
+            self.say(f'Compiling the runtime: {done} of {self.total} crates')
+
+
+def compile_runtime(argv, compiled, popen=None):
+    """cargo build, its messages read as they come (compiled.line); its own words and its
+    progress bar go to the terminal as usual (standard error). A failure is said in one line."""
+    with (popen or subprocess.Popen)(
+        [*argv, '--message-format', 'json-render-diagnostics'], cwd=ROOT, stdout=subprocess.PIPE, text=True
+    ) as process:
+        for text in process.stdout:
+            compiled.line(text)
+    if process.returncode:
+        raise RuntimeError(
+            'Compiling the runtime failed (the lines above say why). Fix that, then run  sudo bash install.sh  again.'
+        )
+
+
 # Built into the binary (main.rs BUILD_MARK): a mark new to each build, so the binary
 # copied is known to be the one this build made. Two builds sharing one CARGO_TARGET_DIR
 # each copied what the other had just compiled, and recorded their own sources beside it
@@ -188,6 +287,8 @@ def main():
     # index too, so after it everything runs offline and a crates.io that does not answer
     # is reported as such, not as a failed clean.
     target_arguments = ['--target', target] if arguments else []
+    progress = progress_file()
+    tell_progress(progress, runtime='fetching')
     fetch(cargo, target_arguments)
     cargo_step(
         [cargo, 'clean', '--release', '--offline', *target_arguments, '-p', 'nekoserver-runtime'],
@@ -195,7 +296,8 @@ def main():
     )
     mark = secrets.token_hex(16)
     os.environ[MARK_VARIABLE] = mark
-    cargo_step([cargo, 'build', '--release', '--locked', '--offline', *arguments], 'Compiling the runtime')
+    compiled = Compiled(crates_to_build(cargo, target), progress)
+    compile_runtime([cargo, 'build', '--release', '--locked', '--offline', *arguments], compiled)
     built = built_path(target, arguments)
     # The binary first, its record (build.json) last: install.sh compares the two, so a
     # build cut off between them is built again.
@@ -221,6 +323,7 @@ def main():
         source_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
     )
     replace_file(ROOT / 'build.json', (json.dumps(metadata, indent=2) + '\n').encode(), 0o644)
+    tell_progress(progress, runtime='ready', source='built')
     print(('Static' if target == STATIC else 'This PC\'s') + ' runtime built and its record written')
 
 

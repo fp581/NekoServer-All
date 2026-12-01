@@ -327,7 +327,7 @@ if "$apply"; then
       echo 'No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.'
       exit 0
     fi
-    if python3 "$ROOT/native_runtime.py" needs-build; then
+    if python3 "$ROOT/native_runtime.py" needs-build && ! python3 "$ROOT/native_runtime.py" take-release-build; then
       echo "Building this release's background program to finish the monthly update (needs the internet)."
       python3 "$ROOT/host.py" toolchain
       NEKOSERVER_BUILD_AS_ROOT=1 python3 "$ROOT/runtime/build.py"
@@ -611,7 +611,10 @@ if "$apply" && "$full"; then
 fi
 # Recovery needs no runtime: its menu and every restore in it are Python, so it opens
 # without the internet or Rust (on a reinstalled PC, say). Setup run afterwards builds it.
-if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build; then
+# The release build's runtime is downloaded when it matches this folder's sources
+# exactly (native_runtime.take_release_build); otherwise it is compiled here.
+if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
+  ! python3 "$ROOT/native_runtime.py" take-release-build; then
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
   echo "Building NekoServer's background program for this PC (Rust is installed from your Linux's packages,"

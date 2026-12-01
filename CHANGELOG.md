@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.8
+
+Upgrades say how far they are, mostly skip the long compile, and setup no longer says a server is upgraded when it is not.
+
+### Fixed
+- **Setup says which release the server really runs.** After `sudo bash install.sh --finish-update` from a newer folder, setup's first page said "NekoServer 1.2.7 is set up on this PC" while every service still ran 1.2.4, and did not offer the update. `--finish-update` points only the three services that finish a monthly update at the newer release; setup took the newest release any service named. It now takes the release most services run, so it says 1.2.4 and offers **Review this NekoServer update** first. Found on a real server.
+- **An upgrade finishes a stuck monthly update itself.** A monthly update that its own release could never finish (1.2.4's Byparr health check, fixed in 1.2.5) blocked every upgrade, including the one with the fix: "An app update or the monthly check is not finished yet". The upgrade now lets the new release finish it first, as `sudo bash install.sh --finish-update` does by hand, and then goes on. If it cannot be finished, nothing else changes.
+
+### Added
+- **A progress bar for Upgrade NekoServer.** The NekoServer tab shows the upgrade's stage (downloading, the background program, setting up, checking) and, while the background program is compiled, how many of its crates are done of those Cargo.lock holds for the build. The upgrade's log says it too. It shows from the next upgrade on (the dashboard doing the upgrade to 1.2.8 is the older one).
+- **The background program comes ready-built with each release.** CI builds the static runtime from the release's tag and attaches it to the release with its build record. Setup uses it only when the record names this release and the static build, the program's checksum is the record's, and every source file's checksum matches the folder setup runs from; otherwise it compiles it as before. This skips most of an upgrade's 13 minutes. See RUST-RUNTIME.md, "The release's ready-built runtime".
+
+### Tests
+- Setup for real upgrades from **v1.2.7** too.
+
 ## v1.2.7
 
 Three fixes to the monthly check and upgrades, found while testing 2.0.0.

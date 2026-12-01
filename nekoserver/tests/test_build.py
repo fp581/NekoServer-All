@@ -17,6 +17,26 @@ build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 
+def popen_with(run):
+    """A stand-in for subprocess.Popen that hands the command to `run` (as the tests'
+    stand-in for subprocess.run) and prints `lines` on its standard output."""
+
+    class Process:
+        lines = []
+
+        def __init__(self, argv, **kwargs):
+            self.returncode = run(argv, **kwargs).returncode
+            self.stdout = iter(Process.lines)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    return Process
+
+
 class SpaceTests(unittest.TestCase):
     """The build stops with a clear message before Cargo fills a nearly full disk."""
 
@@ -71,14 +91,21 @@ class FailureTests(unittest.TestCase):
             mock.patch.object(build.platform, 'machine', return_value='x86_64'),
             mock.patch.object(build, 'toolchain', return_value=('cargo', 'rustc', 'host', Path('/none'), 'rustc 1.90')),
             mock.patch.object(build.subprocess, 'run', side_effect=run),
+            mock.patch.object(build.subprocess, 'Popen', popen_with(run)),
             mock.patch('sys.stderr') as stderr,
         ):
             self.assertEqual(build.cli(), 1)
-        self.assertIn(['cargo', 'build', '--release', '--locked', '--offline'], calls)
-        self.assertLess(
-            calls.index(['cargo', 'fetch', '--locked']),
-            calls.index(['cargo', 'build', '--release', '--locked', '--offline']),
-        )
+        compile_argv = [
+            'cargo',
+            'build',
+            '--release',
+            '--locked',
+            '--offline',
+            '--message-format',
+            'json-render-diagnostics',
+        ]
+        self.assertIn(compile_argv, calls)
+        self.assertLess(calls.index(['cargo', 'fetch', '--locked']), calls.index(compile_argv))
         # The retried download is the first cargo call, and none after it uses the network
         # (cleaning reads crates.io's index too, so it once failed first, called a failed clean).
         cargo_calls = [argv for argv in calls if argv[0] == 'cargo']
@@ -112,6 +139,7 @@ class FailureTests(unittest.TestCase):
                 mock.patch.object(build.platform, 'machine', return_value='x86_64'),
                 mock.patch.object(build, 'toolchain', return_value=('cargo', 'rustc', 'host', Path('/none'), 'rustc')),
                 mock.patch.object(build.subprocess, 'run', side_effect=run),
+                mock.patch.object(build.subprocess, 'Popen', popen_with(run)),
                 self.assertRaisesRegex(RuntimeError, 'another build that uses the same build folder') as said,
             ):
                 build.main()
@@ -121,6 +149,55 @@ class FailureTests(unittest.TestCase):
         # The mark is the build's own, and in the runtime's sources as build.py looks for it.
         main = (ROOT / 'runtime/src/main.rs').read_text()
         self.assertIn(f'option_env!("{build.MARK_VARIABLE}")', main)
+
+    def test_how_far_the_compile_is_counts_each_crate_once_and_is_said_without_a_terminal(self):
+        """The upgrade from the dashboard spends most of its 13 minutes compiling, and said
+        nothing about how far it was (1.2.8)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path, said = Path(tmp) / 'progress.json', []
+            compiled = build.Compiled(20, path, say=said.append, tty=False)
+            artifact = lambda n: json.dumps({'reason': 'compiler-artifact', 'package_id': f'crate-{n}'})  # noqa: E731
+            for n in [*range(5), 0, 1]:  # a crate with a build script reports twice: counted once
+                compiled.line(artifact(n) + '\n')
+            compiled.line(json.dumps({'reason': 'build-script-executed', 'package_id': 'crate-9'}) + '\n')
+            compiled.line('a build script said this\n')
+            self.assertEqual(len(compiled.packages), 5)
+            self.assertEqual(
+                said,
+                [
+                    'Compiling the runtime: 2 of 20 crates',
+                    'Compiling the runtime: 4 of 20 crates',
+                    'a build script said this',
+                ],
+            )
+            written = json.loads(path.read_text())
+            self.assertEqual((written['runtime'], written['crates_done'], written['crates_total']), ('building', 1, 20))
+            for n in range(5, 25):  # more than Cargo.lock gave: the total grows, never past 100%
+                compiled.line(artifact(n))
+            self.assertEqual(compiled.total, 25)
+            self.assertEqual(said[-1], 'Compiling the runtime: 20 of 20 crates')
+        # At a terminal cargo's own bar says it: no lines of ours.
+        quiet = []
+        at_terminal = build.Compiled(2, None, say=quiet.append, tty=True)
+        at_terminal.line(json.dumps({'reason': 'compiler-artifact', 'package_id': 'a'}))
+        self.assertEqual(quiet, [])
+
+    def test_the_progress_file_is_shared_with_the_dashboard_and_written_only_as_root(self):
+        shared = json.loads((ROOT / 'runtime/src/shared.json').read_text())
+        with mock.patch.object(build.os, 'geteuid', return_value=0):
+            self.assertEqual(build.progress_file(), Path(shared['upgrade_progress']))
+        with mock.patch.object(build.os, 'geteuid', return_value=1000):
+            self.assertIsNone(build.progress_file())
+        build.tell_progress(Path('/nonexistent/folder/progress.json'), runtime='building')  # never fails the build
+
+    def test_the_crates_to_build_are_this_targets_from_cargo_lock(self):
+        answer = json.dumps({'resolve': {'nodes': [{}] * 7}})
+        run = mock.Mock(return_value=mock.Mock(stdout=answer))
+        self.assertEqual(build.crates_to_build('cargo', build.STATIC, run=run), 7)
+        self.assertEqual(run.call_args.args[0][-2:], ['--filter-platform', build.STATIC])
+        broken = mock.Mock(return_value=mock.Mock(stdout='error'))
+        lock = (ROOT / 'runtime/Cargo.lock').read_text().count('[[package]]')
+        self.assertEqual(build.crates_to_build('cargo', 'x86_64-unknown-linux-gnu', run=broken), lock)
 
     def test_files_are_replaced_whole(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -344,6 +421,103 @@ class BuildNeededTests(unittest.TestCase):
 
         self.assertIn('x86_64-unknown-linux-gnu', native_runtime.TARGETS)
         self.assertIn(native_runtime.TARGET, native_runtime.TARGETS)
+
+
+class ReleaseBuildTests(unittest.TestCase):
+    """1.2.8: the static runtime CI built for a release is downloaded instead of compiled
+    (most of an upgrade's 13 minutes), only when its build record says it is this folder's,
+    and compiled here as before when anything is off."""
+
+    BINARY = b'\x7fELF\x02\x01static runtime'
+
+    def setUp(self):
+        import native_runtime
+        from neko_common import VERSION
+
+        self.native, self.version = native_runtime, VERSION
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name)
+        self.root = BuildNeededTests.project(None, tmp.name)
+        sources = ['Cargo.toml', 'Cargo.lock', 'build.py', 'src/main.rs', 'src/shared.json']
+        self.record = {
+            'version': VERSION,
+            'target': native_runtime.TARGET,
+            'static': True,
+            'binary_sha256': hashlib.sha256(self.BINARY).hexdigest(),
+            'source_sha256': {rel: hashlib.sha256((self.root / rel).read_bytes()).hexdigest() for rel in sources},
+        }
+        self.asked, self.said = [], []
+        progress = mock.patch.object(native_runtime, 'tell_progress')
+        self.progress = progress.start()
+        self.addCleanup(progress.stop)
+
+    def get(self, record=None, binary=None, fails=False):
+        def get(url, what, limit, timeout):
+            self.asked.append(url)
+            if fails:
+                raise RuntimeError(f'{what}: {url} answered HTTP 404; try again later')
+            if url.endswith('.build.json'):
+                return json.dumps(record or self.record).encode()
+            return binary or self.BINARY
+
+        return get
+
+    def runs(self, *args, **kwargs):
+        return mock.Mock(returncode=0, stdout='nekoserver-runtime ' + self.version + '\n')
+
+    def take(self, get, run=None):
+        return self.native.take_release_build(self.project, get=get, run=run or self.runs, say=self.said.append)
+
+    def test_the_release_build_of_these_sources_is_used_and_needs_no_compile(self):
+        self.assertTrue(self.take(self.get()))
+        self.assertEqual((self.root / 'bin/nekoserver-runtime').read_bytes(), self.BINARY)
+        self.assertEqual(json.loads((self.root / 'build.json').read_text()), self.record)
+        self.assertFalse(self.native.build_needed(self.project, self.runs))
+        self.assertEqual(
+            self.asked,
+            [
+                f'https://github.com/fp581/NekoServer-All/releases/download/v{self.version}/{name}'
+                for name in ('nekoserver-runtime-x86_64-linux-musl.build.json', 'nekoserver-runtime-x86_64-linux-musl')
+            ],
+        )
+        self.assertIn('checked against its build record', self.said[-1])
+        self.progress.assert_called_once_with(runtime='ready', source='downloaded')
+
+    def test_anything_off_leaves_the_folder_as_it_was_and_it_is_compiled(self):
+        changed = lambda **more: {**self.record, **more}  # noqa: E731
+        other_source = changed(source_sha256={**self.record['source_sha256'], 'src/main.rs': '0' * 64})
+        missing_source = changed(
+            source_sha256={k: v for k, v in self.record['source_sha256'].items() if k != 'build.py'}
+        )
+        cases = (
+            (self.get(fails=True), 'could not be downloaded'),
+            (self.get(record=changed(version='1.0.0')), 'built for 1.0.0'),
+            (self.get(record=changed(static=False, target='x86_64-unknown-linux-gnu')), 'not the static release build'),
+            (self.get(binary=b'\x7fELF\x02\x01tampered'), 'not the one its build record describes'),
+            (self.get(record=other_source), 'another src/main.rs'),
+            (self.get(record=missing_source), 'other source files'),
+        )
+        for get, why in cases:
+            self.said.clear()
+            self.assertFalse(self.take(get), why)
+            self.assertIn(why, self.said[-1])
+            self.assertIn('compiled here instead', self.said[-1])
+            self.assertFalse((self.root / 'build.json').exists(), why)
+            self.assertEqual(list((self.root / 'bin').iterdir()), [], why)
+        self.progress.assert_not_called()
+
+    def test_a_download_that_does_not_start_here_is_not_kept(self):
+        broken = lambda *args, **kwargs: mock.Mock(returncode=127, stdout='')  # noqa: E731
+        self.assertFalse(self.take(self.get(), run=broken))
+        self.assertIn('does not start on this PC', self.said[-1])
+        self.assertEqual(list((self.root / 'bin').iterdir()), [])
+
+    def test_ci_publishes_what_setup_downloads(self):
+        workflow = (ROOT.parent / '.github/workflows/release-runtime.yml').read_text()
+        self.assertIn(self.native.RELEASE_BINARY, workflow)
+        self.assertIn(self.native.RELEASE_RECORD, workflow)
+        self.assertIn(self.native.TARGET, workflow)
 
 
 class DeployTests(unittest.TestCase):
