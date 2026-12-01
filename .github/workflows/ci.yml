@@ -58,7 +58,8 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/prettier" --no-package-lock --no-audit --no-fund --ignore-scripts prettier@3.3.3
           "$RUNNER_TEMP/prettier/node_modules/.bin/prettier" --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html}"
-          curl -sSf --proto '=https' --proto-redir '=https' -L https://github.com/mvdan/sh/releases/download/v3.7.0/shfmt_v3.7.0_linux_amd64 -o "$RUNNER_TEMP/shfmt"
+          # Tried again: GitHub's release downloads answered 618 twice on 2026-12-01.
+          curl -sSf --retry 5 --retry-all-errors --retry-delay 10 --proto '=https' --proto-redir '=https' -L https://github.com/mvdan/sh/releases/download/v3.7.0/shfmt_v3.7.0_linux_amd64 -o "$RUNNER_TEMP/shfmt"
           chmod +x "$RUNNER_TEMP/shfmt" && "$RUNNER_TEMP/shfmt" -i 2 -ci -d install.sh uninstall.sh
       - name: Unit tests
         run: python -m unittest discover -s tests -v

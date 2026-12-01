@@ -42,6 +42,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     if let Err(e) = place.prepare() {
         return refuse(&e.to_string());
     }
+    settle_cut_off_jobs(&place);
     let done = match op {
         "nest_state" => Ok(state(&place)),
         "nest_slot_create" => slot_create(&place, request),
@@ -55,11 +56,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_settings" => client_settings(&place, request),
         "nest_backup" => backup_now(&place),
         "nest_check" => start_check(&place),
-        "nest_snapshots" => start(
-            &place,
-            "snapshots",
-            "Asking the nest for its restore points.",
-        ),
+        "nest_snapshots" => asking_for_snapshots(&place),
         "nest_restore" => restore(&place, request),
         "nest_kit_drives" => kit_drives(cfg),
         "nest_kit_save" => kit_save(&place, cfg, request),
@@ -88,6 +85,61 @@ fn start(_place: &Place, job: &str, message: &str) -> Result<Value> {
     }
 }
 
+/// A job's "running" mark whose job is no longer at work, written "stopped". The page
+/// writes the mark before it starts the job, and only the job cleared it: when the job
+/// never started, or a restart cut it off, the page showed it at work for good and
+/// refused every new restore, slot change, kit save or connection test ("A restore is
+/// running already"). A mark younger than a minute is left: its job may be starting.
+fn settle_cut_off_jobs(place: &Place) {
+    let marks = [
+        (place.client_file("restore.json"), "restore"),
+        (place.client_file("kit-result.json"), "kit"),
+        (place.client_file("check.json"), "check"),
+        (place.host_file("slot-result.json"), "slot"),
+    ];
+    for (file, job) in marks {
+        let mut mark = read(&file);
+        let running = mark["state"] == "running" || mark["running"] == true;
+        let since = mark["at"]
+            .as_u64()
+            .or(mark["started_at"].as_u64())
+            .unwrap_or(0);
+        if !running || super::now().saturating_sub(since) < 60 || job_at_work(job) {
+            continue;
+        }
+        mark["state"] = json!("failed");
+        mark["running"] = json!(false);
+        mark["message"] =
+            json!("This stopped before it finished (the server may have restarted). Try again.");
+        let _ = write(&file, &mark);
+    }
+    // A passphrase a kit job never picked up is not kept on the disk.
+    if read(&place.client_file("kit-result.json"))["state"] != "running" {
+        let _ = std::fs::remove_file(place.private().join("kit-request.json"));
+    }
+}
+
+/// The restore points asked for: marked on the list (kept as it was) so the page follows
+/// the job, which may take minutes over a slow relay; the page stopped looking after a
+/// minute and never showed a list that came later.
+fn asking_for_snapshots(place: &Place) -> Result<Value> {
+    let mut listed = read(&place.client_file("snapshots.json"));
+    listed["asking_at"] = json!(super::now());
+    write(&place.client_file("snapshots.json"), &listed)?;
+    start(
+        place,
+        "snapshots",
+        "Asking the nest for its restore points.",
+    )
+}
+
+/// Whether the Family Nest job `job` is starting or at work.
+fn job_at_work(job: &str) -> bool {
+    let unit = format!("{}{job}.service", super::fact("unit"));
+    let (_, said) = common::probe(&["systemctl", "is-active", &unit], 10);
+    matches!(said.trim(), "active" | "activating" | "reloading")
+}
+
 /// Everything the page shows.
 pub fn state(place: &Place) -> Value {
     let host = place.host_enabled().then(|| {
@@ -110,7 +162,16 @@ pub fn state(place: &Place) -> Value {
             })
             .collect();
         let settings = host::host_settings(place);
+        // The most GB a new slot (or a slot made bigger) may take now: the media drive's free
+        // room less the 2 GB host.rs keeps spare. The page suggested 200 GB, and 100 GB more,
+        // on a 60 GB drive (a test nest), sizes the nest then refused.
+        let images = &place.images;
+        let room_gb = host::room(images)
+            .or_else(|_| host::room(images.parent().unwrap_or(images)))
+            .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
+            .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
+            "room_gb": room_gb,
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],
             "slots": slots, "slot_result": read(&place.host_file("slot-result.json"))})
     });
@@ -125,6 +186,7 @@ pub fn state(place: &Place) -> Value {
             "snapshots": read(&place.client_file("snapshots.json")),
             "restore": read(&place.client_file("restore.json")),
             "kit": read(&place.client_file("kit.json")),
+            "kit_result": read(&place.client_file("kit-result.json")),
         }),
     });
     json!({"ok": true, "host": host, "client": client})
@@ -344,7 +406,14 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
             )));
         }
     }
-    if path == Path::new("/") || path.starts_with(&place.folder) || path.starts_with(&place.mounts)
+    // Inside the nest's own folders, or a folder that holds them (the media drive's top
+    // folder holds the families' slot images: chosen on a server that is a nest too, other
+    // families' backups, hundreds of GB, were sent into this home's slot).
+    let nest_own = [&place.folder, &place.mounts, &place.images];
+    if path == Path::new("/")
+        || nest_own
+            .iter()
+            .any(|own| path.starts_with(own) || own.starts_with(&path))
     {
         return Err(Error::new(&format!(
             "{} can't be backed up to the nest",
@@ -460,41 +529,143 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
 
 /// The USB keys plugged in that the Recovery Kit may be saved on: removable, mounted,
 /// not one of NekoServer's own drives.
+/// The USB keys a Recovery Kit can be saved on: plugged in, with a filesystem, mounted or
+/// not. Only mounted ones were listed, and a server without a desktop mounts nothing by
+/// itself, so a key plugged into one was never offered ("No USB key is plugged in and
+/// mounted", on a test server). The kit job mounts one that is not (kit_requested).
 fn kit_drives(cfg: &Value) -> Result<Value> {
-    let own = crate::cards::drives::own_uuids(cfg);
-    let drives: Vec<Value> = crate::cards::drives::plugged_in()?
+    let drives: Vec<Value> = usable_keys(cfg)?
         .into_iter()
-        .filter(|d| d.removable && !d.system && d.mount.is_some() && !own.contains(&d.uuid))
         .map(|d| {
-            let mount = d.mount.clone().unwrap_or_default();
-            json!({"path": d.path, "label": d.label, "size": d.size, "mount": mount,
-                "has_kit": mount.join(kit::FILE_NAME).exists()})
+            let has_kit = d
+                .mount
+                .as_ref()
+                .is_some_and(|m| m.join(kit::FILE_NAME).exists());
+            json!({"path": d.path, "label": d.label, "size": d.size, "has_kit": has_kit})
         })
         .collect();
     Ok(json!({"ok": true, "drives": drives}))
 }
 
+fn usable_keys(cfg: &Value) -> Result<Vec<crate::cards::drives::Drive>> {
+    let own = crate::cards::drives::own_uuids(cfg);
+    Ok(crate::cards::drives::plugged_in()?
+        .into_iter()
+        .filter(|d| d.removable && !d.system && !d.fstype.is_empty() && !own.contains(&d.uuid))
+        .collect())
+}
+
+/// Where the kit job mounts a key that is not mounted, while it saves the kit on it.
+const KIT_MOUNTS: &str = "/run/nekoserver-kit-save";
+
+/// The control service may not mount (it has no CAP_SYS_ADMIN), so the kit is saved by
+/// the kit job: the passphrase waits in the private folder (root only) until it starts.
 fn kit_save(place: &Place, cfg: &Value, request: &Value) -> Result<Value> {
+    client::paired(place).ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
+    let wanted = request["drive"].as_str().unwrap_or("");
+    if !usable_keys(cfg)?.iter().any(|d| d.path == wanted) {
+        return Err(Error::new(
+            "That USB key is not plugged in any more. Plug it in and choose it again",
+        ));
+    }
+    let passphrase = request["passphrase"].as_str().unwrap_or("");
+    kit::check_passphrase(passphrase)?;
+    if read(&place.client_file("kit-result.json"))["state"] == "running" {
+        return Err(Error::new(
+            "The kit is being saved already. Wait for it to finish",
+        ));
+    }
+    let asked = json!({"drive": wanted, "passphrase": passphrase});
+    common::atomic(
+        &place.private().join("kit-request.json"),
+        asked.to_string().as_bytes(),
+        0o600,
+    )?;
+    write(
+        &place.client_file("kit-result.json"),
+        &json!({"state": "running", "at": super::now()}),
+    )?;
+    start(place, "kit", "Saving the Recovery Kit on the USB key.")
+}
+
+/// The kit job: the kit saved on the USB key the page chose, mounted here when it is not,
+/// read back to check it, and the key unmounted again when it was mounted here.
+pub fn kit_requested(place: &Place) -> Result<()> {
+    let path = place.private().join("kit-request.json");
+    let asked: Value = serde_json::from_slice(&common::bytes(&path, 8192)?).unwrap_or(json!({}));
+    let _ = std::fs::remove_file(&path);
+    let result = match kit_saved(place, &asked) {
+        Ok((file, label)) => {
+            write(
+                &place.client_file("kit.json"),
+                &json!({"saved_at": super::now(), "label": label}),
+            )?;
+            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key, as {file}. You can take the key out now. Keep it away from this server, and remember the passphrase: without it the kit can't be opened.")})
+        }
+        Err(e) => json!({"state": "failed", "at": super::now(), "message": e.to_string()}),
+    };
+    write(&place.client_file("kit-result.json"), &result)
+}
+
+fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
     let invite = client::paired(place)
         .ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
-    let wanted = request["drive"].as_str().unwrap_or("");
-    let listed = kit_drives(cfg)?;
-    let drive = listed["drives"]
-        .as_array()
+    let wanted = asked["drive"].as_str().unwrap_or("");
+    let drive = crate::cards::drives::plugged_in()?
         .into_iter()
-        .flatten()
-        .find(|d| d["path"] == wanted)
+        .find(|d| d.path == wanted && d.removable && !d.system)
         .ok_or_else(|| {
             Error::new("That USB key is not plugged in any more. Plug it in and choose it again")
         })?;
-    let mount = PathBuf::from(drive["mount"].as_str().unwrap_or(""));
-    let passphrase = request["passphrase"].as_str().unwrap_or("");
-    let path = kit::save(&invite, passphrase, &mount, &place.private())?;
-    write(
-        &place.client_file("kit.json"),
-        &json!({"saved_at": super::now(), "label": drive["label"]}),
-    )?;
-    Ok(ok(&format!("The Recovery Kit is saved on the USB key, as {}. Keep the key away from this server, and remember the passphrase: without it the kit can't be opened.", path.display())))
+    let (mount, ours) = match &drive.mount {
+        Some(mount) => (mount.clone(), false),
+        None => (mounted_for_kit(&drive)?, true),
+    };
+    let saved = kit::save(
+        &invite,
+        asked["passphrase"].as_str().unwrap_or(""),
+        &mount,
+        &place.private(),
+    );
+    if ours {
+        let _ = common::command(&["sync"], 60);
+        let _ = common::command(&["umount", &mount.to_string_lossy()], 60);
+        let _ = std::fs::remove_dir(&mount);
+    }
+    let file = saved?;
+    Ok((
+        file.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string(),
+        drive.label,
+    ))
+}
+
+/// A key that is not mounted, mounted for writing under KIT_MOUNTS (named by its device).
+fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
+    let name = Path::new(&drive.path)
+        .file_name()
+        .ok_or_else(|| Error::new("That USB key has no device name"))?;
+    let mount = Path::new(KIT_MOUNTS).join(name);
+    std::fs::create_dir_all(&mount)
+        .map_err(|e| Error::new(&format!("{} could not be made: {e}", mount.display())))?;
+    match common::command(
+        &[
+            "mount",
+            "-o",
+            "nosuid,nodev,noexec",
+            &drive.path,
+            &mount.to_string_lossy(),
+        ],
+        60,
+    ) {
+        Ok((0, _)) => Ok(mount),
+        _ => {
+            let _ = std::fs::remove_dir(&mount);
+            Err(Error::new("The USB key could not be opened. Is it formatted (FAT, exFAT or ext4)? Try another USB key"))
+        }
+    }
 }
 
 /// The Recovery Kit as text, for a password manager or paper.

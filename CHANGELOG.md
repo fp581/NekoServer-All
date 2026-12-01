@@ -5,6 +5,9 @@
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0-beta.3, ..., 2.0.0-rc.1, 2.0.0).
 
 ### Fixed
+- **A nest that is switched off is no longer taken for lost backups.** restic ends any failed look at the nest with "Is there a repository at the following location?", so a nest off for the night made the family's server say "The nest has no backups for this home any more. Ask for a new invite" and stop trying. It now says the nest can't be reached and tries again by itself.
+- **The Recovery Kit can be saved on a USB key on a server without a desktop.** Only keys already mounted were offered, and such a server mounts nothing by itself, so the page said "No USB key is plugged in". The kit is now saved by a job that opens the key itself, saves and checks the kit, and closes the key again.
+- **A Jellyfin plugin download that GitHub turns away is tried again.** Jellyfin downloads Jellyfin Enhanced (and Streamyfin's plugin) from GitHub, and answers "HTTP 500" when that download is refused, so setup said "Jellyfin Enhanced could not be set up: jellyfin: HTTP 500". It now tries three times, 30 seconds apart, and otherwise says GitHub could not be reached just now and that setup tries again when it runs next.
 - **A full Family Nest slot is tidied again.** A backup that did not fit leaves files nothing uses. With under 64 MB free the nest's tidy-up freed nothing, so the slot stayed full until it was made bigger. It now deletes those files from 8 MB free (they need no room to remove): on a test nest a 2 GB slot went from 99% to 7% full.
 
 ## v2.0.0-beta.2 — (in progress)

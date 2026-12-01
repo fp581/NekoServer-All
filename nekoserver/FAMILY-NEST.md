@@ -6,8 +6,11 @@ burglary that takes your server leaves a copy across town.
 
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
   router, also behind a provider's shared address (CGNAT). No port is opened.
-- **Encrypted before it leaves.** restic encrypts every backup on your server. The family
-  member who keeps it sees only scrambled files and how much room they take.
+- **Encrypted before it leaves.** restic encrypts every backup on your server, so nothing
+  readable travels or lies on the nest's drive. **But the nest can open them:** to remove
+  old backups, the nest's server keeps a restic key of its own for each slot, and with it
+  (and root on that server) your files can be read. Use Family Nest with someone you would
+  trust with a spare key to your home.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.
@@ -48,8 +51,8 @@ the dashboard's **Family Nest** page, which asks for the dashboard PIN.
 
 ### 1. Gran makes a slot
 
-1. On Gran's dashboard, **Family Nest**, under **Family backups kept here**, press
-   **New slot**.
+1. On Gran's dashboard, **Family Nest**, under **Family backups kept here**, find the
+   card **Keep a family member's backups here**.
 2. Fill in **Who it is for** (Dana's household name), **Size (GB)**, and optionally
    **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
    media drive at once.
@@ -96,7 +99,7 @@ If both servers are in one Tailscale account, skip the share and add the rule on
 ## The Recovery Kit
 
 If Dana's server is ever lost, a new server needs the kit to get the backups back.
-Without it nobody can open them, not even Gran. Keep it **away from Dana's server**.
+Without it no new server can open them. Keep it **away from Dana's server**.
 
 - **On a USB key** (recommended). Under **Recovery Kit**, plug in a USB key, press
   **Look for USB keys**, choose it, and type a **passphrase** twice: 12 characters or more,
@@ -129,8 +132,8 @@ Every 10 minutes the server looks whether a backup is due. A backup:
   program, no permission). The restore point holds everything else, and the page lists
   the files skipped.
 
-**When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40 and then 60
-minutes, 8 tries in all, also across a restart of the server. Each try runs the same
+**When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
+60 minutes, 9 tries in all (about four hours), also across a restart of the server. Each try runs the same
 backup again; it never runs twice at once. The page says **Waiting to retry** and when.
 
 A cut-off upload loses little: restic saves the list of what reached Gran (its index)
@@ -141,9 +144,9 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The slot is full. Your earlier backups are safe.** | Ask Gran for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already at Gran's is touched. |
-| **The nest refused the login.** | The slot was removed or the invite changed. Ask Gran for a new invite. |
-| **The nest has no backup repository for this home.** | The slot was removed. Ask Gran for a new one. |
+| **The nest is full: this backup did not fit in the slot … Your earlier backups are safe.** | Ask Gran for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already at Gran's is touched. |
+| **The nest refused this home's login or key.** | The slot was removed or the invite changed. Ask Gran for a new invite. |
+| **The nest has no backups for this home any more.** | The slot was removed. Ask Gran for a new one. |
 
 At **95%** of the slot the page says **Nearly full**, on both servers.
 
@@ -199,7 +202,7 @@ Gran's server reachable (shared with your new server's Tailscale account, step 2
 5. The restore runs in the background while setup goes on. Folders that are missing or
    empty on the new server are restored in their places; a folder that already has files
    gets its copy beside it, in a folder named `Restored from Family Nest <date>`, so
-   nothing is overwritten. The dashboard's Family Nest page shows how far it is.
+   nothing is overwritten. The dashboard's Family Nest page says when it has finished.
 6. Backups go on to the same slot, with the same folders.
 
 Missed the question? The dashboard does the same: paste the kit under **Invite or
@@ -221,7 +224,8 @@ Recovery Kit**, pair, then **Restore files**.
   (`<app SSD>/nest/private`, mode 600). They are never in a command line, a log or
   `my-config.json`; restic's own messages are cleaned of them before they are saved.
 - The nest's own login to each slot (to remove old backups) is a separate restic key that
-  never leaves the nest.
+  never leaves the nest. It opens the slot's backups like the family's own key does
+  (restic has one master key per repository), so the nest's owner could read them.
 - The backup service listens on the nest's Tailscale address only, never the home network.
 
 ## Test results

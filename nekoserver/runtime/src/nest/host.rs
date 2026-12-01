@@ -368,6 +368,15 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
         ));
     };
     let mount = mount_of(place, id);
+    // The slot's image lives on the media drive: removed while that drive is away, the
+    // slot left the list and its image (perhaps hundreds of GB) stayed on the drive for good.
+    if !common::mounted(place.images.parent().unwrap_or(&place.images))
+        && !image_of(place, id).exists()
+    {
+        return Err(Error::new(
+            "The media drive that holds this slot is not connected. Connect it, then remove the slot",
+        ));
+    }
     if common::mounted(&mount) && backup_at_work(&mount) {
         return Err(Error::new(
             "A backup is at work in this slot right now. Try again in a few minutes",
@@ -455,6 +464,11 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
             "mkfs.ext4",
             "-q",
             "-F",
+            // Without it mkfs punches holes through the whole image ("discard"), and the
+            // room reserve() set aside is free again: a 1 GB image held 33 MB after mkfs on
+            // a test nest, so films could fill the drive under a family's slot.
+            "-E",
+            "nodiscard",
             "-m",
             "0",
             "-L",
@@ -542,6 +556,17 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
 
 /// What a slot that could not be made left behind is taken away again.
 fn undo(place: &Place, slot: &str) {
+    // Its login too: added before the steps that can fail after it, it was left behind.
+    if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
+        let auth = Path::new(auth);
+        if let Ok(bytes) = common::bytes(auth, 1 << 20) {
+            let text = String::from_utf8(bytes).unwrap_or_default();
+            let kept = without_login(&text, slot);
+            if kept != text {
+                let _ = common::atomic(auth, kept.as_bytes(), 0o640);
+            }
+        }
+    }
     let mount = mount_of(place, slot);
     if common::mounted(&mount) {
         let _ = tool(
@@ -781,6 +806,10 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         .filter_map(|s| s["id"].as_str().map(str::to_string))
         .collect();
     let restic = maintenance_restic(place, id)?;
+    // A lock left by a run that died (a family's backup cut by a power cut, a tidy-up
+    // stopped by a restart) refuses every tidy-up after it, and a stale exclusive lock
+    // every backup: restic unlock removes only the locks it finds stale.
+    let _ = restic.run(&restic::args(&["unlock"]), Duration::from_secs(300));
     if !ids.is_empty() {
         let mut forget = restic::args(&["forget"]);
         forget.extend(ids.iter().cloned());
@@ -821,7 +850,9 @@ pub fn maintain_all(place: &Place, asked: bool) -> Result<()> {
         let result = maintain(place, &slot).unwrap_or_else(
             |e| json!({"result": "failed", "at": super::now(), "message": e.to_string()}),
         );
-        if result["result"] == "postponed" {
+        // Postponed or failed (not mounted, locked, a restic error): looked at again at the
+        // next tick, not only tomorrow.
+        if result["result"] != "done" {
             all_done = false;
         }
         state["slots"][&id] = result;
@@ -830,6 +861,15 @@ pub fn maintain_all(place: &Place, asked: bool) -> Result<()> {
         state["last_day"] = json!(super::local_now().0);
     }
     write(&place.host_file("maintenance.json"), &state)
+}
+
+/// "Tidy up now" on the page: under the tidy-up's lock, as the daily one, so it never
+/// runs beside it, nor beside a slot being removed (which unmounts the slot under it).
+pub fn maintain_now(place: &Place) -> Result<()> {
+    let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
+        return Err(Error::new("A tidy-up is running already"));
+    };
+    maintain_all(place, true)
 }
 
 /// Every 10 minutes: the daily maintenance, once its time has come.
