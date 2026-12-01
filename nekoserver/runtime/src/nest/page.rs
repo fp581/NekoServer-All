@@ -56,11 +56,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_settings" => client_settings(&place, request),
         "nest_backup" => backup_now(&place),
         "nest_check" => start_check(&place),
-        "nest_snapshots" => start(
-            &place,
-            "snapshots",
-            "Asking the nest for its restore points.",
-        ),
+        "nest_snapshots" => asking_for_snapshots(&place),
         "nest_restore" => restore(&place, request),
         "nest_kit_drives" => kit_drives(cfg),
         "nest_kit_save" => kit_save(&place, cfg, request),
@@ -121,6 +117,20 @@ fn settle_cut_off_jobs(place: &Place) {
     if read(&place.client_file("kit-result.json"))["state"] != "running" {
         let _ = std::fs::remove_file(place.private().join("kit-request.json"));
     }
+}
+
+/// The restore points asked for: marked on the list (kept as it was) so the page follows
+/// the job, which may take minutes over a slow relay; the page stopped looking after a
+/// minute and never showed a list that came later.
+fn asking_for_snapshots(place: &Place) -> Result<Value> {
+    let mut listed = read(&place.client_file("snapshots.json"));
+    listed["asking_at"] = json!(super::now());
+    write(&place.client_file("snapshots.json"), &listed)?;
+    start(
+        place,
+        "snapshots",
+        "Asking the nest for its restore points.",
+    )
 }
 
 /// Whether the Family Nest job `job` is starting or at work.

@@ -503,6 +503,9 @@ pub fn refresh_snapshots(place: &Place, invite: &Invite) -> Result<()> {
     } else {
         let kind = restic::kind(done.code, &done.stderr);
         let mut old = read(&place.client_file("snapshots.json"));
+        if let Some(map) = old.as_object_mut() {
+            map.remove("asking_at");
+        }
         old["error"] = json!(restic::reason(&done.stderr, &secrets(invite)));
         old["error_kind"] = json!(kind.name());
         old["error_at"] = json!(super::now());

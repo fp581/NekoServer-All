@@ -475,7 +475,9 @@ pub(crate) fn release_for_dashboard(data: &Path) -> Value {
 fn release_shown(data: &Path, current: &str) -> Value {
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
     if saved["format"] != "neko-release-check-v1" {
-        return json!({});
+        // No release check yet (a new server, one offline): the channel chosen is said all
+        // the same, or the button said "Join the beta" after joining, until a check ran.
+        return chosen(data).map_or_else(|| json!({}), |c| json!({"channel": c}));
     }
     let notes = saved["available"]["notes"]
         .as_str()

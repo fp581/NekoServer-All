@@ -2917,7 +2917,8 @@ const NEST = {
   // writes "uploading" a moment after it starts, so the one look right after the press
   // saw the last backup's "Backed up" and the page stopped looking: it said "Backed up,
   // 3 min ago" all through a new two-minute upload (beta.2 VM).
-  followUntil: 0
+  followUntil: 0,
+  asking: new Set() // requests on their way (nestAsk)
 };
 const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
@@ -2941,8 +2942,14 @@ function nestBusy(a = NEST.answer) {
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
     object(c.kit_result).state === 'running' ||
+    nestAskingForPoints(object(c.snapshots)) ||
     object(h.slot_result).state === 'running' ||
-    list(h.slots).some(slot => NEST.previewing[slot.id] > (object(slot.preview).at || 0))
+    // A dry run asked for and not there yet: for a quarter of an hour at most. Saving the
+    // keep numbers or a tidy-up removes the dry run, and the page then looked every 3
+    // seconds for as long as it was open.
+    list(h.slots).some(
+      slot => NEST.previewing[slot.id] > (object(slot.preview).at || 0) && nowSeconds() - NEST.previewing[slot.id] < 900
+    )
   );
 }
 async function lookAtNest(quiet = false) {
@@ -2951,8 +2958,14 @@ async function lookAtNest(quiet = false) {
     NEST.answer = answer;
     NEST.refused = null;
   } else if (answer.error === 'E43' && state.control?.access?.pin_set && quiet !== true) {
+    forgetNest();
     unlockDialog(lookAtNest, 'FAMILY NEST', NEST_PIN);
     return;
+  } else if (answer.error === 'E43') {
+    // The unlock ran out while the page looked again by itself: it kept showing the last
+    // state ("Uploading 40%") for good. What it showed goes, and the page says why.
+    forgetNest();
+    NEST.refused = 'Locked: the PIN is needed again. Press Look again.';
   } else if (quiet !== true) {
     NEST.refused = controlMessage(answer);
   }
@@ -2968,7 +2981,18 @@ function pollNest() {
 }
 /* Send a request of the page; its words come from the server. True when it was taken. */
 async function nestAsk(op, body = {}, after = null) {
-  const answer = await postControl(op, body);
+  // One at a time: a double click on Show the invite read it twice, and the second said
+  // "shown already ... remove the slot", frightening for an invite that was just shown.
+  if (NEST.asking.has(op)) {
+    return false;
+  }
+  NEST.asking.add(op);
+  let answer;
+  try {
+    answer = await postControl(op, body);
+  } finally {
+    NEST.asking.delete(op);
+  }
   if (answer.ok) {
     if (answer.message) {
       toast(answer.message);
@@ -3149,7 +3173,7 @@ function nestSettingsCard(c) {
   manualLabel.prepend(manual);
   card.append(
     field('Folders on this server, one per line', folders, 'Your shared folders are where your computers save files.'),
-    field('Every day at', time),
+    field('Every day at', time, "The server's own clock."),
     manualLabel,
     field(
       'Upload speed limit (Mbps)',
@@ -3180,6 +3204,10 @@ function restoreTarget(point) {
   const day = text(point?.time).slice(0, 10) || 'restore';
   return parent + '/Restored from Family Nest ' + day;
 }
+/* The list of restore points asked for and not there yet (a quarter of an hour at most). */
+function nestAskingForPoints(listed) {
+  return numeric(listed.asking_at) && nowSeconds() - listed.asking_at < 900;
+}
 function nestRestoreCard(c) {
   const card = el('article', 'card');
   const restore = object(c.restore);
@@ -3195,7 +3223,14 @@ function nestRestoreCard(c) {
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
   }
-  const points = list(object(c.snapshots).snapshots);
+  const listed = object(c.snapshots);
+  const points = list(listed.snapshots);
+  // The list job's own words: a failed look (the nest offline) did nothing on the page.
+  if (nestAskingForPoints(listed)) {
+    card.append(el('p', '', 'Asking the nest for its restore points…'));
+  } else if (text(listed.error) && (listed.error_at || 0) >= (listed.at || 0)) {
+    card.append(el('p', 'reason', 'The restore points could not be listed: ' + text(listed.error)));
+  }
   const look = button(
     points.length ? 'Look again' : 'Show the restore points',
     () => void nestAsk('nest-snapshots'),
@@ -3236,6 +3271,11 @@ function nestRestoreCard(c) {
     'Restore',
     () => {
       const boxes = [...only.querySelectorAll('input')];
+      // No folder ticked sent [], which restores everything: said, not sent.
+      if (!boxes.some(b => b.checked)) {
+        toast('Tick at least one folder to restore.');
+        return;
+      }
       const paths = boxes.every(b => b.checked) ? [] : boxes.filter(b => b.checked).map(b => b.value);
       void nestAsk('nest-restore', { snapshot: pick.value, target: target.value, paths });
     },
@@ -3553,7 +3593,7 @@ function nestHostCard(h) {
       '',
       'Old backups are removed once a day, never while a backup is coming in. Family backups run at night by default, so the afternoon is free.'
     ),
-    field('Every day at', time),
+    field('Every day at', time, "The server's own clock."),
     button(
       'Save',
       () => void nestAsk('nest-host-settings', { maintenance_time: time.value }),
@@ -3591,6 +3631,15 @@ function renderNest() {
   }
   const drawn = JSON.stringify([NEST.answer, NEST.refused, NEST.invite, NEST.kit, NEST.keys]);
   if (drawn === NEST.drawn) {
+    return;
+  }
+  // Not while someone types on the page: during an upload the state changes every few
+  // seconds, and every redraw wiped the Folders box, the restore folder and the kit's
+  // passphrase. The page is drawn again once the box is left.
+  const page = document.getElementById('nest-page');
+  const typing = document.activeElement;
+  if (page && typing && page.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) {
+    typing.addEventListener('blur', () => setTimeout(renderNest, 0), { once: true });
     return;
   }
   NEST.drawn = drawn;
@@ -4049,7 +4098,17 @@ function unlockDialog(
   openDialog(eyebrow, 'Unlock changes', [el('p', '', why), form, said]);
   requestAnimationFrame(() => input.focus());
 }
+/* What the Family Nest page showed, forgotten: the Recovery Kit and an invite open a
+   family's backups, and stayed on screen after Lock, back without the PIN. */
+function forgetNest() {
+  NEST.answer = null;
+  NEST.kit = null;
+  NEST.invite = null;
+  NEST.keys = null;
+  NEST.drawn = null;
+}
 function lockAgain() {
+  forgetNest();
   setControlToken('');
   toast('Locked on this device.');
   void load('control');
@@ -6306,6 +6365,21 @@ function recommendedSourcesCard(s) {
   card.append(actions);
   return card;
 }
+/* The channel chosen: the server's own words said (when the beta is offered), and the
+   page read again at once, so the button changes now, not a minute later. */
+async function chooseChannel(channel) {
+  const answer = await postControl('release-channel', { channel });
+  if (answer.ok) {
+    toast(text(answer.message, 'Saved.'));
+    void load('status');
+    return;
+  }
+  if (answer.error === 'E43' && state.control?.access?.pin_set) {
+    unlockDialog(() => chooseChannel(channel), 'APP CONTROLS', APP_PIN);
+    return;
+  }
+  toast(controlMessage(answer));
+}
 /* "Join the beta" or "Leave the beta": the release channel, chosen here (asks the PIN). */
 function betaChoice(r) {
   const onBeta = text(r.channel) === 'beta';
@@ -6317,7 +6391,7 @@ function betaChoice(r) {
         'This server is then offered each beta here, as well as the stable releases, and the update night installs one as it does any release when automatic upgrades are on. ' +
         'You can leave the beta here at any time.',
       'Join the beta',
-      () => withPin(() => appAction('release-channel', { channel: 'beta' }, 'Joining the beta…'))
+      () => withPin(() => chooseChannel('beta'))
     );
   const leave = () =>
     confirmDialog(
@@ -6325,7 +6399,7 @@ function betaChoice(r) {
       'Leave the beta?',
       'Only stable releases are offered from now on. This server stays on the release it runs now until a newer stable release comes out.',
       'Leave the beta',
-      () => withPin(() => appAction('release-channel', { channel: 'stable' }, 'Leaving the beta…'))
+      () => withPin(() => chooseChannel('stable'))
     );
   const row = el('div', 'update-actions');
   row.append(
@@ -6531,11 +6605,15 @@ function renderHealth() {
 function shellQuote(v) {
   return "'" + v.replaceAll("'", String.raw`'\''`) + "'";
 }
+// A release's number as the server names it (shared.json "release_number").
+const RELEASE_NUMBER = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:beta|rc)\.\d{1,6})?$/;
 function installedScript(name) {
   const root = state.status?.storage.find(d => d.id === 'data_ssd')?.mount,
     version = state.status?.version || '';
   const safeRoot = typeof root === 'string' && /^\/[A-Za-z0-9_./-]+$/.test(root) && !root.split('/').includes('..');
-  return safeRoot && /^\d+\.\d+\.\d+$/.test(version) ? root + '/installer/releases/v' + version + '/' + name : null;
+  // A release's number, numbered betas and release candidates too (2.0.0-beta.2): on a
+  // beta the Help guides lost their ready-to-copy commands.
+  return safeRoot && RELEASE_NUMBER.test(version) ? root + '/installer/releases/v' + version + '/' + name : null;
 }
 function installer(recover = false) {
   const script = installedScript('install.sh');
@@ -6971,7 +7049,7 @@ function diagnostics() {
   // A deliberate allowlist: counts and versions, never the whole snapshot.
   const summary = {
     format: 'neko-dashboard-support-v2',
-    server_version: /^\d+\.\d+\.\d+$/.test(s.version) ? s.version : 'unknown',
+    server_version: RELEASE_NUMBER.test(s.version) ? s.version : 'unknown',
     exported_at: new Date().toISOString(),
     readings_current: !statusStale(),
     problem: problem(),
