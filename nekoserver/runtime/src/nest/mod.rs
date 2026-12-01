@@ -209,12 +209,17 @@ pub fn local_now() -> (String, u32) {
     )
 }
 
+/// The last tick of a day: the timer looks every 10 minutes (:00, :10 ... :50).
+const LAST_TICK: u32 = 23 * 60 + 50;
+
 /// Whether a daily job at `time` is due: its time has come today, and it has not run
 /// today yet (`last_day`). A day the server was off is not caught up twice: the next
-/// tick runs it once.
+/// tick runs it once. A time after the day's last tick (23:51 to 23:59) is run at that
+/// tick: no tick came after it, and the one at 00:00 is the next day's, so a backup set
+/// for 23:55 never ran.
 pub fn daily_due(time: &str, last_day: &str, today: &(String, u32)) -> bool {
     match minutes(time) {
-        Some(at) => today.1 >= at && last_day != today.0,
+        Some(at) => today.1 >= at.min(LAST_TICK) && last_day != today.0,
         None => false,
     }
 }
@@ -254,6 +259,12 @@ mod tests {
         assert!(!daily_due("02:00", "2026-11-30", &today));
         assert!(!daily_due("03:00", "2026-11-29", &today));
         assert!(!daily_due("off", "", &today));
+        // 23:55 runs at the 23:50 tick, the day's last; nothing earlier runs early.
+        let late = ("2026-11-30".to_string(), 23 * 60 + 50);
+        assert!(daily_due("23:55", "2026-11-29", &late));
+        assert!(!daily_due("23:55", "2026-11-30", &late));
+        let before = ("2026-11-30".to_string(), 23 * 60 + 40);
+        assert!(!daily_due("23:45", "2026-11-29", &before));
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     if let Err(e) = place.prepare() {
         return refuse(&e.to_string());
     }
+    settle_cut_off_jobs(&place);
     let done = match op {
         "nest_state" => Ok(state(&place)),
         "nest_slot_create" => slot_create(&place, request),
@@ -86,6 +87,47 @@ fn start(_place: &Place, job: &str, message: &str) -> Result<Value> {
             "The job could not be started. Is the server still being set up?",
         )),
     }
+}
+
+/// A job's "running" mark whose job is no longer at work, written "stopped". The page
+/// writes the mark before it starts the job, and only the job cleared it: when the job
+/// never started, or a restart cut it off, the page showed it at work for good and
+/// refused every new restore, slot change, kit save or connection test ("A restore is
+/// running already"). A mark younger than a minute is left: its job may be starting.
+fn settle_cut_off_jobs(place: &Place) {
+    let marks = [
+        (place.client_file("restore.json"), "restore"),
+        (place.client_file("kit-result.json"), "kit"),
+        (place.client_file("check.json"), "check"),
+        (place.host_file("slot-result.json"), "slot"),
+    ];
+    for (file, job) in marks {
+        let mut mark = read(&file);
+        let running = mark["state"] == "running" || mark["running"] == true;
+        let since = mark["at"]
+            .as_u64()
+            .or(mark["started_at"].as_u64())
+            .unwrap_or(0);
+        if !running || super::now().saturating_sub(since) < 60 || job_at_work(job) {
+            continue;
+        }
+        mark["state"] = json!("failed");
+        mark["running"] = json!(false);
+        mark["message"] =
+            json!("This stopped before it finished (the server may have restarted). Try again.");
+        let _ = write(&file, &mark);
+    }
+    // A passphrase a kit job never picked up is not kept on the disk.
+    if read(&place.client_file("kit-result.json"))["state"] != "running" {
+        let _ = std::fs::remove_file(place.private().join("kit-request.json"));
+    }
+}
+
+/// Whether the Family Nest job `job` is starting or at work.
+fn job_at_work(job: &str) -> bool {
+    let unit = format!("{}{job}.service", super::fact("unit"));
+    let (_, said) = common::probe(&["systemctl", "is-active", &unit], 10);
+    matches!(said.trim(), "active" | "activating" | "reloading")
 }
 
 /// Everything the page shows.
