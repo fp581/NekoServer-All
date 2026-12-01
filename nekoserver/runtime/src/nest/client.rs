@@ -603,19 +603,26 @@ pub fn check(place: &Place) -> Result<()> {
 
 /// Where a restore may write: an absolute folder that is not there yet, or empty, and
 /// not one of the system's own. Restoring never overwrites a file.
+/// One of the system's own folders, or a folder inside one (never restored into).
+fn system_folder(path: &Path) -> bool {
+    [
+        "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin",
+        "/sys", "/usr", "/var/lib", "/var/log",
+    ]
+    .iter()
+    .any(|system| path == Path::new(system) || (*system != "/" && path.starts_with(system)))
+}
+
 pub fn restore_target(target: &str) -> Result<PathBuf> {
     let path = PathBuf::from(target);
     if !path.is_absolute() {
         return Err(Error::new("Choose a full folder path, starting with /"));
     }
     common::safe(&path)?;
-    for system in [
-        "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sbin", "/sys", "/usr",
-        "/var/lib", "/var/log",
-    ] {
-        if path == Path::new(system) || (system != "/" && path.starts_with(system)) {
-            return Err(Error::new("That is one of the system's own folders. Choose another folder for the restored files"));
-        }
+    if system_folder(&path) {
+        return Err(Error::new(
+            "That is one of the system's own folders. Choose another folder for the restored files",
+        ));
     }
     if path.exists() && (!path.is_dir() || std::fs::read_dir(&path)?.next().is_some()) {
         return Err(Error::new("That folder is not empty. Restored files go into a new or empty folder, so nothing is overwritten"));
@@ -634,6 +641,14 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
         let folder = Path::new(path);
         if !folder.is_absolute() {
             return Err(Error::new("A backed-up folder is not a full path"));
+        }
+        // The folders come from the snapshot, which the nest stores: a made-up one naming
+        // /usr/local/sbin or /root/.ssh (empty on a new server) was restored there as root.
+        // Family Nest backs up the home's own folders, never the system's.
+        if system_folder(folder) {
+            return Err(Error::new(&format!(
+                "The backup names {path}, one of the system's own folders: Family Nest never backs those up, so this restore is refused"
+            )));
         }
         let taken =
             (folder.is_dir() && std::fs::read_dir(folder)?.next().is_some()) || folder.is_file();
@@ -873,6 +888,13 @@ mod tests {
             )
         );
         std::fs::remove_dir_all(&root).unwrap();
+        // A backup naming a system folder (only a made-up one could) is never restored.
+        for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
+            assert!(
+                original_places(&[system.to_string()], "2026-11-30").is_err(),
+                "{system}"
+            );
+        }
     }
 
     #[test]
