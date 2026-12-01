@@ -393,6 +393,14 @@ impl<'a> Backup<'a> {
         self.status["attempt"] = json!(attempt);
         self.status["last_error"] = json!(ended.reason);
         let Some(wait) = retry_wait(attempt) else {
+            if ended.kind == Kind::NoRepository {
+                // Still no repository after about four hours: the slot is gone.
+                self.status["error_kind"] = json!("no_repository");
+                self.status["next_retry_at"] = Value::Null;
+                let who = self.invite.from.clone();
+                self.say("failed", &format!("The nest has had no backups for this home for about four hours: the slot was removed, or its drive is not connected at the nest. Ask {who}."))?;
+                return Ok(false);
+            }
             self.status["error_kind"] = json!("gave_up");
             self.status["next_retry_at"] = Value::Null;
             self.say("failed", &format!("The nest could not be reached for about four hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
@@ -406,6 +414,7 @@ impl<'a> Backup<'a> {
         let words = match ended.kind {
             Kind::Locked => "The nest is tidying up its backups. This backup tries again by itself.".to_string(),
             Kind::Interrupted => "The backup was cut off. It tries again by itself and does not send again what the nest already has.".to_string(),
+            Kind::NoRepository => format!("The nest has no backups for this home right now (its slot may not be connected yet). Trying again in {} by itself.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
             Kind::Network => format!("The connection to the nest was lost. Trying again in {} by itself; what the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
             // Not every failure is the connection: said with restic's own reason.
             _ => format!("The backup stopped ({}). Trying again in {} by itself; what the nest already has is not sent again.", ended.reason, common::plural(wait.as_secs() / 60, "minute", "minutes")),
