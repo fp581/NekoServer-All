@@ -20,7 +20,7 @@ own old backups (against a virus), each slot has a fixed size, the Recovery Kit 
 setup's restore onto a new server, plain words for every step, and a restore test every
 month.
 
-## The five ideas, in the order we build them
+## The ideas, in the order we build them
 
 ### 1. The nest as its own Tailscale machine
 
@@ -74,8 +74,23 @@ nest gets its own invite and its own schedule; the restore chooses the newest go
 (PeerStash plans to spread one backup over several friends with erasure coding; two whole
 copies is simpler and fits restic.)
 
+### 6. The family library
+
+Sharing films, shows and music with family, by streaming, not copying. Built on idea 1's
+machinery: a second Tailscale machine of the server's own, `<server>-library`, offers only
+Jellyfin and Navidrome. The owner shares it with the family member (one click each, as the
+nest), and NekoServer makes them their own Jellyfin and Navidrome logins, with the libraries
+the owner chooses (films yes, home videos no). They watch and listen in their own Jellyfin
+and Navidrome apps, with their own history and favourites; both families can do it both
+ways round.
+
+Why streaming: nothing is copied, so no disk fills; new films are there at once; taking
+access back is one click. The limit is the owner's upload speed, so the page caps how many
+streams a family member may run, and at what quality. The guide says in one line that what
+may be shared depends on where the films came from.
+
 ## Order and testing
 
-3 and 2 first (small, no new moving parts), then 1 (proven on the VMs before it is
-built), then 4, then 5. Every one is tested on the two VMs with the two Tailscale accounts,
+3 and 2 first (small, no new moving parts; done), then 1 (proven on the VMs before it
+is built), then 6 (it reuses 1), then 4, then 5. Every one is tested on the two VMs with the two Tailscale accounts,
 as 2.0.0's help was, and goes into the guide (FAMILY-NEST.md), the README and the Wiki.
