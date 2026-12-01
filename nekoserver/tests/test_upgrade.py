@@ -1041,7 +1041,7 @@ class UpgradeReportTests(unittest.TestCase):
         # the second start is refused by the lock, and its report wrote "fail" over the
         # running one's (the dashboard called a working upgrade failed).
         running = self.report(0, 'started')  # stands for the report of the one at work
-        self.journal.write_text(json.dumps({'to': NEWER}))
+        self.journal.write_text(json.dumps({'format': upgrade.FORMAT, 'to': NEWER}))
         other = 'nekoserver-upgrade@v999.0.0'
         got = upgrade.reported(
             self.config, other, lambda out: 2, journal=self.journal, now=self.now, out=lambda line: None
