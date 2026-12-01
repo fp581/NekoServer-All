@@ -3361,12 +3361,23 @@ function nestNewSlotCard(h) {
     card.append(el('p', 'reason', text(result.message, 'The slot could not be made or changed.')));
   }
   const name = inputOf('text', '', { maxLength: 40, placeholder: 'Amy' });
-  const size = inputOf('number', 200, { min: 1, max: 100000, step: 1 });
+  // A size that fits: the nest refuses one bigger than the media drive's room (room_gb).
+  const room = numeric(h.room_gb) ? h.room_gb : null;
+  const size = inputOf('number', room === null ? 200 : Math.max(1, Math.min(200, room)), {
+    min: 1,
+    max: 100000,
+    step: 1
+  });
   const login = inputOf('email', '', { placeholder: 'amy@gmail.com' });
   const household = inputOf('text', text(h.household), { maxLength: 60, placeholder: 'Grandma’s house' });
   card.append(
     field('Who it is for', name),
-    field('Size (GB)', size, 'The room is set aside on the media drive now. You can make the slot bigger later.'),
+    field(
+      'Size (GB)',
+      size,
+      'The room is set aside on the media drive now. You can make the slot bigger later.' +
+        (room === null ? '' : ' Up to ' + room + ' GB fits now.')
+    ),
     field('Their Tailscale login (email)', login, 'Used for the Tailscale access rule below. Optional.'),
     field('Your household’s name, as they will see it', household),
     button(
@@ -3491,13 +3502,14 @@ function nestSlotCard(h, slot) {
     ),
     commandBox(text(slot.policy))
   );
-  card.append(rule, nestSlotChange(slot));
+  card.append(rule, nestSlotChange(slot, h.room_gb));
   return card;
 }
 /* Make a slot bigger, or remove it with its backups (the name typed to confirm). */
-function nestSlotChange(slot) {
+function nestSlotChange(slot, room) {
   const box = el('details');
-  const grown = inputOf('number', (Number(slot.quota_gb) || 0) + 100, {
+  const more = numeric(room) ? Math.max(1, Math.min(100, room)) : 100;
+  const grown = inputOf('number', (Number(slot.quota_gb) || 0) + more, {
     min: (Number(slot.quota_gb) || 0) + 1,
     max: 100000,
     step: 1
@@ -3508,7 +3520,10 @@ function nestSlotChange(slot) {
     field(
       'New size (GB), now ' + slotSize(slot.quota_gb) + ' GB',
       grown,
-      'A slot only grows. Tell ' + text(slot.name, 'them') + ' the new size: they enter it under their own settings.'
+      'A slot only grows. Tell ' +
+        text(slot.name, 'them') +
+        ' the new size: they enter it under their own settings.' +
+        (numeric(room) ? ' Up to ' + room + ' GB more fits now.' : '')
     ),
     button(
       'Make it bigger',

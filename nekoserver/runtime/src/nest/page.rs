@@ -110,7 +110,16 @@ pub fn state(place: &Place) -> Value {
             })
             .collect();
         let settings = host::host_settings(place);
+        // The most GB a new slot (or a slot made bigger) may take now: the media drive's free
+        // room less the 2 GB host.rs keeps spare. The page suggested 200 GB, and 100 GB more,
+        // on a 60 GB drive (a test nest), sizes the nest then refused.
+        let images = &place.images;
+        let room_gb = host::room(images)
+            .or_else(|_| host::room(images.parent().unwrap_or(images)))
+            .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
+            .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
+            "room_gb": room_gb,
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],
             "slots": slots, "slot_result": read(&place.host_file("slot-result.json"))})
     });
