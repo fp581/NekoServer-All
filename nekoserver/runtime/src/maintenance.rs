@@ -2247,31 +2247,40 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) ->
         &|archive| docker(&["load", "--input", archive]).map(|_| ()),
     )?;
     let apps = journal["models"].as_object().unwrap();
+    // Every app is started, and every one looked at, before a failure is said: stopping at
+    // the first left the apps after it (in name order) stopped until the next try.
+    let mut failed = vec![];
     for (name, _) in apps {
         let file = snapshot.join(format!("{name}-old.json"));
-        compose(
+        if let Err(e) = compose(
             &file,
             &format!("neko-{name}"),
             &["up", "-d", "--pull", "never"],
-        )?;
+        ) {
+            failed.push(format!("{name} could not be started ({e})"));
+        }
     }
-    if phase == "snapshot" {
-        return Ok(());
+    if phase != "snapshot" {
+        for (name, _) in apps {
+            let file = snapshot.join(format!("{name}-old.json"));
+            if let Err(e) = health(
+                &file,
+                &format!("neko-{name}"),
+                name,
+                cfg["maintenance"]["health_wait_seconds"]
+                    .as_u64()
+                    .unwrap_or(300),
+                false,
+                snapshot,
+            ) {
+                failed.push(e.to_string());
+            }
+        }
     }
-    for (name, _) in apps {
-        let file = snapshot.join(format!("{name}-old.json"));
-        health(
-            &file,
-            &format!("neko-{name}"),
-            name,
-            cfg["maintenance"]["health_wait_seconds"]
-                .as_u64()
-                .unwrap_or(300),
-            false,
-            snapshot,
-        )?;
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(Error::new(&failed.join("; "))),
     }
-    Ok(())
 }
 /// Rolled back and healthy: the stages the old data came from are spent, also the stage
 /// of an app installed on another drive, on that drive.
