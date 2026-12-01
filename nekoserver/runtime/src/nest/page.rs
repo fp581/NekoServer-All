@@ -401,13 +401,14 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
             named()
         ))
     })?;
-    for system in ["/proc", "/sys", "/dev", "/run", "/tmp"] {
-        if path.starts_with(system) {
-            return Err(Error::new(&format!(
-                "{} is one of the system's own folders",
-                named()
-            )));
-        }
+    // The folders a restore refuses too (client::system_folder): chosen here, one of them
+    // in a backup made the whole restore on a new server refuse (/root/Documents beside the
+    // photos, say). /tmp is never backed up either.
+    if path.starts_with("/tmp") || client::system_folder(&path) {
+        return Err(Error::new(&format!(
+            "{} is one of the system's own folders",
+            named()
+        )));
     }
     // Inside the nest's own folders, or a folder that holds them (the media drive's top
     // folder holds the families' slot images: chosen on a server that is a nest too, other
@@ -701,6 +702,9 @@ mod tests {
         );
         assert!(valid_folder(&p, "share/Photos").is_err());
         assert!(valid_folder(&p, "/proc/1").is_err());
+        // The folders a restore refuses are refused here too.
+        assert!(valid_folder(&p, "/root/Documents").is_err());
+        assert!(valid_folder(&p, "/etc").is_err());
         assert!(valid_folder(&p, "/").is_err());
         assert!(valid_folder(&p, &root.join("missing").display().to_string()).is_err());
         assert!(valid_folder(&p, &root.join("nest/private").display().to_string()).is_err());

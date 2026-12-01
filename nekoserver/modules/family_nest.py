@@ -465,7 +465,9 @@ def unlocked_kit(ctx, binary, kit, ask=None):
     """The invite in the kit file `kit`, its passphrase asked up to three times; None when left."""
     for _ in range(3):
         with questions.shown('nest_kit_passphrase'):
-            passphrase = guided_setup.private_entry(questions.terminal('nest_kit_passphrase'), bool, '', ask=ask)
+            passphrase = guided_setup.private_entry(
+                questions.terminal('nest_kit_passphrase'), bool, '', ask=ask, exact=True
+            )
         if not passphrase:
             return None
         text = opened_kit(binary, kit, passphrase)
@@ -536,7 +538,14 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         ctx.log('This server is paired with it: restore from the dashboard\'s Family Nest page once it answers.')
         return
     job('snapshots')
-    points = read_json(folder / 'client' / 'snapshots.json').get('snapshots') or []
+    listed = read_json(folder / 'client' / 'snapshots.json')
+    points = listed.get('snapshots') or []
+    # A failed listing (a slow relay, a lock on the nest) was said as "no backup of this
+    # home yet": the person took their backups for gone.
+    if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
+        ctx.log(f'{TITLE}: the restore points could not be listed ({listed["error"]}).')
+        ctx.log('This server is paired with the nest: restore from the dashboard\'s Family Nest page once it answers.')
+        return
     if not points:
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return

@@ -604,7 +604,7 @@ pub fn check(place: &Place) -> Result<()> {
 /// Where a restore may write: an absolute folder that is not there yet, or empty, and
 /// not one of the system's own. Restoring never overwrites a file.
 /// One of the system's own folders, or a folder inside one (never restored into).
-fn system_folder(path: &Path) -> bool {
+pub fn system_folder(path: &Path) -> bool {
     [
         "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin",
         "/sys", "/usr", "/var/lib", "/var/log",

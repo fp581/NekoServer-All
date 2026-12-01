@@ -917,14 +917,17 @@ def new_password(what, ask=None, output=print, tries=3):
     return None
 
 
-def private_entry(question, valid, hint, ask=None, output=print, attempts=3):
+def private_entry(question, valid, hint, ask=None, output=print, attempts=3, exact=False):
     """A private value typed without showing it (a URL or token). A typo is explained and
     asked again, up to `attempts` times; blank, or still not valid, returns '' (the step
-    waits for you instead of failing). A trailing "/" from copying is dropped."""
+    waits for you instead of failing). A trailing "/" from copying is dropped, and spaces
+    around it, unless `exact`: a passphrase is used as typed (one ending in a space or "/"
+    could never open the Recovery Kit it was saved with)."""
     ask = ask or getpass.getpass
     for _ in range(attempts):
         try:
-            value = ask(question).strip().rstrip('/')
+            typed = ask(question)
+            value = typed if exact else typed.strip().rstrip('/')
         except EOFError:
             return ''
         if not value or valid(value):
