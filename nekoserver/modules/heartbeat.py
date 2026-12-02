@@ -307,9 +307,8 @@ def install(context, address):
         raise RuntimeError('Install curl and system CA certificates before enabling heartbeat')
     project = Path(__file__).resolve().parents[1]
     binary = native_runtime.deploy(
-        project, context.config, Path('/usr/local/lib/nekoserver-heartbeat') / ('v' + VERSION)
+        project, context.config, Path('/usr/local/lib/nekoserver-heartbeat') / ('v' + VERSION), any_user=True
     )
-    native_runtime.open_to_services(binary)
     units = definitions(context.config, binary, private)
     check_units(units, 'heartbeat')
     atomic_json(private, {'endpoint': address, **outside_request.kept_test(private, endpoint=address)})

@@ -515,9 +515,8 @@ def install(context, address, token=''):
         raise RuntimeError('Invalid private notification destination or token')
     project = Path(__file__).resolve().parents[1]
     binary = native_runtime.deploy(
-        project, context.config, Path('/usr/local/lib/nekoserver-notifications') / ('v' + VERSION)
+        project, context.config, Path('/usr/local/lib/nekoserver-notifications') / ('v' + VERSION), any_user=True
     )
-    native_runtime.open_to_services(binary)
     if not shutil.which('curl'):
         raise RuntimeError('Install curl and system CA certificates before enabling HTTPS delivery')
     units = definitions(binary, private)

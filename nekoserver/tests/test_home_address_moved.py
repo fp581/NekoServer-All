@@ -33,7 +33,9 @@ class HomeAddressMovedTests(unittest.TestCase):
         # CAP_NET_ADMIN, `ip -j address show up` still reads and every change is refused.
         units = dashboard.units(Path('/srv/n'), Path('/opt/neko'), Path('/etc/neko/config.json'), 8787, 60)
         rows = units['nekoserver-dashboard-collect.service'].splitlines()
-        self.assertIn('CapabilityBoundingSet=~CAP_NET_ADMIN', rows)
+        caps = next(row for row in rows if row.startswith('CapabilityBoundingSet='))
+        self.assertNotIn('~', caps)  # a list of what it keeps, not of what it is denied
+        self.assertNotIn('CAP_NET_ADMIN', caps)
         self.assertTrue(any(row.startswith('RestrictAddressFamilies=') and 'AF_NETLINK' in row for row in rows))
 
     def test_setup_restarts_the_gateway_instead_of_joining_a_start_that_still_waits(self):

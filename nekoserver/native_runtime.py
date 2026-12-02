@@ -131,12 +131,13 @@ def recorded_copy(target):
     )
 
 
-def deploy(project, config, destination):
+def deploy(project, config, destination, any_user=False):
     """Put this release's runtime at destination. A copy NekoServer put there itself (its
     build record beside it names exactly that build) is replaced when the runtime was built
     again from other sources, as after `git pull` into the same folder; a copy with no
     record, or one its record does not describe (someone's own, a changed one, or one from
-    a release before 0.38.0), is never overwritten."""
+    a release before 0.38.0), is never overwritten. `any_user`: a service with a user of
+    its own runs it (open_to_services)."""
     blob = payload(project, config)
     target = safe_path(Path(destination) / NAME)
     record = Path(str(target) + RECORD_SUFFIX)
@@ -156,6 +157,8 @@ def deploy(project, config, destination):
         raise RuntimeError('Existing native executable has no execute permission; review locally')
     if not record.is_file() or record.read_text() != manifest:
         atomic_write(record, manifest, 0o640)
+    if any_user:
+        open_to_services(target)
     return target
 
 
