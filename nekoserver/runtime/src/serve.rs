@@ -360,7 +360,7 @@ const MEDIA_FIELDS: [&str; 11] = [
 /// Kit's USB key and passphrase, and the nest's tidy-up. Not passed on, 2.0.0-beta.2's
 /// page could not make a slot ("Give the slot a name", with the name typed in) nor pair,
 /// save or restore on a real server: only its tests, which call the page directly, worked.
-const NEST_FIELDS: [&str; 20] = [
+const NEST_FIELDS: [&str; 22] = [
     "name",
     "quota_gb",
     "login",
@@ -381,6 +381,10 @@ const NEST_FIELDS: [&str; 20] = [
     "paths",
     "drive",
     "passphrase",
+    // "Bring back one file": the folder to look in (nest/page.rs browse).
+    "path",
+    // Which nest this home's request is for, or "new" (docs/AFTER-2.0.md idea 5).
+    "nest",
 ];
 /// The request the control service gets: only the fields it knows, plus who is asking.
 /// `local` is decided here, never taken from the page.
@@ -1017,6 +1021,7 @@ fn control(
             "nest-kit-text" => "nest_kit_text",
             "nest-machine-sign-in" => "nest_machine_sign_in",
             "nest-browse" => "nest_browse",
+            "nest-forget" => "nest_forget",
             _ => return Err("E40"),
         },
         _ => return Err("E42"),
@@ -2504,5 +2509,24 @@ mod split_tests {
             accept_new(&listener, &mut pending);
         }
         assert_eq!(pending.len(), 3);
+    }
+
+    #[test]
+    fn every_field_the_nest_page_reads_is_passed_on() {
+        // The page code (nest/page.rs) reads request["..."]; a field not in NEST_FIELDS
+        // never reaches it from a real browser, though its own tests (which call it
+        // directly) pass: 2.0.0-beta.2's slots and the first "Look inside" (no "path").
+        let page = include_str!("nest/page.rs");
+        let read: std::collections::BTreeSet<&str> = page
+            .split("request[\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        for field in read {
+            assert!(
+                NEST_FIELDS.contains(&field),
+                "the page reads {field}, which is not passed on"
+            );
+        }
     }
 }

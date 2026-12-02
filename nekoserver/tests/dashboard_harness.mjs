@@ -707,10 +707,10 @@ SPECIAL.nestMachine = host => {
 
 // "Bring back one file": { browse, point, target } as the page has them, and what a
 // click on each button sends.
-SPECIAL.nestBrowse = async ({ browse, point, target, click }) => {
+SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   keptPage();
   const sent = server(() => ({ ok: true }));
-  const box = app.nestBrowseBox({ browse }, point, { value: target });
+  const box = app.nestBrowseBox({ browse, id }, point, { value: target });
   const words = shown(box);
   if (click) {
     await find(box, n => n.tag === 'button' && n.textContent === click).clicked();

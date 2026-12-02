@@ -2980,6 +2980,58 @@ function pollNest() {
   }
 }
 /* Send a request of the page; its words come from the server. True when it was taken. */
+/* Backing up to one more family nest: a second copy in another house, so one house
+   being offline or lost does not matter (docs/AFTER-2.0.md idea 5). */
+function nestMoreCard() {
+  const card = el('article', 'card');
+  const box = el('textarea');
+  box.rows = 3;
+  box.placeholder = 'The invite from another family member';
+  card.append(
+    cardHeading('Back up to one more nest', badge('neutral', 'Optional')),
+    el(
+      'p',
+      '',
+      'A second family member keeps a copy too, in another house: if one nest is switched off or lost, the other still has your backups. Each nest has its own folders, time and Recovery Kit.'
+    ),
+    field('Invite', box),
+    button('Pair with this nest too', () => void nestAsk('nest-pair', { invite: box.value, nest: 'new' }), 'button')
+  );
+  return card;
+}
+/* Stop backing up to one of the nests added after the first. */
+function nestForgetCard(m) {
+  const card = el('article', 'card');
+  const who = text(object(m.nest).from, 'this nest');
+  card.append(
+    el(
+      'p',
+      '',
+      'Stop backing up to ' +
+        who +
+        '? Your backups there stay until its owner removes your slot; your other nests go on as before.'
+    ),
+    button(
+      'Stop backing up to ' + who,
+      () =>
+        confirmDialog(
+          'FAMILY NEST',
+          'Stop backing up to ' + who + '?',
+          'Your backups there stay until its owner removes your slot. Your other nests go on as before.',
+          'Stop backing up',
+          () => void askFor(m, 'nest-forget'),
+          true
+        ),
+      'button small secondary'
+    )
+  );
+  return card;
+}
+/* nestAsk for a card of one nest this home backs up to: the request says which ("" the
+   first; docs/AFTER-2.0.md idea 5). */
+function askFor(c, op, body = {}, after = null) {
+  return nestAsk(op, { ...body, nest: text(c.id) }, after);
+}
 async function nestAsk(op, body = {}, after = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
@@ -3131,12 +3183,12 @@ function nestBackupCard(c) {
   const used = object(status.usage);
   card.append(...nestUsage(used, bytes(used.bytes) + ' of ' + slotSize(nest.quota_gb ?? used.quota_gb) + ' GB used'));
   const run = keyed(
-    button('Back up now', () => void nestAsk('nest-backup'), 'button small'),
+    button('Back up now', () => void askFor(c, 'nest-backup'), 'button small'),
     'nest-backup'
   );
   run.disabled = ['scanning', 'uploading'].includes(status.state);
   const test = keyed(
-    button('Test the connection', () => void nestAsk('nest-check'), 'button small secondary'),
+    button('Test the connection', () => void askFor(c, 'nest-check'), 'button small secondary'),
     'nest-check'
   );
   const row = el('div', 'dialog-actions');
@@ -3242,7 +3294,7 @@ function nestSettingsCard(c) {
     button(
       'Save',
       () =>
-        void nestAsk('nest-settings', {
+        void askFor(c, 'nest-settings', {
           folders: folders.value
             .split('\n')
             .map(f => f.trim())
@@ -3291,7 +3343,7 @@ function nestRestoreCard(c) {
   }
   const look = button(
     points.length ? 'Look again' : 'Show the restore points',
-    () => void nestAsk('nest-snapshots'),
+    () => void askFor(c, 'nest-snapshots'),
     'button small secondary'
   );
   if (!points.length) {
@@ -3335,7 +3387,7 @@ function nestRestoreCard(c) {
         return;
       }
       const paths = boxes.every(b => b.checked) ? [] : boxes.filter(b => b.checked).map(b => b.value);
-      void nestAsk('nest-restore', { snapshot: pick.value, target: target.value, paths });
+      void askFor(c, 'nest-restore', { snapshot: pick.value, target: target.value, paths });
     },
     'button small'
   );
@@ -3369,7 +3421,7 @@ function nestBrowseBox(c, point, target) {
   const box = el('details');
   box.open = seen.snapshot === point.id && Boolean(seen.path);
   const tops = words(point.paths);
-  const into = path => void nestAsk('nest-browse', { snapshot: point.id, path });
+  const into = path => void askFor(c, 'nest-browse', { snapshot: point.id, path });
   box.append(el('summary', '', 'Bring back one file'));
   if (seen.snapshot !== point.id || !seen.path) {
     box.append(
@@ -3412,7 +3464,7 @@ function nestBrowseBox(c, point, target) {
         button(
           'Bring back',
           () =>
-            void nestAsk('nest-restore', {
+            void askFor(c, 'nest-restore', {
               snapshot: point.id,
               target: fileTarget(target.value, entry.name),
               paths: [text(entry.path)]
@@ -3453,13 +3505,16 @@ function nestKitCard(c) {
   if (saved.saved_at) {
     card.append(el('p', '', 'Saved on a USB key ' + when(saved.saved_at) + '.'));
   }
-  if (NEST.kit) {
-    card.append(...copyBox(NEST.kit), hint('Anyone with this line can read your backups. Do not send it by email.'));
+  if (NEST.kit && NEST.kit.nest === text(c.id)) {
+    card.append(
+      ...copyBox(NEST.kit.text),
+      hint('Anyone with this line can read your backups. Do not send it by email.')
+    );
   } else {
     card.append(
       button(
         'Show the Recovery Kit',
-        () => void nestAsk('nest-kit-text', {}, a => (NEST.kit = a.kit)),
+        () => void askFor(c, 'nest-kit-text', {}, a => (NEST.kit = { nest: text(c.id), text: a.kit })),
         'button small secondary'
       )
     );
@@ -3523,7 +3578,7 @@ function nestKitCard(c) {
           toast('The two passphrases are not the same.');
           return;
         }
-        void nestAsk('nest-kit-save', { drive: pick.value, passphrase: pass.value });
+        void askFor(c, 'nest-kit-save', { drive: pick.value, passphrase: pass.value });
       },
       'button small'
     )
@@ -4003,6 +4058,21 @@ function renderNest() {
       nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
     } else {
       nodes.push(nestPairCard());
+    }
+    // The nests added after the first (docs/AFTER-2.0.md idea 5): each with its own cards.
+    const more = list(NEST.answer.more_nests);
+    for (const m of more.filter(m => m.paired)) {
+      nodes.push(
+        el('h3', '', 'Also backing up to ' + text(object(m.nest).from, 'another nest')),
+        nestBackupCard(m),
+        nestSettingsCard(m),
+        nestRestoreCard(m),
+        nestKitCard(m),
+        nestForgetCard(m)
+      );
+    }
+    if (c.paired && more.length + 1 < (numeric(NEST.answer.most_nests) ? NEST.answer.most_nests : 4)) {
+      nodes.push(nestMoreCard());
     }
   }
   if (h) {

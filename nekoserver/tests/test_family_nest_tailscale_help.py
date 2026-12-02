@@ -197,7 +197,9 @@ class BringBackOneFileTests(unittest.TestCase):
 
     def test_look_inside_starts_at_the_backed_up_folder(self):
         [answer] = page(('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside'}))
-        self.assertEqual(self.sent(answer), [['/api/control/nest-browse', {'snapshot': 'ab12', 'path': '/srv/photos'}]])
+        self.assertEqual(
+            self.sent(answer), [['/api/control/nest-browse', {'snapshot': 'ab12', 'path': '/srv/photos', 'nest': ''}]]
+        )
 
     def test_a_file_comes_back_into_a_new_folder_of_its_own(self):
         [answer] = page(
@@ -211,10 +213,17 @@ class BringBackOneFileTests(unittest.TestCase):
             [
                 [
                     '/api/control/nest-restore',
-                    {'snapshot': 'ab12', 'target': '/srv/r-a-b.jpg', 'paths': ['/srv/photos/2025/a b.jpg']},
+                    {'snapshot': 'ab12', 'target': '/srv/r-a-b.jpg', 'paths': ['/srv/photos/2025/a b.jpg'], 'nest': ''},
                 ]
             ],
         )
+
+    def test_a_second_nest_s_card_says_which_nest(self):
+        # docs/AFTER-2.0.md idea 5: each nest's cards send its id ("" for the first).
+        [answer] = page(
+            ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside', 'id': 'n2'})
+        )
+        self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
 
     def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
         [inside] = page(('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r', 'click': 'Up'}))

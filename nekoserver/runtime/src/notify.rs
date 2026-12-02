@@ -47,6 +47,14 @@ fn label(id: &str) -> Option<String> {
         _ => {}
     }
     let (kind, key) = id.split_once(':')?;
+    if kind == "nest"
+        && key
+            .strip_prefix("backup:")
+            .is_some_and(|id| matches!(id, "first" | "n2" | "n3" | "n4"))
+    {
+        // nest:backup:<nest> (collect.rs nest_backup_alerts): this home's own backups.
+        return Some("Family Nest: this home's backups to a nest need you".to_string());
+    }
     if kind == "nest" {
         // nest:late:<slot id> (collect.rs nest_alerts): said without the person's name.
         let plain = key.strip_prefix("late:").is_some_and(|id| {

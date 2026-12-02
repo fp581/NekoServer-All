@@ -117,6 +117,23 @@ link to check.
    (Mbps)** so the backup leaves room on Dana's internet. Save.
 4. **Save the Recovery Kit** (next section). Then press **Back up now** for the first one.
 
+## More than one nest
+
+A second family member can keep a copy too, in another house: if one nest is switched
+off or lost, the other still has your backups. Under **Back up to one more nest** (once
+the first is paired), paste their invite and press **Pair with this nest too**. Up to 4
+nests in all.
+
+Each nest has its own cards under **Also backing up to <their name>**: its folders and
+time, its restore points, and its own **Recovery Kit** (save each one: a kit opens the
+backups at its own nest only). The backups to each nest run on their own, so a slow or
+offline nest never holds up the others. **Needs attention** and your phone say when the
+backups to any nest failed, or have not worked for 3 days.
+
+**Stop backing up to <their name>** ends the backups to a nest added later; your backups
+there stay until its owner removes your slot. The first nest is changed by pairing with
+another invite, as before.
+
 ## The Recovery Kit
 
 If Dana's server is ever lost, a new server needs the kit to get the backups back.

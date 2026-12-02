@@ -39,10 +39,33 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         Ok(place) if common::mounted(place.folder.parent().unwrap_or(Path::new("/"))) => place,
         _ => return refuse("The app SSD is not connected, so Family Nest can't be changed now."),
     };
+    // Which nest a request of this home's side is for: "" the first; "new" (pairing with
+    // one more) the next free one; another nest's id.
+    let nest = match (op, request["nest"].as_str().unwrap_or("")) {
+        ("nest_pair", "new") => match (2..=super::MOST_NESTS)
+            .map(|n| format!("n{n}"))
+            .find(|id| !place.for_nest(id).pairing_file().exists())
+        {
+            Some(id) => id,
+            None => {
+                return refuse(&format!(
+                    "This server backs up to {} nests already, the most it can",
+                    super::MOST_NESTS
+                ))
+            }
+        },
+        (_, word) => match super::nest_id(word) {
+            Some(id) => id,
+            None => return refuse("Not one of this server's nests"),
+        },
+    };
+    for id in place.nests() {
+        settle_cut_off_jobs(&place.for_nest(&id));
+    }
+    let place = place.for_nest(&nest);
     if let Err(e) = place.prepare() {
         return refuse(&e.to_string());
     }
-    settle_cut_off_jobs(&place);
     let done = match op {
         "nest_state" => Ok(state(&place)),
         "nest_slot_create" => slot_create(&place, request),
@@ -63,6 +86,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_kit_text" => kit_text(&place),
         "nest_machine_sign_in" => machine_sign_in(&place),
         "nest_browse" => browse(&place, request),
+        "nest_forget" => forget(&place),
         _ => return refuse("Request not supported"),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
@@ -77,8 +101,12 @@ fn ok(message: &str) -> Value {
 }
 
 /// Start the job `job` (nekoserver-nest@<job>.service), without waiting for it.
-fn start(_place: &Place, job: &str, message: &str) -> Result<Value> {
-    let unit = format!("{}{job}.service", super::fact("unit"));
+fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
+    // A job for another nest than the first names it: nekoserver-nest@backup.n2.service.
+    let unit = match place.nest.as_str() {
+        "" => format!("{}{job}.service", super::fact("unit")),
+        id => format!("{}{job}.{id}.service", super::fact("unit")),
+    };
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 {
         0 => Ok(ok(message)),
         _ => Err(Error::new(
@@ -229,7 +257,29 @@ pub fn state(place: &Place) -> Value {
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],
             "slots": slots, "slot_result": read(&place.host_file("slot-result.json"))})
     });
-    let client = place.client_enabled().then(|| match client::paired(place) {
+    let client = place.client_enabled().then(|| client_state(place));
+    // The nests added after the first (docs/AFTER-2.0.md idea 5), each as the first is.
+    let more: Vec<Value> = if place.client_enabled() {
+        place
+            .nests()
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                let mut state = client_state(&place.for_nest(&id));
+                state["id"] = json!(id);
+                state
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    json!({"ok": true, "host": host, "client": client, "more_nests": more,
+        "most_nests": super::MOST_NESTS})
+}
+
+/// One nest this home backs up to, as the page shows it.
+fn client_state(place: &Place) -> Value {
+    match client::paired(place) {
         None => json!({"paired": false}),
         Some(invite) => json!({
             "paired": true,
@@ -243,8 +293,7 @@ pub fn state(place: &Place) -> Value {
             "kit": read(&place.client_file("kit.json")),
             "kit_result": read(&place.client_file("kit-result.json")),
         }),
-    });
-    json!({"ok": true, "host": host, "client": client})
+    }
 }
 
 fn slot_create(place: &Place, request: &Value) -> Result<Value> {
@@ -392,6 +441,23 @@ fn preview(place: &Place, request: &Value) -> Result<Value> {
     start(place, "preview", "Making the dry run.")
 }
 
+/// "Stop backing up to this nest", for a nest added after the first: its pairing and
+/// this server's notes of it go; the backups at the nest stay there until its owner
+/// removes the slot. The first nest is changed by pairing again, as before.
+fn forget(place: &Place) -> Result<Value> {
+    if place.nest.is_empty() {
+        return Err(Error::new(
+            "This is the first nest: pair with another invite to change it",
+        ));
+    }
+    let _lock = common::lock(&place.client_file("backup.lock")).map_err(|_| {
+        Error::new("A backup to this nest is at work; try again when it has finished")
+    })?;
+    let _ = std::fs::remove_file(place.pairing_file());
+    let _ = std::fs::remove_dir_all(place.client());
+    Ok(ok("This server no longer backs up to that nest. Its backups there stay until its owner removes the slot."))
+}
+
 fn pair(place: &Place, request: &Value) -> Result<Value> {
     paired_with(place, request["invite"].as_str().unwrap_or(""))?;
     start_check(place)?;
@@ -415,7 +481,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ));
     }
     let invite = Invite::from_text(text)?;
-    common::atomic_json(&place.private().join("client.json"), &invite.to_value())?;
+    common::atomic_json(&place.pairing_file(), &invite.to_value())?;
     let mut settings = read(&place.client_file("settings.json"));
     if settings["time"].is_null() {
         settings["time"] = json!("02:00");
@@ -533,7 +599,7 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
         }
         if size != invite.quota_gb {
             invite.quota_gb = size;
-            common::atomic_json(&place.private().join("client.json"), &invite.to_value())?;
+            common::atomic_json(&place.pairing_file(), &invite.to_value())?;
         }
     }
     Ok(ok("Saved."))

@@ -51,7 +51,7 @@ pub enum Why {
 
 /// The invite this home was paired with, or None before pairing.
 pub fn paired(place: &Place) -> Option<Invite> {
-    Invite::from_value(&read(&place.private().join("client.json")))
+    Invite::from_value(&read(&place.pairing_file()))
 }
 
 /// The pairing for a job that reaches the nest, at the nest's address now: Tailscale is
@@ -72,7 +72,7 @@ fn paired_now(place: &Place) -> Option<Invite> {
             invite.host_name, invite.address
         );
         invite.address = now;
-        let _ = common::atomic_json(&place.private().join("client.json"), &invite.to_value());
+        let _ = common::atomic_json(&place.pairing_file(), &invite.to_value());
     }
     Some(invite)
 }

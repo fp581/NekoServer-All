@@ -3113,7 +3113,48 @@ pub(crate) fn alerts(s: &Value) -> Value {
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
     nest_alerts(&mut out, s);
+    nest_backup_alerts(&mut out, s);
     json!(out.0)
+}
+/// This home's backups to a nest that failed, or have not worked for the nest's limit
+/// (3 days): said on Needs attention and to the phone, not only on the Family Nest page.
+fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
+    let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
+    for nest in s["nest"]["backups"].as_array().into_iter().flatten() {
+        let who = match text(&nest["from"]) {
+            "" => "the family nest",
+            named => named,
+        };
+        let last = nest["last_success"].as_u64();
+        let failed = nest["state"] == "failed";
+        let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
+        if !failed && !stale {
+            continue;
+        }
+        let title = match (failed, last) {
+            (true, _) => format!("Backups to {who} failed"),
+            (false, Some(at)) => format!(
+                "No backup to {who} for {} days",
+                now.saturating_sub(at) / 86_400
+            ),
+            (false, None) => continue,
+        };
+        out.add(
+            format!(
+                "nest:backup:{}",
+                match text(&nest["id"]) {
+                    "" => "first",
+                    id => id,
+                }
+            ),
+            "warning",
+            title,
+            &match text(&nest["message"]) {
+                "" => "The Family Nest page says why, and has Test the connection.".to_string(),
+                said => format!("{said} The Family Nest page has Test the connection."),
+            },
+        );
+    }
 }
 /// A family member whose backups to this nest have stopped (nest::host::late_slots):
 /// the person keeping them hears it too, not only the person backing up.
@@ -3990,6 +4031,21 @@ pub fn run(a: &Args) -> Result<()> {
         if let Ok(place) = crate::nest::Place::from_settings(&settings) {
             if place.host_enabled() {
                 result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+            }
+            if place.client_enabled() {
+                // This home's backups to each nest: only the Family Nest page said when
+                // they failed or stopped; Needs attention and the phone now do too.
+                result["nest"]["backups"] = json!(place
+                    .nests()
+                    .into_iter()
+                    .filter_map(|id| {
+                        let one = place.for_nest(&id);
+                        let invite = crate::nest::client::paired(&one)?;
+                        let status = crate::nest::read(&one.client_file("status.json"));
+                        Some(json!({"id": id, "from": invite.from, "state": status["state"],
+                            "message": status["message"], "last_success": status["last_success"]["at"]}))
+                    })
+                    .collect::<Vec<_>>());
             }
         }
     }
@@ -7456,6 +7512,35 @@ mod split_tests {
         assert_eq!(
             crate::notify::label_of("nest:late:ab12").unwrap(),
             "Family Nest: a family member's backups have stopped"
+        );
+    }
+
+    #[test]
+    fn this_home_s_backups_to_a_nest_that_failed_or_stopped_are_said() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
+            {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
+            {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+        ]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        let titles: Vec<_> = out.0.iter().map(|a| a["title"].as_str().unwrap()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Backups to Dana failed",
+                "No backup to the family nest for 5 days"
+            ]
+        );
+        assert_eq!(out.0[0]["id"], "nest:backup:n2");
+        assert!(out.0[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("The nest refused"));
+        assert_eq!(
+            crate::notify::label_of("nest:backup:first").unwrap(),
+            "Family Nest: this home's backups to a nest need you"
         );
     }
 }
