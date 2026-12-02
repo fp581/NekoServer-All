@@ -1,0 +1,6 @@
+# Left out of release downloads (GitHub's source archives, which upgrades download):
+# servers never use them. The repository keeps them for developers and CI.
+nekoserver/tests export-ignore
+nekoserver/lab export-ignore
+docs/media export-ignore
+.github export-ignore
