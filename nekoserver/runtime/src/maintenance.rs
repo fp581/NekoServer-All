@@ -800,7 +800,7 @@ impl Places<'_> {
         p.starts_with(&own)
             || (name == "immich" && p == self.photos)
             || (name == "nextcloud" && p == self.cloud)
-            || (["radarr", "sonarr", "qbittorrent"].contains(&name) && p == library.as_path())
+            || (["radarr", "sonarr"].contains(&name) && p == library.as_path())
             // streaming: P2P Stream's cache of what plays and is not kept (p2p_stream.py).
             || (name == "jellyfin"
                 && ["movies", "tv", "streaming"]
@@ -809,9 +809,10 @@ impl Places<'_> {
             || (name == "navidrome" && p == self.music)
             // Lidarr sees the folder both music folders are in (it moves downloads in).
             || (name == "lidarr" && self.music.parent().is_some_and(|top| p == top))
-            || (name == "qbittorrent" && p == self.downloads)
+            // qBittorrent sees the films' and shows' downloads and the music's, nothing else.
+            || (name == "qbittorrent" && (p == self.downloads || p == library.join("downloads")))
             // The person's own folders, seen at /data/existing (existing_media.py).
-            || (["jellyfin", "radarr", "sonarr", "qbittorrent"].contains(&name)
+            || (["jellyfin", "radarr", "sonarr"].contains(&name)
                 && p == self.existing_media)
             || (["navidrome", "lidarr"].contains(&name) && p == self.existing_music)
     }
@@ -6126,8 +6127,20 @@ pub(crate) mod tests {
                 "volumes": [{"type": "bind", "source": "/mnt/neko/library", "target": "/lib"}]}}});
             valid_model(&m, name, data, media, &Value::Null).is_ok()
         };
-        assert!(library("radarr") && library("sonarr") && library("qbittorrent"));
+        assert!(library("radarr") && library("sonarr"));
         assert!(!library("seerr") && !library("prowlarr") && !library("navidrome"));
+        // qBittorrent sees the downloads only: not the library, nor the person's own folders.
+        let bound = |name: &str, source: &str| {
+            let m = json!({"services": {name: {"image": "sha256:1", "ports": port,
+                "volumes": [{"type": "bind", "source": source, "target": "/data"}]}}});
+            valid_model(&m, name, data, media, &Value::Null).is_ok()
+        };
+        assert!(bound("qbittorrent", "/mnt/neko/library/downloads"));
+        assert!(bound("qbittorrent", "/srv/neko/library/downloads/music"));
+        assert!(!bound("qbittorrent", "/mnt/neko/library"));
+        assert!(!bound("qbittorrent", "/mnt/neko/library/existing"));
+        assert!(!bound("qbittorrent", "/mnt/neko/library/movies"));
+        assert!(bound("radarr", "/mnt/neko/library/existing"));
         // A bind's propagation could carry mounts out of the container.
         let m = json!({"services": {"seerr": {"image": "sha256:1", "ports": port, "volumes": [
             {"type": "bind", "source": "/srv/neko/appdata/seerr", "target": "/c", "bind": {"propagation": "rshared"}}]}}});
@@ -8539,9 +8552,8 @@ pub(crate) mod tests {
                     "qbittorrent",
                     vec![
                         own("qbittorrent"),
-                        media.join("library"),
+                        media.join("library/downloads"),
                         d3.join("library/downloads/music"),
-                        media.join("library/existing"),
                     ],
                 ),
                 (
@@ -8717,7 +8729,6 @@ pub(crate) mod tests {
             ("jellyfin", media.join("library/existing")),
             ("radarr", media.join("library/existing")),
             ("sonarr", media.join("library/existing")),
-            ("qbittorrent", media.join("library/existing")),
             ("navidrome", data.join("library/existing")),
             ("lidarr", data.join("library/existing")),
         ] {
@@ -8737,6 +8748,7 @@ pub(crate) mod tests {
             ("navidrome", media.join("library/existing")),
             ("jellyfin", data.join("library/existing")),
             ("seerr", media.join("library/existing")),
+            ("qbittorrent", media.join("library/existing")),
         ] {
             assert_eq!(
                 refused(&theirs(name, &folder, "rslave"), name),

@@ -332,8 +332,8 @@ def saved_paths(config):
 # The apps that see each kind of the person's folders (their Compose files bind
 # library/existing of that kind's drive): the ones stopped while its share is away.
 SHARE_APPS = {
-    'movies': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
-    'tv': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
+    'movies': ('jellyfin', 'radarr', 'sonarr'),
+    'tv': ('jellyfin', 'radarr', 'sonarr'),
     'music': ('navidrome', 'lidarr'),
 }
 

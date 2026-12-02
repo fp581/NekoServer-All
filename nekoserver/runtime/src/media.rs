@@ -831,7 +831,9 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
         "navidrome" => vec![("music", "/music", false)],
         // Lidarr only handles music: one SSD mount keeps downloads and library on the same mount.
         "lidarr" => vec![("", "/data", true)],
-        "sonarr" | "radarr" | "qbittorrent" => vec![("", "/data", true)],
+        "sonarr" | "radarr" => vec![("", "/data", true)],
+        // qBittorrent sees only the downloads (the music's checked below).
+        "qbittorrent" => vec![("downloads", "/data/downloads", true)],
         _ => vec![],
     };
     let media_ok = expected_media.iter().all(|(folder, dest, rw)| {

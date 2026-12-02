@@ -67,10 +67,10 @@ class ComposeBindTests(unittest.TestCase):
             'sonarr': {(f'{FILMS}/library', '/data', False), (f'{FILMS}/library/existing', '/data/existing', False)},
             'radarr': {(f'{FILMS}/library', '/data', False), (f'{FILMS}/library/existing', '/data/existing', False)},
             'lidarr': {(f'{MUSIC}/library', '/data', False), (f'{MUSIC}/library/existing', '/data/existing', False)},
+            # The downloads only: never the library or the person's own folders.
             'qbittorrent': {
-                (f'{FILMS}/library', '/data', False),
+                (f'{FILMS}/library/downloads', '/data/downloads', False),
                 (f'{MUSIC}/library/downloads/music', '/data/downloads/music', False),
-                (f'{FILMS}/library/existing', '/data/existing', False),
             },
         }
         for app, binds in expected.items():
@@ -163,7 +163,8 @@ class SharedFolderTests(unittest.TestCase):
                     'mount': '/mnt/tank',
                     'share': 'nas:/tank',
                     'point': FILMS + '/library/existing/movies',
-                    'apps': ['jellyfin', 'radarr', 'sonarr', 'qbittorrent'],
+                    # Not qBittorrent: it sees only the downloads folder.
+                    'apps': ['jellyfin', 'radarr', 'sonarr'],
                 }
             ],
         )
@@ -187,9 +188,10 @@ class SharedFolderTests(unittest.TestCase):
         config['media_apps'] = {'photos': True, 'movies': False, 'music': True}
         self.assertEqual(native_runtime.shared_folders(config), [])
         self.assertNotIn('shared_folders', native_runtime.storage_config(config))
-        # With the group on, the same folder is guarded with its apps.
+        # With the group on, the same folder is guarded with its apps: none of these sees
+        # it (qBittorrent sees only the downloads folder).
         config['media_apps']['movies'] = True
-        self.assertEqual(native_runtime.shared_folders(config)[0]['apps'], ['qbittorrent'])
+        self.assertEqual(native_runtime.shared_folders(config)[0]['apps'], [])
 
     def test_the_every_minute_check_runs_on_a_server_with_one(self):
         self.assertTrue(server_os.on_a_nas(self.config()))

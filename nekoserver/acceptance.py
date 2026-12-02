@@ -364,6 +364,8 @@ def mounts_ok(config, app, svc, binds):
         needed = [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
     elif app == 'navidrome':
         needed = [('music', '/music', True)]
+    elif app == 'qbittorrent':
+        needed = [('downloads', DATA + '/downloads', False)]
     else:
         needed = [('', DATA, False)]
     # The others import, rename and download there: read-only (as a
