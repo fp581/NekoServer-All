@@ -452,10 +452,10 @@ fn volume_is_ours(name: &str, key: &str, v: &Value) -> bool {
         && labels["com.docker.compose.volume"] == key
 }
 /// `locations`: where setup put the photos, the music and Nextcloud's files (the
-/// settings' "locations"; null: the layout before 0.46.0).
+/// settings' "locations"; null on older settings, which use the default layout).
 fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value) -> Result<()> {
-    // The folders setup decided (`paths`, or shared.json's defaults for settings written
-    // before it kept them): read, never worked out again here (the review of 0.47.0).
+    // The folders setup decided (`paths`, or shared.json's defaults for older settings
+    // without them): read, never worked out again here, so setup and this check agree.
     let mut view = cfg.clone();
     if !view.is_object() {
         view = json!({});
@@ -525,7 +525,7 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
 /// with no driver or options of its own), and for the media apps the shared
 /// `nekoserver-media` they reach each other on. Never the host's network, one bridged
 /// straight onto the home network (macvlan), another app's, nor a name or alias on the
-/// shared network that could answer for another app (the 0.46.1 audit).
+/// shared network that could answer for another app.
 fn networks_ok(name: &str, model: &Value) -> Result<()> {
     let refused = || Err(Error::new("Unsupported Compose network"));
     let shared = MEDIA.contains(&name);
@@ -670,9 +670,8 @@ fn immich_env_ok(services: &serde_json::Map<String, Value>) -> Result<()> {
 /// keys and isolation (valid_model's), the four standard services, no device or other user
 /// (a restore test runs without them), each folder bound once where Immich looks for it
 /// (and /etc/localtime only read-only), caches only as named volumes of their own, and
-/// Immich's server on its own database and cache. Kept here once: setup asks it (check-compose
-/// --upload --database), and kept a copy of its own before, which already disagreed (the
-/// review of 0.47.0: `privileged: false` refused there, taken here).
+/// Immich's server on its own database and cache. Kept here only: setup asks it too
+/// (check-compose --upload --database), so setup and the update can never disagree.
 fn snapshot_ok(model: &Value, upload: &Path, database: &Path) -> Result<()> {
     let file_keys = common::shared_list(&["compose", "file_keys"]);
     if model
@@ -740,7 +739,7 @@ struct Places<'a> {
     downloads: PathBuf,
     /// The films, the shows and their downloads (common::movies_library).
     library: PathBuf,
-    /// Where setup mounts the person's own folders (existing_media.py, 0.50.0): library/
+    /// Where setup mounts the person's own folders (existing_media.py): library/
     /// existing on the films' drive and on the music's drive.
     existing_media: PathBuf,
     existing_music: PathBuf,
@@ -1009,12 +1008,6 @@ pub(crate) const SECRETS_KEY_DIR: &str = "/etc/nekoserver-backups";
 pub(crate) const SECRETS_KEY: &str = "secrets-key.p8";
 pub(crate) const SECRETS_CERT: &str = "secrets-recipient.pem";
 pub(crate) const SECRETS_ARCHIVE: &str = "secrets.tar.cms";
-/// Store secrets/accounts only as a CMS envelope for the backup certificate. The tar
-/// stream is piped straight into openssl, so no plain-text copy reaches the backup
-/// drive. The password-protected key travels with the snapshot for restores.
-/// Returns "encrypted", "none" (no password files) or, without a backup key,
-/// "unencrypted_in_data_tar": then data.tar keeps them (see SEALED_EXCLUDES), readable
-/// by root only, and the snapshot's manifest says so.
 /// Files that hold passwords or secret keys in plain text: the app password list, each
 /// app's Compose `.env` (database and Nextcloud admin passwords) and Nextcloud's
 /// config.php (database password, secret). With a backup key they are kept only in the
@@ -1137,6 +1130,12 @@ fn seal_as_decided(
         kept => Ok(kept),
     }
 }
+/// Store secrets/accounts only as a CMS envelope for the backup certificate. The tar
+/// stream is piped straight into openssl, so no plain-text copy reaches the backup
+/// drive. The password-protected key travels with the snapshot for restores.
+/// Returns "encrypted", "none" (no password files) or, without a backup key,
+/// "unencrypted_in_data_tar": then data.tar keeps them (see SEALED_EXCLUDES), readable
+/// by root only, and the snapshot's manifest says so.
 pub(crate) fn encrypt_secrets_with(
     data: &Path,
     snapshot: &Path,
@@ -1165,10 +1164,9 @@ pub(crate) fn encrypt_members_with(
     private(&cert)?;
     // The key and its certificate are read once, as a pair, and go into the snapshot
     // first; the list is then sealed for the snapshot's own copy of the certificate.
-    // (The certificate was read from the key folder for the sealing and both files copied
-    // from there afterwards: a new backup password chosen in between, which swaps the two
-    // files, left a list sealed for the old certificate beside the new key, and no
-    // password opened it.)
+    // Sealing for the key folder's certificate and copying the files afterwards would let
+    // a new backup password, chosen in between, leave a list sealed for the old
+    // certificate beside the new key, which no password opens.
     let (key_bytes, cert_bytes) = key_pair(&key, &cert)?;
     let recipient = snapshot.join(SECRETS_CERT);
     common::atomic(&snapshot.join(SECRETS_KEY), &key_bytes, 0o600)?;
@@ -1242,9 +1240,9 @@ pub(crate) fn verify(snapshot: &Path) -> Result<Value> {
     }
     for key in ["data", "media", "images"] {
         let archive = snapshot.join(format!("{key}.tar"));
-        // Read from the drive, not from Linux's memory: the check right after the snapshot
-        // was made read the archives tar had just written, so a damaged copy on the HDD
-        // passed and showed up only at a restore.
+        // Read from the drive, not from Linux's memory: right after tar wrote the archives
+        // the page cache still holds them, so a copy the HDD did not keep would pass and
+        // show up only at a restore.
         if common::digest_landed(&archive)? != manifest["sha256"][key].as_str().unwrap_or("") {
             return Err(Error::new("Snapshot archive checksum mismatch"));
         }
@@ -1756,9 +1754,9 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
     } else if let Ok(relative) = source.strip_prefix(media) {
         stage.join("media").join(relative)
     } else if let Ok(relative) = source.strip_prefix(common::EXTRA_MOUNTS) {
-        // A drive beyond the two (an app's files on a drive of their own, gate
-        // run C14): its files are not in the snapshot, so the rehearsal gets an
-        // empty folder of its own, read-only; the drive itself is never seen.
+        // A drive beyond the two (an app's files on a drive of their own): its
+        // files are not in the snapshot, so the rehearsal gets an empty folder of
+        // its own, read-only; the drive itself is never seen.
         stage.join("drives").join(relative)
     } else if source == Path::new("/etc/localtime") {
         return Ok(());
@@ -1780,8 +1778,6 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
     volume["source"] = json!(target);
     Ok(())
 }
-/// Apps whose user data (photos, Nextcloud files) is kept out of the monthly
-/// snapshot, and a table that proves their restored database is the real one.
 /// The Nextcloud test files of this run so far (in the snapshot folder), with `token`
 /// added before its file is made; returns the earlier ones.
 fn probe_names(scratch: &Path, token: &str) -> Result<Vec<String>> {
@@ -1818,6 +1814,8 @@ fn probe_script(earlier: &[String], token: &str) -> String {
         .join(",");
     format!("require '/var/www/html/lib/base.php'; $u=\\OCP\\Server::get(\\OCP\\IUserManager::class)->get(\"admin\"); if(!$u){{exit(3);}} $root=\\OCP\\Server::get(\\OCP\\Files\\IRootFolder::class)->getUserFolder($u->getUID()); $t=null; try{{$t=\\OCP\\Server::get(\\OCA\\Files_Trashbin\\Trash\\ITrashManager::class); $t->pauseTrash();}}catch(\\Throwable $e){{$t=null;}} foreach([{list}] as $old){{if($root->nodeExists($old)){{$o=$root->get($old); if($o instanceof \\OCP\\Files\\File && $o->getContent()===$old){{$o->delete();}}}}}} $n='{token}'; if($root->nodeExists($n)){{exit(4);}} $f=$root->newFile($n); $f->putContent('{token}'); if($f->getContent()!=='{token}'){{exit(5);}} $f->delete(); if($t){{$t->resumeTrash();}}")
 }
+/// For the apps whose user data (photos, Nextcloud files) the monthly snapshot leaves
+/// out: a table that proves their restored database is the real one.
 fn database_only_table(name: &str) -> Option<&'static str> {
     match name {
         "immich" => Some("asset"),
@@ -2193,9 +2191,9 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         return resume_committed(cfg, &journal, &snapshot);
     }
     // The monthly check installs nothing: its apps' data is as the snapshot has it, apart
-    // from what they wrote since they started again. Undoing it put the snapshot back over
-    // that, stopping every app, every hour (a real server, 2026-12-01, while one app's
-    // health check was slow). Its apps are only started again and looked at.
+    // from what they wrote since they started again. Putting the snapshot back would lose
+    // that and stop every app on each hourly retry, so its apps are only started again
+    // and looked at.
     let audit = journal["kind"] == "audit";
     if ["updating", "restoring"].contains(&phase.as_str()) && !audit {
         roll_back(cfg, &mut journal, &snapshot, &phase)?;
@@ -2248,7 +2246,7 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) ->
     )?;
     let apps = journal["models"].as_object().unwrap();
     // Every app is started, and every one looked at, before a failure is said: stopping at
-    // the first left the apps after it (in name order) stopped until the next try.
+    // the first would leave the apps after it (in name order) stopped until the next try.
     let mut failed = vec![];
     for (name, _) in apps {
         let file = snapshot.join(format!("{name}-old.json"));
@@ -2302,7 +2300,7 @@ fn remove_spent_stages(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<
     }
     Ok(())
 }
-/// For the settings folder of an app installed on another drive (0.50.0): the folder
+/// For the settings folder of an app installed on another drive: the folder
 /// on that drive that holds it (<drive>/nekoserver). Its usual place is a mount of
 /// <drive>/nekoserver/appdata/<app> and cannot be renamed; on the drive itself it can.
 /// None for every other path: those are put back on the app drive as always.
@@ -2463,8 +2461,8 @@ fn redact_environment(env: &mut Value) {
 /// snapshot no longer need their resolved passwords: blank them so the snapshot holds
 /// passwords only inside the encrypted archive. Not used while a rollback may need them.
 fn scrub_snapshot(snapshot: &Path) -> Result<()> {
-    // Releases up to 0.24.2 left the Immich candidate settings (database password
-    // included) in the snapshot; the update is over, so they are not needed.
+    // A snapshot may still hold the Immich candidate settings (database password
+    // included); the update is over, so they are not needed.
     let candidate_env = snapshot.join("immich-candidate/.env");
     if fs::symlink_metadata(&candidate_env).is_ok_and(|m| m.is_file()) {
         fs::remove_file(&candidate_env)?;
@@ -2493,7 +2491,6 @@ fn scrub_snapshot(snapshot: &Path) -> Result<()> {
     }
     Ok(())
 }
-/// Scrub every monthly snapshot no unfinished update still depends on (older releases
 /// Whether the unfinished run's journal (`active`) needs the snapshot folder `run`.
 fn journal_names(active: Option<&Value>, run: &str) -> bool {
     active.is_some_and(|j| {
@@ -2502,7 +2499,9 @@ fn journal_names(active: Option<&Value>, run: &str) -> bool {
             .is_some_and(|s| Path::new(s).file_name().is_some_and(|f| f == run))
     })
 }
-/// left resolved passwords in them). Best effort: never fails a finished update.
+/// Scrub every monthly snapshot no unfinished update still depends on (snapshots made by
+/// older releases may still hold resolved passwords). Best effort: never fails a finished
+/// update.
 fn scrub_all(media: &Path) {
     for folder in [MONTHLY_FOLDER, UPDATE_FOLDER] {
         scrub_folder(&media.join(folder));
@@ -2592,8 +2591,8 @@ fn write_pins(data: &Path, name: &str, model: &Value) -> Result<()> {
 /// pinned to the images it runs now, by image ID. A download moves the app's tag
 /// (jellyfin:latest) to the new image; without the pin, or with a pin by tag, the next
 /// `sudo bash install.sh` would start that image, untested and with no snapshot to go
-/// back to. A pin by tag (0.42.0 to 0.45.6 wrote those from the daily check) is made
-/// again from what the app's containers run. Returns the apps pinned now.
+/// back to. An existing pin by tag is made again, by ID, from what the app's containers
+/// run. Returns the apps pinned now.
 fn pin_unpinned(data: &Path, names: &[String], models: &Value) -> Result<Vec<String>> {
     pin_unpinned_with(data, names, models, &|name, model| {
         containers(name, model).map(drop)
@@ -2703,7 +2702,7 @@ enum ImmichNext {
 /// The latest release (`release`, GitHub's answer) against the installed `current` tag,
 /// `wanted` being the approved major (maintenance.immich_major_update). Whether it is
 /// newer is asked first: GitHub's "latest" can be an older major (a fix published for
-/// it after the new major), which was noted before as a "manual major upgrade
+/// it after the new major), which must not be noted as a "manual major upgrade
 /// required" to that older release.
 fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNext> {
     let version = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$").unwrap();
@@ -3018,7 +3017,7 @@ fn automated_media_ready(report: &Value) -> bool {
 }
 
 fn integrations(cfgpath: &Path, cfg: &Value, checking: bool) -> Result<()> {
-    // Its own stage: a failure here was said "while checking free space", the stage before.
+    // Its own stage, so a failure here is not reported as "while checking free space".
     common::stage("checking the connections between the media apps");
     if common::media_services(cfg).is_empty() {
         return Ok(());
@@ -3132,12 +3131,6 @@ fn remove_run(path: &Path) -> Result<()> {
     fs::remove_dir_all(common::safe(path)?)?;
     Ok(())
 }
-/// Keep the newest `keep` complete monthly snapshots on the HDD (0 keeps everything).
-/// A run is complete once its restore test passed; an incomplete one is removed once
-/// `keep` complete runs newer than it are kept, and reported until then. Folders that
-/// are not the worker's own are never deleted. Copies that v0.21.0 wrote to the SSD are removed
-/// once the same run (identical manifest) is on the HDD. The USB drive is not touched
-/// here: the weekly USB job retires the old monthly copies there.
 /// The SSD's copies of a failed update of `run`, removed with it.
 fn remove_failed_copies(data: &Path, run: &str, removed: &mut Vec<Value>) -> Result<()> {
     for copy in failed_copies(data, run)? {
@@ -3171,6 +3164,13 @@ fn prune_unfinished(
     }
     Ok(())
 }
+/// Keep the newest `keep` complete monthly snapshots on the HDD (0 keeps everything).
+/// A run is complete once its restore test passed; an incomplete one is removed once
+/// `keep` complete runs newer than it are kept, and reported until then. Folders that
+/// are not the worker's own are never deleted. Monthly copies on the SSD (older releases
+/// kept them there) are removed once the same run (identical manifest) is on the HDD.
+/// The USB drive is not touched here: the weekly USB job retires the old monthly copies
+/// there.
 fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) -> Result<Value> {
     let journal = load(Path::new(*JOURNAL)).ok();
     let protected = |run: &str| Some(run) == current || journal_names(journal.as_ref(), run);
@@ -3203,8 +3203,8 @@ fn run_month(run: &str) -> Option<(i32, u32)> {
 }
 /// The complete runs, with any older run of a month that has a newer intact one removed:
 /// the snapshots kept are of different months. A monthly check run again (by hand, or
-/// on the next nights after a failure) made a complete snapshot each time, and three in
-/// one week pushed every earlier month's snapshot out of the three kept.
+/// on the next nights after a failure) makes a complete snapshot each time; without
+/// this, three in one week would push every earlier month's snapshot out of those kept.
 fn one_per_month(
     (data, hdd): (&Path, &Path),
     complete: Vec<String>,
@@ -3829,8 +3829,8 @@ const NOT_REACHED: [&str; 9] = [
 ];
 /// `app`'s look for a new version that failed with `error`, as the update check says it.
 /// Docker's own words alone ("dial tcp: lookup registry-1.docker.io ... no such host")
-/// did not say that the internet, or a router blocking the site, was what to check
-/// (deep checks 879 and 887); they stay after the plain words, for whoever helps.
+/// do not tell a person to check the internet, or a router blocking the site, so the
+/// plain words come first; Docker's stay after them, for whoever helps.
 fn not_looked_for(app: &str, error: &str) -> String {
     let said = error.to_lowercase();
     if NOT_REACHED.iter().any(|mark| said.contains(mark)) {
@@ -4181,8 +4181,8 @@ fn room(
     paths: &(Vec<String>, Vec<String>),
     audit: bool,
 ) -> Result<Value> {
-    // Before measuring: a folder du can't read was reported under the step before
-    // ("while waiting for a weekly USB copy at work to finish", deep check 314).
+    // Before measuring, so a folder du can't read is not reported under the step before
+    // ("while waiting for a weekly USB copy at work to finish").
     common::stage("checking free space");
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
@@ -4493,7 +4493,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // Setup holds this lock too, also while it waits at a question: after half an
         // hour the month's run gives way (it would take the night) and comes back the
         // next night, instead of failing and paging you.
-        // ... and to a Drives job, an upgrade or a drive move the same way (T1-22).
+        // ... and to a Drives job, an upgrade or a drive move the same way.
         match common::nightly_lock_wait(&lock, std::time::Duration::from_secs(3 * 3600), SETUP_WAIT)
         {
             Ok(held) => held,
@@ -4512,9 +4512,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let cut_in = load(Path::new(*JOURNAL))
         .ok()
         .and_then(|j| j["phase"].as_str().map(str::to_string));
-    // A night that fails here, before its report opens, is reported all the same and gets
-    // its next night: it returned with neither, the dashboard kept saying "tries again on
-    // <the night that failed>", and the next try was next month.
+    // A night that fails here, before its report opens, is still reported and still gets
+    // its next night; otherwise the dashboard would keep saying "tries again on <the night
+    // that failed>", and the next try would be next month.
     let reported = |why: Error| -> Result<()> {
         let said = format!("{why}; {}", again_next_night(&cfg));
         backup::execute_with(
@@ -4949,9 +4949,8 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
 }
 /// NekoServer's own releases: the newest one on the server's channel, noted for the
 /// NekoServer tab. Looked up before the apps, so an app that fails its check, or the
-/// downloads of a slow one, never keep a new release from being offered (1.2.0 was not
-/// offered on a server whose check did not get that far). Returns what to say when
-/// GitHub could not be asked.
+/// downloads of a slow one, never keep a new release from being offered. Returns what to
+/// say when GitHub could not be asked.
 fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
     let channel = crate::updates::server_channel(cfg, data);
     match release_fetch(crate::updates::RELEASES)
@@ -5265,7 +5264,7 @@ pub fn update_apps(a: &Args) -> Result<()> {
     result
 }
 /// An app whose update failed and could not be put back either: the night is a failure,
-/// not "undone", even when an earlier app's update was undone that night (T1-R11).
+/// not "undone", even when an earlier app's update was undone that night.
 fn left_broken(
     app: &str,
     failure: &impl std::fmt::Display,
@@ -5475,9 +5474,9 @@ fn model_images(models: &Value) -> std::collections::BTreeSet<String> {
         .collect()
 }
 /// The images the last update of `app` before `current` replaced (that run's
-/// `<app>-old.json`): the app's own update snapshots first, else (before 0.42.0) the
-/// last monthly run that updated every app. A monthly check (kind "monthly") updated
-/// nothing, so it is passed over.
+/// `<app>-old.json`): the app's own update snapshots first, else (on servers updated by
+/// older releases) the last monthly run that updated every app. A monthly check (kind
+/// "monthly") updates nothing, so it is passed over.
 fn last_replaced(media: &Path, current: &str, app: &str) -> std::collections::BTreeSet<String> {
     let old = format!("{app}-old.json");
     [UPDATE_FOLDER, MONTHLY_FOLDER]
@@ -5641,9 +5640,9 @@ const RETRY_ENV: &str = "NEKOSERVER_MAINTENANCE_RETRY";
 const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// The monthly timer fires on the 1st only: a run that gave way to setup, or failed,
 /// comes back at the same time the next night, through a timer file of its own in
-/// /etc/systemd/system. It used to be a one-off `systemd-run` timer, which a restart
-/// forgot while the report still promised the retry; an enabled timer file is set up
-/// again at every start. Each retry rewrites the same file; one whose night has passed
+/// /etc/systemd/system: an enabled timer file is set up again at every start, where a
+/// one-off transient timer would be forgotten by a restart while the report still
+/// promised the retry. Each retry rewrites the same file; one whose night has passed
 /// never fires again. Says what was arranged.
 fn again_next_night(cfg: &Value) -> String {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
@@ -5694,9 +5693,9 @@ fn local_date(stamp: libc::time_t) -> Option<chrono::NaiveDate> {
 }
 /// Tomorrow: the calendar day after the one `now` falls on (`local` gives it), never now
 /// plus 24 hours. On the night the clocks go back the day has 25 hours, so from any
-/// moment before the repeated hour now plus 24 hours was still today: the retry timer
-/// was set for a time already passed (Persistent=false, so it never fired) while the
-/// report promised the update would try again.
+/// moment before the repeated hour now plus 24 hours is still today: the retry timer
+/// would be set for a time already passed (Persistent=false, so it would never fire)
+/// while the report promised the update would try again.
 fn next_night_at(
     time: &str,
     now: libc::time_t,
@@ -5742,8 +5741,8 @@ fn committed() -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    /// The review of 0.47.0: the update's check worked the folders out again (the drive,
-    /// then a fixed name) instead of reading the ones setup wrote down.
+    /// The update's check reads the folders setup wrote down, never works them out again
+    /// (from the drive, then a fixed name).
     #[test]
     fn the_updates_check_reads_the_folders_setup_wrote_down() {
         let (data, media) = (Path::new("/srv/n"), Path::new("/mnt/m"));
@@ -5762,7 +5761,7 @@ pub(crate) mod tests {
             &written
         )
         .is_err());
-        // Settings from before setup wrote them down: shared.json's own folder.
+        // Older settings without them: shared.json's own folder.
         assert!(valid_model(
             &music("/srv/n/library/music"),
             "navidrome",
@@ -5883,8 +5882,8 @@ pub(crate) mod tests {
         );
         let _ = fs::remove_dir_all(root);
     }
-    /// 0.45.8, the owner's review: a downloaded Compose file could give an app the host's
-    /// whole filesystem through a named volume defined as a bind, or any device.
+    /// A downloaded Compose file must never give an app the host's whole filesystem
+    /// through a named volume defined as a bind, nor any device.
     #[test]
     fn a_compose_file_gets_no_host_folder_through_a_volume_and_no_device_but_the_chip() {
         let root = scratch("volume-device");
@@ -5954,8 +5953,8 @@ pub(crate) mod tests {
             json!({"driver": "sshfs"}),
             json!({"external": true, "name": "someone-elses"}),
             json!("bind"),
-            // The 0.46.0 review: any other name was used as it is, also a volume that
-            // already exists with other storage or someone else's files in it.
+            // Any other name is refused: Compose would use it as it is, even a volume
+            // that already exists with other storage or someone else's files in it.
             json!({"name": "x"}),
             json!({"name": "neko-nextcloud_cache"}),
         ] {
@@ -5966,8 +5965,8 @@ pub(crate) mod tests {
         assert!(!ok(&list));
         let _ = fs::remove_dir_all(root);
     }
-    /// 0.46.1: setup's first Immich install uses this same check (check-compose), so the
-    /// rules exist once.
+    /// Setup's first Immich install uses this same check (check-compose), so the rules
+    /// exist once.
     #[test]
     fn setup_checks_a_compose_model_with_the_updates_rules() {
         let root = scratch("check-compose");
@@ -6002,8 +6001,8 @@ pub(crate) mod tests {
         assert!(check_compose(&args("../etc")).is_err());
         let _ = fs::remove_dir_all(root);
     }
-    /// 0.46.0: setup asks where the photos, the music and Nextcloud's files live; the
-    /// update's check accepts the folders where they are, and only those.
+    /// Setup asks where the photos, the music and Nextcloud's files live; the update's
+    /// check accepts the folders where they are, and only those.
     #[test]
     fn the_apps_folders_are_checked_where_setup_put_them() {
         let (data, media) = (Path::new("/srv/neko"), Path::new("/mnt/neko"));
@@ -6054,7 +6053,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_model_keeps_to_its_own_networks() {
-        // The 0.46.1 audit: the networks were never looked at.
+        // The networks are checked too.
         let port = json!([{"host_ip": "127.0.0.1", "published": "5055", "target": 5055}]);
         let (data, media) = (Path::new("/srv/neko"), Path::new("/mnt/neko"));
         let seerr = |networks: Value, service: Value| {
@@ -6144,8 +6143,8 @@ pub(crate) mod tests {
         let mut empty = ours.clone();
         empty["Options"] = json!({});
         assert!(volume_is_ours("immich", "model-cache", &empty));
-        // The 0.46.0 review: a volume made by hand under that name (no labels, or another
-        // app's, or binding a folder of this PC) was used as it is.
+        // A volume made by hand under that name (no labels, or another app's, or binding a
+        // folder of this PC) is not ours: Compose would use it as it is.
         let mut by_hand = ours.clone();
         by_hand["Labels"] = Value::Null;
         let mut bound = ours.clone();
@@ -6161,8 +6160,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_compose_file_never_gains_more_than_neko_servers_apps_have() {
-        // The 0.46.0 review: secrets and configs read from this PC's files are refused
-        // with the file's other settings.
+        // Secrets and configs read from this PC's files are refused with the file's other
+        // settings.
         let port = json!([{"host_ip": "127.0.0.1", "published": "8096", "target": 8096}]);
         let (data, media) = (Path::new("/srv/neko"), Path::new("/mnt/neko"));
         for (key, value) in [
@@ -6262,7 +6261,7 @@ pub(crate) mod tests {
         let id = format!("sha256:{}", "a".repeat(64));
         let tags = json!({"jellyfin": {"services": {"jellyfin": {"image": "jellyfin/jellyfin:latest"}}},
             "immich": {"services": {"immich-server": {"image": "ghcr.io/immich-app/immich-server:v2"}}}});
-        // An old pin by tag (as 0.42.0 to 0.45.6 wrote) is made again from what runs.
+        // An old pin by tag (as older releases wrote) is made again from what runs.
         common::atomic_json(
             &root.join("compose/jellyfin/maintenance-images.json"),
             &json!({"services": {"jellyfin": {"image": "jellyfin/jellyfin:latest"}}}),
@@ -6367,8 +6366,8 @@ pub(crate) mod tests {
         let run = &source[source.find("fn transaction(").unwrap()..];
         let run = &run[..run.find("\n}\n").unwrap()];
         assert!(run.contains("if audit {\n        common::stage(\"waiting for a weekly USB copy"));
-        // Seen on a VM: "failed while checking free space: Live automated media connections
-        // are not ready". The connection check says its own stage.
+        // The connection check reports its own stage, never the one before it ("checking
+        // free space").
         let check = &source[source.find("fn integrations(").unwrap()..];
         assert!(check[..check.find("if cfg[").unwrap()]
             .contains("common::stage(\"checking the connections between the media apps\")"));
@@ -6462,7 +6461,7 @@ pub(crate) mod tests {
             last_replaced(&media, "300-1", "immich"),
             [id('b')].into_iter().collect()
         );
-        // A monthly check (0.42.0 on) updated nothing: it is never "the last update".
+        // A monthly check updates nothing: it is never "the last update".
         use std::os::unix::fs::DirBuilderExt;
         let audit = media.join(MONTHLY_FOLDER).join("250-1");
         fs::DirBuilder::new()
@@ -6515,7 +6514,7 @@ pub(crate) mod tests {
     #[test]
     fn the_next_night_retry_is_kept_across_a_restart() {
         // A timer file of its own, switched on (enabled): a restart before the next night
-        // keeps it, where the one-off systemd-run timer was forgotten.
+        // keeps it.
         let units = std::env::temp_dir().join(format!("neko-retry-{}", std::process::id()));
         fs::create_dir_all(&units).unwrap();
         let ran = std::cell::RefCell::new(vec![]);
@@ -6580,9 +6579,9 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_folder_that_cannot_be_measured_is_said_under_checking_free_space() {
-        // Deep check 314, under systemd: the monthly run's `du` failed on a missing app
-        // folder, and the journal and the dashboard said "failed while waiting for a
-        // weekly USB copy at work to finish", the step before, long done.
+        // A failure after the wait (`du` on a missing app folder, say) is never reported
+        // as "failed while waiting for a weekly USB copy at work to finish", a step
+        // already done.
         let root = scratch("stage");
         let cfg = json!({"data_mount": root.join("ssd"), "media_mount": root.join("hdd"),
             "maintenance": {"keep_snapshots": 3}});
@@ -6712,12 +6711,12 @@ pub(crate) mod tests {
             .unwrap();
         }
     }
-    /// Deep check 458. Whether a backup key is there was asked twice: when the snapshot
-    /// began (which decides whether data.tar holds the password files) and again after
-    /// the apps were stopped and data.tar written (which decided the label, and whether
-    /// an encrypted list was made). A key made in between, as the snapshot's own advice
-    /// says to, gave "encrypted" for a snapshot whose data.tar holds every password in
-    /// plain text; the recovery menu then says the password files "are not in it".
+    /// Whether a backup key is there is decided once, when the snapshot begins (it
+    /// decides whether data.tar holds the password files), and that decision also sets
+    /// the label. Asking again after data.tar is written would, for a key made in between
+    /// as the snapshot's own advice says, give "encrypted" for a snapshot whose data.tar
+    /// holds every password in plain text; the recovery menu would then say the password
+    /// files "are not in it".
     #[test]
     fn password_files_are_kept_as_decided_when_the_snapshot_began() {
         let root = scratch("decided");
@@ -6790,12 +6789,11 @@ pub(crate) mod tests {
             .unwrap()
             .success()
     }
-    /// Deep check 456. A new backup password (backup_secrets.py --new-password) puts a new
-    /// certificate and a new key in the key folder, one after the other. The list was
-    /// sealed for the certificate read from that folder, and the key and certificate were
-    /// copied from it afterwards: a swap in between left a snapshot whose list is sealed
-    /// for the old certificate beside the new key, which no password opens. Run for real,
-    /// with a list large enough that the swap falls inside its sealing.
+    /// A new backup password (backup_secrets.py --new-password) puts a new certificate
+    /// and a new key in the key folder, one after the other. A swap while the list is
+    /// sealed must never leave a snapshot whose list is sealed for the old certificate
+    /// beside the new key, which no password opens. Run for real, with a list large
+    /// enough that the swap falls inside its sealing.
     #[test]
     fn a_new_backup_password_while_the_list_is_sealed_leaves_a_list_that_opens() {
         let root = scratch("new-password");
@@ -6860,7 +6858,7 @@ pub(crate) mod tests {
         assert!(opens(&next, "new-password"));
         fs::remove_dir_all(root).unwrap();
     }
-    /// The rollback of an app whose settings are on another drive (0.50.0): its usual
+    /// The rollback of an app whose settings are on another drive: its usual
     /// place is a mount and cannot be renamed, and the snapshot's copy is unpacked on the
     /// app drive, which a rename cannot leave. The copy is taken to the app's drive first
     /// and the swap is made there; then the mount is made again. Cut off anywhere, the
@@ -6954,9 +6952,9 @@ pub(crate) mod tests {
         ] {
             assert_eq!(placed_base(&cfg, elsewhere).unwrap(), None, "{elsewhere}");
         }
-        // A server with everything on the app drive (no "installed" in its settings, as
-        // every server before 0.50.0): no path is ever taken to another drive, so the
-        // rollback is the two renames on the app drive it always was.
+        // A server with everything on the app drive (no "installed" in its settings): no
+        // path is ever taken to another drive, so the rollback is just the two renames on
+        // the app drive.
         for settings in [
             json!({}),
             json!({"storage": {"d3": {"uuid": "u"}}, "locations": {"photos": "d3"}}),
@@ -7388,8 +7386,8 @@ pub(crate) mod tests {
         assert!(!probe_name("neko-maintenance-1'); evil"));
         fs::remove_dir_all(root).unwrap();
     }
-    /// Nextcloud 35 has no `\OC::$server->getUserManager()` any more: the write test died
-    /// with "Call to undefined method" (docker exec exit 255) and every monthly run failed.
+    /// Nextcloud 35 has no `\OC::$server->getUserManager()`: a write test using it dies
+    /// with "Call to undefined method" (docker exec exit 255) and fails every monthly run.
     /// The test uses the public `\OCP\Server::get()` way, which Nextcloud has had since 25.
     #[test]
     fn nextcloud_test_file_uses_the_public_server_api() {
@@ -7423,8 +7421,8 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "needs root and a loop drive: run cardset-loop-tests.sh (NEKO_LOOP_HDD, NEKO_LOOP_IMAGE)"]
     fn loop_a_snapshot_the_drive_does_not_hold_fails_its_check() {
-        // The review of 0.51.0: the check after a snapshot was made read its archives from
-        // Linux's page cache, so an archive the HDD did not keep passed it. The archive's
+        // The check after a snapshot must read its archives from the drive, not Linux's
+        // page cache, or an archive the HDD did not keep would pass it. The archive's
         // bytes are changed under the mounted ext4 here: the check must fail.
         let root = std::path::PathBuf::from(std::env::var("NEKO_LOOP_HDD").unwrap());
         let image = std::env::var("NEKO_LOOP_IMAGE").unwrap();
@@ -7485,8 +7483,8 @@ pub(crate) mod tests {
     #[test]
     fn snapshots_kept_are_of_different_months() {
         // Three complete runs in one week of December (a monthly check run again on the
-        // next nights) and one each in October and November: the three kept were the
-        // three of December, and October's and November's went.
+        // next nights) and one each in October and November: keeping only the newest
+        // three would keep December's three and lose October's and November's.
         let root = scratch("months");
         let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000); // 1 Dec 2025
         let october = day(-50);
@@ -7953,7 +7951,8 @@ pub(crate) mod tests {
         assert!(immich_major_approved("v3", "v3.0.2", "3"));
     }
     /// GitHub's "latest" as the API answers it: an older major's fix published after the
-    /// new major. It was noted as a "manual major upgrade required" to that older release.
+    /// new major. It must not be noted as a "manual major upgrade required" to that older
+    /// release.
     #[test]
     fn an_older_major_marked_latest_is_no_upgrade_notice() {
         let latest = |tag: &str| {
@@ -8125,7 +8124,7 @@ pub(crate) mod tests {
         assert!(said.contains("sudo bash install.sh"));
     }
     /// Immich's redis has no volumes: the rehearsal copy must not gain "volumes": null
-    /// (Compose refused the whole file with "services.redis.volumes must be a array").
+    /// (Compose refuses the whole file with "services.redis.volumes must be a array").
     #[test]
     fn a_service_without_volumes_stays_without_them_in_the_rehearsal() {
         let m = json!({"services":{"redis":{"image":"valkey"},"server":{"image":"immich","volumes":[{"type":"bind","source":"/srv/neko/photos","target":"/data"}]}}});
@@ -8140,9 +8139,9 @@ pub(crate) mod tests {
         assert!(clone["services"]["server"]["volumes"].is_array());
         let _ = fs::remove_dir_all("/tmp/neko-stage-novol");
     }
-    /// Gate run C14: music on a drive of its own (and the person's own folder mounted in
-    /// its library) stopped the monthly run at "Unsafe restored bind mount". Such a bind
-    /// gets an empty read-only folder of the rehearsal's own; anything else stays refused.
+    /// Music on a drive of its own (and the person's own folder mounted in its library)
+    /// must not stop the monthly run at "Unsafe restored bind mount": such a bind gets an
+    /// empty read-only folder of the rehearsal's own; anything else stays refused.
     #[test]
     fn a_drive_beyond_the_two_gets_an_empty_folder_in_the_rehearsal() {
         let stage = Path::new("/tmp/neko-stage-drives");
@@ -8198,7 +8197,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         // Strictly isolated: an internal network only, with no address of this PC on it
-        // (QA-03: the bridge's gateway address reached this PC's own services), and no
+        // (a gateway address on the bridge would reach this PC's own services), and no
         // port on this PC.
         assert_eq!(
             clone["networks"],
@@ -8424,7 +8423,7 @@ pub(crate) mod tests {
         assert!(!image_id(&format!("sha256:{}", "g".repeat(64))));
         assert!(!image_id(&"a".repeat(71)));
     }
-    /// Gate run B: with one filesystem for the apps and the media, its free space is
+    /// With one filesystem for the apps and the media, its free space is
     /// counted once, for what the run needs on both; two drives are checked each alone.
     #[test]
     fn one_drive_is_checked_once_for_what_both_need() {
@@ -8448,7 +8447,7 @@ pub(crate) mod tests {
         let room = &source[source.find("fn room(").unwrap()..];
         assert!(room.contains("common::same_filesystem(data, media)"));
     }
-    /// Gate runs C14 and C15: the Music group installed on a drive of its own (d3), its
+    /// The Music group installed on a drive of its own (d3), its
     /// music and downloads there, and the person's own folders (library/existing) of both
     /// groups, exactly as the settings place them (storage, locations, paths, installed).
     #[test]
@@ -8577,8 +8576,8 @@ pub(crate) mod tests {
             ("pid", json!("host")),
             ("ipc", json!("host")),
             ("build", json!({"context": "."})),
-            // The 0.46.0 review: Docker's own socket in the container, and a hook that
-            // runs as root with every right.
+            // Docker's own socket in the container, and a hook that runs as root with
+            // every right.
             ("use_api_socket", json!(true)),
             (
                 "post_start",
@@ -8673,7 +8672,7 @@ pub(crate) mod tests {
                 "{name}"
             );
         }
-        // Gate run C14: the person's own folders (library/existing, 0.50.0) as the Compose
+        // The person's own folders (library/existing) as the Compose
         // files bind them, inwards propagation included; nobody else's and never outwards.
         fs::create_dir_all(media.join("library/existing")).unwrap();
         fs::create_dir_all(data.join("library/existing")).unwrap();
@@ -8726,7 +8725,7 @@ pub(crate) mod tests {
         let immich_model = photos.clone();
         photos["services"]["immich-server"]["volumes"] = bind(&media.join("cloud/files"), false);
         assert_eq!(refused(&photos, "immich"), "Uncovered container bind mount");
-        // The 0.46.1 audit: what Immich's snapshot needs is checked by the update too.
+        // What Immich's snapshot needs is checked by the update too.
         let mut moved = photos.clone();
         moved["services"]["immich-server"]["volumes"] =
             at(&data.join("photos/immich-library"), "/elsewhere");
@@ -8853,7 +8852,7 @@ pub(crate) mod tests {
         );
     }
 
-    // ---- 0.39.5 review: the monthly update
+    // ---- the monthly and weekly update runs
 
     #[test]
     fn a_refused_download_is_tried_again_and_another_failure_is_not() {
@@ -8932,7 +8931,7 @@ pub(crate) mod tests {
         let mut strange = journal.clone();
         strange["phase"] = json!("migrating");
         assert!(!resumable(&strange, &cfg));
-        // A journal a beta wrote is read by that beta and those after it (2.0.0-beta.2 here).
+        // A journal a beta wrote is read by that beta and the releases after it.
         let mut beta = journal.clone();
         beta["version"] = json!("2.0.0-beta.1");
         assert!(resumable(&beta, &cfg));
@@ -9011,7 +9010,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_update_that_was_undone_says_so_in_its_report() {
-        // UP-05: the dashboard can tell "undone, your apps run as before" from a failure
+        // The dashboard can tell "undone, your apps run as before" from a failure
         // before anything was changed (the report's "rolled_back").
         assert!(rolled_back(Some("updating")) && rolled_back(Some("restoring")));
         for before in [None, Some("snapshot"), Some("backed_up"), Some("committed")] {
@@ -9022,7 +9021,7 @@ pub(crate) mod tests {
             source.contains("note_failed_report(&cfgpath, &data, \"maintenance\", \"rolled_back\"")
         );
     }
-    /// T1-R11 review: on an update night app A's update is undone, then app B's fails and
+    /// On an update night app A's update is undone, then app B's fails and
     /// putting B back fails too. The night's report must not say "rolled_back" (the page
     /// would read "undone, your apps work" while B is broken).
     #[test]
@@ -9054,10 +9053,9 @@ pub(crate) mod tests {
         )));
     }
 
-    /// Deep check plan 276: a failed job's reason is cut at 300 characters (common::
-    /// sanitize) for its report and the dashboard. The night's message was 345, so it
-    /// read "or let it run longer (maintenance.night_end_hour…": the limit, "up to 7",
-    /// and the hour it is now were cut off.
+    /// A failed job's reason is cut at 300 characters (common::sanitize) for its report
+    /// and the dashboard, so the night's message must fit whole: otherwise the limit,
+    /// "up to 7", and the hour it is now are cut off.
     #[test]
     fn a_night_too_short_keeps_its_advice_whole() {
         for hour in [5, 7] {
@@ -9067,8 +9065,8 @@ pub(crate) mod tests {
             assert!(said.contains("up to 7") && said.contains(&format!("is {hour}")));
         }
     }
-    /// Deep check plan 276: the reason for a volume Compose would take over as it is was
-    /// over 300 characters with a real volume name, so the cut dropped the command that
+    /// The reason for a volume Compose would take over as it is stays within 300
+    /// characters with a real volume name, so the cut never drops the command that
     /// removes it and "run setup again".
     #[test]
     fn a_foreign_volume_keeps_its_advice_whole() {
@@ -9080,9 +9078,9 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_night_that_ran_out_lets_the_next_month_take_its_snapshot() {
-        // On a big library the checksum check could use up every night, so no monthly
-        // snapshot was ever taken. The next month postpones the check; if even that
-        // night is too short, the run fails instead of passing "in part".
+        // On a big library the checksum check can use up the night before any snapshot
+        // is taken. The next month then postpones the check; if even that night is too
+        // short, the run fails instead of passing "in part".
         let data = scratch("night").join("ssd");
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         assert!(!night_ran_out(&data));
@@ -9105,9 +9103,8 @@ pub(crate) mod tests {
         assert!(at("clear_night_ran_out(data_root)") < at("stop(&rows)"));
     }
 
-    /// Deep checks 879 and 887: the internet down, or the router's parental controls
-    /// blocking Docker's registry. The daily check listed Docker's own words for each app;
-    /// it now says first what to check.
+    /// The internet down, or the router's parental controls blocking Docker's registry:
+    /// the daily check says first what to check, before Docker's own words.
     #[test]
     fn a_download_server_not_reached_says_to_check_the_internet_and_the_router() {
         for blocked in [
@@ -9131,7 +9128,7 @@ pub(crate) mod tests {
         assert!(body[..body.find("\n}\n").unwrap()]
             .contains("said.push(not_looked_for(name, &e.to_string()))"));
     }
-    // ---- fixes after the 0.39.5 review
+    // ---- downloads, image pins and image clean-up
     #[test]
     fn only_a_download_refused_for_now_is_tried_again() {
         // The digits of an HTTP status occur in image digests, which Docker quotes.
@@ -9410,8 +9407,8 @@ pub(crate) mod tests {
         let main = include_str!("main.rs");
         assert!(main.contains("if common::postponed(&e)"));
     }
-    /// The retry after a run that gave way on the night the clocks go back was set for
-    /// a time already passed: now + 24 hours was still the same calendar date.
+    /// On the night the clocks go back, now + 24 hours can still be the same calendar
+    /// date: the retry is set for the next calendar day, never a time already passed.
     #[test]
     fn the_retry_on_the_night_the_clocks_go_back_is_set_for_tomorrow_not_today() {
         // America/New_York on 2026-11-01, when the clocks go back at 02:00 (06:00 UTC):
@@ -9422,7 +9419,7 @@ pub(crate) mod tests {
             chrono::DateTime::from_timestamp(t + offset, 0).map(|d| d.date_naive())
         };
         // 00:45 local on the change day: the day has 25 hours, so 24 hours later is
-        // still 2026-11-01 (23:45), the trap the retry fell into.
+        // still 2026-11-01 (23:45), a time already passed for the retry.
         let early = change - 3600 - 15 * 60;
         let date = |t| new_york(t).unwrap().to_string();
         assert_eq!(date(early), "2026-11-01");
@@ -9461,8 +9458,8 @@ pub(crate) mod tests {
         );
     }
 }
-/// The short functions 0.52.2 split out of `health` (Sonar S3776): the ones that need no
-/// Docker. `resume` and `prune_monthly` are tested through themselves.
+/// Tests of the short helpers of `health` that need no Docker. `resume` and
+/// `prune_monthly` are tested through themselves.
 #[cfg(test)]
 mod split_helpers {
     use super::*;

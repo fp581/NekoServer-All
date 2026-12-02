@@ -1,4 +1,4 @@
-//! Family Nest (2.0.0): this home's chosen folders backed up to a family member's
+//! Family Nest: this home's chosen folders backed up to a family member's
 //! NekoServer, in another house, over Tailscale; and room on this server for theirs.
 //!
 //! Two sides, either or both on one server:
@@ -72,7 +72,7 @@ pub struct Place {
     /// The settings themselves.
     pub settings: Value,
     /// Which nest this home backs up to: "" for the first one (its files where they
-    /// always were), "n2", "n3" ... for each nest added (docs/AFTER-2.0.md idea 5).
+    /// always were), "n2", "n3" ... for each nest added.
     pub nest: String,
 }
 
@@ -281,8 +281,8 @@ const LAST_TICK: u32 = 23 * 60 + 50;
 /// Whether a daily job at `time` is due: its time has come today, and it has not run
 /// today yet (`last_day`). A day the server was off is not caught up twice: the next
 /// tick runs it once. A time after the day's last tick (23:51 to 23:59) is run at that
-/// tick: no tick came after it, and the one at 00:00 is the next day's, so a backup set
-/// for 23:55 never ran.
+/// tick: no tick comes after it, and the one at 00:00 belongs to the next day, so
+/// otherwise a backup set for 23:55 would never run.
 pub fn daily_due(time: &str, last_day: &str, today: &(String, u32)) -> bool {
     match minutes(time) {
         Some(at) => today.1 >= at.min(LAST_TICK) && last_day != today.0,

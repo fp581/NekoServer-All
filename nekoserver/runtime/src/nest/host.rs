@@ -55,8 +55,8 @@ pub fn slots(place: &Place) -> Vec<Value> {
 
 /// A change to slots.json, read and written under its lock. The control service (keep
 /// numbers, tidy-up time) and the slot job (make, grow, remove) each read the whole file
-/// and wrote it back: saving the keep numbers while a slot was being made could lose the
-/// new slot, or bring back one being removed.
+/// and write it back; without the lock, saving the keep numbers while a slot is being
+/// made could lose the new slot, or bring back one being removed.
 pub fn change_slots<T>(place: &Place, change: impl FnOnce(&mut Value) -> Result<T>) -> Result<T> {
     let _held = common::lock_wait(&place.host_file("slots.lock"), Duration::from_secs(60))?;
     let mut all = read(&place.host_file("slots.json"));
@@ -194,7 +194,7 @@ pub fn room(path: &Path) -> Result<(u64, u64)> {
 
 /// Where family members reach the backup service, for a new invite: the nest's own
 /// Tailscale machine once it is signed in (sharing it lets them reach the backup service
-/// only), else this server's own address as before. (address, Tailscale name, whether
+/// only), else this server's own address. (address, Tailscale name, whether
 /// it is the nest's own machine.)
 pub fn reached_at(place: &Place) -> (String, String, bool) {
     reached_from(&super::machine::NEST.status(), &place.settings["host"])
@@ -391,8 +391,9 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
         ));
     };
     let mount = mount_of(place, id);
-    // The slot's image lives on the media drive: removed while that drive is away, the
-    // slot left the list and its image (perhaps hundreds of GB) stayed on the drive for good.
+    // The slot's image lives on the media drive: removing the slot while that drive is
+    // away would drop it from the list and leave its image (perhaps hundreds of GB) on the
+    // drive for good.
     if !common::mounted(place.images.parent().unwrap_or(&place.images))
         && !image_of(place, id).exists()
     {
@@ -492,8 +493,8 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
             "-q",
             "-F",
             // Without it mkfs punches holes through the whole image ("discard"), and the
-            // room reserve() set aside is free again: a 1 GB image held 33 MB after mkfs on
-            // a test nest, so films could fill the drive under a family's slot.
+            // room reserve() set aside is free again (a 1 GB image can hold only 33 MB
+            // after mkfs), so films could fill the drive under a family's slot.
             "-E",
             "nodiscard",
             "-m",
@@ -588,7 +589,7 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
 
 /// What a slot that could not be made left behind is taken away again.
 fn undo(place: &Place, slot: &str) {
-    // Its login too: added before the steps that can fail after it, it was left behind.
+    // Its login too: it is added before steps that can fail, so it must be removed here.
     if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
         let auth = Path::new(auth);
         if let Ok(bytes) = common::bytes(auth, 1 << 20) {
@@ -616,9 +617,9 @@ fn undo(place: &Place, slot: &str) {
 /// Mount one slot's image, if it is not mounted yet.
 fn mount_one(place: &Place, slot: &str) -> Result<()> {
     let mount = mount_of(place, slot);
-    // The kernel's own table, read at once: findmnt waits on a busy media drive, and its
-    // timeout counted as "not mounted", so the 10-minute look mounted the image a second
-    // time on top (a removal then unmounted only the top one).
+    // The kernel's own table, read at once: findmnt can wait on a busy media drive, and
+    // its timeout would count as "not mounted", so the image would be mounted a second
+    // time on top (and a removal would then unmount only the top one).
     if common::mount_table_entry(&mount).is_some() || common::mounted(&mount) {
         return Ok(());
     }
@@ -709,10 +710,9 @@ pub fn last_backup(mount: &Path) -> Option<u64> {
 }
 
 /// The slots whose backups have stopped, for the page and Needs attention: no backup for
-/// `LATE_AFTER` (or none since the slot was made that long ago). Only the backing-up side
-/// knew when its backups stopped; the person keeping them now hears it too (the idea from
-/// Backup Buddies' "stale" badge, docs/AFTER-2.0.md). A slot not mounted is said by its own
-/// message, not here.
+/// `LATE_AFTER` (or none since the slot was made that long ago), so the person keeping the
+/// backups hears it too, not only the backing-up side. A slot not mounted is said by its
+/// own message, not here.
 pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
     slots(place)
         .into_iter()
@@ -844,16 +844,15 @@ fn current_preview(place: &Place, slot: &Value) -> Result<Value> {
 }
 
 /// The least room a prune that rewrites nothing needs: restic then writes only its new
-/// index (88 KB for a full 2 GB slot on a test nest), so a few MB are plenty.
+/// index (about 88 KB for a full 2 GB slot), so a few MB are plenty.
 const ROOM_FOR_INDEX: u64 = 8_000_000;
 
 /// How to prune with `free` of `total` bytes left: Some(extra restic words), or None
 /// when there is too little room to prune safely. With little room, only whole files
 /// nothing uses are deleted and none is rewritten (rewriting needs room). That is what
-/// a backup cut off by a full slot leaves behind: on a test nest a 2 GB slot was left
-/// 99% full (29 MB free) by an upload that did not fit, the tidy-up freed nothing
-/// below 64 MB, and the slot stayed full until it was made bigger. Deleting those files
-/// freed 1.6 GB.
+/// a backup cut off by a full slot leaves behind: an upload that did not fit can leave a
+/// 2 GB slot 99% full (29 MB free), and a full prune refuses to run below 64 MB, so the
+/// slot would stay full until made bigger. Deleting those unused files frees most of it.
 pub fn prune_plan(total: u64, free: u64) -> Option<Vec<&'static str>> {
     if free >= (total / 10).max(1_000_000_000) {
         Some(vec![])
@@ -953,9 +952,9 @@ pub fn maintain_now(place: &Place) -> Result<()> {
 }
 
 /// Whether this server's Tailscale address is still the one the backup service listens
-/// on (set by setup). After the machine was added to Tailscale again with a new address,
-/// rest-server could not start on the old one, and the tick's error was thrown away: the
-/// families' backups stopped and nothing said why. The page says it now (address.json).
+/// on (set by setup). When the machine is added to Tailscale again with a new address,
+/// rest-server cannot start on the old one and the families' backups stop, so the page
+/// says why (address.json).
 fn note_address(place: &Place) {
     let file = place.host_file("address.json");
     let expected = place.settings["host"]["address"].as_str().unwrap_or("");
@@ -974,8 +973,8 @@ fn note_address(place: &Place) {
 
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
-    // The family library's machine lives beside the nest's (docs/AFTER-2.0.md idea 6):
-    // kept passing through its apps, also on a nest without slots yet.
+    // The family library's machine lives beside the nest's: it keeps passing through its
+    // apps, also on a nest without slots yet.
     super::library::keep(place);
     if slots(place).is_empty() {
         return Ok(());
@@ -1116,7 +1115,7 @@ mod tests {
                 true
             )
         );
-        // Not signed in yet (or no container): this server's own address, as before.
+        // Not signed in yet (or no container): this server's own address.
         for machine in [json!({"state": "sign_in"}), json!({"state": "off"})] {
             assert_eq!(
                 reached_from(&machine, &host),

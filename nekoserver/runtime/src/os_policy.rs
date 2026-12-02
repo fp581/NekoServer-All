@@ -211,8 +211,8 @@ pub fn run(a: &Args) -> Result<()> {
     Ok(())
 }
 /// The line for a disk that did not answer hdparm within its 20 seconds: like a refusal,
-/// the drive keeps its own settings. The service failed for it with only "Command timeout
-/// or oversized output", at every start (deep check plan 197).
+/// the drive keeps its own settings, and the service does not fail at every start with
+/// only "Command timeout or oversized output".
 fn no_answer(disk: &str) -> String {
     left_to_drive(&format!(
         "it did not answer the standby timer within 20 seconds ({disk}). It keeps its own power settings; if this happens at every start, look at its health on the dashboard"
@@ -287,7 +287,7 @@ mod tests {
     }
     #[test]
     fn a_drive_that_refuses_the_timer_is_left_to_itself_not_failed() {
-        // IT-12: what a disk that rejects the timer gives (exit 22) is a line, not an error.
+        // What a disk that rejects the timer gives (exit 22) is a line, not an error.
         let said = "HDIO_DRIVE_CMD(setidle) failed: Invalid argument";
         assert_eq!(
             applied("/dev/sdb", 242, 22, said),

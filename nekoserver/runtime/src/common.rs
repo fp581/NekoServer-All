@@ -34,12 +34,11 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 impl From<std::io::Error> for Error {
-    // The system's own reason ("No space left on device") is kept: without it a full or
-    // failing drive read as an unexplained failure.
+    // The system's own reason ("No space left on device") is kept, so a full or failing
+    // drive is never reported as an unexplained failure.
     fn from(e: std::io::Error) -> Self {
-        // A full drive is said in words with what to do (the job's stage says which
-        // drive): a backup drive nearly full for weeks showed only "Filesystem or process
-        // operation failed: No space left on device (os error 28)" (deep check 217).
+        // A full drive is said in plain words with what to do (the job's stage says which
+        // drive), instead of only "No space left on device (os error 28)".
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
             return Self(format!(
                 "{DRIVE_FULL} ({e}): make room on it, or move to a bigger drive"
@@ -61,17 +60,16 @@ impl From<serde_json::Error> for Error {
         Self(format!("Invalid JSON ({e})"))
     }
 }
-/// An I/O error with the file or folder it was about. Without it a job failed with only
-/// "Filesystem or process operation failed: No such file or directory (os error 2)",
-/// and nobody could tell which file (deep check, D3).
+/// An I/O error with the file or folder it was about, so a failure names the file instead
+/// of only "No such file or directory (os error 2)".
 pub fn at(e: std::io::Error, path: &Path) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         return Error(format!("{} is missing ({e})", path.display()));
     }
     Error(format!("{}, at {}", Error::from(e), path.display()))
 }
-/// The error of a program that could not be started, with its name: a program that is
-/// not installed gave the same "No such file or directory" as a missing file.
+/// The error of a program that could not be started, with its name: otherwise a program
+/// that is not installed gives the same "No such file or directory" as a missing file.
 pub fn not_started(e: std::io::Error, program: &str) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         return Error(format!(
@@ -103,8 +101,8 @@ pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
         ))
     })
 }
-/// The JSON a file holds, for a file that must hold it; one that does not is named
-/// (a bare "Invalid JSON" said neither which file nor what was wrong with it).
+/// The JSON a file holds, for a file that must hold it; one that does not is named,
+/// with the parser's reason (a bare "Invalid JSON" says neither).
 pub fn json_from(path: &Path, limit: usize) -> Result<Value> {
     serde_json::from_slice(&bytes(path, limit)?)
         .map_err(|e| Error(format!("{} is not valid JSON ({e})", path.display())))
@@ -115,7 +113,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// its last success.
 pub const REPORT_LIMIT: usize = 64_000;
 /// "1 file", "3 files" (or with its verb: "1 file differs", "3 files differ"): every
-/// count the runtime says goes through this, so none says "1 files" (deep check 300).
+/// count the runtime says goes through this, so none says "1 files".
 pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many: &str) -> String {
     let words = if n == N::from(1) { one } else { many };
     format!("{n} {words}")
@@ -198,10 +196,10 @@ pub fn on_drive(path: &Path) -> Result<()> {
 }
 impl DriveHold {
     /// A job's result, said as the drive being gone when it failed after the held drive
-    /// went away: the check before each write catches most of it, but a drive unplugged
-    /// between that check and the write (or while a file was being read) left only the raw
+    /// went away. The check before each write catches most of this, but a drive unplugged
+    /// between that check and the write (or while a file is being read) leaves only the raw
     /// error of that step (".neko-part is missing (No such file or directory)"), which
-    /// does not say the drive was disconnected (deep check 528).
+    /// does not say the drive was disconnected.
     pub fn unless_gone<T>(&self, result: Result<T>) -> Result<T> {
         match result {
             Err(e) => Err(on_drive(&self.0).err().unwrap_or(e)),
@@ -250,9 +248,9 @@ pub fn mount_path(s: &str) -> Result<PathBuf> {
 }
 /// `mount_path` without a look at the folder itself, only at the folders above it: on a
 /// share that stopped answering (a NAS away), a look at its folder waits for as long as
-/// the NAS is away, so the NAS check froze before its own 20-second test write (seen in
-/// 0.51.1). For a folder whose mount is then checked in the mount table (a link can't be
-/// a mount point there).
+/// the NAS is away, which would freeze the NAS check before its own 20-second test write.
+/// For a folder whose mount is then checked in the mount table (a link can't be a mount
+/// point there).
 pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
     let path = Path::new(s);
     if let Some(above) = path.parent() {
@@ -303,13 +301,13 @@ pub static MEDIA_APPS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new
         .filter_map(|app| app["id"].as_str())
         .collect()
 });
-/// The media apps come in three groups, each chosen on its own in setup (0.50.0):
-/// "photos", "movies" and "music" under "media_apps". The same rules as neko_common
+/// The media apps come in three groups, each chosen on its own in setup: "photos",
+/// "movies" and "music" under "media_apps". The same rules as neko_common
 /// (media_group, media_services, immich_wanted).
 /// A group is part of this server: its own answer, else on unless "wanted" is false
-/// (every server set up before 0.50.0 has all of them). "downloads" (the apps that find
+/// (settings without per-group answers have all of them). "downloads" (the apps that find
 /// and download) is a switch beside the three: its own answer counts with films or music
-/// on; without one it is as "movies" is (the download apps were set up with it before).
+/// on; without one it follows "movies", the group older settings set them up with.
 pub fn media_group(cfg: &Value, group: &str) -> bool {
     // Finding and downloading, a small switch inside each of the two groups, on unless
     // switched off; "downloads" (Prowlarr, qBittorrent) is whether either is set up.
@@ -349,9 +347,9 @@ pub fn media_services(cfg: &Value) -> Vec<&str> {
         .filter(|app| app_wanted(cfg, app))
         .collect()
 }
-/// The app drive and the media drive are one filesystem by choice (setup's storage page,
-/// 0.50.0: both kept on the disk Linux runs from, or both on one drive of their own,
-/// mounted at ONE_DRIVE). Each is then a folder of it ("folder" in its record), mounted
+/// The app drive and the media drive are one filesystem by choice (setup's storage page:
+/// both kept on the disk Linux runs from, or both on one drive of their own, mounted at
+/// ONE_DRIVE). Each is then a folder of it ("folder" in its record), mounted
 /// at the role's place and told apart by the folder findmnt shows there ("subvolume"),
 /// which every drive check compares. Only then may the two carry one UUID: two drives
 /// with one UUID (a copy), or a drive mounted at the wrong place, are still refused.
@@ -442,8 +440,8 @@ fn location_of(what: &str) -> (&'static str, Vec<&'static str>) {
     (place["default"].as_str().unwrap_or("ssd"), folders)
 }
 /// The drive's folder that holds `what` ("photos", "music", "cloud"), as setup chose it
-/// ("locations": "ssd" or "media", neko_common.LOCATIONS); a setting missing is the
-/// layout before 0.46.0: photos and music on the SSD, Nextcloud's files on the media drive.
+/// ("locations": "ssd" or "media", neko_common.LOCATIONS); without that setting the
+/// older layout applies: photos and music on the SSD, Nextcloud's files on the media drive.
 pub fn files_root(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     let (default, _) = location_of(what);
     let chosen = cfg["locations"][what].as_str().unwrap_or(default);
@@ -454,7 +452,7 @@ pub fn files_root(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     })
 }
 /// Where drives beyond the SSD and the media drive are mounted, each in a folder of its
-/// name (0.50.0, free placement; neko_common.EXTRA_MOUNTS).
+/// name (free placement; neko_common.EXTRA_MOUNTS).
 pub const EXTRA_MOUNTS: &str = "/mnt/nekoserver-drives";
 /// A drive beyond the two is listed under "storage" by a short name ("d3").
 pub fn extra_drive(cfg: &serde_json::Value, name: &str) -> bool {
@@ -476,7 +474,7 @@ pub fn drive_folder(cfg: &serde_json::Value, drive: &str) -> Option<PathBuf> {
         _ => None,
     }
 }
-/// Where an app installed on another drive (0.50.0, "installed": {app: drive} in the
+/// Where an app installed on another drive ("installed": {app: drive} in the
 /// settings setup writes for the jobs) keeps its settings on that drive: the folder
 /// <where the drive is mounted>/nekoserver, which holds appdata/<app>. That folder is
 /// mounted at the app's usual place (<app drive>/appdata/<app>). None for an app on the
@@ -507,7 +505,7 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     }
 }
 /// The kinds ("movies", "music": rows of the placement table) that have a folder the Media
-/// folders page made on drive `name` (part C: <name>/media/<kind>, saved with "made").
+/// folders page made on drive `name` (<name>/media/<kind>, saved with "made").
 pub fn made_on(cfg: &serde_json::Value, name: &str) -> Vec<String> {
     cfg["placement"]
         .as_object()
@@ -524,8 +522,8 @@ pub fn made_on(cfg: &serde_json::Value, name: &str) -> Vec<String> {
         .collect()
 }
 /// The extra drives a drive's return and the dashboard watch: those in use (below), then
-/// those holding only a folder the Media folders page made (T1-19: one pulled and plugged
-/// in again was never mounted again, nor its apps restarted, nor shown as away).
+/// those holding only a folder the Media folders page made, so such a drive pulled and
+/// plugged in again is mounted again, its apps restarted, and shown as away meanwhile.
 pub fn drives_watched(cfg: &serde_json::Value) -> Vec<String> {
     let mut found = drives_in_use(cfg);
     let made = cfg["placement"]
@@ -543,7 +541,7 @@ pub fn drives_watched(cfg: &serde_json::Value) -> Vec<String> {
     found
 }
 /// The extra drives something is placed on: an app's files ("locations"), or its
-/// settings and database ("installed", 0.50.0). The ones every job checks.
+/// settings and database ("installed"). The ones every job checks.
 pub fn drives_in_use(cfg: &serde_json::Value) -> Vec<String> {
     let mut found: Vec<String> = cfg["locations"]
         .as_object()
@@ -560,7 +558,7 @@ pub fn drives_in_use(cfg: &serde_json::Value) -> Vec<String> {
 }
 /// A drive name's place in a list: by its letters, then by the number it ends with, so
 /// "d3" comes before "d10" (setup names new drives d3, d4 ... and never gives a lost
-/// drive's name again, so d10 and up are reached; the dashboard listed d10 first).
+/// drive's name again, so d10 and up do occur; sorted as plain text, d10 would come first).
 fn drive_order(name: &str) -> (&str, u64, &str) {
     let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let number = name[letters.len()..].parse().unwrap_or(0);
@@ -576,7 +574,7 @@ pub fn movies_library(cfg: &serde_json::Value) -> Result<PathBuf> {
 }
 /// How many errors Linux has counted on the ext4 filesystem mounted from `source`
 /// (/dev/sdb1): kept in the filesystem itself until it is checked and repaired (e2fsck
-/// resets it; seen in the lab). Read from /sys without touching the drive, so a sleeping
+/// resets it). Read from /sys without touching the drive, so a sleeping
 /// HDD stays asleep. None when it isn't ext4 or can't be read.
 pub fn ext4_errors(source: &str, sys: &Path) -> Option<u64> {
     let name = fs::canonicalize(source)
@@ -590,8 +588,8 @@ pub fn ext4_errors(source: &str, sys: &Path) -> Option<u64> {
 /// The folder setup decided for `what` ("photos", "music", "downloads", "cloud"): read
 /// from the settings it wrote for the runtime ("paths", native_runtime.storage_config),
 /// never worked out again here, so the two halves can't disagree. It must be on the SSD
-/// or the media drive the settings name. Settings written before 0.46.1 have no "paths":
-/// the same rule (shared.json) gives the same folder.
+/// or the media drive the settings name. Settings without "paths" get the same folder
+/// from the same rule (shared.json).
 pub fn saved_path(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     if let Some(path) = cfg["paths"][what].as_str() {
         let path = safe(Path::new(path))?;
@@ -639,18 +637,10 @@ pub fn relative(s: &str) -> Result<PathBuf> {
     }
     Ok(p)
 }
-/// Delete the oldest published `snapshot-<time>-<pid>` directories under `root`,
-/// keeping the newest `keep` (0 keeps everything). Only complete snapshots (with a
-/// manifest) owned privately by this user are touched; hidden `.partial` stages and
-/// anything else are left alone. Returns the removed names. `newest` (the snapshot just
-/// made) is never removed, even if a clock jump made its name sort before older ones.
-/// Keep the newest `keep` snapshots in `root` (0 keeps all). `newest` (the one just
-/// published) and `protected` (one that still holds files later runs left out) are
-/// never deleted; `protected` is kept on top of `keep`.
 /// The age order of a backup named after its time (microseconds, then the process id).
-/// One dated more than a day ahead was made while the clock was wrong, so before it was
-/// put right: older than anything made since. It sorts first and goes first, instead of
-/// looking newest and outliving every backup made with the right time.
+/// One dated more than a day ahead was made while the clock was wrong, before it was put
+/// right, so it counts as older than anything made since: it sorts first and is deleted
+/// first, instead of looking newest and outliving every backup made with the right time.
 pub type AgeKey = (bool, u128, u128);
 pub fn age_key(micros: u128, pid: u128) -> AgeKey {
     let ahead = (now() * 1e6) as u128 + 86_400_000_000;
@@ -688,6 +678,11 @@ pub fn complete_snapshots(root: &Path) -> Result<Vec<(AgeKey, String)>> {
     found.sort();
     Ok(found)
 }
+/// Delete the oldest complete snapshots in `root`, keeping the newest `keep` (0 keeps
+/// all). Hidden `.partial` stages and anything else are left alone. `newest` (the one
+/// just published, even if a clock jump made its name sort first) and `protected` (one
+/// that still holds files later runs left out) are never deleted; `protected` is kept on
+/// top of `keep`. Returns the removed names.
 pub fn prune_snapshots(
     root: &Path,
     keep: u64,
@@ -773,8 +768,8 @@ pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
 /// shut down by Linux after errors. XFS does not turn read-only: it shuts down, keeps
 /// "rw" in the mount table, still answers statvfs, and fails everything else with an
 /// input/output error, even a look at its top folder (`look`, which reads nothing from
-/// the drive: that folder is always held in memory). Seen in 0.51.2 with an XFS HDD shut
-/// down: every job failed with "Input/output error" while the dashboard showed it healthy.
+/// the drive: that folder is always held in memory). Without this, a shut-down XFS drive
+/// fails every job with "Input/output error" while the dashboard shows it healthy.
 pub(crate) fn turned_read_only(
     mountinfo: &str,
     path: &Path,
@@ -785,14 +780,12 @@ pub(crate) fn turned_read_only(
 /// Whether the filesystem mounted at `path` is itself read-only, from a mountinfo list:
 /// the filesystem's own options (after the " - ", its type and its source), never the
 /// mount's (the sixth field). This collector runs with ProtectSystem=strict, so in its
-/// own view every drive is a read-only mount, and statvfs (ST_RDONLY) says so too: every
-/// server with a drive of its own showed "turned read-only" for the SSD and the HDD, as
-/// critical alerts (seen on the rig, 0.46.2 and 0.46.3). What Linux does after write
-/// errors is turn the filesystem read-only, which shows here. The last line for the
-/// folder counts (a later mount covers an earlier one).
+/// own view every drive is a read-only mount, and statvfs (ST_RDONLY) says so too:
+/// reading those would raise a false "turned read-only" alert for every drive. What
+/// Linux does after write errors is turn the filesystem read-only, which shows here. The
+/// last line for the folder counts (a later mount covers an earlier one).
 /// Newer Linux (6.12 and later) no longer marks an ext4 that met errors "ro": it stays
-/// "rw" with "emergency_ro" among its options, and refuses every write (seen in 0.51.1,
-/// a test drive turned read-only part-way through the nightly app backup).
+/// "rw" with "emergency_ro" among its options, and refuses every write.
 const READ_ONLY_OPTIONS: [&str; 2] = ["ro", "emergency_ro"];
 pub(crate) fn filesystem_read_only(mountinfo: &str, path: &Path) -> bool {
     let wanted = path.to_string_lossy();
@@ -839,7 +832,7 @@ pub fn file(path: &Path) -> Result<File> {
 }
 /// Open `path` to read, following no link anywhere in it. `safe` checks each folder of
 /// the path first, but a folder someone can write to could be swapped for a link right
-/// after that check (the audit of 0.45.6): the kernel's openat2 with RESOLVE_NO_SYMLINKS
+/// after that check: the kernel's openat2 with RESOLVE_NO_SYMLINKS
 /// refuses a link in any part of the path as it opens. On a kernel without it (before
 /// 5.6) or where it is blocked, the last part alone is opened without following a link.
 fn open_read_no_links(path: &Path) -> Result<File> {
@@ -935,7 +928,7 @@ pub fn atomic_json(path: &Path, v: &Value) -> Result<()> {
 }
 /// The SHA-256 of a copy just written, read from the drive, not from Linux's memory: the
 /// file written out and its cached pages dropped first. Read back without this, a drive
-/// that does not keep what it is given (a fake-capacity or failing USB drive) passed.
+/// that does not keep what it is given (a fake-capacity or failing USB drive) would pass.
 pub fn digest_landed(path: &Path) -> Result<String> {
     let f = file(path)?;
     f.sync_data()?;
@@ -1090,9 +1083,8 @@ pub fn lock(path: &Path) -> Result<File> {
     Ok(f)
 }
 /// How `lock` begins what it says when another job holds the lock. Any other failure
-/// (the drive turned read-only, say) is no other job, and waiting hours for it helped
-/// nothing. It read "Job already running or unsafe lock" before, which told a beginner
-/// neither which job nor what to do (deep check, D4).
+/// (the drive turned read-only, say) is not another job, and waiting hours for it would
+/// help nothing.
 const LOCK_BUSY: &str = "Another job is running";
 fn busy(e: &Error) -> bool {
     e.to_string().starts_with(LOCK_BUSY)
@@ -1214,7 +1206,7 @@ pub static OPERATION_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(
 /// without an error (main.rs), so no alert is sent, and it runs at its next time.
 pub const POSTPONED: &str = "Postponed: setup is running";
 /// The same for a nightly job that gave way to a change on the Drives page, an upgrade or
-/// a drive move (T1-22): no failure, it runs at its next time.
+/// a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
     "Postponed: a change on the Drives page, an upgrade or a drive move is at work";
 pub fn postponed(e: &Error) -> bool {
@@ -1230,10 +1222,10 @@ pub fn shared_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Re
 }
 /// `shared_lock_wait` for the nightly jobs (the backups, the photo copy, the USB copy and
 /// the monthly update): they also give way to a change on the Drives page, an upgrade or
-/// a drive move, which hold the operation lock (T1-22: the app backup started during an
-/// erase from the Drives page, and the erase's setup refused three steps). They wait as
-/// they do for setup, then are postponed (rc 0, never "failed") to their next time. A job
-/// started by the one holding it (none is today) is not held up by it.
+/// a drive move, which hold the operation lock (a backup running during an erase from the
+/// Drives page would make the erase's steps fail). They wait as they do for setup, then
+/// are postponed (rc 0, never "failed") to their next time. A job started by the one
+/// holding it (none is today) is not held up by it.
 pub fn nightly_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Result<File> {
     lock_wait_giving_way(
         path,
@@ -1357,10 +1349,10 @@ fn parent_of(pid: u32) -> Option<u32> {
 ///
 /// /proc/locks names a file by its filesystem's device number and its inode, but on
 /// Btrfs that device is not the one stat() gives (each subvolume shows a device of its
-/// own), so they never matched and setup was never recognised there. So the device is
-/// not compared: a holder found by inode counts only when one of its open files is this
-/// lock file (compared through stat on both sides) and the kernel lists a lock on that
-/// very open file (its fdinfo "lock:" line).
+/// own), so they would never match and setup would never be recognised there. So the
+/// device is not compared: a holder found by inode counts only when one of its open files
+/// is this lock file (compared through stat on both sides) and the kernel lists a lock on
+/// that very open file (its fdinfo "lock:" line).
 fn held_by(path: &Path, setup: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let (Ok(lock), Ok(setup)) = (fs::metadata(path), fs::metadata(setup)) else {
@@ -1451,8 +1443,8 @@ pub fn current_stage() -> String {
 }
 /// A short, safe reason for reports and the dashboard: one line, printable, at most
 /// 300 characters, with anything that looks like a password or key removed. A closing
-/// full stop is left off (an ellipsis is kept), as in every reason the runtime writes:
-/// the messages that add a sentence after it ("…. No success recorded.") showed two.
+/// full stop is left off (an ellipsis is kept), as in every reason the runtime writes, so
+/// a message that adds a sentence after it ("{reason}. No success recorded.") shows one.
 pub fn sanitize(text: &str) -> String {
     let secret =
         regex::Regex::new(r"(?i)\b([a-z_]*(pass(word)?|secret|token|key)[a-z_]*)\s*[=:]\s*\S+")
@@ -1472,8 +1464,8 @@ pub fn sanitize(text: &str) -> String {
     }
 }
 /// A file's name for a message: a line break or other control character in it written
-/// as "\\n" and the like. sanitize keeps a reason's last line, so a name with a line
-/// break cut the message there, and it named another file (deep check plan 204).
+/// as "\\n" and the like. sanitize keeps a reason's last line, so a raw line break in a
+/// name would cut the message there and leave it naming another file.
 pub fn printable(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
@@ -1513,8 +1505,8 @@ pub(crate) fn shortened(text: &str, max: usize) -> String {
 thread_local! {
     /// The last part of the error output (stderr) of the last command this thread ran,
     /// sanitized; kept so a failure can say why instead of only that it failed. One for
-    /// each thread: a single one for the whole program was replaced by another thread's
-    /// command in between, and a failure named that command's reason instead of its own.
+    /// each thread, so a command another thread runs in between cannot replace it and give
+    /// a failure that command's reason instead of its own.
     static LAST_STDERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 pub fn last_stderr() -> String {
@@ -1737,9 +1729,9 @@ pub fn mounted(path: &Path) -> bool {
 /// "UUID FSTYPE SOURCE" for the mount in effect at `path`, as findmnt prints them, read
 /// from the kernel's mount table and the /dev/disk/by-uuid links. Nothing on the drive is
 /// read, so it answers at once while findmnt (which reads the filesystem's label block)
-/// can wait on a drive a backup saturates (the 0.47.10 round: killed after its 8 s, the
-/// dashboard then called the HDD missing and every backup blocked). None when nothing is
-/// mounted at `path`; the UUID is empty when no link names the device (a network share).
+/// can wait on a drive a backup saturates (killed after its 8 s, it would make the
+/// dashboard call the HDD missing and block every backup). None when nothing is mounted
+/// at `path`; the UUID is empty when no link names the device (a network share).
 pub fn mount_table_entry(path: &Path) -> Option<String> {
     let table = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
     mount_table_entry_in(&table, path, Path::new("/dev/disk/by-uuid"))
@@ -1771,7 +1763,7 @@ pub(crate) fn mount_table_entry_in(table: &str, path: &Path, by_uuid: &Path) -> 
     };
     // A mount of a folder within the filesystem (a Btrfs subvolume, a bind mount) is shown
     // by findmnt as SOURCE[/that/folder]; the drive check reads the subvolume from there,
-    // so the answer without findmnt says it the same way (the review of 0.47.10).
+    // so the answer without findmnt says it the same way.
     if inside == "/" {
         Some(format!("{uuid} {fstype} {source}"))
     } else {
@@ -1883,7 +1875,7 @@ mod media_answer_tests {
         assert!(media_services(&without).is_empty());
     }
 
-    /// Free placement (0.50.0): a row's data on any drive under "storage", by the folder
+    /// Free placement: a row's data on any drive under "storage", by the folder
     /// setup names (tests/test_placement.py has setup's side of the same rules).
     #[test]
     fn data_may_be_on_any_drive_the_settings_list() {
@@ -1910,8 +1902,8 @@ mod media_answer_tests {
         );
         assert!(drive_folder(&cfg, "d4").is_none());
         assert_eq!(drives_in_use(&cfg), ["d3"]);
-        // Coordinator (1) after T1-19: a drive holding only a folder the Media folders page
-        // made (part C) is watched too, after the drives in use; the jobs' list is as it was.
+        // A drive holding only a folder the Media folders page made is watched too, after
+        // the drives in use; the jobs' list leaves it out.
         let mut made = cfg.clone();
         made["storage"]["d4"] = json!({"uuid": "d"});
         made["placement"] = json!({"movies": {"extra": [{"path": "/mnt/nekoserver-drives/d4/media/movies", "made": "d4"},
@@ -1964,7 +1956,7 @@ mod media_answer_tests {
             &here,
             &here.join("no-such-folder-here")
         ));
-        // An app installed on another drive (0.50.0): that drive is checked by every job too.
+        // An app installed on another drive: that drive is checked by every job too.
         let placed = json!({"storage": {"d4": {"uuid": "u4"}, "d3": {"uuid": "u3"}},
             "locations": {"photos": "d3"}, "installed": {"immich": "d4", "jellyfin": "d4", "x": "nowhere"}});
         assert_eq!(drives_in_use(&placed), ["d3", "d4"]);
@@ -2006,7 +1998,7 @@ mod media_answer_tests {
             &json!({"storage": {"data_ssd": apps, "media_hdd": apps}})
         ));
         assert!(!roles_share_one_filesystem(&json!({})));
-        // One drive of their own (gate run B0d): the same rule, and its mount is known.
+        // One drive of their own: the same rule, and its mount is known.
         let apps = role(
             "/mnt/nekoserver-drives/one/nekoserver/apps",
             "/nekoserver/apps",
@@ -2109,8 +2101,8 @@ mod media_answer_tests {
         assert!(!media_wanted(&none) && media_services(&none).is_empty() && !immich_wanted(&none));
         let every = with(json!({"photos": true, "movies": true, "music": true}));
         assert_eq!(media_services(&every), all);
-        // A group with no answer is on; the one yes/no of before switches off the groups
-        // that have none of their own, and a group's own answer wins over it.
+        // A group with no answer is on; the single older yes/no ("wanted") switches off
+        // the groups that have none of their own, and a group's own answer wins over it.
         assert!(
             media_wanted(&json!({})) && immich_wanted(&json!({"photos": {"deploy_immich": true}}))
         );
@@ -2245,7 +2237,7 @@ mod lock_tests {
             "A fairly long sentence here".repeat(10)
         );
         // Cut inside a quote: the quote is closed, and main.rs's ". No success recorded."
-        // then never follows "…" directly ("…." before).
+        // then never follows "…" directly (no "….").
         let quoted = format!(
             "{}; when no good copy is left it offers \"accept that this saved copy is lost\" (kept)",
             "To settle it, run the repair".repeat(9)
@@ -2264,7 +2256,7 @@ mod lock_tests {
         let words = sanitize(&"word ".repeat(100));
         assert!(words.ends_with("word…"), "{words}");
         // A closing full stop is left off, so "{reason}. No success recorded." shows one
-        // (IT-10: "…could use either one.. No success recorded."); an ellipsis stays.
+        // instead of two; an ellipsis stays.
         assert_eq!(
             sanitize("Linux could use either one."),
             "Linux could use either one"
@@ -2286,11 +2278,9 @@ mod lock_tests {
             "{error}"
         );
     }
-    /// Each thread's failure names its own command's error output. It was one value for the
-    /// whole program, so a command run by another thread in between replaced it: seen on
-    /// CI, where cargo runs the tests on many threads and the test above got "sh exited with
-    /// 3" without its "No space left on device". The control service and the dashboard run
-    /// commands on several threads too.
+    /// Each thread's failure names its own command's error output, even when another
+    /// thread runs a command in between. Cargo runs the tests on many threads, and the
+    /// control service and the dashboard run commands on several threads too.
     #[test]
     fn a_failure_names_its_own_commands_output_not_another_threads() {
         use std::sync::Barrier;
@@ -2322,8 +2312,8 @@ mod lock_tests {
     }
     #[test]
     fn the_mount_table_answers_like_findmnt_without_reading_the_drive() {
-        // 0.47.10: findmnt killed after its timeout on a saturated drive made the
-        // dashboard call the HDD missing; the kernel's table says what is mounted.
+        // findmnt can be killed after its timeout on a saturated drive, which would make
+        // the dashboard call the HDD missing; the kernel's table says what is mounted.
         let root = scratch("mount-table");
         let device = root.join("sdz1");
         fs::write(&device, b"").unwrap();
@@ -2431,9 +2421,8 @@ mod lock_tests {
         directory(&root.join("gone/backups"), 0o755).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
-    /// Deep check 528, on loop drives: a USB drive unplugged between the check before a
-    /// write and the write failed the weekly copy with ".neko-part is missing (No such
-    /// file or directory)", not saying the drive was gone.
+    /// A USB drive unplugged between the check before a write and the write itself is
+    /// reported as gone, not as ".neko-part is missing (No such file or directory)".
     #[test]
     fn a_step_that_fails_after_the_drive_went_away_says_the_drive_is_gone() {
         use std::os::unix::fs::MetadataExt;
@@ -2487,9 +2476,8 @@ mod lock_tests {
         assert!(error.contains("Input/output error"), "{error}");
         assert!(error.starts_with("Filesystem or process operation failed"));
     }
-    /// Deep check 217 (the real `copy` command, five weeks against a USB stand-in with
-    /// 3 MB free): each week said only "Filesystem or process operation failed: No space
-    /// left on device (os error 28)".
+    /// A full drive (the real `copy` command against a drive with 3 MB free) is said in
+    /// plain words with what to do, not only "No space left on device (os error 28)".
     #[test]
     fn a_full_drive_is_said_in_words_with_what_to_do() {
         for full in [libc::ENOSPC, libc::EDQUOT] {
@@ -2590,9 +2578,8 @@ mod lock_tests {
         assert_eq!(mount_in_effect(0, "\n"), None);
     }
 
-    /// D3: the music backup, the heartbeat and the notifications failed with only
-    /// "Filesystem or process operation failed: No such file or directory (os error 2)",
-    /// and a damaged file with a bare "Invalid JSON": which file, nobody could tell.
+    /// A missing or damaged file is named in the error, never only "No such file or
+    /// directory (os error 2)" or a bare "Invalid JSON".
     #[test]
     fn a_missing_or_damaged_file_and_a_missing_program_are_named() {
         let root = scratch("named-files");
@@ -2659,10 +2646,8 @@ mod lock_tests {
         );
         let _ = fs::remove_dir_all(root);
     }
-    /// D4: a job that found the lock taken said "Job already running or unsafe lock",
-    /// also in its "Waiting for another NekoServer job to finish (...)" line. It now says
-    /// which job is at work (when the kernel can tell), that only one runs at a time,
-    /// and what happens next.
+    /// A job that finds the lock taken says which job is at work (when the kernel can
+    /// tell), that only one runs at a time, and what happens next.
     #[test]
     fn a_taken_lock_is_said_in_words_with_the_job_that_holds_it() {
         let root = scratch("lock-words");
@@ -2795,7 +2780,7 @@ sys.stdin.read()",
             vec![me]
         );
         // Btrfs: /proc/locks shows the filesystem's device (00:5b), stat() the
-        // subvolume's (00:64). The holder is still found (QA-02).
+        // subvolume's (00:64). The holder is still found.
         let btrfs = format!("1: FLOCK  ADVISORY  WRITE {me} 00:5b:{} 0 EOF", meta.ino());
         assert_eq!(lock_holders(&btrfs, meta.ino()), vec![me]);
         assert!(lock_holders(&btrfs, meta.ino() + 1).is_empty());
@@ -2811,7 +2796,7 @@ sys.stdin.read()",
         assert!(!holds_lock_on(me, free.dev(), free.ino()));
         drop(open);
         let short = Duration::from_millis(50);
-        // Another job (no setup lock open) still holds it after the wait: a failure, as before.
+        // Another job (no setup lock open) still holds it after the wait: a failure.
         fs::write(&setup, b"").unwrap();
         let other = shared_lock_wait_with(&shared, &setup, short, short).unwrap_err();
         assert!(
@@ -2830,14 +2815,14 @@ sys.stdin.read()",
         assert!(shared_lock_wait_with(&shared, &setup, Duration::from_secs(5), short).is_ok());
         let _ = fs::remove_dir_all(root);
     }
-    /// T1-22: the nightly jobs give way to a change on the Drives page (an upgrade, a drive
-    /// move) that holds the operation lock, and are postponed, not failed; one started by
-    /// the holder itself is not held up, and a wait that looks at no operation lock
-    /// (drive-return) takes the lock as before.
+    /// The nightly jobs give way to a change on the Drives page (an upgrade, a drive move)
+    /// that holds the operation lock, and are postponed, not failed; one started by the
+    /// holder itself is not held up, and a wait that looks at no operation lock
+    /// (drive-return) takes the lock as usual.
     #[test]
     fn a_nightly_job_gives_way_to_a_drives_job_and_is_postponed_not_failed() {
         // No program is started and no operation lock is taken here (the check is given):
-        // a child of this test kept other tests' locks for a moment (release-1.0.1 dd36ce3).
+        // a child forked by this test would hold other tests' locks for a moment.
         let root = scratch("t1-22");
         let (shared, setup) = (root.join("recovery.lock"), root.join("setup.lock"));
         fs::write(&setup, b"").unwrap();
@@ -2921,9 +2906,9 @@ sys.stdin.read()",
         shell.wait().unwrap();
         assert!(!setup_held(&setup));
     }
-    /// QA-02 on a real filesystem: the folder in NEKO_LOCKDIR (a Btrfs subvolume, say;
-    /// skipped without it). This process holds the shared lock there and has setup's own
-    /// lock open, as setup does: a waiting job is postponed, not failed.
+    /// Setup holding the lock on a real filesystem: the folder in NEKO_LOCKDIR (a Btrfs
+    /// subvolume, say; skipped without it). This process holds the shared lock there and
+    /// has setup's own lock open, as setup does: a waiting job is postponed, not failed.
     #[test]
     fn setup_holding_the_lock_is_recognised_on_the_filesystem_in_neko_lockdir() {
         let Some(dir) = std::env::var_os("NEKO_LOCKDIR") else {
@@ -2939,9 +2924,9 @@ sys.stdin.read()",
         let waited = shared_lock_wait_with(&shared, &setup, Duration::from_secs(60), short);
         assert!(postponed(&waited.unwrap_err()));
     }
-    /// Deep check plan 192: on an SSD turned read-only the jobs' lock file can't be made,
-    /// and the nightly music backup waited 3 hours "for another NekoServer job to finish
-    /// (Read-only file system)". Only a lock another job holds is waited for.
+    /// On an SSD turned read-only the jobs' lock file can't be made; that is not another
+    /// job, so it fails at once instead of waiting hours. Only a lock another job holds is
+    /// waited for.
     #[test]
     fn a_lock_that_cannot_be_made_is_not_waited_for() {
         let root = std::env::temp_dir().join(format!("neko-lock-made-{}", std::process::id()));

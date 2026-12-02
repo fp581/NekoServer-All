@@ -23,8 +23,8 @@ fn label(id: &str) -> Option<String> {
         "media-stale" => return Some("Media connection checks are stale".into()),
         "media-failure" => return Some("Media connection checks failed".into()),
         "backup-key" => return Some("Monthly backups keep the app passwords unencrypted".into()),
-        // One id for a sign-in that ran out and one never made (collect.rs, alerts): the
-        // phone said "signed out" to a server that was never signed in (deep check 497).
+        // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
+        // the label must not say "signed out" to a server that was never signed in.
         "tailscale:login" => return Some("Phone access needs a Tailscale sign-in".into()),
         "tailscale:off" => return Some("Phone access is off: Tailscale needs you".into()),
         "tailscale:expiry" => {
@@ -76,8 +76,8 @@ fn label(id: &str) -> Option<String> {
     if kind == "share" {
         // share:<what it holds> (collect.rs share_alerts): a folder of the person's own
         // on a network share (films or music used where they are), not answering, with
-        // the apps that use it stopped. The dashboard said it as urgent and the phone
-        // never heard of it: it had no label (deep check 497).
+        // the apps that use it stopped. Without a label here the phone would never hear of
+        // it, though the dashboard shows it as urgent.
         let plain = !key.is_empty()
             && key.len() <= 20
             && key
@@ -197,7 +197,7 @@ fn settings(cfg: &Value, key: &str, default: u64, low: u64, high: u64) -> Result
     Ok(n)
 }
 /// How old the collector's snapshot may be: what it says itself (collect.rs late_after,
-/// the page's and acceptance's answer too); a snapshot from before it said so, the most
+/// the page's and acceptance's answer too); for a snapshot that does not say, the most
 /// it could be (a 5-minute interval).
 fn max_age(s: &Value) -> f64 {
     s["late_after"]
@@ -278,7 +278,7 @@ fn recovered_apps_and_jobs(s: &Value, unknown: &mut BTreeSet<String>) {
         // Running, healthy and answering (as the dashboard shows it): only then recovered.
         // "responding" is true only when the hourly check reached the app and it answered;
         // null (no current check yet, or the app restarted since the last one) is not
-        // evidence, so the alert waits for the next check (the review of 0.47.9).
+        // evidence, so the alert waits for the next check.
         if row["state"] == "running"
             && !["unhealthy", "starting"].contains(&row["health"].as_str().unwrap_or(""))
             && row["responding"] == true
@@ -541,8 +541,8 @@ fn reminder(entry: &Value, level: &str) -> bool {
 /// ntfy's priority for one message: 5 (urgent: long vibrations, and through the phone's
 /// quiet hours where it allows) only for an urgent problem that is new or newly urgent; 3
 /// (the phone's normal sound) for other news; 2 (low: no sound or vibration) when the
-/// message holds only reminders. The reminders went at 5 too, so a problem first sent at
-/// 3 am woke the house again at 3 am every night until it was fixed (deep check 497).
+/// message holds only reminders, so a problem first sent at 3 am does not wake the house
+/// again at 3 am every night until it is fixed.
 fn priority(events: &[(String, bool, String)], entries: &Value) -> u8 {
     let news: Vec<_> = events
         .iter()
@@ -673,8 +673,8 @@ fn problem_due(
         || (level == "critical" && row["sent_level"] == "warning");
     due && (now - first >= debounce as f64 || id.starts_with("mount:"))
 }
-/// A recovery is sent once it lasted as long as a problem must before it is sent: one
-/// that lasted a moment sent RECOVERED, then the alert again (deep check 306).
+/// A recovery is sent once it lasted as long as a problem must before it is sent, so one
+/// that lasts a moment does not send RECOVERED and then the alert again.
 fn recovery_due(entry: &mut Value, now: f64, debounce: u64) -> bool {
     let cleared = entry["cleared_at"]
         .as_f64()
@@ -703,8 +703,8 @@ fn report(runtime: &Path, state: &Value, now: f64, pending: usize) -> Result<()>
     )
 }
 /// How many alerts the delivery record (delivery.json) says are waiting to be sent. A
-/// test message sends none of them, so `notify --test` keeps the number: it wrote
-/// "pending 0" over alerts that were still waiting (deep check, D9).
+/// test message sends none of them, so `notify --test` keeps the number instead of
+/// writing "pending 0" over alerts that are still waiting.
 fn still_waiting(runtime: &Path) -> usize {
     common::json(&runtime.join("delivery.json"), 64000)["pending"]
         .as_u64()
@@ -722,8 +722,8 @@ fn delivery_due(next_attempt: &Value, now: f64) -> bool {
 const STATE_LIMIT: usize = 256_000;
 /// What alerts were sent and when, from `path` (state.json). A file that is not valid JSON
 /// (cut short by a power cut, edited by hand) is set aside beside it, with the date in its
-/// name, and the alerts start fresh: before, every run failed with "Invalid JSON" for good,
-/// naming no file, and the dashboard showed the alerts only as stale.
+/// name, and the alerts start fresh. Otherwise every run would fail with "Invalid JSON"
+/// for good, and the dashboard would show the alerts only as stale.
 fn alert_state(path: &Path, now: f64) -> Result<Value> {
     if !path.exists() {
         return Ok(json!({}));
@@ -743,10 +743,9 @@ fn alert_state(path: &Path, now: f64) -> Result<Value> {
     );
     Ok(json!({}))
 }
-/// What `notify --test` says in the terminal. It said nothing when the test was taken,
-/// and only "Notification delivery failed" when it was not (0.51.2 user check): the
-/// person could not tell what happened, nor that a test the server took is not yet one
-/// that arrived (an alert server takes a topic name with a typo in it just the same).
+/// What `notify --test` says in the terminal: whether the alert server took the test, and
+/// that a test the server took is not yet one that arrived (an alert server takes a topic
+/// name with a typo in it just the same), so the person knows what to check.
 const TEST_TAKEN: &str = "The alert server accepted the test message. Look at your phone: a message from NekoServer saying \"NekoServer test\" should be there. If it is not, check that the ntfy app follows exactly the same address, and that the phone lets ntfy show notifications (NOTIFICATIONS.md says how to change the address).";
 const TEST_NOT_TAKEN: &str = "The test message was not sent: the alert server turned it down or could not be reached. Check that this server is connected to the internet, and the alert address and access token (NOTIFICATIONS.md says how to change them)";
 /// The test's outcome as the words to print, or the error that says what to check.
@@ -756,8 +755,8 @@ fn test_said(sent: Result<()>) -> Result<&'static str> {
 }
 /// The alert record after `notify --test`. A test the server took while alerts were
 /// failing proves it can be reached again: the alerts still waiting go at the next run
-/// (within a minute). Before, they waited out the retry delay (up to an hour after a long
-/// network outage) while the record already said "pass" (deep check 372).
+/// (within a minute), instead of waiting out the retry delay (up to an hour after a long
+/// network outage) while the record already says "pass".
 fn after_test(old: Value, taken: bool, now: f64) -> Value {
     let mut state = if old.is_object() { old } else { json!({}) };
     state["format"] = json!("neko-notifications-v1");
@@ -921,8 +920,8 @@ fn record_failed(state: &mut Value, now: f64) {
 }
 #[cfg(test)]
 mod tests {
-    /// Deep check 372 (a stand-in alert server stopped, then started again): a test the
-    /// server took left the waiting alert behind its retry delay, under "pass".
+    /// A stand-in alert server stopped, then started again: a test the server takes sends
+    /// the waiting alerts at the next run instead of leaving them behind the retry delay.
     #[test]
     fn a_test_taken_after_failures_lets_the_waiting_alerts_go_at_the_next_run() {
         let failing = json!({"format":"neko-notifications-v1","entries":{},"attempts":7,
@@ -941,9 +940,9 @@ mod tests {
             1000.0
         ));
     }
-    /// Deep check 879: with the internet down for a day the dashboard told the person to
-    /// run setup again, as for an alert server that refuses the topic or token. A server
-    /// not reached at all (here a port nothing listens on, with the real curl) is told apart.
+    /// A server not reached at all (here a port nothing listens on, with the real curl) is
+    /// told apart from one that refuses the topic or token, so an internet outage does not
+    /// tell the person to run setup again.
     #[test]
     fn an_alert_server_not_reached_is_told_from_one_that_refuses() {
         let runtime =
@@ -957,8 +956,8 @@ mod tests {
         assert_eq!(why_not_sent(&refused), json!("refused"));
         assert_eq!(why_not_sent(&Ok(())), Value::Null);
     }
-    /// D9: `notify --test` wrote "pending 0" to the delivery record while alerts were
-    /// still waiting to be sent (a test sends none of them).
+    /// `notify --test` keeps the delivery record's count of alerts still waiting to be
+    /// sent (a test sends none of them), never writing "pending 0" over it.
     #[test]
     fn a_test_message_keeps_the_number_of_alerts_still_waiting() {
         let runtime =
@@ -986,7 +985,7 @@ mod tests {
         assert!(test_branch.contains("report(runtime, &state, now, still_waiting(runtime))"));
         std::fs::remove_dir_all(&runtime).unwrap();
     }
-    /// Deep check 249: a home-network address that changed reaches the phone too, and is
+    /// A home-network address that changed reaches the phone too, and is
     /// not called recovered while the connections can't be listed.
     #[test]
     fn a_changed_home_address_is_sent_and_recovers_only_when_seen() {
@@ -1001,9 +1000,8 @@ mod tests {
         let (_, unknown, _) = observations(&s, 2000.);
         assert!(!unknown.contains("home-network"));
     }
-    /// 0.51.2 user check (a typo in the topic name, then the documented test command
-    /// against a local ntfy stand-in): a test the server took printed nothing, one it did
-    /// not take only "Notification delivery failed".
+    /// The documented test command against a local ntfy stand-in, with a typo in the topic
+    /// name: the terminal says clearly whether the server took the test and what to check.
     #[test]
     fn the_test_command_says_what_happened_and_what_to_check() {
         let taken = test_said(Ok(())).unwrap();
@@ -1022,8 +1020,8 @@ mod tests {
             assert!(said.contains("NOTIFICATIONS.md says how to change"));
         }
     }
-    /// Seen with `nekoserver-runtime notify` on 0.51.2: a state.json cut short failed
-    /// every run with "Invalid JSON", forever, naming no file.
+    /// A state.json cut short is set aside and the alerts start fresh, instead of every
+    /// run failing with "Invalid JSON".
     #[test]
     fn a_damaged_alert_state_is_set_aside_with_its_date_and_alerts_start_fresh() {
         let dir = std::env::temp_dir().join(format!("neko-notify-state-{}", std::process::id()));
@@ -1134,8 +1132,8 @@ mod tests {
     fn snapshot(now: f64, alerts: Value) -> Value {
         json!({"format":"neko-dashboard-v1","generated_at":now,"alerts":alerts,"applications":[{"id":"sonarr","state":"running","health":"healthy","responding":true}],"storage":[],"backups":[],"media":{"status":"current"},"metrics":{"temperature":40}})
     }
-    /// 0.45.8: a Tailscale or outside-monitor state that could not be read cleared their
-    /// alerts, and "RECOVERED" was sent for a problem nobody had looked at.
+    /// A Tailscale or outside-monitor state that could not be read does not clear their
+    /// alerts: "RECOVERED" is never sent for a problem nobody has looked at.
     #[test]
     fn an_unreadable_sign_in_or_check_in_is_not_recovered() {
         let opened = |id: &str| {
@@ -1190,7 +1188,7 @@ mod tests {
             "{e:?}"
         );
     }
-    /// 0.46.0: a NAS connection recovers only when Linux says it is logged in again, and
+    /// A NAS connection recovers only when Linux says it is logged in again, and
     /// a connection no longer kept is dropped quietly; a read-only drive is not "back".
     #[test]
     fn a_nas_connection_recovers_only_when_logged_in_again() {
@@ -1280,7 +1278,7 @@ mod tests {
     }
     #[test]
     fn a_recovery_that_lasts_a_moment_sends_nothing() {
-        // Deep check 306: a problem that went away for one reading sent RECOVERED.
+        // A problem that goes away for one reading does not send RECOVERED.
         let sent = json!({"format":"neko-notifications-v1","entries":{"app:sonarr":{"last_sent":1000,"first_seen":900,"sent_level":"warning"}}});
         let alert = json!([{"id":"app:sonarr","level":"warning"}]);
         let (state, e) = plan(&snapshot(1100., json!([])), &sent, 1100., 180, 43200);
@@ -1377,9 +1375,9 @@ mod tests {
     }
     #[test]
     fn an_app_whose_answer_is_not_known_yet_has_not_recovered() {
-        // The review of 0.47.9: a missing or null "responding" (no current check, or the
-        // app restarted since the last one) counted as recovered; only a check that
-        // reached the app and got an answer does.
+        // A missing or null "responding" (no current check, or the app restarted since
+        // the last one) is not a recovery; only a check that reached the app and got an
+        // answer is.
         let previous =
             json!({"format":"neko-notifications-v1","entries":{"app:sonarr":{"last_sent":1000}}});
         for responding in [Value::Null, json!("maybe")] {
@@ -1481,7 +1479,7 @@ mod tests {
 mod review_tests {
     use super::*;
     /// Every alert the collector can raise, all at once: each one must have a label, or
-    /// the phone never hears about it (Tailscale signed out was dropped this way).
+    /// the phone never hears about it.
     #[test]
     fn every_collector_alert_can_reach_the_phone() {
         let mut both = vec![];
@@ -1558,9 +1556,9 @@ mod review_tests {
             "{events:?}"
         );
     }
-    /// Deep check 497 (a phone alert at 3 am: is it worth waking for?): the 12-hour
-    /// reminder of a problem already sent went at ntfy's urgent priority, like a new one,
-    /// so a problem first sent at night woke the phone at night every day it lasted.
+    /// The 12-hour reminder of a problem already sent goes at a low priority, not ntfy's
+    /// urgent one, so a problem first sent at night does not wake the phone every night
+    /// it lasts.
     #[test]
     fn only_a_new_urgent_problem_is_sent_as_urgent() {
         let snapshot = |now: f64, alerts: Value| json!({"format":"neko-dashboard-v1","generated_at":now,"alerts":alerts,"applications":[{"id":"sonarr","state":"running","health":"healthy","responding":true}],"storage":[],"backups":[],"media":{"status":"current"},"metrics":{"temperature":40}});
@@ -1594,9 +1592,9 @@ mod review_tests {
         let (state, events) = plan(&snapshot(1500., urgent), &warned, 1500., 0, 43200);
         assert_eq!(priority(&events, &state["entries"]), 5);
     }
-    /// Deep check 497: a shared folder of films on the network not answering (Jellyfin
-    /// stopped for it) was urgent on the dashboard and never reached the phone. It does
-    /// now, and is back only once its check says it answers again.
+    /// A shared folder of films on the network not answering (Jellyfin stopped for it)
+    /// reaches the phone, as it is urgent on the dashboard, and is back only once its check
+    /// says it answers again.
     #[test]
     fn a_shared_folder_that_does_not_answer_reaches_the_phone_and_recovers_on_evidence() {
         let snapshot = |shares: Value, alerts: Value| json!({"format":"neko-dashboard-v1","generated_at":1000.0,"alerts":alerts,"applications":[],"storage":[],"backups":[],"media":{"status":"current"},"metrics":{"temperature":40,"memory_percent":10},"shared_folders":{"shares":shares}});
@@ -1628,7 +1626,7 @@ mod review_tests {
         );
     }
 
-    /// Backup cards (0.52.0): their job and their reminder have labels for the phone;
+    /// Backup cards: their job and their reminder have labels for the phone;
     /// the reminder makes no sound, even when it is news; both go quietly away when the
     /// switch is turned off.
     #[test]
@@ -1653,7 +1651,7 @@ mod review_tests {
         );
     }
 }
-/// The short functions 0.52.2 split out of `run` (Sonar S3776): what a send records.
+/// The short functions split out of `run` to keep it simple: what a send records.
 /// `run` itself needs root; `plan` and `not_known_yet` are tested through `plan`.
 #[cfg(test)]
 mod split_helpers {
@@ -1696,8 +1694,8 @@ mod split_helpers {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): when a problem or a recovery is
-/// due, what proves a drive recovered, and the message's words.
+/// When a problem or a recovery is due, what proves a drive recovered, and the
+/// message's words.
 #[cfg(test)]
 mod split_tests {
     use super::*;

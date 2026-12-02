@@ -1,4 +1,4 @@
-//! The Drives page's list of disks (/api/status "disks", 1.0.1 contract §6): every disk
+//! The Drives page's list of disks (/api/status "disks"): every disk
 //! this PC has, and what it is to NekoServer, from lsblk and /dev/disk/by-id. It says what
 //! a disk is; whether one may be used or erased is the root tool's one refusal list
 //! (storage_jobs.py, look.json), never decided here.
@@ -38,9 +38,9 @@ pub fn extra(key: &str) -> bool {
 }
 
 /// Whether a block device lsblk calls a disk is a drive at all. Memory used as swap
-/// (zram0, on CachyOS, Fedora and others) is a "disk" to lsblk, mounted as [SWAP]: the
-/// Drives page showed it as a "System drive" of 8 GB (1.1.0, seen on a laptop). The same
-/// names setup's own drive list leaves out (drive_table.py, NOT_A_DRIVE).
+/// (zram0, on CachyOS, Fedora and others) is a "disk" to lsblk, mounted as [SWAP], and
+/// must not be shown as a "System drive". The same names setup's own drive list leaves
+/// out (drive_table.py, NOT_A_DRIVE).
 pub fn a_drive(kname: &str) -> bool {
     let name = kname.trim_end_matches(|c: char| c.is_ascii_digit());
     !(kname.len() > name.len() && ["zram", "ram", "nbd", "loop", "sr", "fd"].contains(&name))
@@ -265,7 +265,7 @@ mod tests {
     }
 
     /// Memory used as swap is a "disk" to lsblk, mounted as [SWAP] (zram0 on CachyOS and
-    /// Fedora): it is no drive, and was shown as a "System drive" (1.1.0).
+    /// Fedora): it is no drive, so it is not shown as a "System drive".
     #[test]
     fn memory_used_as_swap_is_not_a_drive() {
         let tree = json!({"blockdevices": [

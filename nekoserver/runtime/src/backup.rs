@@ -292,9 +292,9 @@ const NAME_MAX: usize = 255;
 /// Room kept for a version's date: `.neko-20261022T104800Z-9999`.
 const VERSION_TAG: usize = 27;
 /// Next to dated versions: the full name behind a shortened version stem ("names"), and
-/// since 0.28.7 which file each dated version belongs to ("versions"), so a restore never
-/// takes a file that only looks like a version (`report.neko-20261022T120000Z.txt`
-/// saved in its own right) for one.
+/// which file each dated version belongs to ("versions"), so a restore never takes a file
+/// that only looks like a version (`report.neko-20261022T120000Z.txt` saved in its own
+/// right) for one.
 pub(crate) const NAMES: &str = ".neko-names.json";
 /// The ledger's files at a tree's root: the ledger, its lock, its temporary copies and
 /// one set aside as unreadable (neko_common.not_backup_data says the same).
@@ -372,9 +372,9 @@ fn version_name(target: &Path, stamp: &str) -> PathBuf {
 const PATH_MAX: usize = libc::PATH_MAX as usize - 1;
 /// Whether a backup can keep `target`: its path, the partial copy written beside it first
 /// and a later dated version all stay within PATH_MAX. A file deep in folders with long
-/// names (synced from Windows, say) fitted where it is, but not in the backup's folder
-/// or not with the partial copy's longer name beside it: copying it failed with "File
-/// name too long" and stopped the whole run, so no file after it was ever backed up.
+/// names (synced from Windows, say) can fit where it is but not in the backup's folder,
+/// or not with the partial copy's longer name beside it. Such a file is left out and
+/// named; copying it would fail with "File name too long" and stop the whole run.
 fn path_fits(target: &Path) -> bool {
     let folder = target.parent().map_or(0, |p| p.as_os_str().len());
     let name = target.file_name().map_or(0, std::ffi::OsStr::len);
@@ -384,8 +384,7 @@ fn path_fits(target: &Path) -> bool {
     folder + 1 + longest <= PATH_MAX
 }
 /// What the job says about files left out by `path_fits` (`what`: "photo or video",
-/// "photos and videos"): one file is said as one (deep check 485: "1 photos and videos
-/// were not backed up ... Move them").
+/// "photos and videos"), with the grammar right for a single file.
 fn too_long_said((one, many): (&str, &str), files: &[String]) -> String {
     let mut shown = files
         .iter()
@@ -581,7 +580,7 @@ fn saved_versions(target: &Path) -> Result<Vec<(String, PathBuf)>> {
         .to_string_lossy()
         .to_string();
     let (stem, ext) = version_parts(&name);
-    // Versions saved before 0.28.5 kept the whole name even when it was very long.
+    // Older backups saved versions under the whole name, even a very long one.
     let plain = match name.rsplit_once('.') {
         Some((s, _)) if !s.is_empty() => s.to_string(),
         _ => name.clone(),
@@ -752,11 +751,10 @@ fn walk_listed<F: FnMut(&Path) -> Result<()>>(paths: Vec<PathBuf>, f: &mut F) ->
 const QUARANTINE: &str = "neko-damaged";
 /// How damage or a missing copy is settled, said with every such problem: until then
 /// the monthly check finds it again and the monthly snapshot and updates wait. The
-/// action comes first, before the list of files: the reason is cut at 300 characters
-/// where it is shown (the job report, the dashboard, the alerts, the journal), and the
-/// advice used to come last and was cut off. The choice is named as the recovery menu
-/// shows it (shared.json "recovery_menu"): 0.50.0 renamed it in the menu, and this kept
-/// naming a choice that was no longer there.
+/// action comes first, before the list of files, because the reason is cut at 300
+/// characters where it is shown (the job report, the dashboard, the alerts, the
+/// journal). The choice is named exactly as the recovery menu shows it (shared.json
+/// "recovery_menu"): keep the two in step.
 pub(crate) fn settle_advice() -> String {
     format!(
         "{SETTLE_START} sudo bash install.sh --recover  and choose \"{}\"",
@@ -916,8 +914,8 @@ pub fn save_integrity(data: &Path, section: &str, report: &Integrity, check: Che
     save_integrity_on(data, section, report, check, "")
 }
 /// `save_integrity` for a copy on the drive with UUID `drive` (the USB drive): what an
-/// earlier check found on another drive is never carried over to this one (the review of
-/// 0.47.2's sweep: after a new USB drive, the old one's full check, and its date, stayed).
+/// earlier check found on another drive is never carried over to this one, so a new USB
+/// drive does not inherit the old drive's full check or its date.
 pub fn save_integrity_on(
     data: &Path,
     section: &str,
@@ -1027,7 +1025,7 @@ fn record_kept(
 /// `kept_copy` just made or compared (its file), or, for a first copy (`target`) the
 /// quick check passed, only where no date is noted yet (copies from before dates were noted).
 /// The saved copy's own date stays the time it was written, which the quick checks go
-/// by; a restore gives the file this date back (D1).
+/// by; a restore gives the file this date back.
 fn date_kept(ledger: &mut Ledger, root: &Path, kept: &Kept, target: &Path, source: &Path) {
     let (file, only_missing) = match (&kept.file, &kept.sha256) {
         (Some(file), Some(_)) => (file.as_path(), false),
@@ -1073,8 +1071,8 @@ fn missing_from(root: &Path, ledger: &Ledger, report: &mut Integrity) -> Result<
     clear_partials(root)?;
     let present: std::collections::BTreeSet<String> =
         tree_files(root)?.into_iter().map(|(key, _)| key).collect();
-    // A record older than this archive folder is not this archive's (taken over from the
-    // USB drive's records by an earlier release, after a new HDD): the USB drive's own.
+    // A record older than this archive folder is not this archive's: it came from the USB
+    // drive's records (after a new HDD, say) and is the USB drive's own.
     let since = archive_birth(root).unwrap_or(f64::NEG_INFINITY);
     for (key, entry) in ledger.entries() {
         if present.contains(key) || report.missing.contains(key) {
@@ -1151,9 +1149,7 @@ fn save_inventory(root: &Path, live: &Inventory, ledger: &Ledger, what: &str) ->
     }
     problem
 }
-/// What a run whose files are those of the last list says. Every weekly run printed "the
-/// 100000 files are you have now the same as in the last list" (deep check 729: the
-/// verb was put after the count, before "you have now").
+/// What a run says when its files are the same as in the last list.
 fn unchanged_list_said(count: usize, list: &Path) -> String {
     let verb = if count == 1 { "is" } else { "are" };
     format!(
@@ -1492,10 +1488,9 @@ fn archive_birth(source: &Path) -> Option<f64> {
 /// by `histories_apart`): never taken back into the HDD archive's ledger, which would
 /// then expect the file on the HDD.
 const USB_ONLY: &str = "usb";
-/// The weekly copy's USB drive (found by its UUID) is not there. It said only "External
-/// drive missing" (0.51.2 user check: a failed USB drive replaced by a new one), so the
-/// person whose new drive was plugged in was not told how to choose it (STORAGE.md,
-/// "Another USB drive"). Its first words stay: known_fixes.py matches them.
+/// The weekly copy's USB drive (found by its UUID) is not there. The message says how to
+/// choose another drive (STORAGE.md, "Another USB drive"), as a failed USB drive is often
+/// replaced by a new one. Its first words stay: known_fixes.py matches them.
 pub(crate) const USB_MISSING: &str = "External drive missing: the USB backup drive chosen at setup is not plugged in. Plug it in. Replaced it with a new one? Remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run  sudo bash install.sh  to choose it";
 /// Whether the USB ledger records a dated version of `key` (`name.neko-<stamp>.ext` in
 /// the same folder) with this checksum.
@@ -1624,17 +1619,17 @@ fn names_on(dest: &Path) -> Result<std::collections::HashMap<String, String>> {
 }
 /// exFAT can't store `key` beside the names in `seen`: a name it refuses (`fat_safe`) or
 /// one that differs from another only in case. Without this check the weekly photo copy
-/// to an exFAT drive stopped at the first such name, and two photos named alike
-/// (`IMG_1.JPG`, `img_1.jpg`) shared one file there: the second was never copied, or
-/// each week one was "repaired" over the other.
+/// to an exFAT drive would stop at the first such name, and two photos named alike
+/// (`IMG_1.JPG`, `img_1.jpg`) would share one file there: the second never copied, or
+/// each week one "repaired" over the other.
 fn exfat_refuses(key: &str, seen: &mut std::collections::HashMap<String, String>) -> bool {
     !fat_safe(Path::new(key)) || case_clash(key, seen).is_some()
 }
-/// The photos an exFAT USB drive can't hold, kept on it (shared.json "left_out"): its
-/// checksum list and lists of files still name them, as the HDD's do, so a restore from
-/// the drive called them missing copies and offered to repair them, though they are safe
-/// on the HDD (deep check plan 191). On any other drive there is such a list only for
-/// photos whose path would be too long there (`path_fits`).
+/// The photos an exFAT USB drive can't hold, listed on it (shared.json "left_out"): its
+/// checksum list and lists of files still name them, as the HDD's do, so without this
+/// list a restore from the drive would call them missing copies and offer to repair
+/// them, though they are safe on the HDD. On any other drive there is such a list only
+/// for photos whose path would be too long there (`path_fits`).
 fn note_left_out(dest: &Path, exfat: bool, left: &[String]) -> Result<()> {
     let path = dest.join(common::shared("left_out", "file"));
     if !exfat {
@@ -1803,8 +1798,8 @@ fn version_notes(source: &Path) -> Result<(std::collections::BTreeSet<String>, V
             let named = String::from_utf8(common::bytes(path, 4096)?)
                 .map_err(|_| Error::new("Unreadable current-version note"))?;
             let folder = path.parent().unwrap_or(source);
-            // As mark_latest wrote it: trimmed, " song.mp3"'s current copy was never
-            // checked by checksum (deep check 476).
+            // The name exactly as mark_latest wrote it, not trimmed: a name with a leading space
+            // (" song.mp3") must still have its current copy checked by checksum.
             noted.insert(ledger_key(&folder.join(&named), source)?);
             notes.push(path.to_path_buf());
         }
@@ -1970,8 +1965,8 @@ impl UsbMirror {
             let usb = self.dest.join(&key);
             let intact = usb.is_file() && common::digest(&usb)? == expected;
             if intact && verified_at < self.archive_since {
-                // Recorded before this archive was made (taken over from the USB drive's
-                // records by an earlier release): the USB drive's own, never this archive's.
+                // Recorded before this archive was made: the USB drive's own history, never
+                // something this archive lost.
                 self.report.usb_only += 1;
             } else if intact {
                 self.report.missing.push(key);
@@ -2161,10 +2156,6 @@ pub(crate) fn is_nextcloud_internal(name: &str, known: Option<&str>) -> bool {
             .is_match(name),
     }
 }
-/// Add-only copy of each Nextcloud user's own files (`<user>/files`) to
-/// `dest/nextcloud/<user>/files`. Nextcloud's own folder (`internal`, see
-/// nextcloud_internal), trash, versions, caches and logs are skipped. A file that changes or disappears mid-copy (a live upload or
-/// delete) is skipped this week rather than failing the backup.
 /// exFAT (and FAT) refuse some names Linux allows: `"*:<>?\|`, control characters,
 /// and a trailing dot or space. Such files cannot be stored on that USB drive.
 fn fat_safe(relative: &Path) -> bool {
@@ -2222,9 +2213,9 @@ fn stored_spelling(shown: &str, seen: &std::collections::HashMap<String, String>
 /// files (`files`, the user's folder), its path as the drive spells it (below
 /// `<user>/`), where its copy is kept. None when both names are live (two files exFAT
 /// would merge). The caller takes it for the same file only while the drive still
-/// holds its content.
-/// Before, such a file was left out every week, and a restore "as of the last backup"
-/// brought back neither name though its content was on the drive (deep check, D8).
+/// holds its content. Without this, such a file would be left out every week, and a
+/// restore "as of the last backup" would bring back neither name though its content is
+/// on the drive.
 fn renamed_in_case(
     files: &Path,
     shown: &str,
@@ -2325,6 +2316,11 @@ impl CloudCopy {
         Some(out)
     }
 }
+/// Add-only copy of each Nextcloud user's own files (`<user>/files`) to
+/// `dest/nextcloud/<user>/files`. Nextcloud's own folder (`internal`, see
+/// nextcloud_internal), trash, versions, caches and logs are skipped. A file that changes
+/// or disappears mid-copy (a live upload or delete) is skipped this week rather than
+/// failing the backup.
 pub fn copy_cloud(
     cloud: &Path,
     dest: &Path,
@@ -2466,9 +2462,8 @@ struct CloudRun<'a> {
     clashes: Vec<String>,
     unreadable: Vec<String>,
     too_long: Vec<String>,
-    /// Files the drive has no room for: left out and named, like the too-long paths.
-    /// One such file used to stop the copy, and every file after it was never copied
-    /// (D11).
+    /// Files the drive has no room for: left out and named, like the too-long paths, so one
+    /// such file never stops the copy of every file after it.
     no_room: Vec<String>,
     skipped_files: Vec<String>,
     /// Which live file each kept spelling stands for.
@@ -2880,7 +2875,7 @@ pub(crate) fn nextcloud_version(data: &Path) -> Option<String> {
 }
 /// The weekly copy of Nextcloud's database (users, shares, calendars, contacts), on the
 /// HDD in backups/nextcloud-database with a note of the version that made it and its
-/// checksum; the newest CLOUD_DUMPS stay. Until 0.39.6 only the monthly snapshot held it.
+/// checksum; the newest CLOUD_DUMPS stay.
 fn nextcloud_dump(cfg: &Path, data: &Path, media: &Path) -> Result<String> {
     guard(cfg, data, media)?;
     let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
@@ -3069,7 +3064,7 @@ fn is_dump(app: &str, name: &str) -> bool {
 /// Where the weekly copy keeps the password list on the USB drive: a monthly snapshot's
 /// encrypted password archive with the key copy, certificate and manifest that open it
 /// (the recovery menu and `backup_secrets.py --restore` take such a folder as it is).
-/// Without it, a server whose SSD and HDD both broke had no password list anywhere.
+/// With it, a server whose SSD and HDD both break still has its password list.
 const USB_PASSWORDS: &str = "passwords";
 /// How many snapshots' password lists the USB drive keeps (the newest ones).
 static USB_PASSWORD_LISTS: std::sync::LazyLock<usize> =
@@ -3080,11 +3075,10 @@ const SECRETS_FILES: [(&str, &str); 3] = [
     ("secrets_key", crate::maintenance::SECRETS_KEY),
     ("secrets_cert", crate::maintenance::SECRETS_CERT),
 ];
-/// A monthly snapshot folder's name: the run's time and number. The time in
-/// microseconds: a monthly snapshot's name has them, and so have setup's password lists
-/// since 0.46.1; one made before, in seconds, is read as its microseconds, so the newest
-/// list is the newest whatever made it (the 0.46.0 review: older monthly lists outranked
-/// setup's newer one, and the USB drive's retention removed the new copy at once).
+/// A monthly snapshot folder's name: the run's time and number. The time is in
+/// microseconds, as in monthly snapshots and setup's password lists; an older name in
+/// seconds is read as its microseconds, so the newest list is the newest whatever made
+/// it, and the USB drive's retention never removes a newer list in favour of older ones.
 fn snapshot_stamp(name: &str) -> Option<u64> {
     let (stamp, number) = name.split_once('-')?;
     if number.is_empty() || !number.bytes().all(|c| c.is_ascii_digit()) {
@@ -3292,8 +3286,8 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
     let state = data.join(PASSWORD_LIST_STATE);
     let saved = common::json(&state, 64000);
     // Current: the passwords are as they were, and that list is the newest on the HDD and
-    // undamaged (each file still matches its manifest's checksum; the 0.46.0 review: a
-    // damaged list was kept as current, and every weekly USB copy was incomplete).
+    // undamaged (each file still matches its manifest's checksum). A damaged list is never
+    // current, or every weekly USB copy would stay incomplete.
     let current = saved["contents"].as_str() == Some(contents.as_str())
         && saved["run"]
             .as_str()
@@ -3620,8 +3614,8 @@ fn settled_report(
 }
 /// A report that fits in what is read back (common::REPORT_LIMIT): a partial run's list
 /// of what was left out (50 long Nextcloud paths, say) could pass it, and the next run
-/// read the report as empty and lost `last_success` (deep check 304). The list is
-/// shortened, its texts first, then its length; its count words stay.
+/// would then read the report as empty and lose `last_success`. The list is shortened,
+/// its texts first, then its length; its count words stay.
 fn report_that_fits(mut row: Value) -> Value {
     let size = |v: &Value| serde_json::to_vec(v).map_or(usize::MAX, |b| b.len());
     if size(&row) <= common::REPORT_LIMIT {
@@ -3685,8 +3679,8 @@ pub fn yielded(e: &Error) -> bool {
 }
 /// Said by a nightly or weekly job that waited its 3 hours while the monthly update
 /// still held the jobs' lock. On the 1st the monthly run keeps that lock for its whole
-/// run (up to 18 hours), so every job of that night failed with an alert, though nothing
-/// was wrong (deep check, D2). Not a failure: no alert, the report stays as it was.
+/// run (up to 18 hours), so the night's jobs cannot run though nothing is wrong. Not a
+/// failure: no alert, the report stays as it was.
 const MONTHLY_SKIP: &str = "Skipped for the monthly update";
 fn monthly_skip() -> Error {
     Error::new(&format!(
@@ -3755,8 +3749,8 @@ pub fn open_job(a: &crate::Args, limit: usize) -> Result<Job> {
     })
 }
 /// Where the settings say the drive `key` is mounted (`mount_key`). A drive Linux shut
-/// down after errors is said so: the look at its folder failed with only "Input/output
-/// error (os error 5)", for every job and Docker's start guard (deep check plan 208).
+/// down after errors is said so; otherwise the look at its folder fails with only
+/// "Input/output error (os error 5)", for every job and Docker's start guard.
 fn drive_mount(cfg: &Value, key: &str, mount_key: &str) -> Result<PathBuf> {
     let folder = cfg[mount_key].as_str().unwrap_or("");
     common::mount_path(folder).map_err(|e| {
@@ -3793,8 +3787,8 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
     ))
 }
 /// Before a job writes anything: every drive it may write takes new files (the SSD, the
-/// HDD and each drive something is placed on). A drive Linux turned read-only made the
-/// job fail part-way with only "Read-only file system (os error 30)" (deep check plan 192).
+/// HDD and each drive something is placed on). Otherwise a drive Linux turned read-only
+/// makes the job fail part-way with only "Read-only file system (os error 30)".
 fn drives_take_writes(cfgpath: &Path) -> Result<()> {
     let cfg = common::json(cfgpath, 64000);
     let mut drives = vec![];
@@ -3844,8 +3838,8 @@ pub struct Stage {
     pub payload: PathBuf,
 }
 /// A snapshot that failed is removed as the run ends: it is as big as a whole snapshot,
-/// and it stayed on the drive until the next night's run (deep check plan 203). A
-/// published one was renamed away; one cut off by a power cut is cleared by the next run.
+/// and would otherwise stay on the drive until the next night's run. A published one was
+/// renamed away; one cut off by a power cut is cleared by the next run.
 impl Drop for Stage {
     fn drop(&mut self) {
         if fs::symlink_metadata(&self.dir).is_ok_and(|m| m.is_dir()) {
@@ -3896,12 +3890,12 @@ pub fn publish_snapshot(
     common::prune_snapshots(root, keep, Some(&stage.name), protected)?;
     Ok(())
 }
-/// How many snapshots a nightly job keeps (0.50.0): a whole number from 1 to 7 (`keep`,
-/// from the job's settings, where setup wrote it). A count from before 0.50.0 outside
-/// that (up to 3650; 0 kept every snapshot) is kept to as before, but only when setup
-/// marked it as the earlier setting (`earlier` is true). Anything else is refused: the
-/// count comes back as 0, which removes nothing, with the reason to report. The backup
-/// itself still runs: a wrong number must never cost a night's backup, nor a backup.
+/// How many snapshots a nightly job keeps: a whole number from 1 to 7 (`keep`, from the
+/// job's settings, where setup wrote it). An older setting outside that range (up to
+/// 3650; 0 kept every snapshot) is still honoured, but only when setup marked it as the
+/// earlier setting (`earlier` is true). Anything else is refused: the count comes back
+/// as 0, which removes nothing, with the reason to report. The backup itself still runs:
+/// a wrong number must never cost a night's backup, nor a backup.
 pub fn keep_count(keep: &Value, earlier: &Value, setting: &str) -> (u64, Option<String>) {
     match keep.as_u64() {
         Some(count) if (1..=7).contains(&count) => (count, None),
@@ -3917,10 +3911,10 @@ pub fn keep_count(keep: &Value, earlier: &Value, setting: &str) -> (u64, Option<
 /// Room in `root` for a new snapshot: `needed` bytes free (its files plus a reserve).
 /// While the drive is short, the oldest snapshots are removed first, but the newest
 /// complete one always stays, as the one good backup. Still short: the error `short`
-/// gives (told what is free). Without this a full drive failed every night for good.
+/// gives (told what is free). Without this a full drive would fail every night.
 /// Nothing is removed when removing every older snapshot would still not make the room
-/// (a drive filled by something else: the films, say): the backups went, all but one,
-/// for a backup that could not be made anyway (deep check 419).
+/// (a drive filled by something else: the films, say): that would cost all backups but
+/// one for a backup that cannot be made anyway.
 /// Returns the names removed, for the report (`short_history`).
 pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> Result<Vec<String>> {
     make_room_with(
@@ -3989,9 +3983,8 @@ fn make_room_with(
     }
 }
 /// The error of a backup that failed after `make_room` had removed snapshots (`removed`)
-/// for it: the reason, and that older backups went for a backup that was not made (review
-/// of 0.51.2: the run failed with only its own reason, and the dashboard still showed the
-/// history as whole). Unchanged when nothing was removed.
+/// for it: the reason, and that older backups went for a backup that was not made, so
+/// the dashboard does not show the history as whole. Unchanged when nothing was removed.
 pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error {
     if removed.is_empty() {
         return error;
@@ -4010,8 +4003,8 @@ pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error
 /// run is done in part, so the dashboard shows the history is shorter than believed.
 /// Nothing when the kept number is still there (the removed ones were beyond it). With
 /// `keep` 0 (every snapshot is kept, or the count was refused) any snapshot removed for
-/// room is one the settings kept: it is said too (deep check 419: such a run ended
-/// "pass", or with "no older backup was removed", the opposite of what it did).
+/// room is one the settings kept: it is said too, so such a run never reads as a plain
+/// "pass" or as "no older backup was removed".
 pub fn short_history(root: &Path, removed: &[String], keep: u64) -> Result<Option<Value>> {
     let left = common::complete_snapshots(root)?.len();
     if removed.is_empty() || (keep > 0 && left as u64 >= keep) {
@@ -4077,8 +4070,8 @@ pub fn coordinate(cfgpath: &Path, data: &Path, media: &Path) -> Result<fs::File>
     guard(cfgpath, data, media)?;
     Ok(held)
 }
-/// The jobs' lock is a file on the SSD: on an SSD turned read-only it can't be made, and
-/// every job waited 3 hours "for another NekoServer job" (deep check plan 192).
+/// The jobs' lock is a file on the SSD: on an SSD turned read-only it can't be made, so
+/// this says why at once instead of every job waiting 3 hours "for another NekoServer job".
 fn ssd_takes_writes(data: &Path) -> Result<()> {
     match no_writes("data_ssd", data, false) {
         Some(why) => Err(Error::new(&why)),
@@ -4097,7 +4090,7 @@ fn recovery_lock_within(
     wait: std::time::Duration,
     state: &dyn Fn(&str) -> String,
 ) -> Result<fs::File> {
-    // Gives way to a Drives job, an upgrade or a drive move too (T1-22).
+    // Gives way to a Drives job, an upgrade or a drive move too.
     common::nightly_lock_wait(lock, wait, wait).map_err(|e| {
         if common::waited_out(&e) && monthly_run_at_work(state) {
             monthly_skip()
@@ -4125,13 +4118,8 @@ pub(crate) fn subvolume_of(source: &str) -> &str {
         .filter(|s| *s != "/")
         .unwrap_or("")
 }
-/// What the drive check expected at `path` and what findmnt found there ("UUID FSTYPE
-/// SOURCE", empty when nothing is mounted), so a wrong or missing drive is named. Worded
-/// for every caller: the backups, Docker's start check and drive-return share it.
-/// What the drive under `key` in the settings is called in a message: every drive that
-/// was not the SSD was called "the HDD", also the USB backup drive and a drive of its own
-/// for a group's files or apps (seen in 0.51.1: "/mnt/nekoserver-drives/d3 should be the
-/// HDD"). An extra drive is named as the dashboard names it ("Drive d3").
+/// What the drive under `key` in the settings is called in a message: the SSD, the HDD,
+/// the USB backup drive, or an extra drive named as the dashboard names it ("Drive d3").
 fn drive_called(key: &str) -> String {
     match key {
         "data_ssd" => "SSD".to_string(),
@@ -4140,6 +4128,9 @@ fn drive_called(key: &str) -> String {
         name => format!("drive {name}"),
     }
 }
+/// What the drive check expected at `path` and what findmnt found there ("UUID FSTYPE
+/// SOURCE", empty when nothing is mounted), so a wrong or missing drive is named. Worded
+/// for every caller: the backups, Docker's start check and drive-return share it.
 /// `other`: the drive of the settings (its key) whose filesystem was found instead.
 fn identity_mismatch(
     key: &str,
@@ -4153,15 +4144,15 @@ fn identity_mismatch(
     let found = match found.trim() {
         "" => "nothing is mounted there".to_string(),
         // Another drive of these settings, out of its place (the SSD mounted at the HDD's
-        // folder): "If the drive was replaced, run install.sh" sent the person to set up a
-        // drive that was never replaced (deep check plan 194).
+        // folder): named as such, never as a replaced drive, so the person is not sent to
+        // set up a drive that was never replaced.
         shown if other.is_some() => format!(
             "found the {} there ({shown}). Restart the PC (its /etc/fstab mounts each drive in its own place), or unmount it with  sudo umount {}",
             drive_called(other.unwrap_or_default()),
             path.display()
         ),
         // The right exFAT drive, mounted through FUSE (Arch's fuse-exfat): who may read it
-        // can't be told there (deep check plan 207).
+        // can't be told there.
         _ if fstype == "exfat" && seen.first() == Some(&uuid) && seen.get(1) == Some(&"fuseblk") => {
             format!("found it mounted through FUSE (exfat-fuse), so who may read it can't be checked. {}", fuse_advice(path))
         }
@@ -4182,8 +4173,7 @@ fn identity_mismatch(
 /// one every job and Docker's start guard make, kept once, here: each drive named in
 /// --drives (both when not given) is the one mounted (UUID, filesystem, Btrfs subvolume, the
 /// NAS disk's WWN), no copy of it is connected, and the SSD and the HDD are two filesystems.
-/// Setup kept a copy of these rules of its own, which already disagreed (a RAID member was a
-/// "copy" there, the review of 0.47.0).
+/// Setup asks this rather than keeping its own copy of the rules, so the two never disagree.
 pub fn check_drives(a: &crate::Args) -> Result<()> {
     let cfg = common::json(&a.path("config")?, 2_000_000);
     let keys = a.get("drives").unwrap_or("data_ssd,media_hdd");
@@ -4194,7 +4184,7 @@ pub fn check_drives(a: &crate::Args) -> Result<()> {
             "data_ssd" => "data_mount",
             "media_hdd" => "media_mount",
             "usb" => "external_backup_mount",
-            // A drive beyond the two that something is placed on (0.50.0).
+            // A drive beyond the two that something is placed on.
             name if common::extra_drive(&cfg, name) => "",
             _ => return Err(Error::new("Unknown drive")),
         };
@@ -4207,10 +4197,10 @@ pub fn check_drives(a: &crate::Args) -> Result<()> {
         } else {
             checked_drive(&cfg, key, &path)?
         };
-        // --writable (the acceptance check): the drive also takes new files. The right
-        // drive that Linux turned read-only after write errors passed as "mounted", while
-        // every backup and app write on it failed (deep check 431). Without it a
-        // read-only drive still passes: the recovery menu must reach one to check it.
+        // --writable (the acceptance check): the drive also takes new files. Otherwise the
+        // right drive that Linux turned read-only after write errors passes as "mounted",
+        // while every backup and app write on it fails. Without the flag a read-only drive
+        // still passes: the recovery menu must reach one to check it.
         if a.flag("writable") {
             if let Some(why) = no_writes(key, &path, false) {
                 return Err(Error::new(&why));
@@ -4228,8 +4218,8 @@ pub fn check_drives(a: &crate::Args) -> Result<()> {
     println!("ok");
     Ok(())
 }
-/// Two drives of the settings found to be one filesystem, named: it was "The SSD and the
-/// HDD must be two different filesystems" for any two, the USB drive too (deep check plan 195).
+/// Two drives of the settings found to be one filesystem, named (any pair: the SSD, the
+/// HDD, the USB drive or a drive something is placed on).
 fn one_filesystem(a: &str, b: &str, uuid: &str) -> String {
     format!(
         "The {} and the {} are one filesystem (UUID {uuid}): each must be a drive of its own. Run  sudo bash install.sh  to choose them again",
@@ -4267,7 +4257,7 @@ pub(crate) fn checked_drive(c: &Value, key: &str, path: &Path) -> Result<String>
     };
     let uuid = drive_check(c, key, path, &found)?;
     // A drive on a NAS is also the same NAS disk (its WWN) setup chose: a restored or
-    // cloned LUN carries the same filesystem UUID (the 0.46.0 review).
+    // cloned LUN carries the same filesystem UUID.
     let wwn = c["storage"][key]["network"]["wwn"].as_str().unwrap_or("");
     if !wwn.is_empty() {
         let source = found.split_whitespace().nth(2).unwrap_or("");
@@ -4351,9 +4341,9 @@ const DELETED_SUBVOLUME: &str = "//deleted";
 /// Why the right drive mounted at `path` is refused: another part of it than the settings
 /// name (`wanted`; `found` is the part mounted, "" for the top level). On Btrfs a part is
 /// a subvolume; on any other filesystem a folder of the drive (a bind mount, or a role
-/// kept in a folder of one drive, which the settings name the same way). Seen in 0.51.2:
-/// a folder of an ext4 HDD bind-mounted in its place was called "another Btrfs
-/// subvolume", and a deleted subvolume was told to restart the PC, as if nothing was lost.
+/// kept in a folder of one drive, which the settings name the same way). The words fit
+/// each case: a bind-mounted folder of an ext4 drive is not "another Btrfs subvolume",
+/// and a deleted subvolume has lost its data, which a restart does not bring back.
 fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
     const RESTART: &str =
         "Restart the PC (its /etc/fstab line mounts the right one), or run  sudo bash install.sh";
@@ -4449,7 +4439,7 @@ fn distinct(ids: &mut Vec<String>, id: String) -> Result<()> {
     ids.push(id);
     Ok(())
 }
-/// Every app installed on another drive (0.50.0) has its settings folder there mounted
+/// Every app installed on another drive has its settings folder there mounted
 /// at its usual place. With the mount missing, that place is the empty, closed folder of
 /// the app drive: no job may read it as the app's settings, or write into it. The apps of
 /// the drives in `away` are left out (they stay stopped until their drive is back).
@@ -4474,7 +4464,7 @@ fn installed_in_place(c: &Value, data: &Path, away: &[String]) -> Result<()> {
 /// Run inside the database container. Stopping `docker compose exec` when the dump
 /// takes too long leaves pg_dump itself running there, so it gets its own time limit
 /// inside, a little shorter than the 30 minutes waited for here (images without
-/// `timeout` run it as before).
+/// `timeout` run it without one).
 const DUMP_SCRIPT: &str = "if command -v timeout >/dev/null 2>&1; then exec timeout 1780 pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" --no-owner --no-acl; else exec pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" --no-owner --no-acl; fi";
 pub fn database(compose: &Path, env: &Path, dest: &Path, apply: bool) -> Result<Option<PathBuf>> {
     database_of("immich", compose, env, dest, apply)
@@ -4492,9 +4482,9 @@ fn last_line_of(mut stream: impl Read + Send + 'static) -> thread::JoinHandle<St
 }
 /// How much of what Docker or pg_dump said goes into the failed copy's message.
 const DUMP_WHY_ROOM: usize = 80;
-/// Said when `app`'s database copy failed, with what Docker or pg_dump said (`why`). It
-/// said only "Database dump failed or too small", also for an Immich that was stopped
-/// (Docker: service "database" is not running), which needs only to be started.
+/// Said when `app`'s database copy failed, with what Docker or pg_dump said (`why`), so
+/// an Immich that is only stopped (Docker: service "database" is not running) is told
+/// apart from a dump that really failed.
 fn dump_failed(app: &str, why: &str) -> String {
     // Short enough that the advice after it survives the reports' 300-character cut.
     let why: String = why.chars().take(DUMP_WHY_ROOM).collect();
@@ -4708,7 +4698,7 @@ fn dump_verified(dump: &Path) -> bool {
 /// checksum count: the newest `keep` of those stay, so a damaged or unchecked newer copy
 /// never pushes out good history. A copy that can't be checked (damaged, or without
 /// its note) stays only while it is newer than every good one (up to `keep` of them);
-/// with no good copy at all, the newest stay as before.
+/// with no good copy at all, the newest stay, by date alone.
 fn retired_dumps(
     dumps: Vec<String>,
     made: Option<&str>,
@@ -5152,11 +5142,11 @@ fn resume_paused(app: &'static Paused, a: &Args) -> Result<()> {
     live_files_drive_present(app, &cfg)?;
     resume_in_docker(app)
 }
-/// Since 0.46.0 the app's live files (Immich's photos, Nextcloud's files) may be on the
-/// media drive. Started with that drive gone, or another one mounted there, the app
-/// would run against an empty folder on the system disk and its record would be cleared
-/// (the review of 0.47.9): it waits instead, record kept, until drive-return runs this
-/// again with the drive back. Files on the SSD need nothing beyond the SSD check.
+/// The app's live files (Immich's photos, Nextcloud's files) may be on the media drive.
+/// Started with that drive gone, or another one mounted there, the app would run against
+/// an empty folder on the system disk and its record would be cleared: it waits instead,
+/// record kept, until drive-return runs this again with the drive back. Files on the SSD
+/// need nothing beyond the SSD check.
 fn live_files_drive_present(app: &Paused, cfg: &Value) -> Result<()> {
     let what = if app.job == "immich" {
         "photos"
@@ -5189,7 +5179,7 @@ fn keep_dump(data: &Path, media: &Path, created: &Path, keep: u64) -> Result<()>
     common::stage("copying the Immich database copy to the HDD");
     verified_copy(created, &target, true, 0o600)?;
     verified_copy(&dump_note(created), &dump_note(&target), true, 0o600)?;
-    // Weekly dumps used to pile up forever on both drives.
+    // Without this, weekly dumps would pile up forever on both drives.
     for folder in [
         data.join("backups/immich-database"),
         media.join("backups/immich-database"),
@@ -5294,8 +5284,8 @@ fn joined(problems: impl Iterator<Item = String>) -> Option<String> {
 }
 /// The keys of an incomplete weekly USB copy's report that say a problem in words: a
 /// database copy, a source that could not be copied, the password list. The dashboard
-/// shows each one (collect::partial_reason); it once missed the password list's and said
-/// only "Incomplete; see the job's report".
+/// shows each one (collect::partial_reason) rather than only "Incomplete; see the job's
+/// report".
 pub(crate) const INCOMPLETE_PARTS: [&str; 4] = ["database", "source", "passwords", "app_settings"];
 /// The files part of an incomplete report when no file was left out.
 fn none_left_out() -> Value {
@@ -5377,12 +5367,13 @@ fn cloud_encrypted(cloud: &Path) -> bool {
 /// its cron job; the database keeps running), its database copy made, the files that
 /// changed since the first pass copied, then Nextcloud started again: always, also when
 /// the dump or the copy failed. So the database copy names no file the USB copy lacks:
-/// with Nextcloud running, a file renamed or deleted between the dump and the copy left
-/// a database naming a file that backup did not have, and the checksums could not tell.
-/// The first pass, with Nextcloud running, copies nearly everything, so the pause is
-/// short. `lock`: the backups' shared lock (pause_lock), held for the pause. Returns the
-/// second pass (None when Nextcloud was not paused: the first pass stands) and why this
-/// week has no database copy, if so; that makes the week's backup "incomplete".
+/// with Nextcloud running, a file renamed or deleted between the dump and the copy would
+/// leave a database naming a file that backup does not have, and the checksums could
+/// not tell. The first pass, with Nextcloud running, copies nearly everything, so the
+/// pause is short. `lock`: the backups' shared lock (pause_lock), held for the pause.
+/// Returns the second pass (None when Nextcloud was not paused: the first pass stands)
+/// and why this week has no database copy, if so; that makes the week's backup
+/// "incomplete".
 fn paused_cloud(
     ctl: &dyn Containers,
     journal: &Path,
@@ -5449,8 +5440,8 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
 /// The weekly USB copy. It never starts during the monthly snapshot and update, which
 /// read the same HDD (the monthly run makes its own copy of the drive): it waits for
 /// the shared lock, checks no monthly run is under way, and lets the lock go again.
-/// Held for the whole copy (hours, for a first or big one), the lock made the nightly
-/// backups wait and fail, and setup report itself busy. A monthly run that starts
+/// Holding the lock for the whole copy (hours, for a first or big one) would make the
+/// nightly backups wait and fail, and setup report itself busy. A monthly run that starts
 /// during the copy waits for the USB drive's own lock before it copies to the drive.
 /// A failure here is recorded in the job's report like any other; giving way to the
 /// monthly run is not one (the drive gets that night's copy from the monthly run), and
@@ -5604,9 +5595,8 @@ impl UsbRun {
         let source = inside_media("source", "Archive outside media mount")?;
         let cfg = a.path("config")?;
         // Nextcloud's files are where setup put them (on the media drive or the SSD): the
-        // folder given must be that one, read from the settings setup wrote (the 0.46.0
-        // review, H04: it had to be on the media drive, which refused the SSD choice and
-        // stopped the whole copy, photos included).
+        // folder given must be that one, read from the settings setup wrote. Insisting on the
+        // media drive would refuse the SSD choice and stop the whole copy, photos included.
         let cloud = match a.value("cloud", "").as_str() {
             "" => None,
             value => {
@@ -5645,9 +5635,9 @@ impl UsbRun {
         self.drives()
     }
     /// What must hold before the USB drive is even looked at.
-    /// What is mounted at the drive's folder, if anything, answers a listing in time.
-    /// Seen with a frozen exFAT FUSE mount standing in for a NAS folder whose NAS went
-    /// away (0.51.2 review): the weekly copy hung before its report said it was running.
+    /// What is mounted at the drive's folder, if anything, answers a listing in time. A
+    /// frozen mount (an exFAT FUSE mount, or a NAS folder whose NAS went away) would
+    /// otherwise hang the weekly copy before its report said it was running.
     fn answering(&self) -> Result<()> {
         self.answering_with(common::mount_table_entry(&self.dest).is_some(), &|path| {
             common::answers(path, ANSWER_WAIT)
@@ -5698,7 +5688,7 @@ impl UsbRun {
         let already = common::mounted(dest);
         if already {
             // Mounted already: the device mounted there is the one checked (with two LUNs of
-            // one UUID, the UUID's link names only one of them: the review of 0.47.0).
+            // one UUID, the UUID's link names only one of them).
             let source = common::findmnt("SOURCE", "--mountpoint", dest, 10)?.unwrap_or_default();
             self.same_nas_disk(source.split('[').next().unwrap_or(""))?;
             let options = common::findmnt("OPTIONS", "--mountpoint", dest, 10)?.unwrap_or_default();
@@ -5751,8 +5741,8 @@ impl UsbRun {
         }
         Ok(())
     }
-    /// On a NAS: `device` is on the NAS disk setup chose, as for the SSD and the HDD (the
-    /// 0.46.1 audit). Not on a NAS (no WWN saved): nothing to check.
+    /// On a NAS: `device` is on the NAS disk setup chose, as for the SSD and the HDD. Not
+    /// on a NAS (no WWN saved): nothing to check.
     fn same_nas_disk(&self, device: &str) -> Result<()> {
         let wwn = common::json(&self.cfg, 64000)["backup_drive"]["wwn"]
             .as_str()
@@ -5814,7 +5804,7 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         &monthly_check_keeps
     };
     // Before anything looks at the drive's folder: one mounted there that stopped
-    // answering holds every look, and the job hung for good without a word.
+    // answering holds every look, and the job would hang for good without a word.
     if let Err(e) = run.answering() {
         return execute_keeping(Some(&run.data), "external", &run.cfg, keeps, || Err(e));
     }
@@ -5845,8 +5835,8 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         // is the one that says what went wrong (and damage still reads as damage: the
         // monthly run stops only for an error that starts with INTEGRITY).
         // A drive that dropped out (unplugged, or a USB hub that lost it) is unmounted
-        // already: "umount ... not mounted" was added to the report's reason, pushing
-        // what happened out of the 300 characters the dashboard shows (deep check 528).
+        // already and is not unmounted again: "umount ... not mounted" in the reason would
+        // push what happened out of the 300 characters the dashboard shows.
         let unmounted = if mounted_here && common::mounted(&run.dest) {
             success(&["umount", &run.dest.to_string_lossy()], 45)
         } else {
@@ -5873,9 +5863,8 @@ fn copy_to_usb(run: &UsbRun) -> Result<Option<Value>> {
     // mounted: unplugged mid-copy, the copy stops instead of filling the system disk
     // through the empty folder it was mounted on. A failure once it is gone says so.
     // Held before the checks that it is the USB drive, not after: a drive that dropped
-    // out between those checks and the hold left the hold on the system disk's empty
-    // folder, and every photo was copied onto the system disk (deep check 528, on loop
-    // drives: 317 MB there, and each later copy refused the folder as not empty).
+    // out between those checks and the hold would leave the hold on the system disk's
+    // empty folder, and every photo would be copied onto the system disk.
     let usb = common::expect_drive(dest)?;
     usb.unless_gone((|| {
         run.still()?;
@@ -6059,7 +6048,7 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
 mod tests {
     #[test]
     fn one_file_is_counted_as_one_file() {
-        // Deep check 300: the log said "1 files have no recorded checksum yet".
+        // One file is said as one: "1 file", never "1 files".
         let one = |rows: &[&str]| rows.iter().map(|r| r.to_string()).collect::<Vec<_>>();
         let report = super::Integrity {
             unverified: 1,
@@ -6096,8 +6085,8 @@ mod tests {
         );
         assert!(said.contains("2 files differ"), "{said}");
     }
-    /// 0.51.2 user check: the USB drive failed and a new one is plugged in. The weekly
-    /// copy, which looks for the old drive's UUID, said only "External drive missing".
+    /// The USB drive failed and a new one is plugged in. The weekly copy, which looks for
+    /// the old drive's UUID, says how to choose the new one, not only "External drive missing".
     #[test]
     fn a_missing_usb_drive_says_how_to_choose_a_new_one() {
         let run = UsbRun {
@@ -6121,9 +6110,9 @@ mod tests {
     }
     #[test]
     fn the_subvolume_is_checked_the_same_with_or_without_findmnt() {
-        // The review of 0.47.10: when findmnt timed out, the kernel's table gave the source
-        // without its subvolume, so a drive on /@data was refused and one on another
-        // subvolume, where the settings name none, accepted.
+        // When findmnt times out, the kernel's table gives the source without its subvolume:
+        // a drive on /@data must still be accepted, and one on another subvolume, where the
+        // settings name none, refused.
         let root = std::env::temp_dir().join(format!("neko-subvolume-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let device = root.join("sdb1");
@@ -6152,10 +6141,9 @@ mod tests {
         assert!(err.to_string().contains("another Btrfs subvolume"), "{err}");
         let _ = fs::remove_dir_all(root);
     }
-    /// Deep check plan 288: changes to the drive check that no test noticed. findmnt's
-    /// answer without a source (a filesystem with no UUID shifts its columns) passed, then
-    /// crashed on the missing column; a subvolume written with a closing slash ("/@data/")
-    /// is the one mounted ("/@data").
+    /// findmnt's answer without a source (a filesystem with no UUID shifts its columns) is
+    /// refused instead of crashing on the missing column; a subvolume written with a closing
+    /// slash ("/@data/") is the one mounted ("/@data").
     #[test]
     fn a_drive_check_takes_only_a_whole_answer_and_a_subvolume_as_written() {
         let at = Path::new("/mnt/data");
@@ -6167,9 +6155,9 @@ mod tests {
         let plain = json!({"storage": {"data_ssd": {"uuid": "ab-cd", "fstype": "ext4"}}});
         assert!(drive_check(&plain, "data_ssd", at, "ab-cd ext4").is_err());
     }
-    /// Deep check plan 288: the SSD and the HDD must be two drives (unless the settings
-    /// keep both as folders of one on purpose), at the settings' own paths, and every other
-    /// drive is one of its own: each of these could be taken out unnoticed.
+    /// The SSD and the HDD must be two drives (unless the settings keep both as folders of
+    /// one on purpose), at the settings' own paths, and every other drive is one of its own:
+    /// each of these rules is tested so it cannot be taken out unnoticed.
     #[test]
     fn the_guard_wants_two_drives_at_the_settings_paths() {
         let (data, media) = (
@@ -6194,8 +6182,8 @@ mod tests {
         distinct(&mut ids, "three".into()).unwrap();
         assert_eq!(ids, ["one", "two", "three"]);
     }
-    /// The 0.46.0 review, H04: with Nextcloud's files on the SSD, the USB copy refused its
-    /// own folder ("outside media mount") and copied nothing, photos included. The folder
+    /// With Nextcloud's files on the SSD, the USB copy accepts its own folder instead of
+    /// refusing it ("outside media mount") and copying nothing, photos included. The folder
     /// must be the one setup decided, on whichever drive.
     #[test]
     fn the_usb_copy_takes_nextclouds_folder_where_setup_put_it() {
@@ -6229,7 +6217,7 @@ mod tests {
         assert!(
             UsbRun::from_args(&args(&on_ssd, "/srv/neko/elsewhere"), Check::Quick, true).is_err()
         );
-        // Settings from before 0.46.1 (no "paths"): the same rule, on the media drive.
+        // Older settings without "paths": the same rule, on the media drive.
         let older = json!({"data_mount": "/srv/neko", "media_mount": "/mnt/neko"});
         assert!(
             UsbRun::from_args(&args(&older, "/mnt/neko/cloud/files"), Check::Quick, true).is_ok()
@@ -6249,7 +6237,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_usb_drive_is_checked_as_the_weekly_copy_checks_it() {
-        // The review of 0.47.2's sweep: acceptance passed the USB drive on its UUID alone.
+        // Acceptance checks the USB drive as the weekly copy does, not on its UUID alone.
         let cfg = json!({"photos": {"external_backup_uuid": "u1", "external_backup_fstype": "exfat",
             "external_backup_network": {"wwn": "0x1"}}});
         let spec = usb_spec(&cfg);
@@ -6267,7 +6255,7 @@ mod tests {
     }
     #[test]
     fn a_folder_the_nas_shares_is_checked_by_its_address() {
-        // 0.50.0: a drive that is a folder shared over NFS has no UUID; the identity made
+        // A drive that is a folder shared over NFS has no UUID; the identity made
         // from its address stands in for it, in the settings and in what is mounted.
         let export = "192.168.1.20:/volume1/media";
         let id = common::nfs_identity(export);
@@ -6302,7 +6290,7 @@ mod tests {
     }
     #[test]
     fn a_nas_drive_is_the_nas_disk_setup_chose() {
-        // The 0.46.0 review: a restored or cloned LUN, same filesystem UUID, passed.
+        // A restored or cloned LUN with the same filesystem UUID is refused.
         let path = Path::new("/mnt/nekoserver-media");
         let ours = "part \ndisk 0x6001405abc\n";
         assert_eq!(other_nas_disk(path, "0x6001405abc", ours), None);
@@ -6512,10 +6500,10 @@ mod tests {
         assert!(identity_mismatch("usb", usb, ("eeee", "ext4"), "", None)
             .contains("should be the USB backup drive (UUID eeee"));
     }
-    /// Deep check plans 194, 195 and 207, seen on loop drives: the SSD mounted at the HDD's
-    /// folder was told "If the drive was replaced, run install.sh"; the USB drive given the
-    /// HDD's filesystem was told "The SSD and the HDD must be two different filesystems";
-    /// the exFAT USB drive mounted through FUSE (fuseblk) was told to run install.sh too.
+    /// Each wrong drive gets advice that fits: the SSD mounted at the HDD's folder is not told
+    /// "If the drive was replaced, run install.sh"; the USB drive given the HDD's filesystem
+    /// is not told "The SSD and the HDD must be two different filesystems"; the exFAT USB
+    /// drive mounted through FUSE (fuseblk) is not told to run install.sh either.
     #[test]
     fn a_drive_out_of_its_place_or_mounted_through_fuse_is_said_so() {
         let cfg = json!({"storage": {
@@ -6616,7 +6604,7 @@ mod tests {
         assert!(!private_options("rw,relatime", "exfat"));
         assert!(private_options("rw,relatime", "ext4"));
     }
-    /// Gate run C9: with the Music group's own drive away, the apps of the other groups
+    /// With the Music group's own drive away, the apps of the other groups
     /// are brought back all the same; its own apps' settings are never read from the
     /// empty folder left in its place, and with the drive here they must be on it.
     #[test]
@@ -6636,7 +6624,7 @@ mod tests {
         // Another drive away is no reason to pass: lidarr's own drive is checked.
         assert!(installed_in_place(&c, &data, &["d4".to_string()]).is_err());
     }
-    /// Gate run B0d: one drive for the apps, the media and the backups, chosen on
+    /// One drive for the apps, the media and the backups, chosen on
     /// purpose, passes the drive check; any other pair of drives with one UUID does not.
     #[test]
     fn two_roles_may_be_one_filesystem_only_on_purpose() {
@@ -6736,7 +6724,7 @@ mod tests {
     }
     #[test]
     fn replaced_file_with_preserved_timestamp_is_still_backed_up() {
-        // The reported case: AAAA backed up, then replaced by BBBB with the old timestamp.
+        // The guarded case: AAAA backed up, then replaced by BBBB with the old timestamp.
         let root = scratch("same-time");
         let (src, dst) = (root.join("src/a.jpg"), root.join("dst/a.jpg"));
         write(&src, b"AAAA");
@@ -6884,7 +6872,7 @@ mod tests {
             said.contains("the older list 200-1 was copied to the USB drive instead"),
             "{said}"
         );
-        // Every list damaged: nothing is copied, as before, and each one is named.
+        // Every list damaged: nothing is copied, and each one is named.
         fs::remove_dir_all(&usb).unwrap();
         sealed_list(
             &monthly,
@@ -6908,8 +6896,8 @@ mod tests {
     }
     #[test]
     fn a_damaged_copy_already_on_the_usb_drive_is_copied_over() {
-        // The 0.48.2 mutation pass: every other test starts from a USB drive with no copy
-        // of the run yet, so a copy that went bad on the drive was never checked.
+        // Every other test starts from a USB drive with no copy of the run yet; this one
+        // checks a copy that went bad on the drive.
         let root = scratch("usb-passwords-damaged-copy");
         let (monthly, usb) = (root.join("backups/monthly"), root.join("usb"));
         sealed_list(&monthly, "300-1", b"newest archive", None);
@@ -6934,9 +6922,9 @@ mod tests {
     }
     #[test]
     fn a_list_named_in_seconds_and_one_in_microseconds_are_compared_as_times() {
-        // The 0.46.0 review: setup's lists were named in seconds, the monthly snapshots in
-        // microseconds, so an old monthly list outranked setup's newer one (and the USB
-        // drive's retention removed the new copy at once).
+        // Setup's lists named in seconds and the monthly snapshots' in microseconds compare by
+        // real time, so an old monthly list never outranks setup's newer one (and the USB
+        // drive's retention never removes the new copy).
         assert_eq!(snapshot_stamp("1750000000-0"), Some(1_750_000_000_000_000));
         assert_eq!(
             snapshot_stamp("1700000000000000-4242"),
@@ -6962,8 +6950,8 @@ mod tests {
     }
     #[test]
     fn a_list_from_a_wrong_clock_or_cut_off_never_takes_a_good_ones_place() {
-        // The 0.46.1 audit: a list dated in the future (the clock was wrong) stayed "the
-        // newest" for good, and a list cut off before its manifest took one of the kept places.
+        // A list dated in the future (the clock was wrong) is not "the newest" for good, and a
+        // list cut off before its manifest never takes one of the kept places.
         let ahead = ((common::now() + 30.0 * 86400.0) * 1e6) as u64;
         let now = (common::now() * 1e6) as u64;
         assert!(list_age(&format!("{ahead}-1")) < list_age(&format!("{now}-0")));
@@ -7052,7 +7040,7 @@ mod tests {
             describe_dump(&hdd.join(name), &env).unwrap();
         }
         let folder = usb.join("immich-database");
-        // The newest copy is sound: it goes to the USB drive, as before.
+        // The newest copy is sound: it goes to the USB drive.
         assert_eq!(copy_newest_dump(&hdd, &usb).unwrap(), None);
         assert_eq!(fs::read(folder.join(&newest)).unwrap(), b"newest dump");
         assert!(!folder.join(&older).exists());
@@ -7073,7 +7061,7 @@ mod tests {
         );
         let version = fs::read_to_string(folder.join("IMMICH-VERSION.txt")).unwrap();
         assert!(version.contains(&older), "{version}");
-        // Every copy damaged: nothing is copied, as before, and each one is named.
+        // Every copy damaged: nothing is copied, and each one is named.
         fs::write(hdd.join(&older), b"bit rot too").unwrap();
         fs::remove_file(folder.join(&older)).unwrap();
         let said = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
@@ -7148,14 +7136,13 @@ mod tests {
         assert!(!data.join("installer/recovery.lock").exists());
         let _ = fs::remove_dir_all(root);
     }
-    /// The review of 0.47.0: with two LUNs of one filesystem UUID, the UUID's link names
-    /// only one of them, so the weekly copy checked that one and then mounted by "UUID=" (or
-    /// used one mounted by hand), which could be the copy.
-    /// Seen with a frozen exFAT FUSE mount standing in for a NAS folder whose NAS went
-    /// away (0.51.2 review): the weekly copy looked at the folder first (the overlap check)
-    /// and hung there for good, before its report said anything.
-    /// Seen with the real Immich database job and a stand-in Docker (0.51.2 review): with
-    /// Immich stopped, the copy failed with "Database dump failed or too small" alone.
+    /// With two LUNs of one filesystem UUID, the UUID's link names only one of them: the
+    /// weekly copy mounts the device it checked, never by "UUID=" (or one mounted by hand),
+    /// which could be the copy.
+    /// A frozen mount at the drive's folder (an exFAT FUSE mount standing in for a NAS folder
+    /// whose NAS went away) must not hang the weekly copy before its report says anything.
+    /// With Immich stopped (a stand-in Docker), the database copy's failure says why, not
+    /// only "Database dump failed or too small".
     #[test]
     fn a_failed_database_copy_says_what_docker_said_and_what_to_do() {
         let mut child = Command::new("sh")
@@ -7216,9 +7203,9 @@ mod tests {
             "run.answering() {\n        return execute_keeping(Some(&run.data), \"external\""
         ));
     }
-    /// Deep check 528, the weekly copy on loop drives with the USB drive unplugged part-way:
-    /// a step that failed once the drive was gone said its raw error, and the unmount of
-    /// the drive that was no longer mounted added "umount ... not mounted" to the reason.
+    /// The weekly copy with the USB drive unplugged part-way: a step that fails once the
+    /// drive is gone says so in words, and the unmount of a drive no longer mounted adds no
+    /// "umount ... not mounted" to the reason.
     #[test]
     fn a_usb_drive_unplugged_mid_copy_is_said_as_gone_without_an_unmount_error() {
         let source = include_str!("backup.rs");
@@ -7234,9 +7221,9 @@ mod tests {
         assert!(part("fn usb_copy(a: &Args")
             .contains("if mounted_here && common::mounted(&run.dest) {"));
     }
-    /// Deep check 528, on loop drives: the USB drive dropped out just after the copy had
-    /// checked it was mounted and before it held the drive; the hold then took the system
-    /// disk's empty folder for the drive, and every photo was copied onto the system disk.
+    /// The USB drive drops out just after the copy checked it was mounted and before it held
+    /// the drive: the hold must not take the system disk's empty folder for the drive, or
+    /// every photo would be copied onto the system disk.
     #[test]
     fn the_usb_drive_is_held_before_it_is_checked() {
         let source = include_str!("backup.rs");
@@ -7284,7 +7271,7 @@ mod tests {
                 assert!(checked < resumed, "{file} {entry}");
             }
         }
-        // Nextcloud, paused by the nightly backup (1.0.0, C-01), is started again under the
+        // Nextcloud, paused by the nightly backup, is started again under the
         // same lock, and an app the resume could not start still fails the resume.
         let source = include_str!("app_snapshot.rs");
         let body = &source[source.find("pub fn resume_command(").unwrap()..];
@@ -7565,10 +7552,10 @@ mod tests {
     }
     #[test]
     fn a_new_hdd_archive_keeps_the_usb_drives_history() {
-        // Seen on the rig: the HDD replaced, the archive made anew held Immich's marker
-        // files under their plain names with their current content, the USB drive their
-        // first content and dated later versions; the weekly copy called both "disagree"
-        // and the USB's older versions "missing" and refused, week after week.
+        // After a new HDD the archive, made anew, holds Immich's marker files under their plain
+        // names with their current content, while the USB drive holds their first content and
+        // dated later versions. The weekly copy takes these as two histories: it must not call
+        // both "disagree" and the USB's older versions "missing", and refuse week after week.
         let root = scratch("new-hdd");
         let (library, hdd, hdd2, usb) = (
             root.join("library"),
@@ -7700,8 +7687,8 @@ mod tests {
         assert_eq!(missing["unsupported_names"], 1);
         assert_eq!(missing["files"], json!(["alice/open.docx", "bob/a:b.txt"]));
     }
-    /// D1: the copies and their restores kept no file dates, so a restored photo without
-    /// EXIF data landed in Immich on the day of the restore. A saved copy's own date
+    /// Copies and their restores keep file dates, so a restored photo without EXIF data
+    /// does not land in Immich on the day of the restore. A saved copy's own date
     /// stays the time it was written (the quick checks go by it); the original's date
     /// is noted in the checksum list, on the HDD and on the USB drive, for the restore.
     #[test]
@@ -7728,7 +7715,7 @@ mod tests {
         // The USB mirror of the archive carries the date in its own list.
         mirror(&hdd, &usb.join("photos"), true, Check::Quick).unwrap();
         assert_eq!(noted(&usb.join("photos"), "upload/u/scan.jpg"), Some(taken));
-        // Records from before this (no date): the next quick run notes it, on the HDD
+        // Older records without a date: the next quick run notes it, on the HDD
         // and, through the mirror, in the USB drive's list, which keeps its own records.
         for tree in [hdd.clone(), usb.join("photos")] {
             let text = fs::read_to_string(tree.join(LEDGER)).unwrap();
@@ -7758,10 +7745,9 @@ mod tests {
         assert_eq!(noted(&tree, "alice/files/letter.txt"), Some(first));
         let _ = fs::remove_dir_all(root);
     }
-    /// D8: Photo.jpg renamed to photo.jpg in Nextcloud. exFAT takes both for one name, so
-    /// the renamed file was left out every week as a clash with its own saved copy, and
-    /// the list of that backup named neither: "as of the last backup" restored nothing
-    /// for it, though its content was on the drive.
+    /// Photo.jpg renamed to photo.jpg in Nextcloud. exFAT takes both for one name; the
+    /// renamed file must not be left out every week as a clash with its own saved copy, or
+    /// "as of the last backup" would restore nothing for it though its content is on the drive.
     #[test]
     fn a_file_renamed_only_in_case_stays_backed_up_on_exfat() {
         let root = scratch("cloud-case-rename");
@@ -7808,17 +7794,17 @@ mod tests {
         assert_eq!(copy.refused, ["alice/PHOTO.jpg"]);
         assert_eq!((copy.copied, copy.versions), (0, 0));
         fs::remove_file(files.join("PHOTO.jpg")).unwrap();
-        // Other content under the new spelling is not taken for the same file (it is
-        // named as a clash, as before), so two files never merge into one's versions.
+        // Other content under the new spelling is not taken for the same file (it is still
+        // named as a clash), so two files never merge into one's versions.
         write(&files.join("photo.jpg"), b"photo, edited");
         let copy = copy_cloud(&cloud, &usb, true, true, Check::Full, None).unwrap();
         assert_eq!(copy.refused, ["alice/photo.jpg"]);
         assert_eq!(copy.versions, 0);
         let _ = fs::remove_dir_all(root);
     }
-    /// D11: a file bigger than the room left on the USB drive stopped the weekly
-    /// Nextcloud copy with "the drive is full", and every file sorting after it was
-    /// never copied. That one file is left out and named; the rest is copied.
+    /// A file bigger than the room left on the USB drive does not stop the weekly Nextcloud
+    /// copy with "the drive is full" (every file sorting after it would never be copied).
+    /// That one file is left out and named; the rest is copied.
     #[test]
     fn a_file_too_big_for_the_usb_drive_is_left_out_and_the_rest_is_copied() {
         let root = scratch("cloud-no-room");
@@ -7944,8 +7930,8 @@ mod tests {
     }
     #[test]
     fn the_weekly_mirror_checks_the_current_copy_of_a_name_with_spaces_at_its_ends() {
-        // Deep check 476: the note was trimmed, so " a.jpg"'s current copy was trusted
-        // by its date and size, and same-size damage on the USB drive stayed.
+        // The note is read as written, not trimmed, so " a.jpg"'s current copy is checked by
+        // checksum and same-size damage on the USB drive is found.
         let root = scratch("mirror-space");
         let (src, hdd, usb) = (root.join("src/a"), root.join("hdd"), root.join("usb"));
         write(&src, b"AAAA");
@@ -8483,9 +8469,9 @@ mod tests {
         assert!(!named.complete());
         assert!(named.refused[0].starts_with(".neko-inventory (every file of this Nextcloud user"));
         fs::remove_dir_all(cloud.join(".neko-inventory")).unwrap();
-        // The audit of 0.45.6: a user's files named like the copy's own records, and a
-        // user named like its quarantine folder, were copied, then reported missing every
-        // week (the copy's own reading leaves those names out), failing the monthly run.
+        // A user's files named like the copy's own records, and a user named like its
+        // quarantine folder, are named and not copied: copied, they would be reported missing
+        // every week (the copy's own reading leaves those names out) and fail the monthly run.
         for name in [
             "notes.neko-latest",
             ".neko-names.json",
@@ -8538,10 +8524,10 @@ mod tests {
         assert!(usb.join("nextcloud/bob/files/todo.txt").exists());
         fs::remove_dir_all(root).unwrap();
     }
-    /// Seen with the real weekly copy onto an exFAT loop drive (0.51.2 review): a photo
-    /// named `colon:a.jpg` stopped the whole copy ("No such file or directory"), and of
-    /// `IMG_0001.JPG` and `img_0001.jpg` one was never copied (same size: reported as
-    /// fine) or each week "repaired" the other into neko-damaged/.
+    /// On an exFAT drive a photo named `colon:a.jpg` must not stop the whole copy ("No such
+    /// file or directory"), and of `IMG_0001.JPG` and `img_0001.jpg` neither may be lost
+    /// silently (same size: reported as fine) or "repaired" over the other into
+    /// neko-damaged/ each week.
     #[test]
     fn photos_exfat_cannot_name_are_left_out_and_listed() {
         let root = scratch("exfat-photos");
@@ -8572,7 +8558,7 @@ mod tests {
             ]
         );
         assert!(!usb.join("library/u1/img_0001.jpg").exists());
-        // Listed on the drive for a restore from it (deep check plan 191).
+        // Listed on the drive for a restore from it.
         let note: Value =
             serde_json::from_slice(&fs::read(usb.join(".neko-left-out.json")).unwrap()).unwrap();
         assert_eq!(note["format"], "neko-left-out-v1");
@@ -8583,7 +8569,7 @@ mod tests {
         let left = with_unstorable_photos(None, &report.unstorable).unwrap();
         assert_eq!(left["unsupported_names"], 3);
         assert_eq!(left["files"][2], "library/u1/img_0001.jpg");
-        // Not exFAT: every name is copied, as before.
+        // Not exFAT: every name is copied.
         let ext4 = root.join("ext4");
         let (copied, report) = mirror(&hdd, &ext4, true, Check::Quick).unwrap();
         assert_eq!((copied, report.unstorable.len()), (5, 0));
@@ -8870,8 +8856,8 @@ mod tests {
             .contains("without the keys"));
         fs::remove_dir_all(root).unwrap();
     }
-    /// 0.45.8, the owner's review: dumps were kept by date alone, so three damaged newer
-    /// copies pushed out an older good one, leaving one good copy of four.
+    /// Dumps are not kept by date alone: three damaged newer copies must not push out an
+    /// older good one, leaving one good copy of four.
     #[test]
     fn damaged_or_unchecked_copies_never_push_out_good_ones() {
         let root = scratch("dump-verified");
@@ -9041,10 +9027,9 @@ mod tests {
     #[test]
     #[ignore = "needs root and a loop drive: run cardset-loop-tests.sh (NEKO_LOOP_USB, NEKO_LOOP_IMAGE)"]
     fn loop_a_usb_drive_that_does_not_keep_the_bytes_is_caught() {
-        // The review of 0.51.0: the weekly USB copy read its copy back from Linux's page
-        // cache ("from disk: what actually landed"), so a drive that kept other bytes
-        // passed. Here the drive's bytes are changed under its mounted ext4 between the
-        // write and the readback: nothing may be published.
+        // Reading the copy back from Linux's page cache ("from disk: what actually landed")
+        // would let a drive that kept other bytes pass. Here the drive's bytes are changed
+        // under its mounted ext4 between the write and the readback: nothing may be published.
         let usb = std::path::PathBuf::from(std::env::var("NEKO_LOOP_USB").unwrap());
         let image = std::env::var("NEKO_LOOP_IMAGE").unwrap();
         let root = scratch("lying-usb");
@@ -9142,7 +9127,7 @@ mod tests {
         };
         let text = report.problem("USB Nextcloud").unwrap();
         assert!(!text.contains("other copy"), "{text}");
-        // The choice the recovery menu really shows (0.50.0 renamed it there).
+        // The choice exactly as the recovery menu shows it.
         assert!(
             text.contains("choose \"Fix damaged backup copies\""),
             "{text}"
@@ -9161,7 +9146,7 @@ mod tests {
             "{text}"
         );
     }
-    /// QA-04: the reason is cut at 300 characters wherever it is shown; the action
+    /// The reason is cut at 300 characters wherever it is shown; the action
     /// (the command and the menu choice) survives the cut, however long the file list.
     #[test]
     fn the_way_to_settle_damage_survives_the_300_character_cut() {
@@ -9306,9 +9291,9 @@ mod tests {
             "{one}"
         );
     }
-    /// Deep check plan 337: a file that fits where it is but whose copy (or the partial
-    /// copy beside it) would be longer than Linux allows stopped the whole run with "File
-    /// name too long", so nothing after it was ever backed up. It is left out and named.
+    /// A file that fits where it is but whose copy (or the partial copy beside it) would be
+    /// longer than Linux allows is left out and named, instead of stopping the whole run
+    /// with "File name too long" so that nothing after it is backed up.
     #[test]
     fn a_file_too_deep_for_the_backup_is_named_and_the_rest_is_copied() {
         let root = scratch("too-deep");
@@ -9457,8 +9442,8 @@ mod tests {
         let removed = make_room_with(&root, 50, &free, &size, &short).unwrap();
         assert_eq!(removed, ["snapshot-100-1"]);
         assert_eq!(names(&root), ["snapshot-200-1", "snapshot-300-1"]);
-        // Two of the seven snapshots the settings keep are left: the run says so (the
-        // job used to end "pass" with a week of history believed to be there).
+        // Two of the seven snapshots the settings keep are left: the run says so, rather than
+        // ending "pass" with a week of history believed to be there.
         let said = short_history(&root, &removed, 7).unwrap().unwrap();
         let said = said[0].as_str().unwrap();
         assert!(
@@ -9470,15 +9455,15 @@ mod tests {
         assert_eq!(short_history(&root, &[], 7).unwrap(), None);
         assert_eq!(short_history(&root, &removed, 2).unwrap(), None);
         // Every snapshot is kept (0), or the count was refused (0 too): the one removed
-        // for room was one the settings kept, so it is said (deep check 419).
+        // for room was one the settings kept, so it is said.
         let said = short_history(&root, &removed, 0).unwrap().unwrap();
         assert_eq!(
             said[0],
             "the HDD was short of space, so 1 older application snapshot was removed to make room for tonight's snapshot; 2 snapshots remain"
         );
         assert_eq!(short_history(&root, &[], 0).unwrap(), None);
-        // The backup then fails: its reason says the older one went for nothing (review
-        // of 0.51.2), and is left alone when nothing was removed.
+        // The backup then fails: its reason says the older one went for nothing, and is
+        // left alone when nothing was removed.
         let failed = failed_after_room(&root, &removed, Error::new("Source changed"));
         assert_eq!(
             failed.to_string(),
@@ -9488,8 +9473,8 @@ mod tests {
         assert_eq!(plain.to_string(), "Source changed");
         let _ = fs::remove_dir_all(root);
     }
-    /// Deep check 419: a drive too full even without the older backups (the films fill
-    /// it) lost every backup but the newest, and the run failed all the same.
+    /// A drive too full even without the older backups (the films fill it) keeps them all:
+    /// removing every backup but the newest would not let the run succeed anyway.
     #[test]
     fn a_drive_too_full_even_without_the_older_backups_keeps_them() {
         let root = scratch("make-no-room");
@@ -9541,8 +9526,8 @@ mod tests {
         fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(root.join(name).join("manifest.json"), b"{}").unwrap();
     }
-    /// The wizard specification's T20: older backups are removed only once a new one is
-    /// finished and published, and the last usable one never goes.
+    /// Older backups are removed only once a new one is finished and published, and the
+    /// last usable one never goes.
     #[test]
     fn a_snapshot_that_failed_leaves_nothing_behind() {
         let root = scratch("failed-stage");
@@ -9636,7 +9621,7 @@ mod tests {
         for count in 1..=7u64 {
             assert_eq!(keep_count(&json!(count), &no, "app_backup"), (count, None));
         }
-        // From before 0.50.0, marked by setup: kept to as it was (0: every snapshot).
+        // An older setting, marked by setup: kept to as it was (0: every snapshot).
         for count in [0u64, 8, 14, 3650] {
             assert_eq!(keep_count(&json!(count), &yes, "app_backup"), (count, None));
         }
@@ -9735,7 +9720,7 @@ mod tests {
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
-        // Without `timeout` in the image the dump runs as before.
+        // Without `timeout` in the image the dump runs with no time limit inside.
         assert_eq!(run(), "pg_dump -U u -d d --no-owner --no-acl");
         fake("timeout", "echo timeout \"$@\"");
         assert_eq!(run(), "timeout 1780 pg_dump -U u -d d --no-owner --no-acl");
@@ -9798,8 +9783,8 @@ mod tests {
     }
     #[test]
     fn a_long_list_of_what_was_left_out_never_loses_the_last_success() {
-        // Deep check 304: 50 long Nextcloud paths made a report over the read limit;
-        // the next run read it as {} and its last success was gone.
+        // 50 long Nextcloud paths make a report over the read limit; it is shortened so the
+        // next run does not read it as {} and lose its last success.
         let root = scratch("long-report");
         let data = root.join("ssd");
         let path = data.join("reports/jobs/external.json");
@@ -9855,8 +9840,8 @@ mod tests {
     }
     #[test]
     fn the_monthly_check_reads_each_hdd_copy_once_and_still_sees_a_change() {
-        // Measured on the release: the monthly check read the HDD archive three times
-        // (archive step, its audit, the USB check), which on a big library took the night.
+        // Without this, the monthly check would read the HDD archive three times (archive
+        // step, its audit, the USB check), which on a big library takes the whole night.
         let root = scratch("read-once");
         let (ssd, hdd, usb) = (root.join("ssd"), root.join("hdd/archive"), root.join("usb"));
         let size = 4usize << 20;
@@ -10173,8 +10158,8 @@ mod tests {
         let copy = || copy_cloud(&cloud, &usb, true, false, Check::Quick, None);
         let first = copy().unwrap();
         // Renamed after the first pass, while Nextcloud still runs: its database names the
-        // new name only. Before 0.41.7 the dump and the copy were made apart with Nextcloud
-        // running, and the USB drive could lack the file the dump names.
+        // new name only. Made apart with Nextcloud running, the dump and the copy could
+        // disagree, and the USB drive could lack the file the dump names.
         fs::rename(
             cloud.join("alice/files/plan.odt"),
             cloud.join("alice/files/final.odt"),
@@ -10344,7 +10329,7 @@ mod tests {
             seal_passwords_at(&data, &lists, &keys, 200.0).unwrap(),
             Sealed::Current
         );
-        // The 0.46.0 review: a damaged list was still "current". It is made again.
+        // A damaged list is never "current": it is made again.
         let archive = lists
             .join("100000000-0")
             .join(crate::maintenance::SECRETS_ARCHIVE);
@@ -10695,8 +10680,8 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     /// A mounted filesystem with a UUID on this machine (TARGET, UUID, FSTYPE, its Btrfs
-    /// subvolume or ""): the one at NEKO_SSD when that is set (the lab: a Btrfs
-    /// subvolume, say), else any (none in some containers: the test is then skipped).
+    /// subvolume or ""): the one at NEKO_SSD when that is set (a test machine's
+    /// Btrfs subvolume, say), else any (none in some containers: the test is then skipped).
     fn some_mounted_drive() -> Option<(PathBuf, String, String, String)> {
         let (_, out) =
             common::command(&["findmnt", "-rn", "-o", "TARGET,UUID,FSTYPE,SOURCE"], 10).ok()?;
@@ -10715,15 +10700,15 @@ mod tests {
             )
         })
     }
-    /// QA-01: Immich lives on the SSD only. Its resume after the weekly pause (the job's
+    /// Immich lives on the SSD only. Its resume after the weekly pause (the job's
     /// ExecStopPost, the boot service, drive-return) checks only the SSD, so a HDD that
-    /// dropped out mid-run no longer keeps Immich stopped for days. NP-1: that SSD check
-    /// is as strict as the full one, Btrfs subvolume included.
+    /// dropped out mid-run does not keep Immich stopped for days. That SSD check is as
+    /// strict as the full one, Btrfs subvolume included.
     #[test]
     fn an_app_whose_files_live_on_the_media_drive_waits_for_that_drive() {
-        // The review of 0.47.9: the resume checked the SSD alone, so with the media drive
-        // gone (an empty folder left at its path) Immich or Nextcloud was started against
-        // the system disk and the record cleared.
+        // The SSD alone is not enough when the app's files are on the media drive: with it
+        // gone (an empty folder left at its path) Immich or Nextcloud would start against the
+        // system disk and its record would be cleared.
         let root = scratch("resume-media-drive");
         let hdd = root.join("hdd");
         fs::create_dir_all(&hdd).unwrap();
@@ -10812,9 +10797,9 @@ mod tests {
         assert!(wrong.contains(part), "{wrong}");
         let _ = fs::remove_dir_all(root);
     }
-    /// Seen in 0.51.2 on loop drives: a folder of an ext4 HDD bind-mounted at the HDD's
-    /// folder was refused as "another Btrfs subvolume", and a Btrfs subvolume deleted
-    /// while mounted ("[/@media//deleted]") was told to restart the PC.
+    /// A folder of an ext4 HDD bind-mounted at the HDD's folder is not called "another
+    /// Btrfs subvolume", and a Btrfs subvolume deleted while mounted ("[/@media//deleted]")
+    /// is not answered with "restart the PC".
     #[test]
     fn the_wrong_part_of_a_drive_is_named_as_that_filesystem_has_it() {
         let hdd = Path::new("/mnt/nekoserver-media");
@@ -10836,14 +10821,14 @@ mod tests {
         let deleted = refused("btrfs", "/@media", "aaaa btrfs /dev/sdb1[/@media//deleted]");
         assert!(deleted.contains("(/@media) was deleted"), "{deleted}");
         assert!(!deleted.contains("Restart the PC"), "{deleted}");
-        // Another Btrfs subvolume is still said as before.
+        // Another Btrfs subvolume is still said that way.
         let other = refused("btrfs", "/@media", "aaaa btrfs /dev/sdb1[/@home]");
         assert!(
             other.contains("another Btrfs subvolume than the settings name (/@media)"),
             "{other}"
         );
     }
-    /// NP-1: the SSD-only check (Immich's resume, the job reports) checks the Btrfs
+    /// The SSD-only check (Immich's resume, the job reports) checks the Btrfs
     /// subvolume as the full check does: the drive's top level, or another subvolume,
     /// mounted in place of the one the settings name is refused.
     #[test]
@@ -10864,10 +10849,10 @@ mod tests {
                 said.contains("another Btrfs subvolume than the settings name (/@data)"),
                 "{said}"
             );
-            // Said with what to do, as the other drive checks are (deep check plan 14).
+            // Said with what to do, as the other drive checks are.
             assert!(said.contains("Restart the PC"), "{said}");
         }
-        // Another drive, or nothing mounted: refused as before.
+        // Another drive, or nothing mounted: refused too.
         assert!(drive_check(&c, "data_ssd", ssd, "bbbb btrfs /dev/sdc1[/@data]").is_err());
         assert!(drive_check(&c, "data_ssd", ssd, "").is_err());
         // Both checks are this one function; the SSD-only one never looks at the HDD.
@@ -10890,7 +10875,7 @@ mod tests {
         assert!(body("pub fn guard(").contains("main_drives(&c, data, media)?"));
         assert!(body("pub(crate) fn guard_present(").contains("main_drives(&c, data, media)?"));
         // A drive holding only a folder the Media folders page made is checked as a placed
-        // one: with another disk in its place the apps wrote new files onto it.
+        // one: with another disk in its place the apps would write new files onto it.
         for start in ["pub fn guard(", "pub(crate) fn guard_present("] {
             assert!(
                 body(start).contains("for name in common::drives_watched(&c) {"),
@@ -10899,9 +10884,9 @@ mod tests {
             assert!(!body(start).contains("drives_in_use"), "{start}");
         }
     }
-    /// Seen as a week of "failed" on the dashboard: the 1st fell on the weekly day, the
-    /// monthly run had copied the drive, and the weekly copy's giving way to it was
-    /// recorded over that pass as a failure.
+    /// When the 1st falls on the weekly day and the monthly run has copied the drive, the
+    /// weekly copy's giving way to it is not recorded over that pass as a failure (it would
+    /// show a week of "failed" on the dashboard).
     #[test]
     fn a_weekly_copy_that_gives_way_to_the_monthly_run_keeps_the_last_report() {
         let root = scratch("weekly-gives-way");
@@ -10927,7 +10912,7 @@ mod tests {
         );
         // Never ran before: nothing is kept, and no "running" row stays behind.
         assert!(settled_report(row.clone(), &Value::Null, &Err(yielded()), &gave_way).is_null());
-        // Any other error is the failure it always was.
+        // Any other error is still a failure.
         let failed = settled_report(row, &old, &Err(Error::new("Drive full")), &gave_way);
         assert_eq!(failed["status"], "fail");
         assert_eq!(failed["reason"], "Drive full");
@@ -10940,10 +10925,10 @@ mod tests {
         assert!(include_str!("main.rs").contains("if common::postponed(&e) || backup::yielded(&e)"));
         let _ = fs::remove_dir_all(root);
     }
-    /// D2: on the 1st the monthly run holds the jobs' lock for its whole run (up to 18
-    /// hours); the nightly backups waited 3 hours, then failed with an alert. A job that
-    /// waited out the monthly run is skipped for that night and says so: no failure, no
-    /// alert, its report as it was. Waiting out any other job is still a failure.
+    /// On the 1st the monthly run holds the jobs' lock for its whole run (up to 18 hours).
+    /// A nightly backup that waited out the monthly run is skipped for that night and says
+    /// so: no failure, no alert, its report as it was. Waiting out any other job is still a
+    /// failure.
     #[test]
     fn a_nightly_job_that_waited_out_the_monthly_run_is_skipped_not_failed() {
         let root = scratch("monthly-holds-the-lock");
@@ -10969,7 +10954,7 @@ mod tests {
         let old = json!({"job":"music","status":"pass","last_success":160.0});
         let row = running_row("music", 200.0, &old);
         assert_eq!(settled_report(row, &old, &Err(skipped), &gave_way), old);
-        // Another job (no monthly run at work) held it all that time: a failure, as before.
+        // Another job (no monthly run at work) held it all that time: still a failure.
         let idle = |_: &str| "inactive".to_string();
         let failed = recovery_lock_within(&lock, short, &idle).unwrap_err();
         assert!(
@@ -10982,7 +10967,7 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     /// The monthly run tolerates a USB drive it could not check (full, or not mounting),
-    /// but the check wrote that over the weekly job's report as "fail".
+    /// and must not write that over the weekly job's report as "fail".
     #[test]
     fn the_monthly_usb_check_leaves_the_weekly_report_alone_unless_it_finds_damage() {
         let old = json!({"job":"external","status":"pass","started_at":100.0,"finished_at":160.0,"last_success":160.0});
@@ -11015,10 +11000,9 @@ mod tests {
         );
         assert!(at("&monthly_check_keeps") < at("execute_keeping("));
     }
-    /// Deep check plans 192 and 208, seen with the nightly music backup on loop drives: an
-    /// ext4 HDD remounted read-only failed it with only "Read-only file system (os error
-    /// 30)", and an XFS HDD Linux shut down failed it, check-drives and Docker's start
-    /// guard with only "Input/output error (os error 5)".
+    /// The nightly music backup on a HDD remounted read-only (ext4), or on one Linux shut
+    /// down (XFS), says so in words, not only "Read-only file system (os error 30)" or
+    /// "Input/output error (os error 5)"; so do check-drives and Docker's start guard.
     #[test]
     fn a_drive_that_takes_no_writes_is_said_so_before_a_job_writes() {
         let hdd = Path::new("/mnt/nekoserver-media");
@@ -11052,8 +11036,8 @@ mod tests {
                 < checked.find("drive_at(").unwrap()
         );
     }
-    /// Deep check 729: the weekly run with no change since its last list said "the
-    /// 100000 files are you have now the same as in the last list".
+    /// The weekly run with no change since its last list says "the 100000 files you have
+    /// now are the same as in the last list", with the verb in its place.
     #[test]
     fn an_unchanged_list_is_said_in_plain_words() {
         let list = Path::new("/hdd/archive/.neko-inventory/x.json.gz");
@@ -11065,7 +11049,7 @@ mod tests {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the USB drive's checksum list.
+/// Tests of the USB drive's checksum list.
 #[cfg(test)]
 mod split_tests {
     use super::*;

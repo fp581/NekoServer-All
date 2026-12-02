@@ -26,8 +26,8 @@ fn docker(args: &[&str]) -> Result<String> {
     Ok(output)
 }
 /// Why a Docker command of the backup failed, from what Docker said (`said`, its error
-/// output). The card said only "Application Docker operation failed" after a night with
-/// Docker stopped, with nothing to go on (deep check 613).
+/// output), so a night with Docker stopped says so and what to do, not only "Application
+/// Docker operation failed".
 fn docker_failed(said: &str) -> String {
     if said.contains("Cannot connect to the Docker daemon") {
         return "Docker, which runs the apps, was not running, so the apps' settings were not copied. Start it:  sudo systemctl start docker  (or restart the PC); the next night's backup copies them".to_string();
@@ -180,7 +180,7 @@ pub fn resume_command(a: &Args) -> Result<()> {
     // below (neko_common.RESUME_TIMEOUT).
     let _lock = common::lock_wait(Path::new(LOCK), std::time::Duration::from_secs(15 * 60))?;
     let _recovery_lock = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
-    // A run cut off while Nextcloud was paused for its nightly backup (1.0.0): started
+    // A run cut off while Nextcloud was paused for its nightly backup: Nextcloud is started
     // again here too, under the same lock, as servers without the weekly USB copy have
     // no Nextcloud resume service of their own.
     let cloud = backup::resume_cloud_held(&job.cfg);
@@ -224,8 +224,8 @@ fn entries(
         return Ok(());
     }
     // When it was last changed, so a restore can give that time back (as host snapshots do).
-    // A file's setuid/setgid bits are not kept: a restore never gives them back (the review
-    // of 0.47.0: recorded, they made the whole snapshot refused at restore).
+    // A file's setuid/setgid bits are not kept: a restore never gives them back, and a
+    // snapshot that recorded them would be refused whole at restore.
     let mode = m.mode() & if m.is_file() { 0o1777 } else { 0o7777 };
     out.push(json!({"path":name,"kind":if m.is_dir(){"directory"}else{"file"},"mode":mode,"uid":m.uid(),"gid":m.gid(),"size":if m.is_file(){m.len()}else{0},"mtime":m.mtime(),"mtime_nsec":m.mtime_nsec()}));
     if out.len() > 200000 {
@@ -247,7 +247,7 @@ fn entries(
     Ok(())
 }
 /// The drive each folder the snapshot copies must be on, by its device number: the
-/// app drive's, and for an app installed on another drive (0.50.0, "installed" in the
+/// app drive's, and for an app installed on another drive ("installed" in the
 /// settings: {app: drive}) that drive's for its settings folder. A folder found on any
 /// other device is not that app's settings: the drive is away, or something else is
 /// mounted in its place.
@@ -256,7 +256,7 @@ pub(crate) struct Devices {
     apps: std::collections::BTreeMap<String, u64>,
 }
 impl Devices {
-    /// Every app on the app drive, as on every server before 0.50.0.
+    /// Every app on the app drive (no app installed on another drive).
     #[cfg(test)]
     fn plain(data: u64) -> Self {
         Devices {
@@ -388,7 +388,7 @@ fn verify_staged(payload: &Path, files: &[Value]) -> Result<()> {
 }
 /// Said when a file changed while the nightly (or host) snapshot copied it: which file,
 /// so the program still writing it can be found, and that nothing is lost. Without the
-/// name the dashboard said only "Application file changed during snapshot".
+/// name the dashboard would say only "Application file changed during snapshot".
 fn changed_while_copied(source: &Path) -> String {
     format!(
         "{} changed while it was copied (something was still writing it), so this snapshot was not kept; the earlier ones stay and the next run tries again",
@@ -441,7 +441,7 @@ fn selected(cfg: &Value) -> Result<Vec<String>> {
         }
         names.push(s.to_string());
     }
-    // 1.0.0 (C-01): Nextcloud is backed up each night too, so a server with Nextcloud and
+    // Nextcloud is backed up each night too, so a server with Nextcloud and
     // none of the media apps runs this job for Nextcloud alone.
     if names.is_empty() && cfg["nextcloud"] != true {
         return Err(Error::new("No application services"));
@@ -457,7 +457,7 @@ pub fn run(a: &Args) -> Result<()> {
     let cloud = job.cfg["nextcloud"] == true;
     let result = backup::execute_with(Some(&job.data), "applications", &job.cfgpath, || {
         backup::no_unfinished_update()?;
-        // The media apps first, exactly as before; then Nextcloud, which runs whether
+        // The media apps first; then Nextcloud, which runs whether
         // their backup went well or not, and whose failure leaves theirs as it is.
         let apps = if names.is_empty() {
             Ok(backup::Outcome { partial: None })
@@ -548,10 +548,10 @@ fn short_of_space(media: &Path, have: u128, needed: u128) -> String {
 }
 /// Whether a container's mount is one this backup accounts for: read-only, the app's
 /// own folder (`own`, which it copies), or a bind of the media library or a folder in
-/// it, on either drive (the library is not the app backup's to copy). With the music on
-/// the media drive (the choice since 0.46.0) qBittorrent binds the music downloads
-/// folder there beside the library itself; only the library as a whole was taken on
-/// that drive, so every nightly app backup failed.
+/// it, on either drive (the library is not the app backup's to copy). A folder inside the
+/// library counts too: with the music on the media drive, qBittorrent binds the music
+/// downloads folder there beside the library itself, and refusing that bind would stop
+/// every nightly app backup.
 fn covered(mount: &Value, own: &Path, drives: &[&Path]) -> bool {
     if mount["RW"] != true {
         return true;
@@ -564,7 +564,7 @@ fn covered(mount: &Value, own: &Path, drives: &[&Path]) -> bool {
                 .any(|drive| source.starts_with(drive.join("library"))))
 }
 /// The drives a library may be on: the SSD, the media drive, and wherever the settings
-/// place the films or the music (0.50.0).
+/// place the films or the music.
 fn library_drives(cfgpath: &Path, data: &Path, media: &Path) -> Vec<PathBuf> {
     let cfg = common::json(cfgpath, 64000);
     let mut drives = vec![data.to_path_buf(), media.to_path_buf()];
@@ -579,8 +579,8 @@ fn library_drives(cfgpath: &Path, data: &Path, media: &Path) -> Vec<PathBuf> {
 }
 /// What a backup that was made still has to report: a count of backups to keep that was
 /// refused (`refused`), and older backups removed early for room (`short`, from
-/// `backup::short_history`). Both when both happened: the refused count alone said "no
-/// older backup was removed" on a night that had removed some for room.
+/// `backup::short_history`). Both are said when both happened: the refused count alone
+/// would say "no older backup was removed" on a night that removed some for room.
 fn done_in_part(refused: Option<String>, short: Option<Value>) -> Option<Value> {
     let mut notes = vec![];
     if let Some(why) = refused {
@@ -674,9 +674,9 @@ fn no_other_writer(containers: &[Value], names: &[String], data: &Path) -> Resul
 }
 /// The running apps stopped, and every app stopped cleanly (not killed, not out of memory).
 fn stop_cleanly(running: &[Value], containers: &[Value]) -> Result<()> {
-    // Two minutes to stop: a big Jellyfin or Arr database took longer than the 30 seconds
-    // there were on a slow PC, was killed at the limit (exit 137), and the night's whole
-    // backup failed. A killed app is still refused below: never a copy of a half write.
+    // Two minutes to stop: on a slow PC a big Jellyfin or Arr database can take longer than
+    // 30 seconds, and an app killed at the limit (exit 137) fails the night's whole backup.
+    // A killed app is still refused below: never a copy of a half write.
     for row in running {
         docker(&["stop", "--time", "120", row["id"].as_str().unwrap()])?;
     }
@@ -767,7 +767,7 @@ fn snapshot(
             unchanged_since_listing(data, names, &devices, &files, &skipped)?;
             verify_staged(payload, &files)?;
             let manifest = json!({"format":"neko-media-snapshot-v1","version":VERSION,"created_at":common::now(),"containers":containers,"files":files,"skipped":skipped,"storage":common::json(cfgpath,64000)["storage"]});
-            // 1 to 7 (0.50.0), or the earlier count setup marked; a count that is neither
+            // 1 to 7, or the earlier count setup marked; a count that is neither
             // removes nothing and is reported.
             let settings = common::json(cfgpath, 64000);
             let (keep, refused) = backup::keep_count(
@@ -801,8 +801,8 @@ fn snapshot(
 mod tests {
     use super::*;
     use std::os::unix::fs::DirBuilderExt;
-    /// 1.0.0 (C-01): Nextcloud alone is enough for the nightly job; with neither, it is
-    /// refused as before; the media apps' list is read as before.
+    /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
+    /// app, it is refused.
     #[test]
     fn nextcloud_alone_is_backed_up_each_night() {
         let only_cloud = json!({"media": {"services": []}, "nextcloud": true});
@@ -812,7 +812,7 @@ mod tests {
             selected(&neither).unwrap_err().to_string(),
             "No application services"
         );
-        // A settings file from before 1.0.0 has no "nextcloud": unchanged.
+        // An older settings file has no "nextcloud": the same as false.
         let before = json!({"media": {"services": []}});
         assert_eq!(
             selected(&before).unwrap_err().to_string(),
@@ -859,8 +859,8 @@ mod tests {
     }
     #[test]
     fn a_night_with_docker_stopped_says_so_and_what_to_do() {
-        // Deep check 613: the real app-snapshot run with Docker stopped left only
-        // "Application Docker operation failed" on the Backups card.
+        // With Docker stopped, the Backups card says so and how to start it, not only
+        // "Application Docker operation failed".
         let said = docker_failed("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n");
         assert!(
             said.starts_with("Docker, which runs the apps, was not running"),
@@ -887,9 +887,8 @@ mod tests {
         dir(&root);
         root
     }
-    /// Seen on loop drives (0.51.2 review, a writer left running in an app's folder): the
-    /// nightly backup failed with "Application file changed during snapshot", naming no
-    /// file and no next step.
+    /// A file that another program writes during the copy is named in the reason, with
+    /// the next step, not only "Application file changed during snapshot".
     #[test]
     fn a_file_written_during_the_copy_is_named() {
         let root = scratch("written");
@@ -918,7 +917,7 @@ mod tests {
         let said = said.expect("the writer changed the file during a copy");
         assert!(said.contains(&source.display().to_string()), "{said}");
         assert!(said.contains("the next run tries again"), "{said}");
-        // Deep check plan 204: a name with a line break is kept whole in the reason.
+        // A name with a line break is kept whole in the reason.
         let odd = changed_while_copied(Path::new("/srv/nekoserver/appdata/x/two\nlines.db"));
         let reason = common::sanitize(&odd);
         assert!(
@@ -946,9 +945,9 @@ mod tests {
         }
         assert!(unclear("sonarr", 2).contains("sudo docker ps -a"));
     }
-    /// Seen on the rig (0.46.2 and 0.46.3, music on the media drive): qBittorrent's
-    /// second writable bind, the music downloads folder in the media drive's library,
-    /// was "unmanaged" and no nightly app backup ran.
+    /// With the music on the media drive, qBittorrent's second writable bind (the music
+    /// downloads folder in the media drive's library) is part of the library, not an
+    /// unmanaged mount that would stop the nightly app backup.
     #[test]
     fn the_music_downloads_folder_on_the_media_drive_is_part_of_the_library() {
         let (data, media) = (Path::new("/srv/nekoserver"), Path::new("/mnt/media"));
@@ -983,8 +982,8 @@ mod tests {
         let volume = json!({"Type": "volume", "Source": "/mnt/media/library", "RW": true});
         assert!(!covered(&volume, &own, &[data, media]));
     }
-    /// Deep check 419: with a refused count the night's report was the refusal alone,
-    /// "no older backup was removed", though some had been removed to make room.
+    /// With a refused count, the night's report still says which older backups were
+    /// removed to make room, not only "no older backup was removed".
     #[test]
     fn a_refused_count_does_not_hide_what_was_removed_for_room() {
         let refused = Some("the count is wrong".to_string());
@@ -1032,8 +1031,8 @@ mod tests {
             "29.7.2_ce"
         );
     }
-    /// The review of 0.47.0: a file's setuid/setgid bits were recorded, and the restore
-    /// refuses any snapshot that has them, so the night's backup could never be restored.
+    /// A file's setuid/setgid bits are never recorded: the restore refuses any snapshot
+    /// that has them, so recording them would make the night's backup unrestorable.
     #[test]
     fn a_files_setuid_and_setgid_bits_are_never_recorded() {
         use std::os::unix::fs::PermissionsExt;
@@ -1063,10 +1062,10 @@ mod tests {
         assert_eq!(mode("appdata/jellyfin"), 0o2775); // a folder's setgid is kept (new files' group)
         let _ = fs::remove_dir_all(&data);
     }
-    /// An app installed on another drive (0.50.0). Its settings folder is that drive's
-    /// folder mounted at the usual place, so it is on another device than the app drive:
-    /// the snapshot takes it, where it used to refuse the whole night's backup ("not a
-    /// regular directory"). With the drive away the app drive's empty folder shows there
+    /// An app installed on another drive. Its settings folder is that drive's folder
+    /// mounted at the usual place, so it is on another device than the app drive: the
+    /// snapshot takes it rather than refusing it as "not a regular directory". With the
+    /// drive away the app drive's empty folder shows there
     /// instead: that is never backed up as the app's settings, it stops the backup by name.
     #[test]
     fn an_app_on_another_drive_is_backed_up_from_that_drive_and_never_as_an_empty_folder() {
@@ -1341,8 +1340,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
-/// The short functions 0.52.2 split out of `snapshot` (Sonar S3776): the one that needs
-/// no Docker.
+/// Tests for the helper of `snapshot` that needs no Docker.
 #[cfg(test)]
 mod split_helpers {
     use super::*;

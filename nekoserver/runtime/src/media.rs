@@ -380,7 +380,7 @@ fn chosen_folder(cfg: &Value, app: &str) -> Option<String> {
             Value::Bool(new_files) => *new_files,
             _ => return None,
         };
-        // Settings saved by 0.51 have no slot: the one 0.51 gave (existing_media.slot).
+        // Older settings have no slot: use the slot they imply (existing_media.slot).
         let slot = match &entry["slot"] {
             Value::Null if used == "in_place" => holds.to_string(),
             Value::Null => format!("{holds}-new"),
@@ -455,8 +455,8 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     };
     // A folder chosen for new ones before, and taken back since (setup names it, and
     // the folder to choose in Seerr instead), no longer takes new files: a request
-    // saved there is downloaded and never arrives. It passed on its path alone (deep
-    // check 429; setup's own check is told the folder since deep check 391).
+    // saved there is downloaded and never arrives, so a matching path alone is not
+    // enough.
     if chosen.is_some_and(|chosen| chosen != folder) {
         return Ok(false);
     }
@@ -770,7 +770,7 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
     rows
 }
 /// Apps that import, move, rename or delete files in the media library. Jellyfin is one
-/// of them since 1.2.3: you delete films and shows from its apps.
+/// of them: you delete films and shows from its apps.
 pub(crate) const LIBRARY_WRITERS: [&str; 4] = ["sonarr", "radarr", "lidarr", "jellyfin"];
 /// The mount's writability is what the app needs; while a monthly update checks the
 /// apps, a library writer's writable library may be read-only instead.
@@ -779,10 +779,9 @@ fn writable_as_expected(app: &str, expected: bool, actual: &Value, checking: boo
         || (checking && expected && LIBRARY_WRITERS.contains(&app) && *actual == false)
 }
 /// The app's own data folder (`expected`) is mounted where the app keeps it, writable:
-/// its settings and database are written there. Read-only, the folder was the right one
-/// and the app still could not work, and this passed on the path alone (the review of
-/// 0.51.2 found the same in the acceptance check; deep check 428 here). A monthly update
-/// never makes it read-only (maintenance.rs quarantined leaves /config as it is).
+/// its settings and database are written there. Mounted read-only, the folder is the
+/// right one and the app still cannot work, so the path alone is not enough. A monthly
+/// update never makes it read-only (maintenance.rs quarantined leaves /config as it is).
 fn own_data_mounted(app: &str, mounts: &[Value], expected: &Path) -> bool {
     let target = match app {
         "seerr" => "/app/config",
@@ -909,8 +908,8 @@ pub(crate) fn answers(port: u16) -> Option<u16> {
 }
 /// The apps to check: those of media.services whose groups are on (common::media_services).
 /// A group switched off at a later setup run (Music, say) stays in the list, its apps
-/// stopped and their data kept: checked anyway, they failed every hour on the dashboard,
-/// and the monthly update, which needs this check to pass, never ran again (deep check 750).
+/// stopped and their data kept, so it is skipped: checked, its stopped apps would fail
+/// every hour, and the monthly update, which needs this check to pass, would never run.
 fn checked_apps(cfg: &Value) -> Result<Vec<&str>> {
     let listed = cfg["media"]["services"]
         .as_array()
@@ -981,8 +980,8 @@ pub fn run(a: &Args) -> Result<()> {
         ));
     }
     // An update's own check (before it is committed) waits for an hourly check at work
-    // to end: failing at once would undo a good update (the audit of 0.45.6). The hourly
-    // check itself simply skips its hour.
+    // to end: failing at once would undo a good update. The hourly check itself simply
+    // skips its hour.
     let lock = Path::new("/run/nekoserver-media-health.lock");
     let _lock = if a.flag("checking") {
         common::lock_wait(lock, std::time::Duration::from_secs(10 * 60))?
@@ -1033,9 +1032,9 @@ mod tests {
             .map(|(n, v)| json!({"name": n, "value": v}))
             .collect::<Vec<_>>())
     }
-    /// Deep check 750: Music switched off at a later setup run. Navidrome and Lidarr were
-    /// stopped, still listed, and checked as failed every hour, which also held every
-    /// monthly update back (maintenance needs this check to pass).
+    /// Music switched off at a later setup run: Navidrome and Lidarr are stopped but still
+    /// listed, and must not be checked, or they fail every hour and hold every monthly
+    /// update back (maintenance needs this check to pass).
     #[test]
     fn apps_of_a_group_switched_off_are_not_checked() {
         let all = json!([
@@ -1061,7 +1060,7 @@ mod tests {
                 "qbittorrent"
             ]
         );
-        // A server from before the groups checks its whole list, as before.
+        // Settings without groups check the whole list.
         let before = json!({"media": {"services": all}});
         assert_eq!(checked_apps(&before).unwrap().len(), 8);
         // A name it does not know is still refused, even in a group that is off.
@@ -1086,7 +1085,7 @@ mod tests {
             request_folder("sonarr", "/data/existing/tv-new"),
             Some("/data/existing/tv-new")
         );
-        // 0.52: a second or third folder of films takes the new ones.
+        // A second or third folder of films may take the new ones.
         assert_eq!(
             request_folder("radarr", "/data/existing/movies-2"),
             Some("/data/existing/movies-2")
@@ -1207,7 +1206,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&root);
         }
     }
-    /// Deep check 429: the folder the settings save new ones in, as setup reads them
+    /// The folder the settings save new ones in, as setup reads them
     /// (`tests/test_seerr_folders.py` runs the same cases against Python).
     #[test]
     fn the_chosen_folder_matches_the_shared_fixture() {
@@ -1228,8 +1227,8 @@ mod tests {
         }
         assert_eq!(chosen_folder(&json!({}), "lidarr"), None);
     }
-    /// Deep check 428 (the real check run against a stand-in Docker): Radarr's and
-    /// Seerr's own data mounted read-only passed, on its path alone.
+    /// An app's own data mounted read-only does not count as its data mounted, even at
+    /// the right path.
     #[test]
     fn app_data_the_app_cannot_write_to_is_not_its_data_mounted() {
         let data = Path::new("/srv/nekoserver/appdata");
@@ -1330,8 +1329,8 @@ mod status_line_tests {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): what the split-out helpers of the
-/// media checks do, each told apart from what a changed condition would do.
+/// Tests of the media checks' helpers, each told apart from what a changed condition
+/// would do.
 #[cfg(test)]
 mod split_tests {
     use super::*;

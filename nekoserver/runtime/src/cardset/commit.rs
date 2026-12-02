@@ -1,4 +1,4 @@
-//! One file through the commit protocol D1 to D8 (format document, section 9).
+//! One file through the commit protocol, steps D1 to D8.
 //!
 //! A copy call returning is never success: the bytes are read back and hashed, the
 //! source is checked to be the file that was opened, and only a published record next to
@@ -92,7 +92,7 @@ pub enum Outcome {
     /// it does not undo the commit.
     Committed {
         record: Box<Record>,
-        // Said nowhere yet: the next run's recovery redoes a failed clean-up (D8).
+        // Not reported to anyone: the next run's recovery redoes a failed clean-up (D8).
         #[allow(dead_code)]
         cleanup_failed: Option<CardError>,
     },

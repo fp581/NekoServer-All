@@ -1,4 +1,4 @@
-//! The server's catalogue in SQLite (decision Q2): what the cards hold, and
+//! The server's catalogue in SQLite: what the cards hold, and
 //! what the engine needs for D1 and D7 (the `Catalogue` contract).
 //!
 //! Each change is one SQLite transaction, so a killed process leaves either the state
@@ -95,11 +95,11 @@ CREATE TABLE IF NOT EXISTS inventory_marks (
 );
 ";
 
-/// What changes what an inventory snapshot says (0.52.0): each change counts up `content`
+/// What changes what an inventory snapshot says: each change counts up `content`
 /// in `meta`, so that a card is given a new snapshot only when there is something new to
 /// say (`inventory::checkpoint`). A source file's dates, a card's last sighting and the
 /// transactions in flight are not in a snapshot, and count nothing. Added to catalogues
-/// of layout 1 as they are opened: nothing else in them changes.
+/// of layout 1 that lack them as they are opened: nothing else in them changes.
 const CONTENT_TRIGGERS: &str = "
 CREATE TRIGGER IF NOT EXISTS content_version_added AFTER INSERT ON versions
     BEGIN UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'content'; END;
@@ -139,7 +139,7 @@ pub struct InventoryMark {
     pub snapshot_id: String,
 }
 
-/// A volume's state in the catalogue (archive format 1, section 6).
+/// A volume's state in the catalogue, as archive format 1 names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolumeState {
     InUse,
@@ -372,7 +372,7 @@ impl Store {
     pub fn open(path: &Path) -> Res<Store> {
         if !path.exists() {
             // Made the server's own before SQLite writes a byte into it (an empty file is a
-            // new database to SQLite): made by SQLite, it was readable by others for a moment.
+            // new database to SQLite). A file SQLite makes is readable by others for a moment.
             match private_file(path) {
                 Ok(()) => {}
                 Err(e) if e.kind == Kind::Exists => {}
@@ -428,7 +428,7 @@ impl Store {
                 ))
             }
         }
-        // The change counter (0.52.0), also in a catalogue made before it.
+        // The change counter, also added to an older catalogue that lacks it.
         tx.execute_batch(CONTENT_TRIGGERS)
             .and_then(|_| {
                 tx.execute(
@@ -483,7 +483,7 @@ impl Store {
     }
 
     /// The backup set this catalogue is of, (its ID, its name), once one was started: the
-    /// server keeps one set (0.52.0), started when its first card is enrolled.
+    /// server keeps one set, started when its first card is enrolled.
     pub fn backup_set(&self) -> Res<Option<(String, String)>> {
         let id: Option<String> = self
             .conn
@@ -516,7 +516,7 @@ impl Store {
             .ok_or_else(|| CardError::new(Kind::Invalid, "the backup set was not kept"))
     }
 
-    /// "Take these cards back" (0.52.3): this catalogue becomes the catalogue of the set
+    /// "Take these cards back": this catalogue becomes the catalogue of the set
     /// `set_id` the cards carry. Only while it knows no card at all: a set the server
     /// already writes is never swapped for another.
     pub fn take_set(&mut self, set_id: &str, name: &str) -> Res<()> {
@@ -536,7 +536,7 @@ impl Store {
         tx.commit().map_err(|e| db("commit", e))
     }
 
-    /// "Check this card" (0.52.3): a copy whose record is gone from its card, or can no
+    /// "Check this card": a copy whose record is gone from its card, or can no
     /// longer be read, protects nothing.
     pub fn copy_damaged(&mut self, record_id: &str) -> Res<()> {
         self.conn
@@ -548,7 +548,7 @@ impl Store {
         Ok(())
     }
 
-    /// "Check this card" (0.52.3): when the card was last read in full, and what was found.
+    /// "Check this card": when the card was last read in full, and what was found.
     pub fn rechecked(&mut self, volume_id: &str, now: &str, result: &str) -> Res<()> {
         self.conn
             .execute(
@@ -891,7 +891,7 @@ impl Store {
             .to_str()
             .ok_or_else(|| CardError::new(Kind::Invalid, "the export's path is not UTF-8"))?;
         // The server's own, like the catalogue (VACUUM INTO fills an empty file): left to
-        // the umask, the paths of the person's files were readable by every user.
+        // the umask, the paths of the person's files would be readable by every user.
         private_file(target)?;
         if let Err(e) = self.conn.execute("VACUUM INTO ?1", params![path]) {
             let _ = std::fs::remove_file(target);

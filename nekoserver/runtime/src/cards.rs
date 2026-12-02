@@ -1,4 +1,4 @@
-//! Backup cards (0.52.0): SD cards and USB sticks that a household keeps somewhere else,
+//! Backup cards: SD cards and USB sticks that a household keeps somewhere else,
 //! filled with copies of its photos and documents. The engine that writes a card safely
 //! is `cardset/`; this file connects it to the server: what goes on the cards.
 //!

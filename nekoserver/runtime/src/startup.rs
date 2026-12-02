@@ -275,8 +275,8 @@ pub fn copies_of(cfg: &Value, keys: &[&str]) -> Result<()> {
 }
 /// Why a start of Docker, Samba or the gateway is refused now, or None: the NAS check holds
 /// the apps while an app drive on the NAS fails writes, and it starts them itself once every
-/// drive takes writes. Before, any job that needs Docker (an update, a retry at :17, "Update
-/// now") started it again on the failing drive (the review of 0.47.0).
+/// drive takes writes. Without this, any job that needs Docker (an update, a retry at :17,
+/// "Update now") would start it again on the failing drive.
 fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
     let on_a_nas = ["data_ssd", "media_hdd"]
         .iter()
@@ -308,9 +308,10 @@ fn lan_wait() -> Duration {
 }
 /// `lan`, waiting up to `wait` for the saved home-network address to appear. After a
 /// power cut the PC is up before the router: the address comes a few minutes later.
-/// Refused at once, the gateway used up its six tries in about a minute, gave up, and the
-/// apps' home addresses stayed down until someone started it by hand. Any other refusal
-/// (settings that name no usable address, the connections unreadable) is at once.
+/// Refused at once, the gateway would use up its six tries in about a minute and give up,
+/// and the apps' home addresses would stay down until someone started it by hand. Any
+/// other refusal (settings that name no usable address, the connections unreadable) is at
+/// once.
 fn wait_for_lan(
     cfg: &Value,
     wait: Duration,
@@ -452,7 +453,7 @@ mod tests {
         assert!(look_alikes("btrfs", &two, ids(&pool)).is_empty());
         let copy = [("/dev/sdb1", "d-1"), ("/dev/sdc1", "d-1")];
         assert_eq!(look_alikes("btrfs", &two, ids(&copy)), two);
-        // A device ID that can't be read: today's behaviour, nothing is refused.
+        // A device ID that can't be read: nothing is refused.
         assert!(look_alikes("btrfs", &two, ids(&pool[..1])).is_empty());
         let text = copy_message("HDD", "u-1", &two);
         assert!(text.contains("Two drives look the same (one is probably a copy); unplug the copy"));

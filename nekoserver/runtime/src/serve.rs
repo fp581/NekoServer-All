@@ -191,7 +191,7 @@ fn reply(stream: &mut TcpStream, code: u16, body: &[u8], mime: &str, head: bool)
 }
 /// One of the page's files, with its fingerprint (ETag): the browser keeps a copy and asks
 /// again only whether it changed, so the cats and the rest are not downloaded anew at every
-/// visit (the review of 0.47.0). A copy it already has is answered "304 Not Modified".
+/// visit. A copy it already has is answered "304 Not Modified".
 fn reply_asset(stream: &mut TcpStream, body: &[u8], mime: &str, asked: &[&[u8]], head: bool) {
     let tag = format!("\"{}\"", &common::sha(body)[..32]);
     let fresh = asked.iter().any(|value| {
@@ -224,13 +224,13 @@ const UNREAD_TIME: Duration = Duration::from_secs(2);
 const DRAINERS: usize = 8;
 static DRAINING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// A refusal answered before the request was read whole (a body over MAX_BODY: a long
-/// log pasted into Ask Neko). Closed with part of the request unread, the connection was
-/// reset, and the reset threw away the part of the answer not sent yet: the page said
-/// "Can't reach the server" instead of the refusal. So the answer is ended first (all of it
-/// is sent, then the end), and what the client still sends is read and dropped before the
-/// connection is closed. That is done off the workers, by a thread of its own (at most
-/// DRAINERS of them; with all busy it is closed at once, as before): a client that sends a
-/// head and then nothing must never keep a worker (deep check 238).
+/// log pasted into Ask Neko). Closed with part of the request unread, the connection would
+/// be reset, and the reset throws away the part of the answer not sent yet: the page would
+/// say "Can't reach the server" instead of the refusal. So the answer is ended first (all
+/// of it is sent, then the end), and what the client still sends is read and dropped before
+/// the connection is closed. That is done off the workers, by a thread of its own (at most
+/// DRAINERS of them; with all busy it is closed at once): a client that sends a head and
+/// then nothing must never keep a worker.
 fn refuse_unread(stream: &mut TcpStream, code: &str, head: bool) {
     use std::sync::atomic::Ordering;
     reply_error(stream, code, head);
@@ -308,7 +308,7 @@ fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'s
     let mut stream = UnixStream::connect(socket).map_err(|_| "E21")?;
     // Longer than the control service may take itself: a lighting change waits for the
     // lighting lock (up to about 6 s while OpenRGB does not answer) and then up to 3 s
-    // more; a shorter wait said "unavailable" though the change was saved.
+    // more; a shorter wait would say "unavailable" though the change was saved.
     let _ = stream.set_read_timeout(Some(CONTROL_WAIT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     writeln!(stream, "{request}").map_err(|_| "E21")?;
@@ -334,14 +334,14 @@ const STORAGE_FIELDS: [&str; 11] = [
     "to",
     "copy",
     "array",
-    // The move window's tick for a move that backs a kind up on its own drive (1.0.1).
+    // The move window's tick for a move that backs a kind up on its own drive.
     "beside_ok",
 ];
-// "slot" (the folder a remove names) and "backup" (the music backup's answer) were not
-// passed on before 1.0.1: "Take away" was refused with "Which folder?" and every answer
-// was taken as yes. "drive": the Extra drive a folder is made on (part C).
-// "when_full": a folder made as extra room (1.1.0), which takes new downloads once the
-// drive they go to is full. Never "full": that is the server's own switch, not the page's.
+// The Media folders page's fields. "slot": the folder a remove names. "backup": the music
+// backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
+// as extra room, which takes new downloads once the drive they go to is full. A field left
+// out here never reaches the control service, so the page's request fails or is misread.
+// Never "full": that is the server's own switch, not the page's.
 const MEDIA_FIELDS: [&str; 11] = [
     "change",
     "kind",
@@ -357,9 +357,9 @@ const MEDIA_FIELDS: [&str; 11] = [
 ];
 /// The Family Nest page's fields (nest/page.rs checks each one): the slot it makes or
 /// changes, the invite it pairs with, what is backed up and when, a restore, the Recovery
-/// Kit's USB key and passphrase, and the nest's tidy-up. Not passed on, 2.0.0-beta.2's
-/// page could not make a slot ("Give the slot a name", with the name typed in) nor pair,
-/// save or restore on a real server: only its tests, which call the page directly, worked.
+/// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
+/// reaches the page from a real browser, even though the page's own tests (which call it
+/// directly) pass; the test every_field_the_nest_page_reads_is_passed_on guards this.
 const NEST_FIELDS: [&str; 37] = [
     "name",
     "quota_gb",
@@ -383,7 +383,7 @@ const NEST_FIELDS: [&str; 37] = [
     "passphrase",
     // "Bring back one file": the folder to look in (nest/page.rs browse).
     "path",
-    // Which nest this home's request is for, or "new" (docs/AFTER-2.0.md idea 5).
+    // Which nest this home's request is for, or "new".
     "nest",
     // The family library (nest/library.rs): a family member, their Tailscale login,
     // what they may see and how much they may stream and ask for; the owner's filter of
@@ -438,8 +438,7 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     }
     // The answer to "Add them" for the recommended download sources, and the TMDB key
     // pasted on the Apps page, each for its own request only (control.rs checks them).
-    // Not passed on, both buttons of 1.2.3 were refused ("Add them, or not?", "Which
-    // key?") and streaming had nothing to find after an upgrade (seen on a real server).
+    // Left out here, both buttons would be refused ("Add them, or not?", "Which key?").
     for (wanted, key) in [
         ("app_recommended_sources", "answer"),
         ("app_streaming_key", "key"),
@@ -554,9 +553,9 @@ fn plain(ip: IpAddr) -> IpAddr {
 /// `uid` column of the client's own socket (its address is `client`, connected to
 /// `server`) in the connection tables. None when it is not listed. Only a connection that
 /// is still open (state 01) has a true owner: one its program closed at once is listed
-/// as root's while it closes, and a program of any account sent Tailscale's headers that
-/// way and was taken for Tailscale (wrong PINs counted against every device). A closing
-/// one answers UNTRUSTED.
+/// as root's while it closes, so a program of any account could send Tailscale's headers
+/// that way and be taken for Tailscale (its wrong PINs counted against every device). A
+/// closing one answers UNTRUSTED.
 pub fn peer_uid(tables: &[String], client: SocketAddr, server: SocketAddr) -> Option<u32> {
     let (client, server) = (
         SocketAddr::new(plain(client.ip()), client.port()),
@@ -710,8 +709,8 @@ fn merge_nvidia(value: &mut Value, status: &Value, now: f64) {
     }
 }
 /// How long a request may take, counted from when it was accepted: one that waited in the
-/// queue is given only what is left (the audit of 0.46.2: queued slow connections each got
-/// a full 3 s once a worker took them, so a few hundred kept every worker busy).
+/// queue is given only what is left, so a few hundred slow queued connections cannot each
+/// get a full 3 s once a worker takes them and keep every worker busy.
 const REQUEST_TIME: Duration = Duration::from_secs(3);
 /// The longest request head taken (answered 431 above it).
 const HEAD_LIMIT: usize = 16384;
@@ -766,9 +765,9 @@ fn read_body(stream: &mut TcpStream, mut body: Vec<u8>, length: usize, start: In
 /// change (POST) the page itself (browsers always send Origin with POST), so another site
 /// cannot press the buttons. `known`: the hosts and origins it answers to. `navigation`:
 /// opening the page itself (a GET of a page, not of /api/), which may come from a link
-/// anywhere: the QR code on the phone setup page, a link in a chat. Seen with the phone
-/// (0.47.6): Chrome opened from another app says "cross-site", and the dashboard refused
-/// its own address. Its readings and buttons stay refused from another site.
+/// anywhere: the QR code on the phone setup page, a link in a chat (Chrome opened from
+/// another app says "cross-site", which must not make the dashboard refuse its own
+/// address). Its readings and buttons stay refused from another site.
 fn from_the_page(
     hosts: &[&[u8]],
     origin: &[&[u8]],
@@ -790,9 +789,10 @@ fn from_the_page(
 /// A page load (Sec-Fetch-Mode: navigate) of a page, never of the readings or buttons
 /// under /api/, and never a change (POST). Its Sec-Fetch-Dest is not asked: once the
 /// dashboard's service worker (sw.js) is installed, it passes the page load on itself and
-/// the browser says "empty" instead of "document" (seen on the phone: a second visit from
-/// a link got E41 again). A page's script can't send "navigate" (fetch() refuses it), and
-/// frame-ancestors 'none' keeps another site from showing the page in a frame.
+/// the browser says "empty" instead of "document" (asking for "document" would refuse a
+/// second visit from a link with E41). A page's script can't send "navigate" (fetch()
+/// refuses it), and frame-ancestors 'none' keeps another site from showing the page in a
+/// frame.
 fn page_navigation(method: &str, path: &str, mode: &[&[u8]]) -> bool {
     method == "GET" && !path.starts_with("/api/") && mode == [b"navigate"]
 }
@@ -1136,9 +1136,9 @@ fn ask(
     who: &Who,
     token: Option<&str>,
 ) {
-    // A device that has not unlocked does not take the one turn first: the turn was taken
-    // before the PIN was checked, so one posting without the PIN, again and again, held it
-    // while each check ran, and real questions got "Neko is still answering".
+    // A device that has not unlocked does not take the one turn: if the turn were taken
+    // before the PIN is checked, one posting without the PIN again and again would hold it
+    // while each check runs, and real questions would get "Neko is still answering".
     let unlocked = matches!(token, Some(t) if !t.is_empty());
     if !who.local && !unlocked {
         let locked = json!({"ok": false, "error": "E43", "message": "Enter your PIN to ask Neko"});
@@ -1204,8 +1204,8 @@ fn ask(
 
 /// The dashboard's socket: the one systemd opened for it at the start of the computer
 /// (nekoserver-dashboard.socket, handed over as fd 3), so no other program can take the
-/// port first and collect the PIN the phones type in (the audit of 0.46.2). Started by
-/// hand (no socket handed over), it binds the port itself, as before.
+/// port first and collect the PIN the phones type in. Started by hand (no socket handed
+/// over), it binds the port itself.
 fn listener(port: u16) -> Result<TcpListener> {
     use std::os::unix::io::FromRawFd;
     let ours = std::env::var("LISTEN_PID")
@@ -1375,10 +1375,9 @@ fn accept_new(listener: &TcpListener, pending: &mut VecDeque<Pending>) {
 }
 
 /// The server's loop. One thread (the gatherer) watches every connection whose request is
-/// still coming in and hands a request to a worker only once it is in whole. Before, each
-/// connection took a worker straight away: 200 connections that each sent half a request,
-/// opened again as soon as they were closed, kept all 16 workers and the queue full, and the
-/// page got no answer at all for as long as they went on (deep check 238).
+/// still coming in and hands a request to a worker only once it is in whole. If each
+/// connection took a worker straight away, a few hundred connections that each send half a
+/// request would keep all 16 workers and the queue full, and the page would get no answer.
 fn serve_on(listener: TcpListener, server: Arc<Server>) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel::<Gathered>(QUEUE);
     start_workers(rx, &server);
@@ -1495,7 +1494,7 @@ mod tests {
                 "use": "in_place", "token": "t"})
         );
         // A folder taken away (its slot), the music backup's answer, and a folder made on an
-        // Extra drive (1.0.1): each reaches the control service, which checks it.
+        // Extra drive: each reaches the control service, which checks it.
         for (body, key, value) in [
             (
                 json!({"change": "remove", "kind": "tv", "slot": "tv-2", "path": "/mnt/nas/tv"}),
@@ -1550,8 +1549,8 @@ mod tests {
         let request = control_request("app_restart", &body, &Who::default(), None);
         assert_eq!(request, json!({"op": "app_restart", "local": false}));
     }
-    /// Deep check 642, run through this service on the lab: the page sent the question
-    /// before a follow-up, and it was dropped here, so the model still got it alone.
+    /// The question before a follow-up, and its answer, reach the control service, so the
+    /// model does not get the follow-up alone.
     #[test]
     fn a_follow_up_reaches_the_control_service_with_the_question_before() {
         let before = json!({"question": "Why did it fail?", "answer": "The HDD is full."});
@@ -1601,8 +1600,8 @@ mod tests {
     }
     #[test]
     fn the_control_service_away_is_not_said_as_fans_and_lights() {
-        // Seen on Ask Neko's PIN dialog with the control service stopped: "E21 · Fan and
-        // light control unavailable" while asking a question.
+        // With the control service stopped, Ask Neko's PIN dialog must not say "E21 · Fan
+        // and light control unavailable" while asking a question.
         let (_, _, said) = error_entry("E21");
         assert_eq!(said, "The control service is not running");
         assert!(!said.to_lowercase().contains("fan"));
@@ -1683,13 +1682,13 @@ mod tests {
         let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
         assert_eq!(client.read_to_end(&mut answer).unwrap_or(0), 0);
     }
-    /// Deep check 238: 200 connections that each sent half a request, opened again as soon as
-    /// they were closed, kept every worker and the queue full, and the page got no answer.
-    /// With the gatherer they cost a worker nothing: a request is answered meanwhile.
+    /// 200 connections that each send half a request, opened again as soon as they are
+    /// closed, cost a worker nothing: the gatherer holds them, and a real request is
+    /// answered meanwhile.
     #[test]
     fn refused_heads_whose_body_never_comes_keep_no_worker() {
-        // T5's review of INT-flake-1b: 64 heads that name a body too big and then send
-        // nothing. What is left of them is read off the workers, so the page is answered.
+        // 64 heads that name a body too big and then send nothing. What is left of them is
+        // read off the workers, so the page is answered.
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let root = std::env::temp_dir().join(format!("neko-unread-{}", std::process::id()));
@@ -1777,7 +1776,7 @@ mod tests {
                 started.elapsed()
             );
         }
-        // Each slow one is closed at its time limit, as before.
+        // Each slow one is closed at its time limit.
         thread::sleep(REQUEST_TIME + Duration::from_millis(500));
         let mut byte = [0u8; 1];
         let _ = slow[0].set_read_timeout(Some(Duration::from_secs(2)));
@@ -1821,7 +1820,7 @@ mod tests {
         let host = format!("127.0.0.1:{port}");
         assert!(get("/", &host).ends_with("asset index.html"));
         assert!(get("/manifest.webmanifest", &host).contains("application/manifest+json"));
-        // The review of 0.47.0: a file the browser already has is not sent again.
+        // A file the browser already has is not sent again.
         let first = get("/style.css", &host);
         let tag = first
             .lines()
@@ -1832,7 +1831,7 @@ mod tests {
         assert!(again.starts_with("HTTP/1.1 304 Not Modified"), "{again}");
         // The cats are served from shared.json's lists, and nothing else that looks like one.
         assert!(get("/cat-breezy-small.webp", &host).contains("image/webp"));
-        // Every cat has its big animation since 0.47.2 (the stand-in for a small one).
+        // Every cat has its big animation (the stand-in for a small one).
         assert!(get("/cat-breezy.webp", &host).contains("image/webp"));
         assert!(get("/cat-tiger.webp", &host).contains("E40")); // not one of the cats
         assert!(get("/cat-../index.html", &host).contains("E40"));
@@ -1975,7 +1974,7 @@ mod tests {
             None
         );
     }
-    /// 1.1.0, the Themes page: a person's theme is kept for who Tailscale names, and for
+    /// The Themes page: a person's theme is kept for who Tailscale names, and for
     /// the server's own browser; Tailscale's header from any other program names nobody.
     #[test]
     fn a_theme_is_kept_for_the_person_tailscale_names_and_for_the_server_itself() {
@@ -2231,7 +2230,7 @@ mod tests {
                 (Some("look"), Some("/mnt"))
             );
         }
-        // The Drives page's requests (1.0.1 contract §3) reach it by their names.
+        // The Drives page's requests reach it by their names.
         for (path, op) in [
             ("storage-state", "app_storage_state"),
             ("storage-look", "app_storage_look"),
@@ -2284,7 +2283,7 @@ Sec-Fetch-Dest: document
         // A body over MAX_BODY is refused from its Content-Length alone, before any of it is
         // read. The head is sent and the answer read before the body is: had the body been
         // sent with the head, the server would close with it unread, and that close can
-        // reset the connection before the answer is read (it failed so on CI twice).
+        // reset the connection before the answer is read, making the test flaky.
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(
             s,
@@ -2310,9 +2309,8 @@ Sec-Fetch-Dest: document
         let _ = fs::remove_dir_all(&root);
     }
     /// A request over MAX_BODY sent the way a browser sends it, head and body together (a
-    /// long log pasted into Ask Neko): the refusal (400, E42) reaches the client. The server
-    /// used to close with the body unread, and that close reset the connection: the page
-    /// said "Can't reach the server" instead.
+    /// long log pasted into Ask Neko): the refusal (400, E42) reaches the client, not a
+    /// reset connection that the page would show as "Can't reach the server".
     #[test]
     fn an_oversized_body_sent_whole_still_gets_its_refusal() {
         let root = std::env::temp_dir().join(format!("neko-oversized-{}", std::process::id()));
@@ -2343,7 +2341,7 @@ Sec-Fetch-Dest: document
             s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             // The client acknowledges what it gets a little later, as one over Wi-Fi or
             // Tailscale does: the answer's body then waits in the server to be sent (its
-            // head is not acknowledged yet), and a reset at the close threw it away.
+            // head is not acknowledged yet), and a reset at the close would throw it away.
             let off: libc::c_int = 0;
             // SAFETY: a live socket, and an int option of the size given.
             unsafe {
@@ -2496,7 +2494,7 @@ Sec-Fetch-Dest: document
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the gatherer's two steps.
+/// Tests of the gatherer's two steps.
 #[cfg(test)]
 mod split_tests {
     use super::*;
@@ -2541,7 +2539,7 @@ mod split_tests {
     fn every_field_the_nest_page_reads_is_passed_on() {
         // The page code (nest/page.rs) reads request["..."]; a field not in NEST_FIELDS
         // never reaches it from a real browser, though its own tests (which call it
-        // directly) pass: 2.0.0-beta.2's slots and the first "Look inside" (no "path").
+        // directly) pass.
         // The family library's requests are read in nest/library.rs.
         let page = [
             include_str!("nest/page.rs"),

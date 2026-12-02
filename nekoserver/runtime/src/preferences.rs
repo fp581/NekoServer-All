@@ -1,7 +1,6 @@
-//! What each person chose for the dashboard's look (1.1.0, the Themes page): the theme,
-//! light or dark, the text size and the cat's motion, kept on the server so that it
-//! follows the person to every device they open the dashboard on. Before, the choice was
-//! kept in each browser alone.
+//! What each person chose for the dashboard's look (the Themes page): the theme, light or
+//! dark, the text size and the cat's motion, kept on the server so that it follows the
+//! person to every device they open the dashboard on, not kept in each browser alone.
 //!
 //! A person is who Tailscale says is asking (the login Tailscale Serve names), or "this
 //! server" for the browser on the server's own desktop. Someone on the home network has no
@@ -28,8 +27,8 @@ const CHOICES: [(&str, &[&str]); 3] = [
 /// A theme's name is no longer than this.
 const NAME_MOST: usize = 32;
 
-/// A theme ("look") is named by letters, digits and "-" (the page knows which exist; one
-/// this release no longer has falls back there).
+/// A theme ("look") is named by letters, digits and "-" (the page knows which exist; a
+/// saved one the page does not have falls back there).
 fn theme_name(name: &str) -> bool {
     (1..=NAME_MOST).contains(&name.len())
         && name
@@ -86,7 +85,7 @@ pub fn read(folder: &Path, key: &str) -> Value {
 pub fn save(folder: &Path, key: &str, asked: &Value) -> std::result::Result<Value, &'static str> {
     let asked = checked(asked).ok_or("E42")?;
     // Only what was sent changes: a device that switches to light keeps the theme chosen on
-    // another one (each request used to replace everything kept).
+    // another one.
     let mut choices = match read(folder, key) {
         Value::Object(kept) => kept,
         _ => serde_json::Map::new(),

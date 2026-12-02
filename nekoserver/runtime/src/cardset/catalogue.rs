@@ -1,10 +1,9 @@
 //! What the engine needs from the server's catalogue: the transaction row of D1, the
 //! all-or-nothing import of D7, and the lookups a normal run makes.
 //!
-//! The decided store is SQLite inside the runtime (Q2); it is built with the rest of the
-//! catalogue (inventory, rebuild) in the next step. `Memory` keeps the same
-//! contract in memory: every method is one all-or-nothing change, as one SQLite
-//! transaction will be. The cards' records stay the authority either way.
+//! The real store is SQLite (`store`). `Memory` keeps the same contract in memory for
+//! tests: every method is one all-or-nothing change, as one SQLite transaction is. The
+//! cards' records stay the authority either way.
 use super::error::Res;
 use super::format::Record;
 
@@ -30,7 +29,7 @@ pub enum CopyState {
     /// The person marked the card lost.
     Lost,
     /// Known from an inventory snapshot only: its card's content was not observed by this
-    /// catalogue. Shown, never counted as protection (A29).
+    /// catalogue. Shown, never counted as protection.
     Historical,
 }
 
@@ -60,7 +59,7 @@ pub struct CopyRow {
     pub verified_at: Option<String>,
 }
 
-/// A payload on a card that no trusted record names (format document, section 10).
+/// A payload on a card that no trusted record names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrphanRow {
     pub volume_id: String,

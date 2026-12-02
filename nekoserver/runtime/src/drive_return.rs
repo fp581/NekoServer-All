@@ -56,8 +56,8 @@ pub(crate) const SERVICES: [&str; 4] = [
 ///   mounted, their view of it (the folders systemd opened or hid for them) is stale.
 ///   Without `--no-block`, a restart of the control service would wait for an app
 ///   restart it is in the middle of. Only those installed (`installed`): on a server
-///   without the dashboard, systemctl refused them ("not found") at every drive return,
-///   and the journal showed two failures that were none.
+///   without the dashboard, systemctl would refuse them ("not found") and the journal
+///   would show two failures that are none.
 fn refresh_commands(
     enabled: impl Fn(&str) -> bool,
     installed: impl Fn(&str) -> bool,
@@ -276,18 +276,18 @@ pub fn run(a: &Args) -> Result<()> {
     }
     // A drive that "returns" while setup runs is setup's doing (a replaced HDD given its
     // fstab line, say): setup starts Docker, the gateway and the rest itself, with their
-    // records brought up to date first. Started from here in between, the gateway found
-    // its record naming the old drive and refused, and this run ended as a failure.
+    // records brought up to date first. Started from here in between, the gateway would
+    // find its record naming the old drive and refuse, and this run would fail.
     if common::setup_running() {
         println!("{}", LEFT_TO_SETUP);
         return Ok(());
     }
     // The NAS check stopped the apps for a NAS drive that does not take writes: they stay
-    // stopped (the 0.46.0 review: plugging the SSD in again started them). That check
-    // starts them once every drive takes writes.
+    // stopped, even when the SSD is plugged in again. That check starts them once every
+    // drive takes writes.
     // A NAS drive that fails writes (not one only waiting for the NAS) and that the NAS
-    // check hasn't seen yet: held here, so that check starts the apps once it takes writes
-    // again (the audit of 0.46.2: refused without a hold, nothing ever started them).
+    // check hasn't seen yet is held here, so that check starts the apps once it takes
+    // writes again. Refusing without a hold would leave nothing to ever start them.
     if crate::nas_watch::held() || crate::nas_watch::hold_if_failing(&cfg)? {
         println!("{HELD_FOR_NAS}");
         return Ok(());
@@ -302,9 +302,9 @@ pub fn run(a: &Args) -> Result<()> {
 }
 
 /// The apps are started again whatever failed before them: a gateway or Samba that did
-/// not start (T1-13: the gateway's address had changed, and none of the 7 apps on the
-/// returned drive came back) or a bind that did not mount. Then what failed is said, the
-/// services' failure first.
+/// not start (say, because the gateway's address changed) or a bind that did not mount.
+/// One such failure must never keep every app on the returned drive down. Then what
+/// failed is said, the services' failure first.
 fn every_app_tried(started: Result<()>, missed: &[String], apps: impl FnOnce()) -> Result<()> {
     apps();
     started.and(left_out(missed))
@@ -391,7 +391,7 @@ fn binds_on(fstab: &str, folder: &Path) -> Vec<PathBuf> {
 
 /// Each bind on the drive at `folder` mounted again (a dead one left behind released
 /// first): the drive's own mount does not bring them back, and until they are, a backup
-/// writes into the empty, immutable folder under them and fails (T1-13). Every one is
+/// writes into the empty, immutable folder under them and fails. Every one is
 /// tried; returns what did not come back, and adds what it mounted again to `back`.
 fn bring_back_binds(
     binds: &[PathBuf],
@@ -449,8 +449,8 @@ fn left_out(missed: &[String]) -> Result<()> {
     )))
 }
 
-/// The drives beyond the SSD and the HDD that something is placed on (0.50.0: a
-/// group's files or apps on a drive of its own) are never waited for: one that is away
+/// The drives beyond the SSD and the HDD that something is placed on (a group's files
+/// or apps on a drive of its own) are never waited for: one that is away
 /// keeps only the apps with files there stopped (their Compose files never let Docker
 /// make a missing folder), and the others start. One that is connected again is mounted
 /// again, with the binds on it. True when one was; `missed`: what did not come back (one
@@ -506,7 +506,7 @@ fn plain_uuid(uuid: &str) -> bool {
 /// for it); one whose drive is still away fails again and is said. One with a folder on
 /// a bind that did not come back (`missed`) stays stopped: Docker would start it on the
 /// empty folder under the bind, and Jellyfin or the Arr apps would then drop the films
-/// they no longer see (T5, review of T1-13).
+/// they no longer see.
 fn start_failed_apps(who: &str, missed: &[String]) {
     if common::setup_running() {
         return; // setup starts the apps itself
@@ -558,9 +558,9 @@ fn compose_containers(filters: &[&str]) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-/// T1-19: a drive pulled and plugged in again while the server runs is mounted again with
-/// its binds, but the apps that kept running saw only the dead mount it left behind
-/// (Jellyfin "/data/movies: Input/output error", Immich 404/500) until a docker restart.
+/// A drive pulled and plugged in again while the server runs is mounted again with its
+/// binds, but the apps that kept running still see only the dead mount it left behind
+/// (Jellyfin "/data/movies: Input/output error", Immich 404/500) until they restart.
 /// Each running NekoServer app with a folder on one that came back (`back`) restarts, and
 /// only those; one also on a bind that did not come back (`missed`) is left as it is:
 /// started again it would see the empty folder under the bind. Each is said.
@@ -668,7 +668,7 @@ fn could_not_start(c: &serde_json::Value) -> bool {
 /// again by start_again).
 /// The apps run: Docker, which runs them, is up (when switched on). Samba or the gateway
 /// failing to start is said, but is no reason to keep the apps held: they don't hold the
-/// apps' data, and holding for them stopped every resume for good (the review of 0.47.0).
+/// apps' data, and holding for them would block every resume for good.
 pub(crate) fn apps_up() -> bool {
     apps_up_with(&|args| common::command(args, 15).map(|(code, _)| code))
 }
@@ -677,9 +677,9 @@ fn apps_up_with(systemctl: &dyn Fn(&[&str]) -> Result<i32>) -> bool {
     let enabled = systemctl(&["systemctl", "is-enabled", "--quiet", unit]).is_ok_and(|c| c == 0);
     !enabled || systemctl(&["systemctl", "is-active", "--quiet", unit]).is_ok_and(|c| c == 0)
 }
-/// Each service switched on and not running is started; every one is tried. Returns the
-/// ones that did not start (the review of 0.47.0: the first failure stopped the rest and
-/// every resume after them).
+/// Each service switched on and not running is started; every one is tried, so one
+/// failure never stops the rest or the resumes after them. Returns the ones that did
+/// not start.
 fn start_services(who: &str, systemctl: &dyn Fn(&[&str], u64) -> Result<i32>) -> Vec<&'static str> {
     let mut failed = vec![];
     for unit in SERVICES {
@@ -779,8 +779,8 @@ fn cut_off_job(unit: &str) -> bool {
 /// A job a drive cut off part-way (the apps it stopped, its journal) is finished now that
 /// both drives are back: each installed recovery service runs, in RESUMES order. Every
 /// one is tried; the first failure is returned, so the run shows as failed. Each line
-/// says what was true (`cut_off`): every service used to be said to have "finished what
-/// a cut-off job left", also when no job had been cut off.
+/// says what was true (`cut_off`): only a service that had a cut-off job's journal is
+/// said to have "finished what a cut-off job left".
 fn finish_interrupted_jobs(
     installed: impl Fn(&str) -> bool,
     cut_off: impl Fn(&str) -> bool,
@@ -811,9 +811,9 @@ fn resume_line(unit: &str, had_work: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// The deep check: drive return took no lock, so it could start Docker in the middle of
-    /// a monthly update's rollback or a backup. It now waits for the jobs' lock, but only so
-    /// long: a job stuck on the dead mount must not keep the apps down for good.
+    /// Drive return waits for the jobs' lock, so it never starts Docker in the middle of
+    /// a monthly update's rollback or a backup, but only so long: a job stuck on the dead
+    /// mount must not keep the apps down for good.
     #[test]
     fn the_apps_wait_for_a_running_job_but_not_without_end() {
         let root =
@@ -843,9 +843,9 @@ mod tests {
         let resumed = body.find("finish_interrupted_jobs(installed").unwrap();
         assert!(taken < started && started < released && released < resumed);
     }
-    /// Gate run C9: with the Music group's drive away, Docker could not start Navidrome
-    /// and Lidarr (their folders there are missing, and never made in its place). Once
-    /// the drive is back, exactly those are started; never one stopped on purpose.
+    /// With the Music group's drive away, Docker cannot start Navidrome and Lidarr (their
+    /// folders there are missing, and never made in its place). Once the drive is back,
+    /// exactly those are started; never one stopped on purpose.
     #[test]
     fn only_the_apps_docker_could_not_start_are_started_again() {
         let container = |name: &str, project: &str, status: &str, error: &str, restart: &str| {
@@ -907,7 +907,7 @@ mod tests {
         );
         assert!(failed_to_start(&serde_json::json!(null)).is_empty());
     }
-    /// Gate run B: one drive holds the apps and the media (each a folder of it, mounted
+    /// One drive holds the apps and the media (each a folder of it, mounted
     /// at the role's place). Its own mount comes back first, then the two from it.
     #[test]
     fn one_drive_for_everything_is_brought_back_before_its_folders() {
@@ -974,7 +974,7 @@ mod tests {
     }
     #[test]
     fn the_apps_count_as_up_when_docker_runs() {
-        // The review of 0.46.3: Docker failing to start lifted the NAS hold all the same.
+        // Docker failing to start means the apps are not up, so the NAS hold stays.
         let docker_down = |args: &[&str]| -> Result<i32> {
             Ok(if args[1] == "is-active" && args[3] == SERVICES[0] {
                 3
@@ -984,7 +984,7 @@ mod tests {
         };
         assert!(!apps_up_with(&docker_down));
         assert!(apps_up_with(&|_args: &[&str]| -> Result<i32> { Ok(0) }));
-        // The review of 0.47.0: a broken gateway (or Samba) kept the hold on for good.
+        // A broken gateway (or Samba) does not keep the hold on: the apps are up.
         let gateway_down = |args: &[&str]| -> Result<i32> {
             Ok(if args[1] == "is-active" && args[3] == SERVICES[3] {
                 3
@@ -1056,9 +1056,8 @@ mod tests {
             "the others are still tried"
         );
     }
-    /// Every recovery service was said to have "finished what a cut-off job left", six
-    /// lines at every drive return, though no job had been cut off: only a service whose
-    /// journal was there is said to have finished something.
+    /// Only a recovery service whose journal was there is said to have "finished what a
+    /// cut-off job left"; with no job cut off, no service claims to have finished one.
     #[test]
     fn a_recovery_service_with_nothing_to_finish_is_not_said_to_have_finished_a_job() {
         let unit = RESUMES[1];
@@ -1149,7 +1148,7 @@ mod tests {
     #[test]
     fn immich_is_started_again_once_a_drive_is_back() {
         // The weekly Immich pause leaves a journal when the HDD dropped mid-run; the
-        // resume it names is run here with the others (QA-01).
+        // resume it names is run here with the others.
         assert!(RESUMES.contains(&"nekoserver-immich-resume.service"));
         assert!(include_str!("../../modules/photo_preservation.py")
             .contains("RESUME = 'nekoserver-immich-resume'"));
@@ -1163,13 +1162,13 @@ mod tests {
         assert!(!alive("0:47", "/dev/sdc1[/@data]", here));
         // Something else mounted there (no drive at all) still counts as dead.
         assert!(!alive("0:47", "tmpfs", here));
-        // ext4 and XFS: the drive's own device number, as before.
+        // ext4 and XFS: the drive's own device number decides.
         assert!(alive("8:17", "/dev/sdb1", here));
         assert!(!alive("8:33", "/dev/sdb1", here));
     }
     #[test]
     fn a_mounted_shared_folder_is_never_released_and_an_automount_is_no_mount() {
-        // 0.50.0: a folder the NAS shares over NFS has no device that could go away.
+        // A folder the NAS shares over NFS has no device that could go away.
         let nothing = |_: &Path| false;
         assert!(alive("0:51", "192.168.1.20:/volume1/media", nothing));
         assert!(alive("0:51", "nas.home:/export/media", nothing));
@@ -1219,8 +1218,8 @@ mod tests {
         assert_eq!(decide(None, false, true), Step::Remount { release: false });
         assert_eq!(decide(None, false, false), Step::Wait);
     }
-    /// T1-13 (drill 6): d3, holding the moved backups and photos, came back and was mounted
-    /// again, but the binds on it stayed down. Every bind on that drive is found, by its
+    /// A drive (d3) holding the moved backups and photos is mounted again, but its own mount
+    /// does not bring back the binds on it. Every bind on that drive is found, by its
     /// source or by what it waits for, parents first; others are left alone.
     #[test]
     fn the_binds_on_a_returning_drive_are_found_parents_first() {
@@ -1282,15 +1281,14 @@ mod tests {
             ]
         );
         assert_eq!(missed, ["/m/dead", "/m/broken"]);
-        // Only what was mounted again counts as back (T1-19), added to what was there.
+        // Only what was mounted again counts as back, added to what was there.
         assert_eq!(back, [PathBuf::from("/m"), PathBuf::from("/m/down")]);
         assert!(left_out(&[]).is_ok());
         let said = left_out(&missed).unwrap_err().to_string();
         assert!(said.contains("/m/dead, /m/broken"), "{said}");
     }
-    /// T1-13 (b): the gateway did not start, start_again failed, and run() returned before
-    /// the apps: none of the 7 on the drive came back. The apps are tried whatever failed,
-    /// and the failure is still said.
+    /// When the gateway does not start (so start_again fails), the apps on the drive are
+    /// still tried, and the failure is still said.
     #[test]
     fn the_apps_start_even_when_a_service_or_a_bind_did_not() {
         let tried = std::cell::Cell::new(false);
@@ -1316,7 +1314,7 @@ mod tests {
         assert_eq!(placed.matches("binds_back(&folder, back)").count(), 2);
         assert!(!placed.contains(concat!("release)", "?")));
         assert!(run.contains("missed.extend(binds_back(path, &mut back))"));
-        // T1-19: a drive mounted again counts as back, the SSD's and HDD's too.
+        // A drive mounted again counts as back, the SSD's and HDD's too.
         assert!(run.contains("back.push(path.clone());"));
         assert!(placed.contains("back.push(folder.clone());"));
         // A drive holding only a folder the Media folders page made comes back too.
@@ -1331,7 +1329,7 @@ mod tests {
         assert!(!run.contains(concat!("\"Drive return\")", "?")));
         assert!(run.find("bring_back_placed(").unwrap() < run.find("every_app_tried(").unwrap());
     }
-    /// T5, review of T1-13: an app with a folder on a bind that did not come back would be
+    /// An app with a folder on a bind that did not come back would be
     /// started on the empty folder under it (and Jellyfin drop the films it no longer sees):
     /// it stays stopped. A folder on the bind, or holding it, counts; others start.
     #[test]
@@ -1375,7 +1373,7 @@ mod tests {
         assert_eq!(held("gone"), None);
         assert_eq!(held_by_missed_bind(&inspected, "jellyfin", &[]), None);
     }
-    /// T1-19: d3 pulled and plugged in again in the same boot: the apps that kept running on
+    /// A drive (d3) pulled and plugged in again in the same boot: the apps that kept running on
     /// its dead mount restart, and only those: an app on, inside or holding a folder that
     /// came back; not one elsewhere, a stopped one (started by start_failed_apps), or
     /// someone else's container.

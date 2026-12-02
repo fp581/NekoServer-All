@@ -1,4 +1,4 @@
-//! 1.0.0 (C-01): the nightly backup saves Nextcloud to the HDD from the first night, with
+//! The nightly backup saves Nextcloud to the HDD from the first night, with
 //! or without a USB drive: what a bring-back needs besides the people's own files (which
 //! stay where they are; the weekly USB copy covers those).
 //!

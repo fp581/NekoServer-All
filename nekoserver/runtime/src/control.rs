@@ -87,7 +87,7 @@ fn pin_hash(salt: &str, pin: &str, rounds: u32) -> String {
 pub fn valid_pin(pin: &str) -> bool {
     (4..=8).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit())
 }
-/// A new PIN has at least 6 digits (one chosen before 0.28.7 with 4 or 5 still works).
+/// A new PIN has at least 6 digits (an existing PIN of 4 or 5 digits still works).
 pub fn valid_new_pin(pin: &str) -> bool {
     valid_pin(pin) && pin.len() >= 6
 }
@@ -261,13 +261,13 @@ pub struct Gate {
     kept: Option<PathBuf>,
     carried: BTreeMap<String, u64>,
 }
-/// The file the unlocks are kept in while the computer runs (/run: gone at a restart of
-/// the computer, as before). A job of the Drives page runs setup again, which starts this
-/// service again: the page then asked for the PIN a second time, in the middle of
-/// adding a drive, though it had said "Unlocked on this device until you close it or 12
-/// hours pass" (1.1.0, seen on a real server). Never an unlock itself: its SHA-256, which
-/// unlocks nothing, with the time it was made; and the PIN record's own, so that a PIN
-/// chosen again ends every unlock made with the old one.
+/// The file the unlocks are kept in while the computer runs (/run: gone when the computer
+/// restarts). A Drives job runs setup again, which restarts this service; without this
+/// file the page would ask for the PIN again in the middle of adding a drive, though it
+/// promised "Unlocked on this device until you close it or 12 hours pass". It never holds
+/// an unlock itself: only its SHA-256, which unlocks nothing, with the time it was made;
+/// and the PIN record's own, so that choosing a new PIN ends every unlock made with the
+/// old one.
 pub const UNLOCKS: &str = "/run/nekoserver-control/unlocks.json";
 fn fingerprint(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -338,9 +338,9 @@ impl Gate {
                 }
             }
         }
-        // The wrong PINs and lockouts too, whatever the PIN: they were kept in memory only,
-        // and every restart of this service (each setup run, upgrade or Drives job) gave
-        // every device fresh tries and the shared 50 again.
+        // The wrong PINs and lockouts too, whatever the PIN: otherwise every restart of
+        // this service (each setup run, upgrade or Drives job) would give every device
+        // fresh tries and the shared 50 again.
         if found["format"] == "neko-unlocks-v1" {
             for (source, row) in found["strikes"]
                 .as_object()
@@ -374,8 +374,8 @@ impl Gate {
     fn pin_fingerprint(&self) -> String {
         fingerprint(&self.pin.as_ref().map(Value::to_string).unwrap_or_default())
     }
-    /// The unlocks written down (best effort: one that cannot be written lasts until this
-    /// service is started again, as every unlock did before).
+    /// The unlocks written down (best effort: one that cannot be written lasts only until
+    /// this service is started again).
     fn keep(&self) {
         let Some(file) = &self.kept else { return };
         let now = seconds_now();
@@ -402,8 +402,8 @@ impl Gate {
     }
     /// The record for this source, making room when the list is full.
     fn strikes_for(&mut self, source: &str) -> &mut Strikes {
-        // One account, one count: a program counted as "local:<uid>" without Tailscale's
-        // headers and as "remote:program:<uid>" with them, and so had two sets of tries.
+        // One account, one count: a program that sends Tailscale's headers counts as the
+        // same "local:<uid>" as without them, so it cannot get a second set of tries.
         let own;
         let source = match source.strip_prefix(PROGRAM) {
             Some(uid) => {
@@ -631,10 +631,9 @@ impl Lighting {
             .collect();
         Ok((client, named))
     }
-    /// Choices saved by earlier releases under other names (0.27.0: name and
-    /// description; 0.27.1: plus the raw location; 0.27.2: serial only when no other
-    /// device had it) move to each device's lasting name.
-    /// A name several devices shared gives its choice to all of them, as before.
+    /// Choices saved under older naming schemes (name and description; name, description
+    /// and raw location; serial only when no other device had it) move to each device's
+    /// lasting name. A name several devices shared gives its choice to all of them.
     fn adopt_legacy(&mut self, named: &[(String, openrgb::Device)]) {
         let devices = named.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>();
         let earlier = openrgb::earlier_identities(&devices);
@@ -681,7 +680,7 @@ impl Lighting {
     /// missing for now (still starting, unplugged) keeps it pending.
     fn apply(&mut self, only: Option<&str>) -> std::io::Result<()> {
         let (mut client, named) = self.ask()?;
-        // Names moved from an earlier release are saved before anything counts as done.
+        // Names moved from an older scheme are saved before anything counts as done.
         self.migrate(&named)
             .map_err(|_| std::io::Error::other("Lighting names couldn't be saved"))?;
         let wanted = self
@@ -789,7 +788,7 @@ pub struct Fans {
     recovery: Option<String>,
     config: PathBuf,
     run_dir: PathBuf,
-    /// Fan groups (1.1.0): outputs that share one setting, by group id ("g1"…).
+    /// Fan groups: outputs that share one setting, by group id ("g1"…).
     groups: BTreeMap<String, FanGroup>,
     /// Names given to fans (speed sensors), by fan id.
     fan_names: BTreeMap<String, String>,
@@ -1128,7 +1127,7 @@ pub struct Service {
     host: Arc<apps::Host>,
     /// The dashboard's Media folders page (media_folders.rs): one change at a time.
     media: media_folders::Folders,
-    /// The Drives page (storage.rs, 1.0.1): one job at a time.
+    /// The Drives page (storage.rs): one job at a time.
     storage: storage::Storage,
 }
 /// What setup switched on besides lighting.
@@ -1230,7 +1229,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         }
         _ => {}
     }
-    // The Backup cards page (0.52.0): every one of its requests needs the PIN, on the
+    // The Backup cards page: every one of its requests needs the PIN, on the
     // server too, like the app controls: it writes onto a card plugged into the server.
     if op.starts_with("cards_") {
         if !gate.pin_set() {
@@ -1245,7 +1244,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         drop(gate);
         return crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request);
     }
-    // The Family Nest page (2.0.0): every request needs the PIN, on the server too, like
+    // The Family Nest page: every request needs the PIN, on the server too, like
     // the backup cards: it shows invites and Recovery Kits, which open a home's backups.
     if op.starts_with("nest_") {
         if !gate.pin_set() {
@@ -1348,7 +1347,7 @@ const CHANGES_APPS: [&str; 7] = [
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
 /// the apps while it moves their files, and an app started then would write onto the old
-/// place (T1-10/T1-11). Looking (state, checks, the Drives page) goes on.
+/// place. Looking (state, checks, the Drives page) goes on.
 fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     (CHANGES_APPS.contains(&op) && assist::held(operation_lock)).then(|| {
         refuse(
@@ -1448,7 +1447,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             None => refuse("E42", "App controls are switched off on this server"),
             Some(config) => media_request(service, config, op, request),
         },
-        // The Drives page (storage.rs, 1.0.1): its jobs run as root in a service of their own.
+        // The Drives page (storage.rs): its jobs run as root in a service of their own.
         "app_storage_state"
         | "app_storage_look"
         | "app_drive_use"
@@ -1786,9 +1785,9 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
 }
 /// The drive the upgrade needs that is not connected, as the page names it, if any. The
 /// upgrade's service needs the SSD and the HDD mounted (RequiresMountsFor), and so does
-/// the setup it runs: with one unplugged, systemd never started the service, and the
-/// page said "Upgrading" and then nothing (deep check 352). A folder a NAS shares, or a
-/// folder of the system disk, has no disk to look for.
+/// the setup it runs: with one unplugged, systemd would never start the service and the
+/// page would say "Upgrading" and then nothing, so it is refused first. A folder a NAS
+/// shares, or a folder of the system disk, has no disk to look for.
 fn upgrade_drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
         .into_iter()
@@ -1836,8 +1835,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
     update_job_answer(op, app, started)
 }
 /// What "Update now" and "Check for updates" answer: the app by its name ("Jellyfin",
-/// not "jellyfin"), and a check that could not start called a check, not an update
-/// (deep check 309).
+/// not "jellyfin"), and a check that could not start called a check, not an update.
 fn update_job_answer(op: &str, app: &str, started: bool) -> Value {
     let check = op == "app_update_check";
     match (check, started) {
@@ -2322,8 +2320,8 @@ mod tests {
     use super::*;
     #[test]
     fn update_answers_name_the_app_and_say_what_did_not_start() {
-        // Deep check 309: "jellyfin: updating now", and a check that could not start
-        // said "The update could not be started".
+        // The app is named as people know it ("Jellyfin", not "jellyfin"), and a check
+        // that could not start is called a check, not an update.
         let said = |op: &str, started: bool| {
             update_job_answer(op, "jellyfin", started)["message"]
                 .as_str()
@@ -2340,7 +2338,7 @@ mod tests {
 
     #[test]
     fn an_upgrade_is_refused_while_a_drive_is_unplugged() {
-        // Deep check 352: the page said "Upgrading" and the service never started.
+        // Without this, the page would say "Upgrading" and the service would never start.
         let by_uuid =
             std::env::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
         fs::create_dir_all(&by_uuid).unwrap();
@@ -2405,8 +2403,8 @@ mod tests {
         }
         assert!(!tmdb_key_shape(&format!("eyJ{}", "a;".repeat(30))));
     }
-    /// Review of 0.49.0: the question went back to the page as typed, so a password typed
-    /// into it ended up in the bug report people copy and share.
+    /// The question goes back to the page for the bug report people copy and share, so a
+    /// password typed into it must be taken out first.
     #[test]
     fn the_question_goes_back_to_the_page_with_its_secrets_removed() {
         let data = std::env::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
@@ -2452,9 +2450,9 @@ mod tests {
         let _ = fs::remove_dir_all(&data);
     }
 
-    /// Deep check 642: "Why did the backup fail?", then "How do I fix that?". Each
-    /// question reached the model alone, so it never knew what "that" was. The page's last
-    /// question and answer now come before the new one, with their secrets taken out.
+    /// "Why did the backup fail?", then "How do I fix that?": the model can only know what
+    /// "that" is when the page's last question and answer come before the new one, with
+    /// their secrets taken out.
     #[test]
     fn a_follow_up_question_comes_with_the_one_before_and_its_answer() {
         let data = std::env::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
@@ -2487,7 +2485,7 @@ mod tests {
             "{new}"
         );
         assert!(!ready.to_string().contains(&spoken), "{ready}");
-        // A first question, or a "before" that is not one, is asked alone, as before.
+        // A first question, or a "before" that is not one, is asked alone.
         for before in [
             json!(null),
             json!({"question": "x"}),
@@ -2667,7 +2665,7 @@ mod tests {
         );
     }
 
-    /// 1.0.1 contract §3: the Drives page needs the PIN like every app control, and the
+    /// The Drives page needs the PIN like every app control, and the
     /// PIN typed again to erase a drive or delete an old copy (wrong ones count as unlock's).
     #[test]
     fn no_app_is_changed_while_a_drives_job_holds_the_lock() {
@@ -2785,7 +2783,7 @@ mod tests {
         assert_eq!(answer(&s, &delete)["error"], "E44");
         delete["pin"] = json!("2468");
         assert_eq!(answer(&s, &delete)["error"], "E47");
-        // Try again and Give it up (T1-18): the PIN again too.
+        // Try again and Give it up: the PIN again too.
         for op in ["app_data_retry", "app_data_give_up"] {
             let mut finish = json!({"op": op, "token": token});
             assert_eq!(answer(&s, &finish)["error"], "E44", "{op}");
@@ -3111,9 +3109,8 @@ mod tests {
         let body = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
         // OpenRGB takes 2 s for each answer (the light change needs two); the fans must
         // not wait for even one. Each answer still comes within the client's 3 s read
-        // limit, so the light change itself succeeds. Before 0.28.5 the fake answered
-        // after 4 s, past that limit, so this test failed whenever the operating system
-        // didn't happen to deliver it early (it failed in CI, but rarely on a desktop).
+        // limit, so the light change itself succeeds. Keep the fake's delay under that
+        // limit, or the test fails at random on a busy CI machine.
         let (port, _) = openrgb::tests::fake_server(vec![body], Duration::from_millis(2000));
         let board = fans::tests::Board::new("slow-rgb");
         let s = service(&board, None, port);
@@ -3159,7 +3156,8 @@ mod tests {
         let (port, seen) = openrgb::tests::fake_server(devices, Duration::ZERO);
         let board = fans::tests::Board::new("twins");
         let s = service(&board, None, port);
-        // A choice saved by 0.27.0 for both sticks at once goes to each of them.
+        // A choice saved under the oldest naming scheme, for both sticks at once, goes to
+        // each of them.
         s.lights.lock().unwrap().chosen = json!({"Vengeance · Desk strip": {"color": "#00ff00"}});
         let status = answer(&s, &json!({"op": "status"}));
         let keys = status["lights"]["devices"]
@@ -3429,7 +3427,7 @@ mod tests {
         );
     }
 
-    /// A choice saved by 0.27.1 under a /dev/hidraw path moves to the device's
+    /// A choice saved under a /dev/hidraw path moves to the device's
     /// lasting name (its serial number), and keeps working when the path changes.
     #[test]
     fn lighting_saved_under_a_changing_path_moves_to_the_serial() {
@@ -3457,8 +3455,8 @@ mod tests {
         assert_eq!(status["lights"]["devices"][0]["chosen"]["color"], "#123456");
     }
 
-    /// A record with missing or wrong fields is never "restored" (that switched the fan
-    /// to mode 2 and deleted the record): it is kept and reported.
+    /// A record with missing or wrong fields is never "restored" (that would switch the
+    /// fan to mode 2 and delete the record): it is kept and reported.
     #[test]
     fn malformed_recovery_records_are_kept_not_applied() {
         let board = fans::tests::Board::new("journal-fields");
@@ -3544,8 +3542,9 @@ mod tests {
         assert!(!shows(&device(), &json!({"off": true})));
     }
 
-    /// Two different devices with the same serial string: 0.27.2 named them by their
-    /// i2c place, 0.27.3 by serial. Choices saved by 0.27.2 must follow.
+    /// Two different devices with the same serial string: an older naming scheme named
+    /// them by their i2c place, the current one by serial. Choices saved under the older
+    /// scheme must follow.
     #[test]
     fn lighting_saved_by_0_27_2_moves_to_the_serial_names() {
         let modes = [("Direct", 0)];
@@ -3695,8 +3694,8 @@ mod tests {
     fn quick_pin(pin: &str) -> Value {
         json!({"format": "neko-pin-v1", "salt": "s", "rounds": 1000, "hash": pin_hash("s", pin, 1000)})
     }
-    /// Wrong PINs were kept in memory only: each restart of this service (setup, an upgrade,
-    /// a Drives job) gave every device fresh tries and the shared 50 again.
+    /// Wrong PINs are kept on disk: otherwise each restart of this service (setup, an
+    /// upgrade, a Drives job) would give every device fresh tries and the shared 50 again.
     #[test]
     fn wrong_pins_and_a_lockout_last_over_a_restart_of_the_service() {
         let folder = std::env::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
@@ -3715,8 +3714,8 @@ mod tests {
         assert!(again.shared.left <= left);
         fs::remove_dir_all(&folder).unwrap();
     }
-    /// 1.1.0: a job of the Drives page starts this service again (it runs setup), and the
-    /// page asked for the PIN a second time in the middle of adding a drive.
+    /// A job of the Drives page starts this service again (it runs setup); the page must
+    /// not ask for the PIN a second time in the middle of adding a drive.
     #[test]
     fn an_unlock_lasts_over_a_restart_of_the_service_and_not_over_a_new_pin() {
         let folder = std::env::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
@@ -3787,8 +3786,8 @@ mod tests {
         let pretend = json!({"source": "local"});
         assert_eq!(source_of(&pretend), "remote");
         assert_eq!(source_of(&json!({"local": true, "source": "x"})), "local");
-        // The audit of 0.45.6: every account on the server shared one lockout, so another
-        // account's program could lock out the person at the server for up to a day.
+        // Each account has its own lockout: a shared one would let another account's
+        // program lock out the person at the server for up to a day.
         let mine = json!({"local": true, "source": "account:1000"});
         let other = json!({"local": true, "source": "account:1001"});
         assert_eq!(source_of(&mine), "local:1000");
@@ -3969,7 +3968,7 @@ mod tests {
         assert_eq!(board.get("pwm1_enable"), "5", "nothing changed");
         assert_eq!(curve(&sensor)["ok"], true);
     }
-    /// 1.1.0: a group gives every member its setting (each keeps its own name and fans),
+    /// A group gives every member its setting (each keeps its own name and fans),
     /// a member can only be changed through its group, and leaving a group (or removing
     /// it) keeps the setting the fan had. Groups and fan names survive a restart.
     #[test]

@@ -1,4 +1,4 @@
-//! Tailscale machines of the server's own (2.1, docs/AFTER-2.0.md ideas 1 and 6). Each is
+//! Tailscale machines of the server's own. Each is
 //! a Tailscale container of its own, signed in once by the owner from the dashboard, and
 //! offering one thing only. Shared with a family member, it lets them reach that and
 //! nothing else of this server, with no access rule:
@@ -7,7 +7,7 @@
 //! - the library (compose/family-library.yaml): it passes the ports of the apps it
 //!   offers (Jellyfin, Navidrome, Seerr) through to their containers, one port each.
 //!
-//! Learned on the VMs: the container's sign-in link must hold until someone uses it, so
+//! The container's sign-in link must hold until someone uses it, so
 //! the container runs tailscaled itself and the link is read from `tailscale status`
 //! whenever the page asks; and a name a thrown-away sign-in took stays taken, so the page
 //! shows the name Tailscale gave, not the one asked for.

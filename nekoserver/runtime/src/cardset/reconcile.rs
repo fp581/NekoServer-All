@@ -1,4 +1,4 @@
-//! Recovery of every gap between two durable steps (format document, section 10).
+//! Recovery of every gap between two durable steps of the commit protocol.
 //!
 //! It runs when a card is attached, before any new transaction, under the set's lock. It
 //! works from what is on the card, so it gives the same result with or without the

@@ -1,4 +1,6 @@
-//! Endpoint secrets stay in a private curl config, never arguments/public status.
+//! The heartbeat: a regular check-in to an outside monitoring service. The endpoint URL is a
+//! secret, so it goes to curl through a private config file, never on the command line or
+//! in the public status.
 use crate::{
     common::{self, Error, Result},
     Args,
@@ -31,7 +33,7 @@ fn send(cfg: &Value, runtime: &Path) -> Result<()> {
         "Heartbeat delivery failed",
     )
 }
-/// How the heartbeat's settings file is called when it is missing or damaged.
+/// How error messages name the heartbeat's settings file when it is missing or damaged.
 const WHOSE: &str = "The heartbeat's";
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -53,8 +55,8 @@ pub fn run(a: &Args) -> Result<()> {
     )?;
     result
 }
-/// The status after one check-in. A failed one keeps the last success as it was saved,
-/// also one from a clock that was ahead (the dashboard shows that one as now).
+/// The status after one check-in. A failed check-in keeps the last success as it was saved,
+/// even one stamped by a clock that was ahead (the dashboard shows such a time as now).
 fn status(sent: bool, now: f64, previous: &Value) -> Value {
     json!({"format":"neko-heartbeat-v1","status":if sent{"pass"}else{"fail"},"last_attempt":now,"last_success":if sent{json!(now)}else{common::kept_time(&previous["last_success"])},"provider_notifications_verified":false})
 }
