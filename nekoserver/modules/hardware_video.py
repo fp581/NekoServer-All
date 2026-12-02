@@ -53,8 +53,8 @@ def install_drivers(vendor, log, run=subprocess.run):
     wanted = [p for p in packages if family.available(p)]
     family.install(wanted)
     said = 'Video drivers for the ' + vendor.upper() + ' graphics chip: ' + (', '.join(wanted) or 'none installed')
-    # What was not found is named: "built into the system" was said on a Fedora
-    # without RPM Fusion, where Intel's driver is simply not offered (deep check 307).
+    # What was not found is named, never "built into the system": a system's repositories
+    # may simply not offer a driver (Fedora without RPM Fusion has no Intel driver).
     missing = [p for p in packages if p not in wanted]
     if missing:
         said += '; not in this system\'s package sources: ' + ', '.join(missing)
@@ -415,8 +415,8 @@ def configure_app(app, chip, entry, client, video, before=None, several=False):
     ("on (qsv)" when NekoServer turned it on)."""
     _, node, jellyfin_method, immich_method = chip
     method = jellyfin_method if app == 'jellyfin' else immich_method
-    # Quick Sync that NekoServer set on a chip that can't do it (releases before 0.39.5
-    # did not test it): replaced by VA-API. Quick Sync someone else set stays theirs.
+    # Quick Sync that NekoServer set on a chip that can't do it (older releases set it
+    # without a test): replaced by VA-API. Quick Sync someone else set stays theirs.
     replace = method == 'qsv' and video.get('qsv') is False and str(before or '').startswith('on (qsv')
     if method == 'qsv' and video.get('qsv') is False:
         method = 'vaapi'

@@ -30,7 +30,7 @@ HDD_GUARD = Path('/etc/nekoserver-os/storage.json')  # the HDD policy's settings
 # Checks the drives on a network storage box every minute (runtime nas_watch.rs).
 NAS_WATCH = SHARED['nas_watch']['service']
 NAS_WATCH_TIMER = SHARED['nas_watch']['timer']
-# Starts a software RAID array left waiting for a missing disk (1.0 round T1-R19).
+# Starts a software RAID array left waiting for a missing disk (mirror_units below).
 MIRROR_START = 'nekoserver-mirror-start.service'
 MIRROR_START_TIMER = 'nekoserver-mirror-start.timer'
 
@@ -97,8 +97,8 @@ def masked(name, units=SYSTEMD_UNITS):
 
 
 def remember_masks(definitions, record=MASKS_BEFORE, units=SYSTEMD_UNITS):
-    """Written once, the first time: which targets were already masked. An install from
-    before this record (its own drop-ins are there already) masked them itself: none."""
+    """Written once, the first time: which targets were already masked. An older install
+    without this record (its own drop-ins are there already) masked them itself: none."""
     if record.exists():
         return
     ours = any(Path(name).is_file() and Path(name).read_text().startswith(MARKER) for name in definitions)
@@ -116,7 +116,7 @@ def files(config, journald=JOURNALD):
     return {
         '/etc/systemd/sleep.conf.d/90-nekoserver.conf': MARKER
         + '[Sleep]\nAllowSuspend=no\nAllowHibernation=no\nAllowHybridSleep=no\nAllowSuspendThenHibernate=no\n',
-        # A laptop as the server keeps running with its lid closed (deep check 260).
+        # A laptop as the server keeps running with its lid closed.
         '/etc/systemd/logind.conf.d/90-nekoserver.conf': MARKER
         + '[Login]\nIdleAction=ignore\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n'
         'HandleLidSwitchDocked=ignore\n',
@@ -294,14 +294,14 @@ def log_journal_limits(config, log, journald=JOURNALD):
 
 def drive_devices(config, run=subprocess.run):
     """systemd's names for the devices of the SSD, the HDD and each other drive something
-    is placed on (0.50.0), by their IDs: drive-return runs when one of them appears, and
+    is placed on, by their IDs: drive-return runs when one of them appears, and
     starts the apps Docker could not start while it was away (drive_return.rs)."""
     import nfs_exports
     from neko_common import drives_watched
 
     names = []
     # Watched, not only in use: a drive that holds only a folder the Media folders page made
-    # comes back the same way (1.1.0; the runtime watched it, and nothing started it).
+    # comes back the same way.
     for key in ('data_ssd', 'media_hdd', *drives_watched(config)):
         if nfs_exports.export_of(config['storage'][key]):
             # A folder the NAS shares has no device systemd could see return: the NAS
@@ -342,8 +342,7 @@ def nas_watch_units(binary):
         'After=remote-fs.target\n[Service]\nType=oneshot\n'
         f'ExecStart={binary} nas-watch --config {DRIVE_SETTINGS}\n'
         # Each step has its own limit: the test write 20 s, each resume job it runs 3 h
-        # (drive_return.rs). A limit of its own killed it mid-rollback, held (the review of
-        # 0.47.0: it was 15 minutes).
+        # (drive_return.rs). The service itself has no limit: one would kill it mid-rollback.
         'TimeoutStartSec=infinity\n' + SANDBOX,
         NAS_WATCH_TIMER: '[Unit]\nDescription=NekoServer check the drives on the network storage box every minute\n'
         '[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=1min\nAccuracySec=10s\n[Install]\nWantedBy=timers.target\n',
@@ -365,7 +364,7 @@ def mirror_units(mdadm):
     then left waiting ("inactive"): Debian's and Ubuntu's initramfs start a waiting array
     only while they wait for the disk Linux runs from, and mdadm's own last resort (start
     it after 30 s) is never asked for, as there is no systemd in the initramfs to ask and
-    afterwards the disk is already taken. Its mount then failed after 90 s. One minute
+    afterwards the disk is already taken, so its mount would fail after 90 s. One minute
     into the boot, mdadm starts each array it put together part-way, as its last resort
     would have; with nothing waiting it changes nothing."""
     return {
@@ -396,10 +395,9 @@ def switch_mirror_start(mdadm, run):
 
 def refresh_drive_unit(config, log, run=subprocess.run, unit=None):
     """After a change made on the dashboard (a folder made on an Extra drive, or taken
-    away): the drives drive-return waits for are the ones watched now. Until 1.1.0 only
-    setup wrote the unit, so a drive that got its first folder on the Media folders page
-    was not one of them: pulled and plugged in again, it was not mounted again and its
-    apps were not restarted (seen on a real server). True when the unit was written."""
+    away): the drives drive-return waits for are the ones watched now, so a drive that got
+    its first folder on the Media folders page is mounted again and its apps restarted
+    when it is plugged back in. True when the unit was written."""
     unit = unit or SYSTEMD_UNITS / DRIVE_UNIT
     if not own_unit(unit):
         return False
@@ -431,7 +429,7 @@ def install_drive_return(config, project, run=subprocess.run):
     run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     # Re-enabled each run: the drives' IDs (and so the devices it waits for) may change.
     run(['systemctl', 'reenable', DRIVE_UNIT], check=True, capture_output=True, timeout=30)
-    # Written on every run, so a server set up before gets it too (1.0 round T1-R19).
+    # Written on every run, so an older server gets it too.
     switch_mirror_start(mdadm, run)
     if on_a_nas(config):
         run(['systemctl', 'enable', '--now', NAS_WATCH_TIMER], check=True, capture_output=True, timeout=30)

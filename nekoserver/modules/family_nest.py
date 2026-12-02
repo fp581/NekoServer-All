@@ -1,4 +1,4 @@
-"""Family Nest (2.0.0): this home's chosen folders backed up to a family member's
+"""Family Nest: this home's chosen folders backed up to a family member's
 NekoServer over Tailscale, and room on this server for a family member's backups.
 
 Switched on on setup's first page (explanations.EXTRAS "family_nest"); off, this step
@@ -131,9 +131,8 @@ def download(url, timeout=300):
 def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, system=SYSTEM_RESTIC):
     """The restic Family Nest uses: the system's own when it is new enough, else restic's
     official release from GitHub (shared.json "restic_release"), checked against its
-    fixed checksum and kept at its path. Debian 12 has only 0.14.0, and Family Nest
-    needs 0.16.0 (its exit codes); setup said "ready" there and the dashboard then
-    refused every slot with "restic 0.14.0 is too old" (seen on a beta.2 VM)."""
+    fixed checksum and kept at its path. Family Nest needs restic 0.16.0 or newer (for its
+    exit codes), and some Linux releases ship older ones (Debian 12 has 0.14.0)."""
     import bz2
     import hashlib
 
@@ -252,8 +251,8 @@ def retire_all(ctx):
 
 
 def unmount_slots(ctx, mounts=None, run=subprocess.run):
-    """The slots unmounted once the backup service is down: switched off, they stayed
-    mounted until the next restart. Their images and backups are kept."""
+    """The slots unmounted once the backup service is down, so switching off does not leave
+    them mounted until the next restart. Their images and backups are kept."""
     folder = Path(mounts or NEST['mounts'])
     if not folder.is_dir():
         return
@@ -360,8 +359,8 @@ def run(ctx):
     ensure_directory(NEST['mounts'], 0o755)
     if kept:
         # Tailscale down while setup runs again: the nest keeps its address and its running
-        # backup service. Written without one, the nest side was switched off quietly (the
-        # slots left the page, the daily tidy-up stopped) while rest-server went on.
+        # backup service. Written without one, the nest side would be switched off quietly
+        # (the slots leave the page, the daily tidy-up stops) while rest-server goes on.
         address, name = kept
         ctx.log(f'{TITLE}: Tailscale is not connected now; the nest keeps its address {address} and its backup service')
     else:
@@ -521,8 +520,8 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     if not wanted:
         mark_restore_offered(ctx)
         return
-    # Marked once the restore has started (start_restore below), not at "yes": Ctrl+C at the
-    # kit, or a pairing that failed, left it marked, and setup never asked again.
+    # Marked once the restore has started (start_restore below), not at "yes": after Ctrl+C
+    # at the kit, or a pairing that failed, setup must ask again.
     try:
         text = invite_from_kit(ctx, binary, prompt, ask)
     finally:
@@ -546,8 +545,8 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     job('snapshots')
     listed = read_json(folder / 'client' / 'snapshots.json')
     points = listed.get('snapshots') or []
-    # A failed listing (a slow relay, a lock on the nest) was said as "no backup of this
-    # home yet": the person took their backups for gone.
+    # A failed listing (a slow relay, a lock on the nest) is said as such, never as "no
+    # backup of this home yet", which would make the person think their backups are gone.
     if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
         ctx.log(f'{TITLE}: the restore points could not be listed ({listed["error"]}).')
         ctx.log('This server is paired with the nest: restore from the dashboard\'s Family Nest page once it answers.')
@@ -615,8 +614,8 @@ def start_restore(folder, point):
 
 def back_up_restored(folder, paths):
     """The restored folders backed up to the nest from now on, when none are chosen yet.
-    Only after the restore worked: chosen before it, a failed restore left the next night's
-    backup to save the empty folders as the newest restore point."""
+    Only after the restore worked: chosen before it, a failed restore would leave the next
+    night's backup to save the empty folders as the newest restore point."""
     settings_file = folder / 'client' / 'settings.json'
     chosen = read_json(settings_file)
     if not chosen.get('folders'):
@@ -626,9 +625,9 @@ def back_up_restored(folder, paths):
 
 def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60):
     """The restore job's result once it has ended (restore.json "completed" or "failed"),
-    with a line now and then while it works. Setup's restore ran in the background while
-    the apps started, often in the very folders being restored: they began with empty data
-    beside half-restored files, and restic then overwrote what they had written."""
+    with a line now and then while it works. Setup waits for it: apps started while the
+    restore runs in their folders would begin with empty data beside half-restored files,
+    and restic would then overwrite what they had written."""
     result = folder / 'client' / 'restore.json'
     started = clock()
     said = started

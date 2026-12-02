@@ -188,9 +188,8 @@ def render(template, data, media, uid, gid, tz, bind, music=None):
 
 
 def app_folder(configs, target, uid, gid):
-    """An app's settings folder, made the app's. One a run cut off before handing it over
-    (before 0.39.5) left root's and empty is handed over: the app could never write its
-    settings there."""
+    """An app's settings folder, made the app's. One left root's and empty (by a run cut off
+    before handing it over) is handed over: the app could never write its settings there."""
     if not target.exists():
         ensure_directory(configs, 0o755)
         ensure_directory(target, 0o750, uid, gid)
@@ -209,9 +208,9 @@ def docker_made(folder, root=0):
 
 
 def library_folder(target, uid, gid, log=print, root=0):
-    """A folder of the library, the apps' to write in. One Docker made first is handed over
-    (seen on the rig: after a new media drive the apps started before setup ran, and no
-    later run let them write their films, shows or downloads). A folder with anything in
+    """A folder of the library, the apps' to write in. One Docker made first (root's, when
+    the apps start on a new media drive before setup runs) is handed over, or the apps
+    could never write their films, shows or downloads. A folder with anything in
     it keeps the owner and access it has."""
     if not target.exists():
         ensure_directory(target, 0o2775, uid, gid)
@@ -335,9 +334,8 @@ def _run(context):
     mounts_checked(context, data, media)
     if not shutil.which('docker'):
         raise RuntimeError('Docker missing')
-    # Docker gets up to two minutes to answer, as the photos step gives it. One try of 20
-    # seconds failed this whole step on a PC still busy right after building the runtime
-    # (a small VM, the 0.47.10 round), and setup told the user to run it again.
+    # Docker gets up to two minutes to answer, as the photos step gives it: a PC still busy
+    # right after building the runtime (a small VM, say) can take longer than 20 seconds.
     run_cmd(['docker', 'info', '--format', '{{.ServerVersion}}'], timeout=120)
     uid, gid, tz, bind = checked_ids(context.config, settings)
     compose_dir = data / 'compose'
@@ -436,9 +434,9 @@ OWN_FOLDERS = '/data/existing'
 def restart_for_own_folders(manifests, failed, log, run=None):
     """Setup connected, disconnected or remounted one of the person's own folders while
     the apps run. A folder reaches an app that is running through its rslave bind, but
-    as Linux copies it: read-write, whatever the PC's own mount says (tried with real
-    mounts: a folder connected read-only, or switched back to read-only, stayed
-    writable for Sonarr, Radarr, Lidarr and qBittorrent). An app started anew takes the
+    as Linux copies it: read-write, whatever the PC's own mount says (a folder connected
+    read-only, or switched back to read-only, stays writable for Sonarr, Radarr, Lidarr
+    and qBittorrent). An app started anew takes the
     folders as the PC has them, so each app that sees them is restarted. Returns the
     apps restarted."""
     run = run or run_cmd
@@ -506,9 +504,9 @@ def stop_unselected(compose_dir, selected, log, run=None, said=TAKEN_OUT):
 
 
 def adopt_seerr_folder(folder, uid, gid, log=print):
-    """Seerr runs as media.uid:gid. Releases before v0.23.2 created its folder for
-    1000:1000 (and before v0.21.1 Seerr itself ran as 1000:1000), so with another user it
-    could not read or write its own settings. Hand that folder, and only it, to the
+    """Seerr runs as media.uid:gid. Older releases made its folder for 1000:1000 (and ran
+    Seerr itself as 1000:1000), so with another user it could not read or write its own
+    settings. Hand that folder, and only it, to the
     configured user. Symlinks are never followed."""
     stat = folder.lstat()
     if (stat.st_uid, stat.st_gid) == (uid, gid) or (stat.st_uid, stat.st_gid) != (1000, 1000):

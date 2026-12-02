@@ -240,8 +240,8 @@ def run(context):
         raise RuntimeError('Heartbeat requires root')
     from modules._schedules import installed, switched_off
 
-    # Skipped at the question saves "wanted": false too: only a monitor that was set up has
-    # an outside check to pause (seen after an upgrade of a server that never had one).
+    # Skipping at the question saves "wanted": false too: only a monitor that was set up
+    # has an outside check to pause, and a server that never had one must not be asked to.
     was_set_up = installed('nekoserver-heartbeat')
     if switched_off(context.config, 'heartbeat', 'nekoserver-heartbeat', context.log):
         context.log(

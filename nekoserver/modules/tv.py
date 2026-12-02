@@ -191,8 +191,8 @@ def user_folder(item, user):
 
 
 def left_by_a_cut_off_run(item):
-    """An empty folder of root's in the user's home: what a run cut off between making
-    a folder and handing it to the user left behind (before 0.39.5). Handed over."""
+    """An empty folder of root's in the user's home: what an older release's run, cut off
+    between making a folder and handing it to the user, could leave behind. Handed over."""
     return item.is_dir() and not item.is_symlink() and item.stat().st_uid == 0 and not any(item.iterdir())
 
 
@@ -396,7 +396,7 @@ SYSTEM_FLATPAKS = Path('/var/lib/flatpak')
 def flatpak_steam(home, which=shutil.which, system=SYSTEM_FLATPAKS):
     """The command that starts a Flatpak Steam already on this PC (for everyone, or in
     the TV user's own Flatpaks), or None. The TV step uses it rather than installing a
-    second Steam from the distribution beside it (deep check 310)."""
+    second Steam from the distribution beside it."""
     flatpak = find_program('flatpak', which)
     folders = (Path(system), Path(home) / '.local/share/flatpak')
     if flatpak and any((folder / 'app' / FLATPAK_STEAM / 'current').exists() for folder in folders):

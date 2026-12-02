@@ -164,8 +164,8 @@ def current_files(folder):
     named = set()
     for note in Path(folder).rglob('.*.neko-latest'):
         try:
-            # As the runtime wrote it (no newline): trimmed, " clip.mp4" was not checked
-            # like the mirror checks it (deep check 476).
+            # As the runtime wrote it (no newline): trimming it would make " clip.mp4"
+            # checked differently from how the mirror checks it.
             name = note.read_text(encoding='utf-8')
         except (OSError, UnicodeDecodeError):
             continue
@@ -205,7 +205,7 @@ def copied(source, target):
         return False
     if copy.st_size == info.st_size and copy.st_mtime_ns >= info.st_ctime_ns:
         return True
-    plain = target.name.rpartition('.')[0] or target.name  # versions before 0.28.5
+    plain = target.name.rpartition('.')[0] or target.name  # the names older releases gave saved versions
     stem, ext = version_parts(target.name)
     versions = [
         v
@@ -317,13 +317,13 @@ def assess(
     stop, warn = [], []
     from neko_common import drive_holds
 
-    # What each drive holds on this server only (gate run C).
+    # Only what each drive holds on this server.
     checks = (
         ('apps drive', data, SSD, drive_holds(config, 'data_ssd')),
         ('media and backups drive', media, HDD, drive_holds(config, 'media_hdd')),
     )
     if (same or same_filesystem)(data, media):
-        # Both kept on one filesystem (the disk Linux runs from, 0.50.0): its room is
+        # Both kept on one filesystem (the disk Linux runs from): its room is
         # counted once, against what both need together.
         both = (SSD[0] + HDD[0], SSD[1] + HDD[1])
         checks = (
@@ -390,7 +390,7 @@ def usb_pending_words(config):
 
 
 def installed_elsewhere(config, free=free_bytes):
-    """The problems of the drives a group's apps are installed on (0.50.0, "install" in the
+    """The problems of the drives a group's apps are installed on ("install" in the
     settings): each needs room for those apps' settings and databases."""
     import placement
     from neko_common import APPS, drive_folder
@@ -436,8 +436,8 @@ MEASURING = (
 
 def said_measuring(ctx):
     """Said before the folders are added up, when there is something in them to add up
-    (1.1.0: setup said nothing for minutes on a server with a big photo library on a slow
-    hard disk, and looked stuck; a second Enter then answered the next question unseen)."""
+    (a big photo library on a slow hard disk takes minutes: without a word setup looks
+    stuck, and a second Enter would answer the next question unseen)."""
     try:
         folders = (photo_library(ctx.config), archive_folder(ctx.config), cloud_files(ctx.config))
         if any(Path(folder).is_dir() and any(Path(folder).iterdir()) for folder in folders):
@@ -446,12 +446,12 @@ def said_measuring(ctx):
         pass  # nothing to add up that can be named: the check itself says what it finds
 
 
-# ---- asked before the approval (1.1.0) ----------------------------------------------
-# The question about a drive with less room than recommended stopped the run after the
-# approval. It is asked on the storage page instead, once the drives are chosen, from the
+# ---- asked before the approval -----------------------------------------------------
+# The question about a drive with less room than recommended is asked before the approval,
+# so it never stops the run after it: on the storage page, once the drives are chosen, from the
 # free space the chosen drives have before setup opens them. The step during the run goes
 # on without asking only for the same drives and warnings about the same drives; anything
-# else (a warning that could not be told before, other drives) is asked there as before.
+# else (a warning that could not be told before, other drives) is still asked during the run.
 ACCEPTED = drive_table.SPACE_ACCEPTED  # shared with the wizard's page (see there)
 
 
@@ -506,7 +506,7 @@ def warnings_ahead(config, named, free_of=free_before_mount):
     are opened. A drive whose free space cannot be told yet is not warned about here (the
     step during the run measures it, and asks); the offline backup drive neither (what its
     next copy needs is only known once the drives are open). Problems that stop the
-    install are the step's own, said during the run as before."""
+    install are the step's own, said during the run."""
     paths = {}
     for key, mount_key in (('data_ssd', 'data_mount'), ('media_hdd', 'media_mount')):
         paths[str(Path(config[mount_key]))] = chosen_drives(config)[key][0]

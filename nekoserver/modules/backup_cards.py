@@ -1,4 +1,4 @@
-"""Backup cards (0.52.0): the nightly copy onto SD cards and USB sticks of the set.
+"""Backup cards: the nightly copy onto SD cards and USB sticks of the set.
 
 Switched on on setup's first page (explanations.EXTRAS "backup_cards"); off, this step
 writes nothing, and retires a schedule it wrote before. The cards themselves are chosen

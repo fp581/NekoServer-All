@@ -1,5 +1,5 @@
-"""The family library (2.1, docs/AFTER-2.0.md idea 6): films, shows and music shared with
-family by streaming, through a Tailscale machine of this server's own, "<server>-library".
+"""The family library: films, shows and music shared with family by streaming, through a
+Tailscale machine of this server's own, "<server>-library".
 
 This step starts that machine (compose/family-library.yaml) and writes what it passes
 through, as a list of {app, port, target}: Jellyfin, Navidrome, and Seerr (for asking for

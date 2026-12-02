@@ -195,7 +195,7 @@ def mounted_capacity(folder):
 
 def pool_size(group, mountpoint):
     """{'size', 'size_note'} for a Btrfs pool over several drives (its lsblk rows). Not the
-    first drive's size (that made the answer depend on the order lsblk lists them): the
+    first drive's size (that would depend on the order lsblk lists them): the
     pool's own figure when it is mounted, else what its data profile makes usable, else,
     when the profile can't be read, only its smallest drive, to be safe (and said so)."""
     members = {r['name']: size_bytes(r.get('size')) for r in group}
@@ -404,7 +404,7 @@ def drive_label(config, key, label):
     """What setup calls a drive when it asks for it: what goes on it on this server."""
     from neko_common import drive_holds
 
-    # What goes on it on this server only (gate run C).
+    # Only what goes on the drive on this server.
     return label.split(' (')[0] + ' (' + drive_holds(config, key) + ')'
 
 
@@ -565,7 +565,7 @@ def resolve_storage_identity(config, inventory, apply=False, interactive=False, 
     return configured
 
 
-# ---- a role kept on the disk Linux runs from (0.50.0) -----------------------------------
+# ---- a role kept on the disk Linux runs from ---------------------------------------------
 # The person may choose that disk for the apps, for the media and backups, or for both (a
 # PC with one drive). The role is then a folder of that disk, mounted at the role's usual
 # place by a bind mount, so every path and every check stays what it is: findmnt shows
@@ -575,9 +575,9 @@ def resolve_storage_identity(config, inventory, apply=False, interactive=False, 
 # The folders are fixed, one for each role, and never one inside the other (the app
 # backup copies the app folder: the backups must not be in it).
 SYSTEM_FOLDERS = {'data_ssd': '/var/lib/nekoserver/apps', 'media_hdd': '/var/lib/nekoserver/media'}
-# Both roles on one drive of its own (0.50.0, the user: any number of drives works, one
-# drive included): the drive is mounted once here, and each role is a folder of it,
-# mounted at the role's usual place as on the disk Linux runs from.
+# Both roles on one drive of its own (any number of drives works, one included): the drive
+# is mounted once here, and each role is a folder of it, mounted at the role's usual place
+# as on the disk Linux runs from.
 ONE_DRIVE = '/mnt/nekoserver-drives/one'
 ONE_DRIVE_KEY = 'one_drive'  # the drive's own line among the mounts (mount_specs)
 SHARED_FOLDERS = {'data_ssd': ONE_DRIVE + '/nekoserver/apps', 'media_hdd': ONE_DRIVE + '/nekoserver/media'}
@@ -679,8 +679,8 @@ def bind_line(folder, mountpoint):
     if any(c.isspace() for c in mountpoint):
         raise RuntimeError('Mountpoint cannot contain whitespace')
     if on_one_drive(folder):
-        # nofail: a drive that is late or missing (a mirror that lost a disk, 1.0 round
-        # T1-R19) never stops the PC from starting; the apps wait for these mounts.
+        # nofail: a drive that is late or missing (a mirror that lost a disk) never stops
+        # the PC from starting; the apps wait for these mounts.
         return f'{folder} {mountpoint} none bind,nofail,x-systemd.requires-mounts-for={ONE_DRIVE} 0 0'
     return f'{folder} {mountpoint} none bind 0 0'
 
@@ -813,7 +813,7 @@ def saved_choice(
     setup goes on to mount it, unlocked by Linux at every start as a newly chosen one must
     be (settings reused after a reinstall may name an encrypted drive opened by hand).
     Returns its UUID, or '' when setup asks for the drive again: it is too small, or it
-    is not connected (replaced, gate run C10) and someone is at the keyboard."""
+    is not connected (replaced) and someone is at the keyboard."""
     matches = [d for d in items if d['uuid'] == uuid]
     if len(matches) > 1:
         raise RuntimeError(f'Two connected drives have the UUID {uuid} of {label}. Disconnect one and run setup again.')
@@ -874,7 +874,7 @@ def said_last_time(table, uuid, key, out_fn):
 
 def same_nas_disk(record, device, label):
     """A drive saved as being on the NAS is still that NAS disk (the same WWN, when the NAS
-    reports one), and a drive on the NAS is noted as one (chosen before 0.46.0)."""
+    reports one), and a drive on the NAS is noted as one (older settings may not say so)."""
     saved = record.get('network')
     if device.get('network'):
         wwn = nas_disk_wwn(
@@ -889,8 +889,8 @@ def same_nas_disk(record, device, label):
 
 
 def too_small(device, key, label, config, interactive, out_fn):
-    """A saved drive smaller than the drive needs (saved by a release that checked only
-    after mounting it): True when setup asks for the drive again. A server already set up
+    """A saved drive smaller than the drive needs (older settings were checked only after
+    mounting it): True when setup asks for the drive again. A server already set up
     on it is left as it is (the drive space step says how full it is), and so is one the
     settings mount already: choosing another then means taking that one out first, which
     the message says how to do."""
@@ -977,13 +977,13 @@ def mount_specs(config):
 
 
 def extra_specs(config):
-    """The drives beyond the SSD and the media drive that something is placed on (0.50.0,
-    "locations" naming a drive under "storage"): each mounted at its own folder under
+    """The drives beyond the SSD and the media drive that something is placed on
+    ("locations" naming a drive under "storage"): each mounted at its own folder under
     /mnt/nekoserver-drives, by the same rules as the two."""
     from neko_common import EXTRA_MOUNTS, drives_in_use, extra_drives
 
     specs = []
-    # An extra drive added from the dashboard's Drives page (1.0.1, "added": true) is mounted
+    # An extra drive added from the dashboard's Drives page ("added": true) is mounted
     # before anything is put on it; any other drive only once something is placed on it.
     added = {name for name, record in extra_drives(config).items() if record.get('added') is True}
     for name in sorted(set(drives_in_use(config)) | added):
@@ -1099,8 +1099,8 @@ def on_network(uuid):
 
 
 # How long a drive may take to appear at boot before its mount is given up. Large hard
-# drives, in USB enclosures or spinning up one after another, can take half a minute;
-# 15 s (before 0.28.7) could leave the HDD unmounted, and Docker and every app with it.
+# drives, in USB enclosures or spinning up one after another, can take half a minute; a
+# shorter wait can leave the HDD unmounted, and Docker and every app with it.
 # `nofail` keeps the rest of the boot from waiting for it.
 MOUNT_OPTIONS = 'defaults,nofail,x-systemd.device-timeout=90s'
 # Lines NekoServer wrote before, upgraded in place.
@@ -1415,7 +1415,7 @@ def place_drives(context, inventory):
     existing_media_asked(context)
 
 
-# ---- an app's settings on another drive (0.50.0) -----------------------------------------
+# ---- an app's settings on another drive -------------------------------------------------
 # "install" in the settings places a group's apps on a drive of their own: each app's
 # settings folder there (<drive>/nekoserver/appdata/<app>) is mounted at its usual place
 # (<apps' drive>/appdata/<app>), so every path stays what it is. The folder underneath is
@@ -1439,7 +1439,7 @@ def installed_binds(config):
 
 
 def backup_binds(config):
-    """The backups moved to an extra drive from the dashboard (1.0.1, "locations":
+    """The backups moved to an extra drive from the dashboard ("locations":
     {"backups": "d3"}): each of their folders there is mounted at its usual place on the
     media drive, so every backup job keeps its paths."""
     import placement
@@ -1588,8 +1588,8 @@ def give_up_drive(config, drive):
         config.get('storage', {}).pop(drive, None)
 
 
-# Said on the storage page for a drive of a group's own that is not connected (gate run
-# C17: the person was told to edit my-config.json).
+# Said on the storage page for a drive of a group's own that is not connected: what to do
+# on the page itself, never "edit the settings file".
 LOST_GROUP_DRIVE = (
     'The drive for {what} (UUID {uuid}) is not connected. If it is only unplugged, stop here (Ctrl+C), connect '
     'it and run setup again. If it was lost, choose the drive that replaces it below: {what} start again there '
@@ -1626,7 +1626,7 @@ def rows_on(config, name):
 def give_up_placed(config, name):
     """A lost drive taken out of the settings everywhere it is named: "storage",
     "locations", "install" and the placement table, so the storage page asks where its
-    groups go now and nothing is left naming it (gate run C17)."""
+    groups go now and nothing is left naming it."""
     import existing_page
 
     config.get('storage', {}).pop(name, None)
@@ -1635,7 +1635,7 @@ def give_up_placed(config, name):
         for row in [row for row, drive in saved.items() if drive == name]:
             saved.pop(row)
     if isinstance(config.get('placement'), dict):
-        # A folder the Media folders page made on it goes with it (T5, review of 02ac9e8).
+        # A folder the Media folders page made on it goes with it.
         for entry in config['placement'].values():
             if isinstance(entry, dict) and isinstance(entry.get('extra'), list):
                 entry['extra'] = [e for e in entry['extra'] if not (isinstance(e, dict) and e.get('made') == name)]
@@ -1759,7 +1759,7 @@ def existing_media_asked(context):
         context.persist_config()
 
 
-# ---- chosen before the approval (0.50.0) -------------------------------------------------
+# ---- chosen before the approval ---------------------------------------------------------
 # Setup's storage page comes before the review and the one approval (wizard.py), when
 # nothing of NekoServer is mounted yet. The choices are made on a copy of the settings.
 # The drives of the roles, the offline drive and the folders of films already there go
@@ -1782,15 +1782,15 @@ def choose_ahead(config, log):
     draft = copy.deepcopy(config)
     import install_state
 
-    # A saved drive that is not connected (replaced, gate run C10) is asked for here too.
+    # A saved drive that is not connected (replaced) is asked for here too.
     if page_fields(config) or install_state.missing_drives(config, BY_UUID) or lost_placed_drives(config):
         drives_ahead(draft, chosen, log)
     else:
-        # The drives are known (a run after the first, an update): the films question,
-        # new in 0.50.0, is still asked before the approval, never after (gate run D).
+        # The drives are known (a run after the first, an update): the films question is
+        # still asked before the approval, never after.
         existing_ahead(draft, log)
-    # The backups page and the accounts page: asked before the approval too (the user:
-    # after it, only what needs the running server asks).
+    # The backups page and the accounts page: asked before the approval too. After it,
+    # only what needs the running server asks.
     others_ahead(draft, log)
     chosen['settings'] = section_changes(config, draft)
     return chosen
@@ -1804,7 +1804,7 @@ def existing_ahead(draft, log):
     context = types.SimpleNamespace(config=draft, log=log, apply=True, config_path=None)
     existing_page.ask(context, output=log)
     # The offline drive left out at an earlier run is offered again: "run setup again" is
-    # the way to add one later (gate run B4); "none for now" again keeps it out.
+    # the way to add one later; "none for now" again keeps it out.
     photos = draft.get('photos') if isinstance(draft.get('photos'), dict) else {}
     if photos.get(OFFLINE_WANTED) is False and not photos.get('external_backup_uuid'):
         photos.pop(OFFLINE_WANTED)
@@ -1854,9 +1854,9 @@ def drives_ahead(draft, chosen, log):
     inventory = inventory_now()
     log(disk_line(inventory))
     lost_ahead(draft, chosen, log)
-    # The page can be made again from the drives as they are now (1.1.0: r in the terminal,
-    # Look again in the window; a drive formatted or plugged in while the page was open was
-    # not seen until the whole of setup was run again). What it had asked so far is dropped.
+    # The page can be made again from the drives as they are now (r in the terminal, Look
+    # again in the window), so a drive formatted or plugged in while the page is open is
+    # seen without running all of setup again. What it had asked so far is dropped.
     start, asked_before = copy.deepcopy(draft), copy.deepcopy(chosen)
     if page_fields(draft) and sys.stdin.isatty():
         log(drive_table.LOOK_AGAIN_SAID)
@@ -1868,7 +1868,7 @@ def drives_ahead(draft, chosen, log):
                 installs = wished_installs(context, inventory)
                 if installs:
                     chosen['installs'] = installs
-                # A drive just chosen for files or installs is not the offline copy too (gate run C).
+                # A drive just chosen for files or installs is not the offline copy too.
                 drive_table.TAKEN_AHEAD[:] = taken_rows(chosen['places'], installs)
                 try:
                     choose_usb(context)
@@ -1897,8 +1897,7 @@ def drives_ahead(draft, chosen, log):
 def settled(run=subprocess.run):
     """Wait until Linux has taken in what just changed on the drives (udev's queue is
     empty), at most ten seconds: the drive list is read from what udev knows, and a drive
-    formatted a moment ago is still "without a filesystem" there until it has caught up
-    (seen on a real PC, 1.1.0: r typed right after mkfs showed the drive as before)."""
+    formatted a moment ago is still "without a filesystem" there until it has caught up."""
     try:
         run(['udevadm', 'settle', '--timeout=10'], capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -2099,11 +2098,10 @@ def wished_installs(context, inventory):
     return installs
 
 
-# An installation drive for one group's apps (0.50.0, free placement) is not offered in
-# 0.50.0: its gate (runs C9, C16) failed with the group's drive away, so by the rule set
-# before the gate it moves to 0.51.x. The storage page offers one installation drive for
-# all the apps together, as 0.49.0 did. A server whose settings name one ("install") keeps
-# working with it; the code stays, only the offer is off.
+# An installation drive for one group's apps is not offered: it is not yet reliable when
+# the group's drive is away. The storage page offers one installation drive for all the
+# apps together. A server whose settings name one ("install") keeps working with it; the
+# code stays, only the offer is off.
 OFFER_GROUP_INSTALLS = False
 
 
@@ -2171,9 +2169,8 @@ def place_line(config, what, words, place):
 
     one = isinstance(place, str) and one_place(config)
     if one:
-        # "The SSD" and "the media drive" are one drive here: the page offered it as the
-        # drive with the apps, and the review called it "the drive of the backups" (deep
-        # check plan 199). Their backup is on it too, whichever folder they are in.
+        # "The SSD" and "the media drive" are one drive here, so the review names it once,
+        # as the drive with the apps. Their backup is on it too, whichever folder they are in.
         said = ONE_PLACE_SAID
     elif isinstance(place, str):
         said = PLACE_SAID[place]
@@ -2207,7 +2204,7 @@ def own_folder_lines(config):
 
 def offline_line(config, named):
     """The offline backup's drive, that there is none by choice, or that none could be
-    chosen (no drive connected can be one, so nothing was asked: sweep BH5). Nothing when
+    chosen (no drive connected can be one, so nothing was asked). Nothing when
     the weekly copy has nothing to take."""
     from modules.photo_backup import copies
 
@@ -2283,7 +2280,7 @@ def place_checked(target, uuid, fstype, a_folder):
 
 def clear_leftovers(folder):
     """The folder a drive is mounted at, with nothing mounted there: the empty folders
-    left in it are removed (Docker made them while the drive was away, gate run C16).
+    left in it are removed (Docker makes them while the drive is away).
     Nothing else is touched: no file, no link, nothing on another filesystem. True when
     the folder is empty now."""
     if os.path.ismount(folder) or folder.is_symlink():
@@ -2475,9 +2472,8 @@ def drives_folder_open(specs, log, top=None, like=None):
     (nothing private in it) has the mode and owner of the folder it is in, /mnt (`like`;
     root's, 0755), so the apps' account, Samba, NFS and the person's own login can pass to
     a folder on an Extra drive. Made only for a server with one; one closed by a umask
-    (setup run inside a Drives job before 1.0.1's fix made it 0700: T1-15) is opened, and
-    said. Each drive's own top stays as its filesystem has it. The mode is /mnt's, never
-    one written here (SonarCloud S2612)."""
+    (0700) is opened, and said. Each drive's own top stays as its filesystem has it. The
+    mode is copied from /mnt, never a fixed one written here (SonarCloud S2612)."""
     from neko_common import EXTRA_MOUNTS
 
     top = Path(top or EXTRA_MOUNTS)
@@ -2577,8 +2573,8 @@ def pool_lacks_a_drive(uuid):
 
 def seal_extra(target, run=subprocess.run):
     """The empty folder a drive beyond the two is mounted on, closed before it is mounted:
-    while that drive is away nothing can be made in its place (gate runs C9 and C16:
-    Docker made the apps' folders on the system disk, and Lidarr started there)."""
+    while that drive is away nothing can be made in its place (otherwise Docker makes the
+    apps' folders on the system disk, and an app starts there empty)."""
     from neko_common import EXTRA_MOUNTS
 
     place = Path(target)
@@ -2669,7 +2665,7 @@ WHERE = (
 def asked_where(config, what):
     """Whether this server keeps such files at all: no question about where the photos go
     without Immich, the music without the Music group, or Nextcloud's files with
-    Nextcloud switched off (the setup review, S7)."""
+    Nextcloud switched off."""
     from neko_common import immich_wanted, media_group
 
     if what == 'photos':
@@ -2751,8 +2747,8 @@ def place_of(context, kind, asking):
     # Chosen on the storage page before the approval (choose_ahead); files found now win.
     wish = None if kept else drive_table_places().get(what)
     if what == 'movies' and (kept or set_up_before(config) or (wish is None and not asks)):
-        # Where every server before 0.50.0 has them (the media drive): not written
-        # down unless someone chose, so a server that is set up keeps its settings.
+        # Where older servers have them (the media drive): not written down unless
+        # someone chose, so a server that is set up keeps its settings.
         setup_progress.page_answer(what)
         return False
     if kept:
@@ -2794,7 +2790,7 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
 
 
 # Said when the photos are on the media drive: its weekly photo archive is on that drive
-# too (backup.rs), so only the USB copy is on another drive (the 0.46.1 audit).
+# too (backup.rs), so only the USB copy is on another drive.
 PHOTOS_ON_MEDIA = (
     "Immich's photos are on the media and backups drive, and so is their weekly archive copy: it keeps older versions, "
     'but does not survive losing that drive. Your only copy on another drive is the weekly offline backup, so '
@@ -2803,9 +2799,8 @@ PHOTOS_ON_MEDIA = (
 
 
 def photos_on_media(config):
-    """What the photos' place means for their copies, as it is on this server (gate run
-    B3: "your only copy on another drive is the weekly USB backup" with none chosen, on a
-    server with one drive)."""
+    """What the photos' place means for their copies, as it is on this server: never
+    "the weekly USB backup" when none is chosen, nor "another drive" on a one-drive server."""
     photos = config.get('photos', {})
     where = 'the one drive of this server' if one_place(config) else DRIVE_WORDS['media']
     said = (
@@ -2880,7 +2875,7 @@ def placed_on(config, row):
 def used_before(name):
     """A drive name whose mount folder is still there (a lost drive's): never given to a
     new drive, so the apps' Compose files name the new one and their containers are made
-    again on it (gate run C17: Lidarr kept running on the lost drive's empty folder)."""
+    again on it instead of running on the lost drive's empty folder."""
     from neko_common import EXTRA_MOUNTS
 
     return (EXTRA_MOUNTS / name).exists()
@@ -2901,8 +2896,7 @@ def drive_table_said(row):
 def new_place(context, what, asked, drives, input_fn, key=None, others=()):
     """The drive for `what`, which has no files yet. Asked (`input_fn`, False when no one is
     at the keyboard): the better drive is offered first. Not asked: the better one on a new
-    server, and on one set up before 0.46.0 the layout it had, so nothing moves without
-    being asked (the 0.46.1 audit)."""
+    server, and on an older server the layout it had, so nothing moves without being asked."""
     from neko_common import LOCATIONS
 
     words, threshold = asked
@@ -2959,8 +2953,7 @@ def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, 
     to setup. `taken`: {row number: "ssd" or "media"} for the drives that are the two."""
     import drive_table
 
-    # "The most room" only when it has it (seen on the rig: said of a media drive with
-    # 24 GB free beside an SSD with 26).
+    # "The most room" only when it has it: a media drive can have less free than the SSD.
     most = ', the most room' if room['media'] > room['ssd'] else ''
     said = {
         'media': f'the media and backups drive{" (on the NAS)" if on_nas else ""}: {room["media"]} GB free{most}',
@@ -2968,8 +2961,8 @@ def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, 
     }
     options = [best, 'ssd' if best == 'media' else 'media']
     if one_place(context.config):
-        # One drive holds both (gate run B3 offered it twice, as "the media drive" and
-        # "the SSD"): it is offered once, and not asked about with no other drive.
+        # One drive holds both roles: it is offered once, not twice under two names, and
+        # not asked about with no other drive.
         if not others:
             context.log(f'{words[0].upper() + words[1:]}: kept on the one drive of this server.')
             return best
@@ -3002,7 +2995,7 @@ def place_asked(context, offered, input_fn, key, taken=None):
     before = place_before(key, options, others)
     prompt = 'Number (Enter for the recommended one): '
     if before is not None:
-        # Chosen on this page before Back was pressed on the review (1.1.0): Enter takes it.
+        # Chosen on this page before Back was pressed on the review: Enter takes it.
         prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
         answer = drive_table.field(key or 'place', input_fn or input, prompt)
@@ -3075,8 +3068,8 @@ def choose_usb(context):
     from modules.photo_backup import copies, select_external
 
     if not any(copies(context.config)):
-        # No Immich and no Nextcloud: the weekly copy has nothing to take (gate run C7),
-        # so no drive is asked for it.
+        # No Immich and no Nextcloud: the weekly copy has nothing to take, so no drive is
+        # asked for it.
         return
 
     inventory = inventory_now()

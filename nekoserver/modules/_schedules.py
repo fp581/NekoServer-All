@@ -39,10 +39,10 @@ def of_this_release(path):
     """A schedule switched off keeps its files (the dashboard shows it as switched off, and
     switching it back on needs no new setup), but they now name this release's folders.
 
-    Left naming the release that wrote them, an upgrade's last check ("every NekoServer
-    service runs the new release") failed on them and put the old release back: seen on a
-    real server upgraded from 1.1.0 to 1.2.3 with the music backup switched off. The old
-    release's folders are also removed later, so the files named a program that was gone.
+    Left naming the release that wrote them, they would fail an upgrade's last check
+    ("every NekoServer service runs the new release"), which then puts the old release
+    back; and the old release's folders are removed later, so they would name a program
+    that is gone.
     Nothing here runs it: the schedule stays switched off until setup writes it again."""
     from neko_common import VERSION
 
