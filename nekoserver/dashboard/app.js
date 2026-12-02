@@ -4107,7 +4107,7 @@ function libraryChoices(lib, m = {}) {
   );
   const way = selectOf(LIBRARY_WAYS, text(m.way, 'picked'));
   const streams = selectOf(
-    [1, 2, 3, 4, 5].map(n => [n, plural(n, 'stream')]),
+    [1, 2, 3, 4, 5].map(n => [n, plural(n, 'device')]),
     numeric(m.streams) ? m.streams : 2
   );
   const quality = selectOf(LIBRARY_QUALITY, numeric(m.quality_mbps) ? m.quality_mbps : 8);
@@ -4116,7 +4116,11 @@ function libraryChoices(lib, m = {}) {
   const nodes = [
     field('Libraries', ticks, 'Music in Navidrome is shared a whole library at a time.'),
     field('Which films and shows', way),
-    field('At once', streams, 'Each stream uses your home’s upload speed.'),
+    field(
+      'Devices signed in at once',
+      streams,
+      'Jellyfin counts devices signed in, not films playing; signing in to Seerr counts too. Each film playing uses your home’s upload speed.'
+    ),
     field('Quality', quality, 'A lower quality lets more streams fit in your upload speed.')
   ];
   if (lib.seerr === true) {
@@ -4364,8 +4368,9 @@ function libraryMemberCard(lib, m) {
       '',
       joined([
         'Login: ' + text(m.login),
-        plural(numeric(m.streams) ? m.streams : 1, 'stream') + ' at once',
-        quality ? quality[1] : ''
+        plural(numeric(m.streams) ? m.streams : 1, 'device') + ' signed in at once',
+        // The cap holds only once Jellyfin counts the library machine as outside the home.
+        quality ? quality[1] + (m.quality_mbps && lib.quality_cap !== true ? ' (not in force yet)' : '') : ''
       ])
     )
   );
@@ -4383,19 +4388,22 @@ function libraryMemberCard(lib, m) {
     );
   }
   card.append(libraryHelp(lib, m));
-  if (m.jellyfin && m.way !== 'all') {
-    card.append(libraryPicker(m));
+  // Switched off (no apps listed): only Remove is left.
+  if (list(lib.apps).length > 0) {
+    if (m.jellyfin && m.way !== 'all') {
+      card.append(libraryPicker(m));
+    }
+    const change = el('details');
+    const form = libraryChoices(lib, m);
+    change.append(
+      el('summary', '', 'Change what ' + who + ' gets'),
+      ...form.nodes,
+      hint('Another choice of which films and shows starts with the titles you picked or hid that way before, if any.'),
+      button('Save', () => void libraryAsk('nest-library-change', { member: text(m.id), ...form.values() }))
+    );
+    card.append(change);
   }
-  const change = el('details');
-  const form = libraryChoices(lib, m);
-  change.append(
-    el('summary', '', 'Change what ' + who + ' gets'),
-    ...form.nodes,
-    hint('A new choice of which films and shows starts with nothing picked or hidden.'),
-    button('Save', () => void libraryAsk('nest-library-change', { member: text(m.id), ...form.values() }))
-  );
   card.append(
-    change,
     button(
       'Remove ' + who,
       () =>
@@ -4412,7 +4420,8 @@ function libraryMemberCard(lib, m) {
   );
   return card;
 }
-/* The "Share your library" part of the page's host side. */
+/* The "Share your library" part of the page: on the host side, or alone while family
+   members are left to remove after it was switched off. */
 function libraryCards() {
   const lib = NEST.library;
   if (!lib) {
@@ -4426,13 +4435,20 @@ function libraryCards() {
     hint(
       'Family members stream the films, shows and music you choose; nothing is copied. What you may share depends on where the films came from.'
     ),
-    ...words(lib.problems).map(problem => el('p', 'reason', text(problem))),
-    libraryMachineCard(lib)
+    ...words(lib.problems).map(problem => el('p', 'reason', text(problem)))
   );
+  // Switched off (no apps listed): the family members stay, to be removed; nothing new.
+  const on = list(lib.apps).length > 0;
+  if (on) {
+    nodes.push(libraryMachineCard(lib));
+  }
   if (NEST.added) {
     nodes.push(libraryAddedCard(NEST.added));
   }
-  nodes.push(...list(lib.members).map(m => libraryMemberCard(lib, m)), libraryAddCard(lib));
+  nodes.push(...list(lib.members).map(m => libraryMemberCard(lib, m)));
+  if (on) {
+    nodes.push(libraryAddCard(lib));
+  }
   return nodes;
 }
 function renderNest() {
@@ -4510,12 +4526,14 @@ function renderNest() {
       nestMachineCard(h),
       nestNewSlotCard(h),
       ...list(h.slots).map(slot => nestSlotCard(h, slot)),
-      nestHostCard(h),
-      ...libraryCards()
+      nestHostCard(h)
     );
-    if (!NEST.libraryAsked) {
-      void lookAtLibrary();
-    }
+  }
+  // The family library: on the host side, or alone once switched off with family members
+  // still to remove.
+  nodes.push(...libraryCards());
+  if (!NEST.libraryAsked) {
+    void lookAtLibrary();
   }
   put('nest-page', nodes);
 }

@@ -14,7 +14,15 @@ CHOICES = {
     'jellyfin': [{'id': 'f1', 'name': 'Films'}, {'id': 's1', 'name': 'Shows'}],
     'navidrome': [{'id': '1', 'name': 'Music'}],
 }
-LIB = {'machine': ON, 'apps': APPS, 'seerr': True, 'choices': CHOICES, 'members': [], 'problems': []}
+LIB = {
+    'machine': ON,
+    'apps': APPS,
+    'seerr': True,
+    'quality_cap': True,
+    'choices': CHOICES,
+    'members': [],
+    'problems': [],
+}
 AMY = {
     'id': 'm-1',
     'name': 'Amy',
@@ -92,6 +100,22 @@ class MemberCardTests(unittest.TestCase):
         self.assertNotIn('Choose their films and shows', cards[3]['words'])
         self.assertIn('Choose their films and shows', cards[0]['words'])
         self.assertIn('Hide films or shows from them', cards[2]['words'])
+
+    def test_devices_are_called_devices_and_a_cap_not_in_force_says_so(self):
+        capped, uncapped = page(
+            ('libraryMember', {'lib': LIB, 'member': AMY}),
+            ('libraryMember', {'lib': {**LIB, 'quality_cap': False}, 'member': AMY}),
+        )
+        self.assertIn('2 devices signed in at once', capped['words'])
+        self.assertIn('Medium (up to 8 Mbps)', capped['words'])
+        self.assertNotIn('not in force', capped['words'])
+        self.assertIn('Medium (up to 8 Mbps) (not in force yet)', uncapped['words'])
+
+    def test_switched_off_a_member_can_only_be_removed(self):
+        [card] = page(('libraryMember', {'lib': {**LIB, 'apps': [], 'machine': {'state': 'off'}}, 'member': AMY}))
+        self.assertIn('Remove Amy', card['words'])
+        self.assertNotIn('Change what Amy gets', card['words'])
+        self.assertNotIn('Choose their films and shows', card['words'])
 
     def test_a_machine_not_signed_in_is_never_given_a_made_up_address(self):
         [card] = page(('libraryMember', {'lib': {**LIB, 'machine': {'state': 'sign_in'}}, 'member': AMY}))

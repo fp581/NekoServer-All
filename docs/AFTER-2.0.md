@@ -108,13 +108,16 @@ step starts the library machine (compose/family-library.yaml) on the apps' Docke
 with the list of ports it passes through (Jellyfin, Navidrome, Seerr: data, so another
 kind of share is one more entry); the runtime keeps `tailscale serve` in line with that
 list (nest/machine.rs, shared with the nest's machine) and makes each family member's
-logins (nest/library.rs): Jellyfin with the chosen libraries, a stream limit and a
-quality cap; Navidrome with the chosen music libraries; Seerr allowed to ask only, with a
+logins (nest/library.rs): Jellyfin with the chosen libraries, a limit on devices
+signed in at once and a quality cap; Navidrome with the chosen music libraries; Seerr allowed to ask only, with a
 weekly limit; and a shared "Family picks" playlist. Only what the owner chooses is shared:
 titles picked one by one or by a filter, everything but the titles unticked, or whole
 libraries (a Jellyfin tag per family member, which their policy requires or blocks). The
 dashboard's Family Nest page has the cards; FAMILY-NEST.md "Share your library" is the
-guide. Still to do: the test on the two VMs with the two Tailscale accounts.
+guide. Jellyfin caps the quality only for someone outside the home, and the library
+machine comes from a private Docker address, so its address is taken out of Jellyfin's
+home networks (kept up to date every 10 minutes). Still to do: the test on the two VMs
+with the two Tailscale accounts, above all that this makes the quality cap hold.
 
 **Planned second way, the mounted library:** for a family member who runs NekoServer too,
 the library machine would also offer the chosen media folders as a read-only network share

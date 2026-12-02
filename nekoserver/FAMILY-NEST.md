@@ -151,9 +151,10 @@ On the Family Nest page, under **Share your library**:
 1. **Sign the library in to Tailscale**, once (as the nest's machine): open the link, sign
    in with your server's Tailscale account and press Connect.
 2. **Add a family member**: their name (their login is made from it), their Tailscale
-   login (email), the libraries to share, which films and shows they see, how many
-   streams at once and at what quality, and how many films and seasons they may ask for
-   each week. Press **Add the family member**. Their login and password are shown
+   login (email), the libraries to share, which films and shows they see, how many of
+   their devices may be signed in at once (Jellyfin counts devices signed in, not films
+   playing; a Seerr sign-in counts too), the quality, and how many films and seasons they
+   may ask for each week. Press **Add the family member**. Their login and password are shown
    **once**: send them now or write them down. NekoServer does not keep the password.
 3. Share the library machine with them: in Tailscale's **Machines** page, find
    `<your server>-library`, open its ⋯ menu, choose **Share…** and send it to their
@@ -181,17 +182,26 @@ titles with a Jellyfin tag of that family member's (`nekoserver-share-…` or
 whole Navidrome library at a time.
 
 Their logins have their own watch history and favourites, cannot download, delete or
-change anything, are hidden from your TVs' sign-in screens, and can play on at most the
-number of devices you chose. Everyone shares a **Family picks** playlist in Jellyfin that
+change anything, are hidden from your TVs' sign-in screens, and can be signed in on at
+most the number of devices you chose. Everyone shares a **Family picks** playlist in Jellyfin that
 any of them can add to. In Seerr they may only ask; nothing is downloaded until you
 approve.
 
-**Remove** on their card removes their logins in Jellyfin, Navidrome and Seerr and the
-tags on your titles. Stop sharing the machine with them in Tailscale too.
+**Remove** on their card removes their Jellyfin login first (so they lose access at
+once), then the tags on your titles, their Seerr user and their Navidrome login. If an
+app does not answer, the card stays with what is left and says so: press Remove again
+once it answers. Stop sharing the machine with them in Tailscale too. If the library is
+switched off later (no Jellyfin or Navidrome any more, or no family backups kept here),
+the family members stay listed on the page, with only Remove, until you remove them.
 
-The limit is your home's upload speed: a stream at 8 Mbps needs 8 Mbps of it. Jellyfin
+The limit is your home's upload speed: a film at 8 Mbps needs 8 Mbps of it. Jellyfin
 lowers the quality to the cap you chose by converting the film as it plays, which takes
-some of the server's power.
+some of the server's power. Jellyfin applies a quality cap only to someone outside the
+home, and counts every private address as home, the library machine's too. So NekoServer
+writes Jellyfin's home networks out (Dashboard, Networking, LAN networks: the private
+ones, as Jellyfin had them) with the library machine's own address taken out, and allows
+remote connections; the library machine is then the only thing outside. Your own
+devices are not affected. Until that is in place, their card says "(not in force yet)".
 
 ## The Recovery Kit
 
