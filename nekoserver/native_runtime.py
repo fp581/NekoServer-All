@@ -3,6 +3,7 @@ static release build) and deploy it without compiling as root."""
 
 import hashlib, json, os, platform, re, subprocess, sys
 from pathlib import Path
+import selinux_policy
 from neko_common import RECOVERY, SYSTEMD_UNITS, VERSION, atomic_json, atomic_write, release_rank, safe_path
 
 TARGET = 'x86_64-unknown-linux-musl'  # the static release build
@@ -158,6 +159,9 @@ def deploy(project, config, destination, any_user=False):
         atomic_write(record, manifest, 0o640)
     if any_user:
         open_to_services(target)
+    # Where SELinux is on, a new copy has its folder's label until it gets its own
+    # (selinux_policy.file_labels: a program systemd may start).
+    selinux_policy.relabel([target])
     return target
 
 

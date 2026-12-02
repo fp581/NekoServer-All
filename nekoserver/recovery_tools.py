@@ -32,6 +32,7 @@ from neko_common import (
 from installer import validate_config
 from modules import docker as docker_module
 import native_runtime
+import selinux_policy
 from neko_common import mounted_here
 
 # The settings file, next to the installer and in its preserved copy on the SSD.
@@ -564,6 +565,9 @@ def start_reattached(config, daemon, desired, saved):
     does not run as the record says it must."""
     # Recheck disk identities immediately before writing OS configuration.
     mounts(config)
+    # Docker's start guard is a runtime copy on the SSD: where SELinux is on, its label
+    # (selinux_policy) must be known before it is written, or systemd refuses to run it.
+    selinux_policy.setup(config)
     docker_module.install_storage_guard(config)
     atomic_write(daemon, json.dumps(desired, indent=2) + '\n', 0o644)
     try:

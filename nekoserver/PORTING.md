@@ -72,7 +72,7 @@ Shared code must never call a package manager itself. `tests/test_host.py` fails
 1. Add the class to `host.py` and append it to `FAMILIES`.
 2. Teach `install.sh` the family's bootstrap: how it is recognised, its update policy, the reboot-needed check and the basic tools' package names.
 3. Map service names that differ. The Rust runtime lists every family's Samba unit (`runtime/src/collect.rs`, `host_snapshot.rs`) and uses the one that is installed.
-4. Handle the family's security module. SELinux (Fedora) is not supported yet: setup stops while it is enforcing (`capabilities.SELINUX_ENFORCING`). Docker CE runs containers without SELinux labels by default, so the open questions are the host services: Samba reading the HDD, Caddy binding ports 8442-8447, and systemd starting the runtime from the SSD. AppArmor (on by default on Ubuntu) works with the profile Docker applies itself, so it needs nothing extra.
+4. Handle the family's security module. SELinux is set up on the Fedora family (Fedora, RHEL, openSUSE) by `selinux_policy.py`, with the tools in the family's `selinux_packages` (`checkpolicy` and `policycoreutils-python-utils`); a family with none of those makes setup stop while SELinux is enforcing (`capabilities.SELINUX_ENFORCING`). SERVER-OS.md, "SELinux", says what is added and why. AppArmor (on by default on Ubuntu) works with the profile Docker applies itself, so it needs nothing extra.
 5. Check the firewall. Ports published by Docker bypass ufw and firewalld, so on such a family a firewall rule alone does not keep an app private. Setup must check which addresses each app port is published on.
 6. Add tests with a fake package manager, as `tests/test_host.py` does for pacman.
 
@@ -82,6 +82,6 @@ Shared code must never call a package manager itself. `tests/test_host.py` fails
 | --- | --- |
 | Arch Linux / Nyarch (and systems built on them) | Supported; not yet proven on a real install |
 | Debian 12+ / Ubuntu 24.04+ (and systems built on them) | Supported; not yet proven on a real install |
-| Fedora 42+ | Supported since 0.35.0; tried on Fedora 44 under WSL (no SELinux there). Setup stops while SELinux is enforcing until it is tested |
+| Fedora 42+ | Supported since 0.35.0; tried on Fedora 44 under WSL (no SELinux there), and on Fedora 45 with SELinux permissive (what it logged is what `selinux_policy.py` adds). SELinux may stay enforcing |
 | RHEL 10+ / Rocky Linux / AlmaLinux / CentOS Stream | Supported since 0.35.0 (`Rhel`, built on the Fedora adapter): Docker's rhel/ or centos/ packages, Tailscale's rhel/<major>, Caddy and qrencode from EPEL. Tried on AlmaLinux 10 under WSL. Version 9 is refused (Python 3.9); Oracle Linux is not covered |
 | openSUSE Leap 16+ / Tumbleweed / Slowroll | Supported since 0.36.0 (`Suse`, built on the Fedora adapter's rpm handling with zypper): everything from openSUSE's own repositories, no maker's repository. Tried on Leap 16 and Tumbleweed under WSL (no SELinux there). Package names that differ in case matter: zypper's search ignores case, its install does not, so the availability check asks for the exact spelling (`OpenRGB`). Leap 15 is refused (Python 3.6); SLES is not covered |

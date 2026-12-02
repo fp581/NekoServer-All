@@ -1390,11 +1390,16 @@ class CapabilitiesTest(unittest.TestCase):
                 (Path(tmp) / path).write_text(text)
             rows = self.rows(tmp, target='graphical.target', docker='')
             self.assertEqual(capabilities.value(rows, 'selinux'), 'enforcing')
-            # Not tested with SELinux yet: setup stops and says how to try permissive mode.
+            # SELinux is set up on Fedora, RHEL and openSUSE only: elsewhere setup stops
+            # while it is enforcing and says how to switch it to permissive.
             problems = ' '.join(capabilities.missing(rows))
             self.assertIn('SELinux is enforcing', problems)
             self.assertIn('sudo setenforce 0', problems)
-            self.assertIn('ausearch -m AVC', problems)
+            for text in ('ID=fedora\n', 'ID=almalinux\nID_LIKE="rhel centos fedora"\nVERSION_ID=10.1\n'):
+                with self.subTest(release=text):
+                    rows = self.rows(tmp, text=text, target='graphical.target', docker='')
+                    self.assertEqual(capabilities.value(rows, 'selinux'), "enforcing (setup adds NekoServer's rules)")
+                    self.assertFalse(any('SELinux' in p for p in capabilities.missing(rows)))
             (Path(tmp) / 'sys/fs/selinux/enforce').write_text('0')
             rows = self.rows(tmp, target='graphical.target', docker='', programs=('gnome-shell',))
             self.assertEqual(capabilities.value(rows, 'selinux'), 'permissive')

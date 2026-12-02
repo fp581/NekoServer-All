@@ -38,7 +38,7 @@ Any combination works, including none of the apps. Switching something off later
   - Fedora 42 or newer, RHEL 10 or newer (also Rocky Linux, AlmaLinux, CentOS Stream 10)
   - openSUSE Leap 16 or newer, or Tumbleweed
 
-Fedora, RHEL and openSUSE support is new and was tried only in a test setup without SELinux. NekoServer has not been proven on many real installs yet, so try it on a spare PC or a virtual machine first.
+Fedora, RHEL and openSUSE support is new. SELinux may stay enforcing there: setup adds the rules NekoServer needs. NekoServer has not been proven on many real installs yet, so try it on a spare PC or a virtual machine first.
 
 **Somewhere to keep things. One drive is enough.** Setup shows every drive connected to the PC, and you choose where the apps, your media and the backups go.
 

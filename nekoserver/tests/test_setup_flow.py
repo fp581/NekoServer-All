@@ -61,8 +61,9 @@ class SettingsFileTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    """SELinux enforcing (Fedora's default) would stop setup only after minutes of package
-    installs and the runtime build, so install.sh asks first, and again after them."""
+    """What setup cannot run without (here SELinux enforcing on a Linux whose SELinux
+    setup has no adapter) would stop setup only after minutes of package installs and the
+    runtime build, so install.sh asks first, and again after them."""
 
     def test_what_setup_cannot_run_without_is_said_before_anything_is_installed(self):
         import io

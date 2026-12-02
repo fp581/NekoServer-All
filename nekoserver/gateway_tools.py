@@ -2,6 +2,7 @@
 
 import native_runtime
 import permission_checks
+import selinux_policy
 import datetime as dt, hashlib, html, ipaddress, json, os, pwd, re, shutil, socket, ssl, subprocess, tempfile, time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -753,6 +754,7 @@ def _apply_lan(config):
     notes = set_aside(aside) + move_unit_copies()
     for p, content in payloads.items():
         atomic_write(p, content, 0o750 if p.name == native_runtime.NAME else 0o644)
+    selinux_policy.relabel([code / native_runtime.NAME, state])
     clean = {k: config[k] for k in ('data_mount', 'media_mount', 'storage')}
     clean['gateway'] = {k: config['gateway'][k] for k in ('lan_ip', 'lan_cidr')}
     atomic_json(Path('/etc/nekoserver-gateway/storage.json'), clean)
