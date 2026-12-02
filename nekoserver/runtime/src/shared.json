@@ -200,6 +200,7 @@
   },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",
+  "upgrade_progress": "/run/nekoserver-upgrade-progress.json",
   "recovery_menu": {
     "_about": "Choices of the recovery menu (sudo bash install.sh --recover) that messages tell you to pick, as the menu shows them: the menu and every message take them from here.",
     "drive_section": "Check or repair a drive",
