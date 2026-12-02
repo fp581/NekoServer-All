@@ -554,12 +554,14 @@ fn networks_ok(name: &str, model: &Value) -> Result<()> {
         let ipam_empty = o
             .get("ipam")
             .is_none_or(|i| i.as_object().is_some_and(|m| m.is_empty()));
+        // `internal` only takes the way out away (Byparr's network with Prowlarr).
         let own = o
             .get("name")
             .is_none_or(|n| n.as_str() == Some(format!("neko-{name}_{key}").as_str()))
             && o.get("external").is_none_or(|e| *e == false)
+            && o.get("internal").is_none_or(Value::is_boolean)
             && o.keys()
-                .all(|k| ["name", "ipam", "external", "labels"].contains(&k.as_str()));
+                .all(|k| ["name", "ipam", "external", "labels", "internal"].contains(&k.as_str()));
         let shared_network = shared
             && o.get("external") == Some(&json!(true))
             && o.get("name") == Some(&json!("nekoserver-media"))
@@ -6164,7 +6166,21 @@ pub(crate) mod tests {
         let mut published = plain.clone();
         published["ports"] = json!([{"host_ip": "127.0.0.1", "published": "8191", "target": 8191}]);
         assert!(!ok(&model("prowlarr", published), "prowlarr"));
-        assert!(!ok(&model("sonarr", plain), "sonarr"));
+        assert!(!ok(&model("sonarr", plain.clone()), "sonarr"));
+        // Byparr on a network with Prowlarr alone (no way out) and one of its own to go out.
+        let mut apart = model("prowlarr", plain.clone());
+        apart["networks"]["byparr"] =
+            json!({"name": "neko-prowlarr_byparr", "ipam": {}, "internal": true});
+        apart["networks"]["byparr-internet"] =
+            json!({"name": "neko-prowlarr_byparr-internet", "ipam": {}});
+        apart["services"]["prowlarr"]["networks"] = json!(["neko-media", "byparr"]);
+        apart["services"]["byparr"]["networks"] = json!(["byparr", "byparr-internet"]);
+        assert!(ok(&apart, "prowlarr"));
+        let mut odd = apart.clone();
+        odd["networks"]["byparr"]["internal"] = json!("yes");
+        assert!(!ok(&odd, "prowlarr"));
+        odd["networks"]["byparr"] = json!({"name": "neko-sonarr_default", "internal": true});
+        assert!(!ok(&odd, "prowlarr"));
     }
     #[test]
     fn only_the_volume_compose_made_for_the_app_is_used() {

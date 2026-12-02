@@ -32,6 +32,22 @@ def listed(block, key):
     return [line.strip()[2:] for line in found.group(1).splitlines()] if found else None
 
 
+class ByparrNetworkTests(unittest.TestCase):
+    def test_only_prowlarr_reaches_byparr_and_byparr_goes_out_on_its_own(self):
+        prowlarr = service('prowlarr.yaml', 'prowlarr')
+        byparr = service('prowlarr.yaml', 'byparr')
+        self.assertEqual(listed(prowlarr, 'networks'), ['neko-media', 'byparr'])
+        self.assertEqual(listed(byparr, 'networks'), ['byparr', 'byparr-internet'])
+        text = (ROOT / 'compose' / 'prowlarr.yaml').read_text(encoding='utf-8')
+        networks = text[text.index('\nnetworks:\n') :]
+        self.assertIn('  byparr:\n    internal: true\n', networks)
+        self.assertIn('  byparr-internet: {}\n', networks)
+        # Prowlarr's proxy address names Byparr's container, which the shared network
+        # between the two answers for.
+        connect = (ROOT / 'media-connect.py').read_text(encoding='utf-8')
+        self.assertIn("BYPARR_URL = 'http' + '://byparr:8191/'", connect)
+
+
 class ContainerRightsTests(unittest.TestCase):
     def test_apps_that_run_as_a_user_of_their_own_keep_no_capability(self):
         for file, name in (

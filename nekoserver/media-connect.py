@@ -526,7 +526,7 @@ def created_indexer(entry, name, key):
 # directly, as before. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
 # Seerr asks Sonarr and Radarr, so this is the one place it is needed.
 
-BYPARR_URL = 'http' + '://byparr:8191/'  # on the apps' own network, as in_docker says
+BYPARR_URL = 'http' + '://byparr:8191/'  # on Prowlarr and Byparr's own network (compose/prowlarr.yaml)
 CLOUDFLARE_TAG = 'cloudflare'
 PROXIES = '/indexerproxy'
 PROXY_KIND = 'FlareSolverr'  # Prowlarr's name for a proxy that answers as FlareSolverr does

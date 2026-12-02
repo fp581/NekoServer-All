@@ -14,6 +14,7 @@ services:
       - no-new-privileges:true
     networks:
       - neko-media
+      - byparr
     cap_drop:
       - ALL
     cap_add:
@@ -24,8 +25,8 @@ services:
       - FOWNER
       - KILL
   # Byparr opens pages of download sites that Cloudflare guards, as a browser would, for
-  # Prowlarr (its "FlareSolverr" proxy: media-connect.py). Only Prowlarr reaches it, on the
-  # apps' own network; nothing is published. Its browser works in memory (/tmp, shared
+  # Prowlarr (its "FlareSolverr" proxy: media-connect.py). Only Prowlarr reaches it, on a
+  # network of their own; nothing is published. Its browser works in memory (/tmp, shared
   # memory), so it does not wear the SSD, and it keeps nothing.
   byparr:
     image: ghcr.io/thephaseless/byparr:latest
@@ -48,8 +49,14 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - neko-media
+      - byparr
+      - byparr-internet
 networks:
   neko-media:
     external: true
     name: nekoserver-media
+  # Prowlarr and Byparr only, with no way out: no other app can send pages through Byparr.
+  byparr:
+    internal: true
+  # Byparr's own way out to the sites it opens; no other container is on it.
+  byparr-internet: {}

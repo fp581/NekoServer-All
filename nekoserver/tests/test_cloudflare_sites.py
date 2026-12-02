@@ -253,7 +253,8 @@ class ComposeTests(unittest.TestCase):
         self.assertIn('image: ghcr.io/thephaseless/byparr:latest', byparr)
         self.assertNotIn('ports:', byparr)
         self.assertIn('no-new-privileges:true', byparr)
-        self.assertIn('- neko-media', byparr)
+        # Not on the apps' shared network: only Prowlarr, on a network of their own, reaches it.
+        self.assertNotIn('- neko-media', byparr)
 
     def test_byparr_says_it_is_healthy_soon_after_a_start(self):
         # Its image looks every 15 minutes: the monthly check and the update night, which
