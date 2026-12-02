@@ -1,5 +1,8 @@
 # Changelog
 
+## Licence (after 1.2.8)
+- **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
+
 ## v1.2.8
 
 Upgrades say how far they are, mostly skip the long compile, and setup no longer says a server is upgraded when it is not.
