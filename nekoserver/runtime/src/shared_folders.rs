@@ -1,5 +1,5 @@
-//! The person's own folders on a network share (NFS, SMB), used where they are (0.50.0,
-//! existing_media.py). Setup mounts each into the library (library/existing/<slot>), and
+//! The person's own folders on a network share (NFS, SMB), used where they are
+//! (existing_media.py). Setup mounts each into the library (library/existing/<slot>), and
 //! the apps that see it bind that folder. When the share does not answer (the NAS is off
 //! when the PC starts, say), the library's folder is the empty one left in its place:
 //! Jellyfin would show an empty library, and Radarr could start writing there.
@@ -57,8 +57,8 @@ pub(crate) fn listed(cfg: &Value) -> Vec<Share> {
 fn share_of(cfg: &Value, entry: &Value) -> Option<Share> {
     let text = |key: &str| entry[key].as_str().unwrap_or("").to_string();
     // A plain absolute path, by its words alone: the share's own folders are not looked
-    // at, since a share that is away cannot be read (gate run C8: every entry was dropped
-    // exactly then, so the apps it guards started).
+    // at, since a share that is away cannot be read: every entry would be dropped exactly
+    // then, and the apps it guards would start.
     let plain = |key: &str| {
         let value = text(key);
         let p = PathBuf::from(&value);
@@ -119,8 +119,8 @@ fn in_a_library(cfg: &Value, point: &Path) -> bool {
 /// another share, not nothing.
 fn really_mounted(found: Option<&str>, share: &str) -> bool {
     // The source is the rest of the line, spaces and all: a Windows or NAS share is often
-    // called "//nas/My Media", and its first word alone never matched, so its apps were
-    // stopped every minute as if the share were away.
+    // called "//nas/My Media". Its first word alone would never match, and its apps would
+    // be stopped every minute as if the share were away.
     let (fstype, source) = found
         .unwrap_or("")
         .split_once(char::is_whitespace)
@@ -216,7 +216,7 @@ pub(crate) fn check(cfg: &Value) {
         return;
     }
     // Whether each share itself answers, apart from whether it is shown in the library:
-    // its place there can be on a drive that is away (gate run C9), and the dashboard
+    // its place there can be on a drive that is away, and the dashboard
     // then says the drive's alert, not the share's.
     let answering: Vec<bool> = shares.iter().map(answers).collect();
     let ready: Vec<bool> = shares
@@ -370,7 +370,7 @@ mod tests {
             .len(),
             1
         );
-        // 0.52: a second folder of films, under a slot of its own.
+        // A second folder of films, under a slot of its own.
         assert_eq!(
             listed(&settings(
                 "/mnt/nekoserver-media/library/existing/movies-2",
@@ -398,9 +398,9 @@ mod tests {
         assert!(listed(&json!({})).is_empty());
     }
 
-    /// Gate run C8: with the NAS off at the start, every entry was dropped (the share's own
-    /// folders were looked at, and could not be read), so the apps they guard started. The
-    /// share's folders are judged by their words: one that cannot be read is still listed.
+    /// With the NAS off at the start, the share's own folders cannot be read. They are
+    /// judged by their words, so the entry is still listed and the apps it guards are not
+    /// started.
     #[test]
     fn an_entry_whose_share_cannot_be_read_is_still_guarded() {
         let point = "/mnt/nekoserver-media/library/existing/movies";
@@ -433,7 +433,7 @@ mod tests {
         fs::remove_file(&movies).unwrap();
         fs::create_dir(&movies).unwrap();
         assert!(fit_to_mount(&movies));
-        // A link in the folders around it is refused, as before.
+        // A link in the folders around it is still refused.
         let elsewhere = top.join("elsewhere");
         fs::create_dir_all(elsewhere.join("library/existing")).unwrap();
         let linked = top.join("linked");
@@ -474,7 +474,7 @@ mod tests {
         ));
     }
 
-    /// Gate run C8: with the share away, the apps that see it stop; once it answers and
+    /// With the share away, the apps that see it stop; once it answers and
     /// is mounted into the library again, exactly the ones stopped for it start again.
     #[test]
     fn the_apps_that_see_a_share_that_is_away_stop_and_start_with_it() {

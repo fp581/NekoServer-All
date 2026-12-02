@@ -311,15 +311,15 @@ pub fn parse_device(index: u32, body: &[u8]) -> Option<Device> {
     })
 }
 
-/// The name lighting choices are kept under in 0.27.0, before identical devices were
-/// told apart.
+/// The oldest name lighting choices were saved under (name and description), from before
+/// identical devices were told apart. Read only to move old choices to today's names.
 pub fn legacy_identity(d: &Device) -> String {
     format!("{} · {}", d.name, d.description)
 }
 /// A serial number that really tells devices apart: not empty, not a placeholder
 /// ("0000", "Default string"…), and not shared with another device.
-/// `same_name_only`: count a clash only between devices with the same name (0.27.3 on);
-/// 0.27.2 counted it between any devices.
+/// `same_name_only`: count a clash only between devices with the same name (today's
+/// naming); the previous naming counted it between any devices.
 fn serial_checked<'a>(d: &'a Device, all: &[Device], same_name_only: bool) -> Option<&'a str> {
     let serial = d.serial.trim();
     let placeholder = serial.len() < 4
@@ -401,9 +401,9 @@ fn identities_with(devices: &[Device], same_name_only: bool) -> Vec<String> {
             .collect(),
     )
 }
-/// The names earlier releases kept lighting under, for each device: 0.27.0 (name and
-/// description), 0.27.1 (plus the raw location or serial) and 0.27.2 (a serial only
-/// when no other device at all had it, else the stable location). Newest last.
+/// The names older naming schemes kept lighting under, for each device, oldest first:
+/// name and description; then that plus the raw location or serial; then a serial only
+/// when no other device at all has it, else the stable location.
 pub fn earlier_identities(devices: &[Device]) -> Vec<[String; 3]> {
     let v1 = numbered(
         devices
@@ -705,7 +705,7 @@ pub mod tests {
         );
     }
 
-    /// 0.45.8: a mode that said it needs billions of colours made a list that size.
+    /// A mode that says it needs billions of colours must not make a list that size.
     #[test]
     fn a_mode_asking_for_billions_of_colours_gets_a_list_that_fits() {
         let mut dev = parse_device(0, &device_bytes("Strip", &[("Static", 1)], 2, false)).unwrap();

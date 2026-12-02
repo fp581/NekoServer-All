@@ -74,7 +74,8 @@ const FINE: [&str; 5] = [
 /// What an array reports when it does not run at all, so its data can't be reached:
 /// "broken" (a RAID0 or linear array that lost a drive; it has no "degraded" count and
 /// marks no drive faulty) and "inactive" (an array that did not start, most often a
-/// drive missing when the computer started). Both were a "warning" without any alert.
+/// drive missing when the computer started). Both are a lost drive with an alert, not a
+/// mere "warning", which raises no alert.
 const NOT_RUNNING: [&str; 2] = ["broken", "inactive"];
 
 /// One mdadm array under /sys/block, as the dashboard shows it.
@@ -356,7 +357,7 @@ pub(crate) mod tests {
 
     /// As Linux shows them (md.c): a RAID0 that lost a drive is "broken" with no
     /// "degraded" count and no drive marked faulty; a RAID1 that did not start at boot
-    /// (a drive missing) is "inactive". Both were a "warning", which raises no alert.
+    /// (a drive missing) is "inactive". Both must alert, not be a mere "warning".
     #[test]
     fn an_array_that_does_not_run_is_a_lost_drive_not_a_warning() {
         let root = scratch("stopped");

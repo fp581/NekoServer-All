@@ -1,7 +1,7 @@
-//! The Drives page (1.0.1), on the control service's side (control.rs; the PIN is already
+//! The Drives page, on the control service's side (control.rs; the PIN is already
 //! checked when these are called, and re-typed for the ops that erase or delete). The
-//! contract is plans/1.0.1-contract.md; the names, paths and words are shared.json's
-//! "storage_jobs", which storage_jobs.py reads too.
+//! names, paths and words are shared.json's "storage_jobs", which storage_jobs.py reads
+//! too.
 //!
 //! As the Media folders page (media_folders.rs): the page never changes anything itself
 //! and never reads a disk. A request is checked field by field, written as request.json
@@ -52,7 +52,7 @@ fn job_of(op: &str) -> Option<&'static str> {
         "app_data_move_back" => "back",
         "app_data_delete_old" => "delete_old",
         "app_mirror_add" => "mirror_add",
-        // A change that could not be finished: tried again, or given up (T1-20).
+        // A change that could not be finished: tried again, or given up.
         "app_data_retry" => "retry",
         "app_data_give_up" => "give_up",
         _ => return None,
@@ -327,7 +327,7 @@ impl Storage {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // "Try again" and "Give it up" are for the unfinished change only; every other job
-        // waits for it (T1-20: never a lock for good).
+        // waits for it, so the unfinished change never locks the page for good.
         let way_on = matches!(asked["job"].as_str(), Some("retry" | "give_up"));
         if self.unfinished() != way_on {
             return refuse("E47", if way_on { NOTHING_WAITS } else { UNFINISHED });
@@ -503,7 +503,7 @@ mod tests {
 
     /// The collector's settings as setup writes them for a server with photos, music and
     /// Nextcloud's files on the media drive and no third drive (tests/golden, made by
-    /// dashboard.collector_settings): each kind is shown where it is (T1-1).
+    /// dashboard.collector_settings): each kind is shown where it is.
     #[test]
     fn each_kind_is_where_the_settings_setup_writes_say() {
         let cfg: Value = serde_json::from_str(include_str!(
@@ -550,7 +550,7 @@ mod tests {
             "size_bytes": 4_000_787_030_016u64, "how": "erase", "confirm": "4 TB 4567", "pin": "123456"})
     }
 
-    /// Contract §3: each field checked, only the ones the job needs passed on, the PIN never.
+    /// Each field checked, only the ones the job needs passed on, the PIN never.
     #[test]
     fn every_field_is_checked_and_only_the_needed_ones_go_on() {
         assert_eq!(
@@ -570,7 +570,7 @@ mod tests {
         assert!(needs_pin("app_drive_use", &erase()));
         assert!(needs_pin("app_data_delete_old", &json!({})));
         assert!(needs_pin("app_mirror_add", &json!({})));
-        // Try again and Give it up (T1-18): the PIN again, nothing else asked.
+        // Try again and Give it up: the PIN again, nothing else asked.
         for op in ["app_data_retry", "app_data_give_up"] {
             assert!(needs_pin(op, &json!({})), "{op}");
             let asked = checked(op, &json!({"kind": "photos", "to": "d3", "pin": "1"})).unwrap();
@@ -709,7 +709,7 @@ mod tests {
             "{said}"
         );
         assert!(s.job()["unfinished"] == true);
-        // T1-20: "Try again" and "Give it up" are the way on past it, never a lock for good.
+        // "Try again" and "Give it up" are the way on past it, never a lock for good.
         assert_eq!(
             checked("app_data_retry", &json!({"x": 1})).unwrap(),
             json!({"job": "retry"})
@@ -732,7 +732,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// The stuck job (T1-18) as /api/status gives it: the drives it needs, and which is
+    /// The stuck job as /api/status gives it: the drives it needs, and which is
     /// away and why (nothing mounted there, another filesystem there, or there).
     #[test]
     fn a_stuck_job_names_the_drives_it_needs_and_the_one_that_is_away() {

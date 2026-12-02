@@ -8,7 +8,7 @@
 //! move_aside) and a new file can take its old place, so the name alone may point at
 //! newer content. The
 //! recovery menu (recovery_wizard.py) restores "as of the last backup" from it. A
-//! missing or damaged inventory only means the restore offers everything, as before.
+//! missing or damaged inventory only means the restore offers everything.
 use crate::common::{self, Error, Result};
 use crate::ledger::Ledger;
 use serde_core::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
@@ -57,7 +57,7 @@ pub(crate) fn begin(root: &Path) -> Result<()> {
     common::directory(&folder, 0o700)?;
     note_run(&folder, &utc_now(), None)
 }
-/// v2 (0.39.7) adds each copy's SHA-256; v1 lists (0.39.6) named the copy only.
+/// v2 lists each copy's SHA-256; older v1 lists name the copy only.
 const FORMAT: &str = "neko-inventory-v2";
 /// Inventories kept per tree (half a year of weekly runs); older ones go. A run that
 /// finds the same files as the newest list (the monthly check right after a weekly copy,
@@ -131,8 +131,9 @@ fn current_copy(target: &Path) -> Option<String> {
     )
     .ok()
     .and_then(|b| String::from_utf8(b).ok())
-    // Taken as mark_latest wrote it (no newline): trimmed, " song.mp3" named another
-    // copy or none, and the list gave the file's first, older copy (deep check 476).
+    // Taken as mark_latest wrote it (no newline), never trimmed: trimmed, " song.mp3"
+    // would name another copy or none, and the list would give the file's first, older
+    // copy.
     .filter(|n| !n.is_empty() && !n.contains('/') && n != "." && n != "..")
     .filter(|n| fs::symlink_metadata(folder.join(n)).is_ok_and(|m| m.is_file()));
     noted.or_else(|| {
@@ -144,9 +145,8 @@ fn current_copy(target: &Path) -> Option<String> {
 
 /// Each listed file, in the order of their names in the tree: (that name, its saved copy,
 /// that copy's SHA-256), taken from the inventory and the checksum list, not copied. As
-/// JSON trees (the new list, a copy of it and the newest one read back) they took 290 MB
-/// of the nightly archive's 345 MB at 100,000 photos, about 3 GB at a million (deep
-/// check 223).
+/// JSON trees (the new list, a copy of it and the newest one read back) they would take
+/// 290 MB of the nightly archive's 345 MB at 100,000 photos, about 3 GB at a million.
 type Listed<'a> = Vec<(&'a str, &'a str, std::borrow::Cow<'a, str>)>;
 /// What writes an inventory's JSON text.
 type Text<'a> = dyn Fn(&mut dyn Write) -> Result<()> + Sync + 'a;
@@ -444,8 +444,8 @@ pub(crate) fn mirror(source: &Path, dest: &Path) -> Result<()> {
     prune(&to, KEPT, &newest)
 }
 /// The USB copy's note, once its files, checksum list and lists are all there: the HDD
-/// archive's own (which says whether its newest run has a list). A HDD archive from
-/// before 0.40.1 has no note: its newest list then stands for its newest run.
+/// archive's own (which says whether its newest run has a list). An older HDD archive
+/// may have no note: its newest list then stands for its newest run.
 pub(crate) fn finish_mirror(source: &Path, dest: &Path) -> Result<()> {
     let (from, to) = (source.join(FOLDER), dest.join(FOLDER));
     if !to.is_dir() {
@@ -469,8 +469,8 @@ pub(crate) fn finish_mirror(source: &Path, dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 0.45.8: an inventory on the backup drive was unpacked whole into memory, so a small
-    /// file that unpacks to gigabytes could take all of it.
+    /// An inventory on the backup drive is never unpacked whole into memory, so a small
+    /// file that unpacks to gigabytes cannot take all of it.
     #[test]
     fn an_inventory_that_unpacks_too_far_is_not_read() {
         let dir = std::env::temp_dir().join(format!("neko-inv-bomb-{}", std::process::id()));
@@ -499,8 +499,8 @@ mod tests {
     }
     #[test]
     fn a_note_linked_elsewhere_is_never_followed() {
-        // The audit of 0.45.6: a USB drive someone else prepared could link a note to
-        // /dev/zero (root reads without end) or to a file outside the drive.
+        // A USB drive someone else prepared could link a note to /dev/zero (root reads
+        // without end) or to a file outside the drive.
         let root = std::env::temp_dir().join(format!("neko-note-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
@@ -585,9 +585,9 @@ mod tests {
         assert_eq!(names[2], "20261025T030000Z-2.json.gz");
         fs::remove_dir_all(folder).unwrap();
     }
-    /// Deep check 223 (the nightly archive at 100,000 photos): writing the list of files
-    /// took 290 MB of its 345 MB, as JSON trees of the new list, a copy of it and the
-    /// newest one read back (about 3 GB at a million photos).
+    /// Writing the list of files must not hold JSON trees of the new list, a copy of it
+    /// and the newest one read back: at 100,000 photos that is 290 MB of the nightly
+    /// archive's 345 MB (about 3 GB at a million photos).
     #[test]
     fn a_big_list_of_files_is_written_and_compared_without_trees_of_it() {
         let root = std::env::temp_dir().join(format!("neko-inventory-big-{}", std::process::id()));
@@ -613,7 +613,7 @@ mod tests {
             .unwrap()
             .stdout;
         let size = text.len() as isize;
-        // What a restore reads: every file with its copy and checksum, as before.
+        // What a restore reads: every file with its copy and checksum.
         let list: Value = serde_json::from_slice(&text).unwrap();
         assert_eq!(list["format"], FORMAT);
         assert_eq!(

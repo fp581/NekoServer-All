@@ -27,9 +27,9 @@ const LOCK: &str = ".neko-ledger.lock";
 const FORMAT: &str = "neko-ledger-v1";
 /// Rewrite the ledger after this many new entries, so an interrupted run loses little.
 const CHECKPOINT: usize = 5000;
-/// ... or, in a big ledger, after this share of its entries is new: each rewrite is the
-/// whole file, and every 5,000 the first copy of a million photos wrote about 22 GB of
-/// ledger (deep check 305); this way about 2.4 GB, and a run cut off loses at most a
+/// ... or, in a big ledger, after this share of its entries is new. Each rewrite is the
+/// whole file: rewriting every 5,000 entries, the first copy of a million photos would
+/// write about 22 GB of ledger; this way about 2.4 GB, and a run cut off loses at most a
 /// tenth of what it recorded (those files are checked again on the next run).
 const CHECKPOINT_SHARE: usize = 10;
 /// Whether `unsaved` new entries in a ledger of `entries` are worth a rewrite now.
@@ -272,8 +272,8 @@ impl Ledger {
     }
     /// Write the ledger's text to `out`; `kept`'s own entries win over this one's (the
     /// other copy's records are never replaced either). Written row by row from the
-    /// entries: a copy of them all and a JSON tree of it took 2.7 GB to add one photo to a
-    /// ledger of a million (deep check 223).
+    /// entries, so a ledger of a million photos is never held in memory a second time
+    /// (as a copy and a JSON tree that would take about 2.7 GB).
     fn write(&self, kept: Option<&Ledger>, out: &mut dyn Write) -> Result<()> {
         // Each entry with the date of its original to write: its own, or for a record
         // `kept` has without one, the date this ledger noted for the same content.
@@ -339,10 +339,10 @@ impl Ledger {
     }
 }
 
-/// A ledger that can't be read (cut short, overwritten): which file, and what to do. The
-/// archive and the weekly copy failed every run with "Checksum ledger is unreadable",
-/// naming neither (0.51.2 review, a truncated HDD archive ledger). Set aside, it is
-/// started anew: the weekly copy takes back what the USB drive's copy of it recorded.
+/// A ledger that can't be read (cut short, overwritten): which file, and what to do, so
+/// the archive and the weekly copy do not just fail every run with "Checksum ledger is
+/// unreadable". Set aside, it is started anew: the weekly copy takes back what the USB
+/// drive's copy of it recorded.
 fn damaged(path: &Path) -> Error {
     let shown = path.display();
     Error::new(&format!(
@@ -365,9 +365,9 @@ fn retired_rows(value: &Value) -> Result<Map<String, Value>> {
     }
     Ok(rows.clone())
 }
-/// A ledger file as read, straight into its entries. Read as one JSON tree first, a
-/// ledger of a million photos (217 MB) took 1.5 GB of memory (deep check 223); each row
-/// is now looked at on its own and only the entry is kept.
+/// A ledger file as read, straight into its entries. Each row is looked at on its own and
+/// only the entry is kept: read as one JSON tree first, a ledger of a million photos
+/// (217 MB) would take 1.5 GB of memory.
 #[derive(Default)]
 struct Contents {
     format: Option<String>,
@@ -528,8 +528,8 @@ pub(crate) mod tests {
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     #[test]
     fn the_first_copy_of_a_million_photos_does_not_rewrite_the_ledger_for_ever() {
-        // Deep check 305: a rewrite every 5,000 new files wrote about 22 GB of ledger
-        // (219 bytes a row, measured on a ledger of a million). Counted as `record` saves.
+        // A rewrite every 5,000 new files would write about 22 GB of ledger (219 bytes a
+        // row, measured on a ledger of a million). Counted as `record` saves.
         let (mut written, mut unsaved) = (0u64, 0usize);
         for entries in 1..=1_000_000usize {
             unsaved += 1;
@@ -544,8 +544,8 @@ pub(crate) mod tests {
         assert!(checkpoint_due(100_000, 1_000_000) && !checkpoint_due(99_999, 1_000_000));
     }
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    /// Seen with the real weekly copy (0.51.2 review): a cut-short HDD archive ledger
-    /// failed it, and every archive run, with "Checksum ledger is unreadable".
+    /// A cut-short ledger must be named with what to do, not fail the weekly copy and every
+    /// archive run with a bare "Checksum ledger is unreadable".
     #[test]
     fn a_damaged_ledger_is_named_with_what_to_do() {
         let root = scratch("damaged");
@@ -731,9 +731,9 @@ pub(crate) mod tests {
         let (now, most) = HELD.with(|held| held.get());
         (out, now - start, most - start)
     }
-    /// Deep check 223 (a ledger of a million photos, 217 MB): reading it took 1.5 GB, and
-    /// the archive that added one photo to it 2.7 GB, as the whole file, a JSON tree of it
-    /// and a copy of every entry were in memory at once.
+    /// Reading, saving and copying a big ledger must not hold the whole file, a JSON tree
+    /// of it and a copy of every entry in memory at once (for a million photos, 217 MB of
+    /// ledger, that is 1.5 GB to read and 2.7 GB to add one photo).
     #[test]
     fn a_big_ledger_is_read_and_saved_without_a_copy_of_it_in_memory() {
         let root = scratch("big");
@@ -759,7 +759,7 @@ pub(crate) mod tests {
         let other = scratch("big-copy");
         let ((), _, most) = measured(|| ledger.publish_copy(&other, Some(&ledger)).unwrap());
         assert!(most < file / 2, "copy: {most} at most, file {file}");
-        // What was written reads back the same, byte for byte as before.
+        // What was written reads back the same, byte for byte.
         drop(ledger);
         let again = Ledger::read(&root).unwrap();
         assert_eq!(again.keys().count(), 20_001);

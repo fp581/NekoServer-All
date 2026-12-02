@@ -1,4 +1,4 @@
-//! The Linux system's own updates, installed by NekoServer (2.0.0): the packages the apps
+//! The Linux system's own updates, installed by NekoServer: the packages the apps
 //! need outside their containers (Docker, Tailscale, Samba, OpenRGB, Caddy, ...) and the
 //! rest of the system. Started by the update nights once their own work went well, while
 //! the night lasts (maintenance.rs):
@@ -12,8 +12,8 @@
 //! On a system that updates as a whole only (Arch, openSUSE Tumbleweed) security updates
 //! alone do not exist, and the monthly update runs only after a snapshot of the system
 //! disk that can be started from the boot menu (snapper with grub-btrfs or
-//! limine-snapper-sync, or openSUSE's own): without one, the updates are left for a person,
-//! as before. A restart follows only when an update needs one (a new kernel), within the
+//! limine-snapper-sync, or openSUSE's own): without one, the updates are left for a
+//! person. A restart follows only when an update needs one (a new kernel), within the
 //! night. Afterwards every app that ran before must run again; one that does not is said.
 use crate::{
     backup,
