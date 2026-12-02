@@ -2918,7 +2918,14 @@ const NEST = {
   // saw the last backup's "Backed up" and the page stopped looking: it said "Backed up,
   // 3 min ago" all through a new two-minute upload (beta.2 VM).
   followUntil: 0,
-  asking: new Set() // requests on their way (nestAsk)
+  asking: new Set(), // requests on their way (nestAsk)
+  // The family library (docs/AFTER-2.0.md idea 6): asked once the host side is shown and
+  // after each of its changes, not every few seconds (it asks Jellyfin and Navidrome).
+  library: null, // the last nest-library answer's "library"
+  libraryAsked: false,
+  added: null, // {name, login, password, notes}: a new family member's login, shown once
+  found: {}, // member id: the titles their last filter found
+  filters: {} // member id: that filter, asked again after a title is changed
 };
 const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
@@ -3032,7 +3039,7 @@ function nestForgetCard(m) {
 function askFor(c, op, body = {}, after = null) {
   return nestAsk(op, { ...body, nest: text(c.id) }, after);
 }
-async function nestAsk(op, body = {}, after = null) {
+async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
   if (NEST.asking.has(op)) {
@@ -3050,12 +3057,16 @@ async function nestAsk(op, body = {}, after = null) {
       toast(answer.message);
     }
     after?.(answer);
-    NEST.followUntil = Date.now() + 60_000;
-    await lookAtNest(true);
+    if (look) {
+      await look();
+    } else {
+      NEST.followUntil = Date.now() + 60_000;
+      await lookAtNest(true);
+    }
     return true;
   }
   if (answer.error === 'E43' && state.control?.access?.pin_set) {
-    unlockDialog(() => nestAsk(op, body, after), 'FAMILY NEST', NEST_PIN);
+    unlockDialog(() => nestAsk(op, body, after, look), 'FAMILY NEST', NEST_PIN);
     return false;
   }
   toast(controlMessage(answer));
@@ -3761,24 +3772,17 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
-/* The nest's own Tailscale machine (2.1, docs/AFTER-2.0.md idea 1): signed in once by the
-   owner, it is what family members are given. Shared with them, it lets them reach the
-   backup service and nothing else of this server, with no access rule. */
-function nestMachineCard(h) {
-  const m = object(h.machine);
+/* A Tailscale machine of the server's own (2.1, docs/AFTER-2.0.md ideas 1 and 6): signed
+   in once by the owner, it is what family members are given. Shared with them, it lets
+   them reach what it offers and nothing else of this server, with no access rule. `w`:
+   its words (NEST_MACHINE, libraryMachine). */
+function machineCard(m, w) {
   const card = el('article', 'card');
   const on = m.state === 'on';
-  card.append(cardHeading('The nest on Tailscale', badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
+  card.append(cardHeading(w.title, badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
   if (on) {
     card.append(
-      el(
-        'p',
-        '',
-        'Family members reach this nest at ' +
-          text(m.name, 'its own Tailscale machine') +
-          (m.address ? ' (' + text(m.address) + ')' : '') +
-          ', a Tailscale machine of its own that runs only the backup service. New invites name it; share it with each family member (their slot says how).'
-      )
+      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : '')))
     );
     return card;
   }
@@ -3788,33 +3792,39 @@ function nestMachineCard(h) {
         'p',
         '',
         m.state === 'off'
-          ? 'The nest’s Tailscale machine is not running: run setup again (sudo bash install.sh) to start it.'
-          : 'The nest’s Tailscale machine is starting. Look again in a minute.'
+          ? 'The ' +
+              w.short +
+              '’s Tailscale machine is not running: run setup again (sudo bash install.sh) to start it.'
+          : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
       )
     );
     return card;
   }
-  card.append(
-    el(
-      'p',
-      '',
-      'Give the nest a Tailscale machine of its own, once. Family members are then given that machine, which runs only the backup service: nothing else of this server is shared, and no access rule is needed.'
-    )
-  );
+  card.append(el('p', '', w.why));
+  const label = 'Sign the ' + w.short + ' in to Tailscale';
   if (m.link) {
     card.append(
       hint('Open the link, sign in with the Tailscale account this server uses, and press Connect.'),
-      outsideLink('Sign the nest in to Tailscale', text(m.link))
+      outsideLink(label, text(m.link))
     );
   } else {
-    card.append(
-      keyed(
-        button('Sign the nest in to Tailscale', () => void nestAsk('nest-machine-sign-in'), 'button small'),
-        'nest-machine-sign-in'
-      )
-    );
+    card.append(keyed(button(label, w.ask, 'button small'), w.op));
   }
   return card;
+}
+const NEST_MACHINE = {
+  title: 'The nest on Tailscale',
+  short: 'nest',
+  op: 'nest-machine-sign-in',
+  ask: () => void nestAsk('nest-machine-sign-in'),
+  on: name =>
+    'Family members reach this nest at ' +
+    name +
+    ', a Tailscale machine of its own that runs only the backup service. New invites name it; share it with each family member (their slot says how).',
+  why: 'Give the nest a Tailscale machine of its own, once. Family members are then given that machine, which runs only the backup service: nothing else of this server is shared, and no access rule is needed.'
+};
+function nestMachineCard(h) {
+  return machineCard(object(h.machine), NEST_MACHINE);
 }
 /* Tailscale's admin console, where the nest's owner shares this server and adds the rule. */
 const TAILSCALE_MACHINES = 'https://login.tailscale.com/admin/machines';
@@ -4015,6 +4025,416 @@ function nestHostCard(h) {
   }
   return card;
 }
+/* ---- the family library (docs/AFTER-2.0.md idea 6) ----
+   Films, shows and music shared with family by streaming, through a Tailscale machine of
+   the server's own that offers only the players (nest/library.rs). Nothing is shared
+   until the owner chooses it. */
+const LIBRARY_APPS = { jellyfin: 'Jellyfin', navidrome: 'Navidrome', seerr: 'Seerr' };
+const LIBRARY_WAYS = [
+  ['picked', 'Only the films and shows I pick (nothing until I pick some)'],
+  ['except', 'Everything in the ticked libraries, except the ones I untick'],
+  ['all', 'Everything in the ticked libraries, also what is added later']
+];
+const LIBRARY_QUALITY = [
+  [0, 'Full quality'],
+  [20, 'High (up to 20 Mbps)'],
+  [8, 'Medium (up to 8 Mbps)'],
+  [4, 'Low (up to 4 Mbps)']
+];
+async function lookAtLibrary() {
+  NEST.libraryAsked = true;
+  const answer = await postControl('nest-library');
+  NEST.library = answer.ok ? answer.library : { refused: controlMessage(answer) };
+  renderNest();
+}
+function libraryAsk(op, body = {}, after = null) {
+  return nestAsk(op, body, after, lookAtLibrary);
+}
+function selectOf(options, value) {
+  const pick = el('select');
+  for (const [v, name] of options) {
+    const option = el('option', '', name);
+    option.value = String(v);
+    pick.append(option);
+  }
+  pick.value = String(value);
+  return pick;
+}
+/* The library machine's card: its sign-in, as the nest's. */
+function libraryMachineCard(lib) {
+  const offered = list(lib.apps).map(a => LIBRARY_APPS[a.app] || text(a.app));
+  const names = offered.length > 1 ? offered.slice(0, -1).join(', ') + ' and ' + offered.at(-1) : offered.join('');
+  return machineCard(object(lib.machine), {
+    title: 'The library on Tailscale',
+    short: 'library',
+    op: 'nest-library-sign-in',
+    ask: () => void libraryAsk('nest-library-sign-in'),
+    on: name =>
+      'Family members stream from ' +
+      name +
+      ', a Tailscale machine of its own that offers only ' +
+      names +
+      '. Share it with each family member (their card says how).',
+    why:
+      'Give the library a Tailscale machine of its own, once. Family members are then given that machine, which offers only ' +
+      names +
+      ': nothing else of this server is shared.'
+  });
+}
+/* The libraries to tick, Jellyfin's and Navidrome's, with the member's ticked: the box,
+   and a function that gives the ticked ones ("jellyfin:<id>"). */
+function libraryTicks(lib, chosen = []) {
+  const box = el('div', 'checks');
+  const ticks = [];
+  for (const app of ['jellyfin', 'navidrome']) {
+    for (const l of list(object(lib.choices)[app])) {
+      const tick = inputOf('checkbox', app + ':' + text(l.id));
+      tick.checked = chosen.includes(tick.value);
+      ticks.push(tick);
+      const label = el('label', 'check', text(l.name) + ' (' + LIBRARY_APPS[app] + ')');
+      label.prepend(tick);
+      box.append(label);
+    }
+  }
+  return [box, () => ticks.filter(t => t.checked).map(t => t.value)];
+}
+/* The choices a family member is given, as a form: the libraries, which titles, how many
+   streams and at what quality, and how much they may ask for in Seerr. */
+function libraryChoices(lib, m = {}) {
+  const [ticks, ticked] = libraryTicks(
+    lib,
+    list(m.libraries).map(l => text(l.app) + ':' + text(l.id))
+  );
+  const way = selectOf(LIBRARY_WAYS, text(m.way, 'picked'));
+  const streams = selectOf(
+    [1, 2, 3, 4, 5].map(n => [n, plural(n, 'stream')]),
+    numeric(m.streams) ? m.streams : 2
+  );
+  const quality = selectOf(LIBRARY_QUALITY, numeric(m.quality_mbps) ? m.quality_mbps : 8);
+  const movies = inputOf('number', numeric(m.movies_week) ? m.movies_week : 5, { min: 1, max: 50, step: 1 });
+  const seasons = inputOf('number', numeric(m.seasons_week) ? m.seasons_week : 5, { min: 1, max: 50, step: 1 });
+  const nodes = [
+    field('Libraries', ticks, 'Music in Navidrome is shared a whole library at a time.'),
+    field('Which films and shows', way),
+    field('At once', streams, 'Each stream uses your home’s upload speed.'),
+    field('Quality', quality, 'A lower quality lets more streams fit in your upload speed.')
+  ];
+  if (lib.seerr === true) {
+    nodes.push(
+      field('Films they may ask for, a week', movies, 'In Seerr. You approve every request.'),
+      field('Seasons of shows they may ask for, a week', seasons)
+    );
+  }
+  const values = () => ({
+    libraries: ticked(),
+    way: way.value,
+    streams: Number(streams.value),
+    quality_mbps: Number(quality.value),
+    movies_week: Number(movies.value) || 0,
+    seasons_week: Number(seasons.value) || 0
+  });
+  return { nodes, values };
+}
+function libraryAddCard(lib) {
+  const card = el('article', 'card');
+  card.append(cardHeading('Add a family member', badge('neutral', 'New')));
+  const name = inputOf('text', '', { maxLength: 40 });
+  const email = inputOf('email', '', { maxLength: 100 });
+  const form = libraryChoices(lib);
+  card.append(
+    el(
+      'p',
+      '',
+      'They get their own login, in their own Jellyfin and music apps, with their own history and favourites. Nothing is copied to them: they stream, and you can take it back at any time.'
+    ),
+    field('Their name', name, 'Their login is made from it.'),
+    field('Their Tailscale login (email)', email, 'You share the library machine with this email. Optional.'),
+    ...form.nodes,
+    button(
+      'Add the family member',
+      () =>
+        void libraryAsk(
+          'nest-library-add',
+          { name: name.value, email: email.value.trim(), ...form.values() },
+          answer => {
+            NEST.added = { ...object(answer.added), notes: words(answer.notes) };
+          }
+        ),
+      'button small'
+    )
+  );
+  return card;
+}
+/* A new family member's login and password: shown once, never kept by NekoServer. */
+function libraryAddedCard(added) {
+  const card = el('article', 'card');
+  const who = text(added.name, 'the family member');
+  card.append(
+    cardHeading(who + '’s login', badge('warning', 'Shown once')),
+    el(
+      'p',
+      '',
+      'Send these to ' +
+        who +
+        ' now, or write them down: the password is not kept by NekoServer and is not shown again.'
+    ),
+    ...copyBox('Login: ' + text(added.login) + '\nPassword: ' + text(added.password)),
+    ...words(added.notes).map(note => el('p', 'reason', text(note))),
+    button('Done, I have them', () => {
+      NEST.added = null;
+      renderNest();
+    })
+  );
+  return card;
+}
+/* Which films and shows a family member sees, in a few words. */
+function libraryShares(m) {
+  const names = app =>
+    list(m.libraries)
+      .filter(l => l.app === app)
+      .map(l => text(l.name));
+  const films = names('jellyfin').join(' and ');
+  const marked = words(m.marked).length;
+  const parts = [];
+  if (films) {
+    parts.push(
+      m.way === 'all'
+        ? 'Everything in ' + films
+        : m.way === 'except'
+          ? films + (marked ? ', except ' + marked : ', nothing hidden yet')
+          : marked
+            ? plural(marked, 'title') + ' chosen'
+            : 'No films or shows chosen yet'
+    );
+  }
+  if (names('navidrome').length) {
+    parts.push('Music: ' + names('navidrome').join(' and '));
+  }
+  return parts.join(' · ');
+}
+/* How the family member gets in, in their own names: the share, accepting it, and the
+   addresses to type in their apps. */
+function libraryHelp(lib, m) {
+  const machine = object(lib.machine);
+  const name = machine.state === 'on' ? text(machine.name) : '';
+  const who = text(m.name, 'the family member');
+  const address = port => (name ? 'http://' + name + ':' + port : 'the library machine’s address (sign it in first)');
+  const box = el('details');
+  box.append(
+    el('summary', '', 'Let ' + who + ' in (Tailscale)'),
+    el(
+      'p',
+      '',
+      '1. In Tailscale’s Machines page, find ' +
+        (name || 'the library machine (sign it in above first)') +
+        ', open its ⋯ menu, choose Share…, and send the share to ' +
+        (text(m.email) || who + '’s Tailscale login (their email)') +
+        '.'
+    ),
+    outsideLink('Open Machines', TAILSCALE_MACHINES),
+    el('p', '', '2. ' + sentenceStart(who) + ' accepts the share in their own Tailscale account.')
+  );
+  if (m.jellyfin) {
+    box.append(
+      el(
+        'p',
+        '',
+        '3. In the Jellyfin app, ' +
+          who +
+          ' adds the server ' +
+          address(8096) +
+          ' and signs in as ' +
+          text(m.login) +
+          ', with the password you were shown when you added them.'
+      )
+    );
+  }
+  if (m.navidrome) {
+    box.append(
+      el(
+        'p',
+        '',
+        'For music, in a music app that speaks Subsonic (Amperfy, Symfonium, Feishin), the server is ' +
+          address(4533) +
+          ', with the same login.'
+      )
+    );
+  }
+  if (m.seerr) {
+    box.append(
+      el(
+        'p',
+        '',
+        'To ask for films and shows: Seerr at ' +
+          address(5055) +
+          ' (signing in with the Jellyfin login), or Jellyfin’s search. You approve every request.'
+      )
+    );
+  }
+  return box;
+}
+/* Pick, or untick, a family member's films and shows: filter by name, genre, years or
+   rating, then tick titles one by one or all those shown at once. */
+function libraryPicker(m) {
+  const id = text(m.id);
+  const picked = m.way === 'picked';
+  const found = object(NEST.found[id]);
+  const last = object(NEST.filters[id]);
+  const search = inputOf('search', text(last.search), { maxLength: 100 });
+  const genre = selectOf([['', 'Any genre'], ...words(found.genres).map(g => [text(g), text(g)])], text(last.genre));
+  const rating = selectOf(
+    [['', 'Any rating'], ...words(found.ratings).map(r => [text(r), text(r)])],
+    text(last.rating)
+  );
+  const from = inputOf('number', last.year_from ?? '', { min: 1870, max: 2200, placeholder: 'From' });
+  const to = inputOf('number', last.year_to ?? '', { min: 1870, max: 2200, placeholder: 'To' });
+  const filter = () => ({
+    member: id,
+    search: search.value,
+    genre: genre.value,
+    rating: rating.value,
+    ...(Number(from.value) ? { year_from: Number(from.value) } : {}),
+    ...(Number(to.value) ? { year_to: Number(to.value) } : {})
+  });
+  const look = async (asked = filter()) => {
+    const answer = await postControl('nest-library-find', asked);
+    if (!answer.ok) {
+      toast(controlMessage(answer));
+      return;
+    }
+    NEST.filters[id] = asked;
+    NEST.found[id] = answer;
+    renderNest();
+  };
+  const mark = (items, on) =>
+    void libraryAsk('nest-library-mark', { member: id, items, mark: on }, () => void look(NEST.filters[id]));
+  const box = el('details');
+  box.open = Boolean(NEST.found[id]);
+  box.append(
+    el('summary', '', picked ? 'Choose their films and shows' : 'Hide films or shows from them'),
+    field('Name', search),
+    field('Genre', genre),
+    field('Rating', rating),
+    field('Years', from),
+    to,
+    button('Show', () => void look())
+  );
+  const items = list(found.items);
+  if (NEST.found[id] && !items.length) {
+    box.append(el('p', '', 'Nothing matches.'));
+  }
+  if (items.length) {
+    const ids = items.map(i => text(i.id));
+    box.append(
+      hint(
+        (items.length >= (found.most || 200) ? 'The first ' : '') +
+          plural(items.length, 'title') +
+          ' shown. ' +
+          (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
+      ),
+      button(picked ? 'Share all shown' : 'Show them all shown', () => mark(ids, picked)),
+      button(picked ? 'Unshare all shown' : 'Hide all shown', () => mark(ids, !picked))
+    );
+    const ticks = el('div', 'checks');
+    for (const item of items) {
+      const tick = inputOf('checkbox', text(item.id));
+      // Picked: ticked is shared (marked). Except: ticked is seen (not marked).
+      tick.checked = item.marked === picked;
+      tick.addEventListener('change', () => mark([text(item.id)], tick.checked === picked));
+      const label = el(
+        'label',
+        'check',
+        joined([text(item.name), numeric(item.year) ? String(item.year) : '', item.kind === 'Series' ? 'series' : ''])
+      );
+      label.prepend(tick);
+      ticks.append(label);
+    }
+    box.append(ticks);
+  }
+  return box;
+}
+function libraryMemberCard(lib, m) {
+  const card = el('article', 'card');
+  const who = text(m.name, 'Family member');
+  const quality = LIBRARY_QUALITY.find(([v]) => v === m.quality_mbps);
+  card.append(
+    cardHeading(who, badge('neutral', libraryShares(m) || 'Nothing shared')),
+    el(
+      'p',
+      '',
+      joined([
+        'Login: ' + text(m.login),
+        plural(numeric(m.streams) ? m.streams : 1, 'stream') + ' at once',
+        quality ? quality[1] : ''
+      ])
+    )
+  );
+  if (m.seerr) {
+    card.append(
+      el(
+        'p',
+        '',
+        'May ask in Seerr for ' +
+          plural(m.movies_week, 'film') +
+          ' and ' +
+          plural(m.seasons_week, 'season') +
+          ' a week; you approve each.'
+      )
+    );
+  }
+  card.append(libraryHelp(lib, m));
+  if (m.jellyfin && m.way !== 'all') {
+    card.append(libraryPicker(m));
+  }
+  const change = el('details');
+  const form = libraryChoices(lib, m);
+  change.append(
+    el('summary', '', 'Change what ' + who + ' gets'),
+    ...form.nodes,
+    hint('A new choice of which films and shows starts with nothing picked or hidden.'),
+    button('Save', () => void libraryAsk('nest-library-change', { member: text(m.id), ...form.values() }))
+  );
+  card.append(
+    change,
+    button(
+      'Remove ' + who,
+      () =>
+        confirmDialog(
+          'FAMILY NEST',
+          'Remove ' + who + '?',
+          'Their logins in Jellyfin, Navidrome and Seerr are removed, with their history there. Stop sharing the library machine with them in Tailscale too.',
+          'Remove',
+          () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
+          true
+        ),
+      'button small secondary'
+    )
+  );
+  return card;
+}
+/* The "Share your library" part of the page's host side. */
+function libraryCards() {
+  const lib = NEST.library;
+  if (!lib) {
+    return [];
+  }
+  const nodes = [el('h3', '', 'Share your library')];
+  if (lib.refused) {
+    return [...nodes, el('p', 'reason', text(lib.refused)), button('Look again', () => void lookAtLibrary())];
+  }
+  nodes.push(
+    hint(
+      'Family members stream the films, shows and music you choose; nothing is copied. What you may share depends on where the films came from.'
+    ),
+    ...words(lib.problems).map(problem => el('p', 'reason', text(problem))),
+    libraryMachineCard(lib)
+  );
+  if (NEST.added) {
+    nodes.push(libraryAddedCard(NEST.added));
+  }
+  nodes.push(...list(lib.members).map(m => libraryMemberCard(lib, m)), libraryAddCard(lib));
+  return nodes;
+}
 function renderNest() {
   if (!nestOn()) {
     put('nest-page', [
@@ -4028,7 +4448,16 @@ function renderNest() {
     NEST.asked = true;
     void lookAtNest();
   }
-  const drawn = JSON.stringify([NEST.answer, NEST.refused, NEST.invite, NEST.kit, NEST.keys]);
+  const drawn = JSON.stringify([
+    NEST.answer,
+    NEST.refused,
+    NEST.invite,
+    NEST.kit,
+    NEST.keys,
+    NEST.library,
+    NEST.added,
+    NEST.found
+  ]);
   if (drawn === NEST.drawn) {
     return;
   }
@@ -4081,8 +4510,12 @@ function renderNest() {
       nestMachineCard(h),
       nestNewSlotCard(h),
       ...list(h.slots).map(slot => nestSlotCard(h, slot)),
-      nestHostCard(h)
+      nestHostCard(h),
+      ...libraryCards()
     );
+    if (!NEST.libraryAsked) {
+      void lookAtLibrary();
+    }
   }
   put('nest-page', nodes);
 }
@@ -4517,6 +4950,11 @@ function unlockDialog(
    family's backups, and stayed on screen after Lock, back without the PIN. */
 function forgetNest() {
   NEST.answer = null;
+  // The family library too: it was read behind the PIN.
+  NEST.library = null;
+  NEST.libraryAsked = false;
+  NEST.added = null;
+  NEST.found = {};
   NEST.kit = null;
   NEST.invite = null;
   NEST.keys = null;

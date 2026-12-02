@@ -109,7 +109,12 @@ const DETAILED = new Set([
   'nestLast',
   'nestVisible',
   'nestMachine',
-  'nestBrowse'
+  'nestBrowse',
+  'libraryMachine',
+  'libraryMember',
+  'libraryAdd',
+  'libraryAdded',
+  'libraryPick'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -134,6 +139,13 @@ const ASK_PAGE = [
   'nestVisibleHelp',
   'nestMachineCard',
   'nestBrowseBox',
+  // The family library (libraryMachine ... below).
+  'NEST',
+  'libraryMachineCard',
+  'libraryMemberCard',
+  'libraryAddCard',
+  'libraryAddedCard',
+  'libraryShares',
   'fileTarget'
 ];
 const calls = JSON.parse(process.argv[2]);
@@ -347,6 +359,10 @@ function keptPage() {
       children: [],
       clicked: null,
       dataset: {}, // keyed() names a control here
+      prepend(given) {
+        given.parentElement = node;
+        node.children.unshift(given);
+      },
       append(...added) {
         for (const given of added) {
           // A string is a text node (longText puts one between its parts).
@@ -717,6 +733,53 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
     await settle();
   }
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
+};
+
+/* The family library's cards (docs/AFTER-2.0.md idea 6). */
+// The library machine's card: the library part of the page's state.
+SPECIAL.libraryMachine = lib => {
+  keptPage();
+  return helpShown(app.libraryMachineCard(lib));
+};
+// A family member's card: its words, its links, and the few words of what they see.
+SPECIAL.libraryMember = ({ lib, member }) => {
+  keptPage();
+  const card = app.libraryMemberCard(lib, member);
+  return { ...helpShown(card), shares: app.libraryShares(member) };
+};
+const labelled = (node, label) => find(node, n => n.tag === 'label' && n.textContent === label)?.children[0];
+// "Add a family member" filled in and pressed: what it sends, and the login card after.
+SPECIAL.libraryAdd = async ({ lib, name, email, tick, answer }) => {
+  keptPage();
+  const sent = server(path => (path === '/api/control/nest-library-add' ? answer : { ok: true, library: lib }));
+  const card = app.libraryAddCard(lib);
+  labelled(card, 'Their name').value = name;
+  labelled(card, 'Their Tailscale login (email)').value = email;
+  for (const label of tick) labelled(card, label).checked = true;
+  await buttonNamed(card, 'Add the family member').clicked();
+  await settle();
+  const added = app.NEST.added;
+  app.NEST.added = null;
+  return { sent: sent.filter(([path]) => path === '/api/control/nest-library-add'), added };
+};
+// The card that shows a new member's login once.
+SPECIAL.libraryAdded = added => {
+  keptPage();
+  return shown(app.libraryAddedCard(added));
+};
+// A member's titles as found, and what ticking one sends.
+SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true, library: lib, ...found }));
+  app.NEST.found = { [member.id]: found };
+  const card = app.libraryMemberCard(lib, member);
+  const words = shown(card);
+  const tick = labelled(card, untick);
+  tick.checked = !tick.checked;
+  await tick.clicked();
+  await settle();
+  app.NEST.found = {};
+  return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */
