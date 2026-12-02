@@ -319,7 +319,7 @@ fn image_id(s: &str) -> bool {
 }
 /// A service asking for more than NekoServer's apps have. Only the keys NekoServer knows
 /// what they give an app are allowed (shared.json "compose"): anything else, such as
-/// `privileged`, `cap_add`, another container's volumes, a host name space,
+/// `privileged`, `cap_add` beyond Docker's own defaults, another container's volumes, a host name space,
 /// `use_api_socket` (Docker's own socket), a `post_start` hook, `secrets` or `configs`
 /// read from this PC's files, or a key a later Docker adds, is refused. A security
 /// option other than no-new-privileges is refused too. A downloaded Compose file (a new
@@ -337,7 +337,24 @@ fn widens_rights(v: &Value) -> bool {
             opts.iter()
                 .any(|o| !allowed.contains(&o.as_str().unwrap_or("")))
         })
-    })
+    }) || v.get("cap_add").is_some_and(|c| !docker_default_caps(c))
+        || v.get("cap_drop").is_some_and(|c| !strings(c))
+        || v.get("read_only").is_some_and(|r| !r.is_boolean())
+}
+/// A list of names only.
+fn strings(v: &Value) -> bool {
+    v.as_array()
+        .is_some_and(|list| list.iter().all(Value::is_string))
+}
+/// `cap_add` naming only capabilities Docker gives every container anyway (shared.json
+/// "compose" "cap_add"), with or without the CAP_ prefix: given back after `cap_drop: [ALL]`.
+fn docker_default_caps(v: &Value) -> bool {
+    let allowed = common::shared_list(&["compose", "cap_add"]);
+    strings(v)
+        && v.as_array().into_iter().flatten().all(|c| {
+            let name = c.as_str().unwrap_or("").to_ascii_uppercase();
+            allowed.contains(&name.strip_prefix("CAP_").unwrap_or(&name))
+        })
 }
 /// The devices a service is given: none, or the graphics chip as NekoServer's apps get it
 /// (`/dev/dri`, or one of its card / render nodes, at the same place), for Jellyfin and
@@ -6183,7 +6200,21 @@ pub(crate) mod tests {
             &json!({"image": "x", "security_opt": ["no-new-privileges:true"]})
         ));
         assert!(!widens_rights(&json!({"image": "x"})));
+        // Rights taken away, and the linuxserver images' own given back after that.
+        for fewer in [
+            json!({"image": "x", "cap_drop": ["ALL"], "read_only": true}),
+            json!({"image": "x", "cap_drop": ["ALL"],
+                "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]}),
+            json!({"image": "x", "cap_add": ["cap_chown"]}),
+        ] {
+            assert!(!widens_rights(&fewer), "{fewer}");
+        }
         for extra in [
+            json!({"cap_add": ["NET_ADMIN"]}),
+            json!({"cap_add": ["CHOWN", "NET_RAW"]}),
+            json!({"cap_add": "CHOWN"}),
+            json!({"cap_drop": "ALL"}),
+            json!({"read_only": "no"}),
             json!({"volumes_from": ["neko-nextcloud-nextcloud-1"]}),
             json!({"cap_add": ["SYS_ADMIN"]}),
             json!({"security_opt": ["apparmor:unconfined"]}),

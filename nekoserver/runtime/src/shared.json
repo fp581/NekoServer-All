@@ -35,8 +35,9 @@
     "timer": "nekoserver-nas-watch.timer"
   },
   "compose": {
-    "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, cap_add, a new key Docker adds later) is refused until NekoServer knows what it gives the app. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
+    "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, a new key Docker adds later) is refused until NekoServer knows what it gives the app. `cap_add` may name only capabilities of `cap_add` (the ones Docker gives every container anyway, which the linuxserver images need back after `cap_drop: [ALL]`); `cap_drop` and `read_only` only take rights away. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
     "security_opt": ["no-new-privileges:true", "no-new-privileges"],
+    "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"],
     "file_keys": ["name", "services", "volumes", "networks"],
     "service_keys": [
       "image",
@@ -63,7 +64,10 @@
       "expose",
       "tmpfs",
       "ulimits",
-      "pull_policy"
+      "pull_policy",
+      "cap_drop",
+      "cap_add",
+      "read_only"
     ]
   },
   "writers": ["docker.socket", "docker.service", "smbd.service", "smb.service", "nekoserver-gateway-lan.service"],
