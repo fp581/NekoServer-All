@@ -1,4 +1,4 @@
-//! One writer per backup set (A36). The lock is an flock on a file in a folder only root
+//! One writer per backup set. The lock is an flock on a file in a folder only root
 //! can write (`/run/nekoserver-cardset/` when the job exists); it belongs to the open
 //! file, so it ends with the process, also when the process is killed.
 use super::error::{CardError, Kind, Res};

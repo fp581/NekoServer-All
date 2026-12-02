@@ -1,4 +1,4 @@
-//! The set inventory snapshot (archive format 1, section 6): what the catalogue knew
+//! The set inventory snapshot: what the catalogue knew
 //! about the whole set, written new onto the card at each checkpoint (before a swap, at
 //! the end of a run), so that a card can tell which other cards and files exist even
 //! when the server's catalogue is gone.
@@ -11,8 +11,7 @@
 //!
 //! A snapshot is historical knowledge, never proof that another card is healthy now.
 //!
-//! How many there are (0.52.0; archive format 1, section 6, a compatible addition): a
-//! card keeps its newest few snapshots (`checkpoint`'s `keep`; three in NekoServer). An
+//! How many there are (a compatible addition to archive format 1): a card keeps its newest few snapshots (`checkpoint`'s `keep`; three in NekoServer). An
 //! older one is removed through `staging/`, its header first, then its version list,
 //! each renamed into staging under the names an interrupted snapshot has there
 //! (`<id>.inventory.tmp`, `<id>.versions.tmp`), which recovery removes. A removal cut off
@@ -668,7 +667,7 @@ mod bounds {
 
     #[test]
     fn a_snapshot_past_what_a_reader_takes_is_not_written() {
-        // The review of 0.51.0: the writer checked none of the bounds the reader keeps.
+        // The writer keeps the reader's bounds: a snapshot past them would be refused.
         let card = |records: u64| json!({ "record_count": records });
         assert!(within_reading_bounds(MAX_LINES, &[card(MAX_RECORDS)], MAX_SOURCES).is_ok());
         for (lines, volumes, sources) in [

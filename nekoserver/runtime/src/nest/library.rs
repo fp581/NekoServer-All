@@ -1,4 +1,4 @@
-//! The family library (2.1, docs/AFTER-2.0.md idea 6): films, shows and music shared with
+//! The family library: films, shows and music shared with
 //! family by streaming, never by copying.
 //!
 //! A second Tailscale machine of the server's own, `<server>-library` (machine::LIBRARY,
@@ -17,7 +17,7 @@
 //!
 //! Jellyfin applies a family member's quality cap only to someone outside the home, and
 //! every private address counts as home by default, the library machine's too. So
-//! Jellyfin's home networks are written out (the private ones, as before) with the
+//! Jellyfin's home networks are written out (the private ones) with the
 //! library machine's own address taken out, and remote connections allowed: then the
 //! library machine, and nothing else, is outside (`network_with`).
 //!
@@ -1074,7 +1074,7 @@ fn clean_stale(apps: &Apps, member: &mut Value) -> Option<Error> {
 
 /// A family member's libraries, way and limits changed, in each app they have a login in.
 /// Their new Jellyfin policy is set first, then the old way's tags are taken off: the
-/// other way round, a member who had titles hidden saw them while the tags went.
+/// other way round, a member who had titles hidden would see them while the tags go.
 pub fn change(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let apps = Apps::open(place, library, true)?;
     let chosen = Chosen::from_request(request, &apps.choices()?, false)?;

@@ -1,4 +1,4 @@
-//! The Backup cards page's two buttons (0.52.3), on the engine: "Take these cards back"
+//! The Backup cards page's two buttons, on the engine: "Take these cards back"
 //! (a lost catalogue rebuilt from the set's own cards and given their set) and "Check this
 //! card" (every copy read again; a damaged one marked, and copied again by the next run).
 use super::catalogue::{Catalogue, CopyState};
@@ -131,8 +131,8 @@ fn a_check_marks_a_damaged_copy_and_the_next_run_copies_it_again() {
     assert!(again.waiting.is_empty(), "{again:?}");
 }
 
-/// 1.0 round T2-01: the photos gone from the server (a dead HDD) said "0 files on the
-/// cards" on the dashboard while the cards held every one of them.
+/// Photos gone from the server (a dead HDD) are still counted as on the cards: the
+/// dashboard must not say "0 files on the cards" while the cards hold every one.
 #[test]
 fn files_gone_from_the_server_are_still_counted_on_the_cards() {
     use crate::cards::status::count;

@@ -1,6 +1,5 @@
 //! Archive format 1: identity.json, the intent, the verified intent and the record,
-//! written and read with the bounds of sections 1, 3, 4 and 5 of the format document.
-//! A reader refuses a missing field, a wrong type and a value out of bounds; unknown
+//! written and read within fixed bounds. A reader refuses a missing field, a wrong type and a value out of bounds; unknown
 //! fields are ignored.
 use super::error::{CardError, Kind, Res};
 use serde_json::{json, Map, Value};

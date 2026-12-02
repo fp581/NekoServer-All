@@ -1,6 +1,5 @@
 //! Attaching a card: it must be the mounted, approved card of the set before anything is
-//! written, and it is checked again before every publication (format document,
-//! sections 3 and 9; integration report C1, C12, C13).
+//! written, and it is checked again before every publication.
 //!
 //! "Never write into an unmounted mount folder": the card's root folder is opened once,
 //! after these checks. Every later call is relative to that open folder, so a card that
@@ -119,7 +118,7 @@ fn check_identity(identity: &Identity, expect: &Expect) -> Res<()> {
     Ok(())
 }
 
-/// Where the standalone restore tool goes on a card (archive format 1, section 2).
+/// Where the standalone restore tool goes on a card.
 pub const TOOLS: &str = "tools";
 pub const RESTORE_TOOL: &str = "neko-restore.py";
 

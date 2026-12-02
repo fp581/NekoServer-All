@@ -236,9 +236,9 @@ fn whole_files_fit_or_wait_or_need_larger_media() {
     let s = space(300 * MIB, 8 << 30);
     let r = planner::reserve(&s, 0, 2);
     assert_eq!(planner::fit(10 * MIB, &s, r), Fit::Fits);
-    // fits on a fresh card, not on what is left of this one (A02, A04)
+    // fits on a fresh card, not on what is left of this one
     assert_eq!(planner::fit(100 * MIB, &s, r), Fit::NotNow);
-    // larger than the filesystem allows, or than such a card can ever hold (A03)
+    // larger than the filesystem allows, or than such a card can ever hold
     assert_eq!(planner::fit(5 << 30, &s, r), Fit::NeedsLargerMedia);
     let tiny = space(300 * MIB, 300 * MIB);
     assert_eq!(planner::fit(100 * MIB, &tiny, r), Fit::NeedsLargerMedia);
@@ -333,7 +333,7 @@ fn unknown_and_foreign_cards_are_refused_and_left_alone() {
         fs::read(taken.join("nekobackup").join("mine.txt")).unwrap(),
         b"keep"
     );
-    // another set's card (A13)
+    // another set's card
     let (path, _) = card(&s, 2);
     let mut e = expect(&path, 2);
     e.backup_set_id = OTHER_SET.into();
@@ -352,7 +352,7 @@ fn unknown_and_foreign_cards_are_refused_and_left_alone() {
 
 #[test]
 fn a_copied_card_folder_is_an_identity_conflict() {
-    // A15: NekoBackup copied onto another filesystem keeps its IDs, not its filesystem.
+    // NekoBackup copied onto another filesystem keeps its IDs, not its filesystem.
     let s = Scratch::new("conflict");
     let (path, _) = card(&s, 1);
     let mut e = expect(&path, 1);
@@ -364,7 +364,7 @@ fn a_copied_card_folder_is_an_identity_conflict() {
 
 #[test]
 fn links_on_the_way_to_the_card_are_refused() {
-    // A16: a symlinked mount path, and a NekoBackup that is a link.
+    // A symlinked mount path, and a NekoBackup that is a link.
     let s = Scratch::new("links");
     let (path, _) = card(&s, 1);
     let link = s.path.join("card-link");

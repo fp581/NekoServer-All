@@ -1,6 +1,6 @@
-//! Step 3: the catalogue in SQLite, the inventory snapshots on the cards, and the
-//! rebuild from the cards (A22, A23, A28 to A31, and the engine's crash cases again with
-//! a catalogue that outlives the process).
+//! The catalogue in SQLite, the inventory snapshots on the cards, and the rebuild from
+//! the cards (with the engine's crash cases again, on a catalogue that outlives the
+//! process).
 use super::catalogue::{Catalogue, CopyState};
 use super::commit::{self, Point};
 use super::inventory;
@@ -158,8 +158,8 @@ fn the_export_is_a_consistent_copy_and_never_overwrites() {
     assert_eq!(copy.epoch().unwrap(), store.epoch().unwrap());
     let err = store.export(&target).unwrap_err();
     assert_eq!(err.kind, super::error::Kind::Exists);
-    // The review of 0.51.0: the export, the paths of the person's files, was left as the
-    // umask made it (0644): readable by every user of the server, for the host backup.
+    // The export holds the paths of the person's files: it must not be left as the umask
+    // makes it (0644), readable by every user of the server.
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(&target).unwrap().permissions().mode() & 0o777,
@@ -303,7 +303,7 @@ fn two_cards(name: &str) -> TwoCards {
 
 #[test]
 fn a_lost_catalogue_is_rebuilt_from_the_cards() {
-    // A28: every record of both cards comes back, hashed; a run afterwards copies nothing.
+    // Every record of both cards comes back, hashed; a run afterwards copies nothing.
     let t = two_cards("rb-all");
     let before = t.store.epoch().unwrap();
     let mut fresh = Store::in_memory().unwrap();
@@ -329,7 +329,7 @@ fn a_lost_catalogue_is_rebuilt_from_the_cards() {
 
 #[test]
 fn a_lost_catalogue_and_a_missing_card_say_what_is_not_known() {
-    // A29 (a): card 2 only. Its inventory knows card 1's files; those copies are
+    // Card 2 only. Its inventory knows card 1's files; those copies are
     // historical, not protection, and the coverage statement says what cannot be known.
     let t = two_cards("rb-missing");
     let mut fresh = Store::in_memory().unwrap();
@@ -351,7 +351,7 @@ fn a_lost_catalogue_and_a_missing_card_say_what_is_not_known() {
     assert!(!card1.observed);
     assert_eq!(card1.state, VolumeState::Unavailable);
     assert!(report.unknown_coverage().contains("is not known"));
-    // A29 (b): card 1 only. Its inventory was written before card 2 existed: card 2 and
+    // Card 1 only. Its inventory was written before card 2 existed: card 2 and
     // its files are simply unknown, which the statement says.
     let mut other = Store::in_memory().unwrap();
     let report = rebuild::rebuild(&mut other, &[&t.v1]).unwrap();
@@ -365,7 +365,7 @@ fn a_lost_catalogue_and_a_missing_card_say_what_is_not_known() {
 
 #[test]
 fn a_lost_card_is_never_brought_back_by_another_history() {
-    // A30: a later catalogue epoch with a higher revision calls card 2 in use; the
+    // A later catalogue epoch with a higher revision calls card 2 in use; the
     // original catalogue marked it lost afterwards. Revisions of different epochs are not
     // compared and no date decides: card 2 stays lost, its copies count for nothing.
     let mut t = two_cards("rb-epochs");
@@ -405,7 +405,7 @@ fn a_lost_card_is_never_brought_back_by_another_history() {
 
 #[test]
 fn a_version_described_two_ways_is_kept_as_a_conflict() {
-    // A30: a forged inventory gives a version of card 1 another checksum. The card's own
+    // A forged inventory gives a version of card 1 another checksum. The card's own
     // record wins nothing by date either: it is what the card holds, and the snapshot's
     // other description is kept as a conflict for a person.
     let t = two_cards("rb-conflict");
@@ -431,7 +431,7 @@ fn a_version_described_two_ways_is_kept_as_a_conflict() {
 
 #[test]
 fn a_version_whose_only_copy_is_lost_is_unrecoverable() {
-    // A31: card 1 lost; the versions only it held are named as not recoverable from any
+    // Card 1 lost; the versions only it held are named as not recoverable from any
     // known copy (the live files may have changed since; they are no replacement).
     let mut t = two_cards("rb-unrecoverable");
     t.store
@@ -447,7 +447,7 @@ fn a_version_whose_only_copy_is_lost_is_unrecoverable() {
 
 #[test]
 fn damaged_and_foreign_records_are_counted_for_nothing() {
-    // A25, A27 on a rebuild: a payload with other bytes is damaged (its record kept, its
+    // On a rebuild: a payload with other bytes is damaged (its record kept, its
     // checksum not rewritten); a record file that contradicts its card is quarantined.
     let t = two_cards("rb-damaged");
     let recs = records(&t.p1);

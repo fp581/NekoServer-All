@@ -80,8 +80,8 @@ impl Restic {
             .ok_or_else(|| Error::new("No restic output"))?;
         let (send, lines) = mpsc::channel();
         // restic --json writes its "error" lines (the files it could not read) to its error
-        // output, not with the progress: they are handed on with the progress too, or the
-        // page's list of skipped files was always empty.
+        // output, not with the progress: they are handed on with the progress too, so the
+        // page can list the skipped files.
         let send_errors = send.clone();
         let errors = thread::spawn(move || {
             let mut kept = Vec::new();
@@ -271,7 +271,7 @@ impl Kind {
     pub fn transient(self) -> bool {
         // NoRepository too: a slot the nest has not mounted (its drive late or missing)
         // answers "no repository" as a removed one does. Taken for removed at once, the
-        // family's backups stopped for good ("ask for a new invite"); tried again, the
+        // family's backups would stop for good ("ask for a new invite"); tried again, the
         // slot is back once the nest mounts it, and only then is it said to be gone.
         matches!(
             self,
@@ -308,8 +308,8 @@ pub fn kind(code: i32, said: &str) -> Kind {
         _ => {}
     }
     // The nest's answers only: "no space left on device" alone is this server's own disk
-    // (restic's cache, /tmp), which a bigger slot at the nest would not help; it was said
-    // as "the nest is full, ask for more room" and never tried again.
+    // (restic's cache, /tmp), which a bigger slot at the nest would not help, so it must
+    // not be reported as "the nest is full, ask for more room".
     if has(&[
         "insufficient storage",
         "(507)",
@@ -328,9 +328,9 @@ pub fn kind(code: i32, said: &str) -> Kind {
         Kind::Credentials
     // An unreachable nest comes before "no repository": restic ends a failed look at the
     // repository with "Is there a repository at the following location?" whatever the
-    // cause, so a nest switched off for the night was taken as "the nest has no backups
-    // for this home any more" (never tried again; ask for a new invite), seen on a test
-    // nest. A repository that is really gone answers 404 with none of these words.
+    // cause, so otherwise a nest switched off for the night would be taken as "the nest
+    // has no backups for this home any more" and never tried again. A repository that is
+    // really gone answers 404 with none of these words.
     } else if has(&[
         "connection refused",
         "no route to host",

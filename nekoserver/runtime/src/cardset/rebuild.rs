@@ -1,4 +1,4 @@
-//! Rebuilding the catalogue from the cards (V2 section 10, A28 to A31): the records of
+//! Rebuilding the catalogue from the cards: the records of
 //! the cards that are attached, each payload hashed against its record, then what the
 //! inventory snapshots on those cards know about the others.
 //!
@@ -12,8 +12,8 @@
 //!
 //! The report says plainly what cannot be known: a card enrolled, or a file copied, after
 //! the newest snapshot that was read is unknown to this catalogue.
-// The rebuild of a lost catalogue from the cards and their inventories, offered by the
-// Backup cards page as "Take these cards back" (0.52.3); parts of its report are read by tests only.
+// The Backup cards page offers this as "Take these cards back"; parts of its report are
+// read by tests only.
 #![cfg_attr(not(test), allow(dead_code))]
 use super::catalogue::{CopyRow, CopyState};
 use super::error::{CardError, Kind, Res};
@@ -100,7 +100,7 @@ pub(crate) fn card_records(vol: &Volume) -> Res<(Vec<Record>, Vec<String>)> {
     Ok((good, bad))
 }
 
-/// The four values that make a version (format 1, section 4).
+/// The four values that make a version in format 1.
 fn version_key(source: &str, path: &str, size: u64, checksum: &str) -> String {
     format!("{source}\u{0}{path}\u{0}{size}\u{0}{checksum}")
 }
