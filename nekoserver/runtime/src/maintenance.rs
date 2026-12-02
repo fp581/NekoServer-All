@@ -6204,7 +6204,7 @@ pub(crate) mod tests {
         for fewer in [
             json!({"image": "x", "cap_drop": ["ALL"], "read_only": true}),
             json!({"image": "x", "cap_drop": ["ALL"],
-                "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]}),
+                "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"]}),
             json!({"image": "x", "cap_add": ["cap_chown"]}),
         ] {
             assert!(!widens_rights(&fewer), "{fewer}");

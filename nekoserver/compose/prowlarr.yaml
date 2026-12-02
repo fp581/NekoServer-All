@@ -14,6 +14,15 @@ services:
       - no-new-privileges:true
     networks:
       - neko-media
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
   # Byparr opens pages of download sites that Cloudflare guards, as a browser would, for
   # Prowlarr (its "FlareSolverr" proxy: media-connect.py). Only Prowlarr reaches it, on the
   # apps' own network; nothing is published. Its browser works in memory (/tmp, shared
