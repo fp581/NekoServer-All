@@ -155,6 +155,9 @@ class ImmichComposeTests(unittest.TestCase):
             )
         )
         self.check(lambda m: m['services']['redis'].update(security_opt=['no-new-privileges:true']))
+        # Rights taken away pass, and the linuxserver images' own given back after that.
+        self.check(lambda m: m['services']['redis'].update(cap_drop=['ALL'], read_only=True))
+        self.check(lambda m: m['services']['redis'].update(cap_drop=['ALL'], cap_add=['CHOWN', 'SETUID']))
 
     def test_a_volume_bound_to_this_pcs_files_is_refused(self):
         """A named volume defined as a bind of this PC's folders (such as /) is refused."""
@@ -174,6 +177,8 @@ class ImmichComposeTests(unittest.TestCase):
             server(devices=['/dev/kmsg']),
             server(device_cgroup_rules=['a *:* rwm']),
             server(cap_add=['SYS_ADMIN']),
+            server(cap_add=['NET_ADMIN']),
+            server(cap_add=['CHOWN', 'NET_RAW']),
             server(security_opt=['apparmor:unconfined']),
             server(runtime='nvidia'),
             server(gpus='all'),

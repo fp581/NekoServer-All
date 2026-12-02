@@ -318,6 +318,14 @@ class _TimedSocket(socket.socket):
 # Where NekoServer's systemd units live; every one it writes starts with this.
 SYSTEMD_UNITS = Path('/etc/systemd/system')
 MANAGED_UNIT = '[Unit]\nDescription=NekoServer '
+# What every long-lived NekoServer service of the runtime is kept from (the control and
+# collect services, the heartbeat and the alerts): the kernel's log, the clock, new
+# namespaces, another personality, real-time scheduling, and system calls outside
+# systemd's set for services (no mounting, swapping, rebooting, module or raw-port calls).
+SERVICE_SANDBOX = (
+    'ProtectKernelLogs=yes\nProtectClock=yes\nRestrictNamespaces=yes\nLockPersonality=yes\n'
+    'RestrictRealtime=yes\nSystemCallArchitectures=native\nSystemCallFilter=@system-service\n'
+)
 # How long a snapshot's recovery (its resume service, and its ExecStopPost) may take: the
 # 3-hour wait for the shared recovery lock while another job holds it (backup.rs
 # coordinate), plus the recovery itself. Without a journal to process it returns at once.
@@ -2990,10 +2998,11 @@ def verify_storage(config, keys=('data_ssd', 'media_hdd'), ask=None, writable=Fa
 
 def compose_image_override(manifest):
     """Extra Compose files next to a manifest, in order: the hardware video addition
-    (graphics device, see modules/hardware_video.py), then maintenance's private
-    immutable image pins. Both must be private and root-owned."""
+    (graphics device, see modules/hardware_video.py), NekoServer's rights settings for a
+    downloaded file (security.yaml, modules/photos.py), then maintenance's private
+    immutable image pins. All must be private and root-owned."""
     out = []
-    for name in ('hardware.yaml', 'maintenance-images.json'):
+    for name in ('hardware.yaml', 'security.yaml', 'maintenance-images.json'):
         path = safe_path(Path(manifest).parent / name)
         if not path.exists():
             continue

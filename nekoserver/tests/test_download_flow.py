@@ -149,6 +149,30 @@ class FinishedDownloadsEndTests(unittest.TestCase):
             self.configure(QBITTORRENT_DEFAULTS, keeps=False)
 
 
+class NoUpnpTests(unittest.TestCase):
+    """qBittorrent opens no port on the router by itself (UPnP / NAT-PMP, on in its
+    defaults): the one port other peers reach is the peer port setup publishes on purpose."""
+
+    def configure(self, preferences, keeps=True):
+        qbit = QbittorrentStandIn(preferences, keeps)
+        self.addCleanup(qbit.close)
+        qbit_setup.configure('u', 'p', apply=True, categories=('tv', 'movies'), client=qbit.client(), output=print)
+        return qbit
+
+    def test_upnp_is_switched_off(self):
+        qbit = self.configure(dict(QBITTORRENT_DEFAULTS, upnp=True))
+        self.assertIs(qbit.preferences['upnp'], False)
+        self.assertEqual(qbit_setup.no_upnp(qbit.preferences), {})
+
+    def test_off_already_or_not_said_is_left_alone(self):
+        self.assertEqual(qbit_setup.no_upnp({'upnp': False}), {})
+        self.assertEqual(qbit_setup.no_upnp({}), {})
+
+    def test_it_must_be_kept(self):
+        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+            self.configure(dict(QBITTORRENT_DEFAULTS, max_ratio_enabled=True, upnp=True), keeps=False)
+
+
 class JellyfinStandIn:
     """Jellyfin's library calls on a free port, as Jellyfin does them: an added library
     takes the LibraryOptions sent, else LibraryOptions' own defaults, where real time

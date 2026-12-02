@@ -1211,7 +1211,7 @@ class NewFilesTests(unittest.TestCase):
         )
 
     def test_the_download_and_import_apps_see_the_same_path(self):
-        for app, drive in (('sonarr', 'MEDIA'), ('radarr', 'MEDIA'), ('lidarr', 'MUSIC'), ('qbittorrent', 'MEDIA')):
+        for app, drive in (('sonarr', 'MEDIA'), ('radarr', 'MEDIA'), ('lidarr', 'MUSIC')):
             text = (ROOT / 'compose' / f'{app}.yaml').read_text()
             block = text[text.index('      - type: bind') :]
             self.assertIn(f'        source: "${{NEKO_{drive}}}/library/existing"\n', block, app)

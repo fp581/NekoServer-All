@@ -57,16 +57,13 @@ Only HTTPS URLs with a hostname/IP, optional port and a single topic path are ac
 ### Test on your phone
 
 ```bash
-sudo /usr/local/lib/nekoserver-notifications/v2.0.0-rc.1/nekoserver-runtime notify \
-  --config /etc/nekoserver-notifications/config.json \
-  --state /var/lib/nekoserver-notifications \
-  --runtime /run/nekoserver-notifications \
-  --test
+sudo systemctl start nekoserver-notifications-test.service
+sudo journalctl -u nekoserver-notifications-test.service -n 20 --no-pager
 systemctl status nekoserver-notifications.timer
 sudo journalctl -u nekoserver-notifications.service --no-pager
 ```
 
-The explicit test sends a labelled test message and records whether the provider accepted it; it says in the terminal what happened and what to check. Check receipt on the subscribed phone with the dashboard closed. An alert server takes a message for a topic name with a typo in it just the same (ntfy.sh makes any topic it is sent to), so "accepted" does not prove the address is the one your phone follows. During setup, answering that the test did not arrive leaves the step waiting, and the next `sudo bash install.sh` asks for the address again (changing it: "Later", above). Provider acceptance is not proof of notification display, delivery latency or phone permissions. Test the actual phone/network/provider combination, including any ntfy requirements for iOS/self-hosted push.
+The explicit test sends a labelled test message and records whether the provider accepted it; its log (the second command) says what happened and what to check. It runs as the alerts' own user, as the timer does: the alerts never run as root. Check receipt on the subscribed phone with the dashboard closed. An alert server takes a message for a topic name with a typo in it just the same (ntfy.sh makes any topic it is sent to), so "accepted" does not prove the address is the one your phone follows. During setup, answering that the test did not arrive leaves the step waiting, and the next `sudo bash install.sh` asks for the address again (changing it: "Later", above). Provider acceptance is not proof of notification display, delivery latency or phone permissions. Test the actual phone/network/provider combination, including any ntfy requirements for iOS/self-hosted push.
 
 ### Alerts and grouping
 

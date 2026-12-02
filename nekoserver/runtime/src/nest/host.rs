@@ -411,7 +411,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
         let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
         let kept = without_login(&text, id);
         if kept != text {
-            common::atomic(auth, kept.as_bytes(), 0o640)?;
+            common::atomic(auth, kept.as_bytes(), 0o600)?;
         }
     }
     common::stage("removing the slot");
@@ -539,7 +539,7 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
     if let Some(auth) = host["auth_file"].as_str() {
         let auth = Path::new(auth);
         if !auth.exists() {
-            common::atomic(auth, b"", 0o640)?;
+            common::atomic(auth, b"", 0o600)?;
         }
     }
     let mut htpasswd = words(&host["htpasswd"]);
@@ -596,7 +596,7 @@ fn undo(place: &Place, slot: &str) {
             let text = String::from_utf8(bytes).unwrap_or_default();
             let kept = without_login(&text, slot);
             if kept != text {
-                let _ = common::atomic(auth, kept.as_bytes(), 0o640);
+                let _ = common::atomic(auth, kept.as_bytes(), 0o600);
             }
         }
     }

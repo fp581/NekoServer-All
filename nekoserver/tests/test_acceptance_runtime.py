@@ -366,8 +366,8 @@ class LibraryWriterContainerTests(unittest.TestCase):
                 app: [
                     (cfg['data_mount'] + '/appdata/' + app, '/config', True),
                     (
-                        str(music if app == 'lidarr' else films),
-                        '/data',
+                        str(music if app == 'lidarr' else films / 'downloads' if app == 'qbittorrent' else films),
+                        '/data/downloads' if app == 'qbittorrent' else '/data',
                         not (app in read_only and app != 'qbittorrent'),
                     ),
                 ]

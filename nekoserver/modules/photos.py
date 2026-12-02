@@ -190,6 +190,19 @@ def localize_manifest(content):
 
 
 GPU_DEVICE = Path('/dev/dri')
+# Immich's own Compose file is used as downloaded; this addition, read with it everywhere
+# (neko_common.compose_image_override, the runtime's update), gives each of its services
+# the setting every other app has: no program in it can gain rights after it starts.
+HARDENING = 'security.yaml'
+IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', 'database')
+
+
+def hardening():
+    """The text of Immich's security.yaml."""
+    lines = ['services:']
+    for service in IMMICH_SERVICES:
+        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges:true']
+    return '\n'.join(lines) + '\n'
 
 
 def usable_additions(compose, log=print, gpu=None):
@@ -430,6 +443,7 @@ def _run(ctx):
         ensure_directory(target, 0o755)
     verify_storage(cfg)
     immich_folders_back(upload, db, ctx.log)
+    atomic_write(compose_dir / HARDENING, hardening(), 0o600)
     base = [
         'docker',
         'compose',

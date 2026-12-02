@@ -438,6 +438,7 @@ QUIET = frozenset(
         'nekoserver-openrgb.service',
         'nekoserver-openrgb-proxy.service',
         'nekoserver-notifications.service',
+        'nekoserver-notifications-test.service',
         'nekoserver-heartbeat.service',
         'nekoserver-nas-watch.service',
         'nekoserver-hdd-policy.service',

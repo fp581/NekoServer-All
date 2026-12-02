@@ -121,10 +121,12 @@ class ComposeTests(unittest.TestCase):
         self.assertNotIn('/mnt/nekoserver-media', text)
 
     @unittest.skipUnless(yaml, 'PyYAML is not installed')
-    def test_qbittorrent_still_sees_hdd_and_ssd_music_downloads(self):
+    def test_qbittorrent_sees_only_the_downloads_on_the_hdd_and_the_ssd(self):
+        # The one container that talks to strangers can't touch the library itself.
         _, binds = self.drive_binds('qbittorrent.yaml')
-        self.assertIn(('/mnt/nekoserver-media/library', '/data'), binds)
+        self.assertIn(('/mnt/nekoserver-media/library/downloads', '/data/downloads'), binds)
         self.assertIn(('/srv/nekoserver/library/downloads/music', '/data/downloads/music'), binds)
+        self.assertNotIn(('/mnt/nekoserver-media/library', '/data'), binds)
 
 
 class JellyfinGpuTests(unittest.TestCase):

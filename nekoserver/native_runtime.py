@@ -130,12 +130,13 @@ def recorded_copy(target):
     )
 
 
-def deploy(project, config, destination):
+def deploy(project, config, destination, any_user=False):
     """Put this release's runtime at destination. A copy NekoServer put there itself (its
     build record beside it names exactly that build) is replaced when the runtime was built
     again from other sources, as after `git pull` into the same folder; a copy with no
     record, or one its record does not describe (someone's own, a changed one, or one from
-    an old release that wrote no record), is never overwritten."""
+    an old release that wrote no record), is never overwritten. `any_user`: a service with a
+    user of its own runs it (open_to_services)."""
     blob = payload(project, config)
     target = safe_path(Path(destination) / NAME)
     record = Path(str(target) + RECORD_SUFFIX)
@@ -155,7 +156,16 @@ def deploy(project, config, destination):
         raise RuntimeError('Existing native executable has no execute permission; review locally')
     if not record.is_file() or record.read_text() != manifest:
         atomic_write(record, manifest, 0o640)
+    if any_user:
+        open_to_services(target)
     return target
+
+
+def open_to_services(binary):
+    """The runtime copy a service with a user of its own runs (DynamicUser=): it and its
+    folders may be read and run by any user (they hold nothing private)."""
+    for path in (binary.parent.parent, binary.parent, binary):
+        os.chmod(path, 0o755)
 
 
 # Where each release keeps its own copy of the runtime (modules/*.py, gateway_tools.py).
@@ -331,8 +341,8 @@ def saved_paths(config):
 # The apps that see each kind of the person's folders (their Compose files bind
 # library/existing of that kind's drive): the ones stopped while its share is away.
 SHARE_APPS = {
-    'movies': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
-    'tv': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
+    'movies': ('jellyfin', 'radarr', 'sonarr'),
+    'tv': ('jellyfin', 'radarr', 'sonarr'),
     'music': ('navidrome', 'lidarr'),
 }
 

@@ -22,6 +22,7 @@ from neko_common import (
     APP_PORTS,
     DASHBOARD_DEFAULT_PORT,
     MANAGED_UNIT,
+    SERVICE_SANDBOX,
     SYSTEMD_UNITS,
     VERSION,
     atomic_json,
@@ -313,9 +314,11 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         + (cards_paths(data) if cards and data else '')
         + (nest_paths(data, cards) if nest and data else '')
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+        # Not ProtectKernelTunables: the fans are set by writing to /sys.
+        + SERVICE_SANDBOX
         # CAP_KILL: closing an app someone opened on the desktop (their own user's process).
         # The computer's own loopback only: the apps answer there; nothing else is reached.
-        'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL\nRestrictAddressFamilies=AF_UNIX AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
+        + 'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL\nRestrictAddressFamilies=AF_UNIX AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
         + INSTALL_MULTI_USER
     }
     if lighting:
@@ -449,7 +452,14 @@ def lighting_units(proxyd):
             + '\nStartLimitIntervalSec=0\n[Service]\nType=simple\n'
             f'ExecStart={OPENRGB_BINARY} --server --server-port 6742\n'
             'Environment=QT_QPA_PLATFORM=offscreen HOME=/var/lib/nekoserver-openrgb XDG_CONFIG_HOME=/var/lib/nekoserver-openrgb\nStateDirectory=nekoserver-openrgb\n'
-            'Restart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\nProtectHome=yes\n' + private + INSTALL_MULTI_USER
+            'Restart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\nProtectHome=yes\n'
+            # It reads and writes only its own folder, and of the devices only the ones the
+            # lights are on: the SMBus (i2c), USB light controllers (hidraw, usb_device).
+            'ProtectSystem=strict\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+            'CapabilityBoundingSet=CAP_SYS_RAWIO CAP_DAC_OVERRIDE\nDevicePolicy=closed\n'
+            'DeviceAllow=char-i2c rw\nDeviceAllow=char-hidraw rw\nDeviceAllow=char-usb_device rw\n'
+            + private
+            + INSTALL_MULTI_USER
         ),
         PROXY_SOCKET: (
             '[Unit]\nDescription=NekoServer lighting link (the socket only the control service may use)\n[Socket]\n'
@@ -498,7 +508,12 @@ def units(data, code, config, port, interval, public=None, control=False):
         # AF_NETLINK: `ip` lists this PC's addresses, so a home-network address the router
         # took away is said on the page (collect.rs home_network) instead of "unknown".
         # Without CAP_NET_ADMIN that socket can only read: no link or address is changed.
-        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\nCapabilityBoundingSet=~CAP_NET_ADMIN\n',
+        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n'
+        + SERVICE_SANDBOX
+        # Only what its readings need: the drives' SMART health (smartctl: raw commands to
+        # a disk, and NVMe's admin commands), Btrfs's error counts (an admin call), and
+        # the alerts' delivery record, which their own user keeps private.
+        + 'CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH\n',
         'nekoserver-dashboard-collect.timer': f'[Unit]\nDescription=NekoServer periodic dashboard collection\n[Timer]\nOnBootSec=15s\nOnUnitInactiveSec={interval}s\nUnit=nekoserver-dashboard-collect.service\n[Install]\nWantedBy=timers.target\n',
         SOCKET: '[Unit]\nDescription=NekoServer local dashboard port\n[Socket]\n'
         f'ListenStream=127.0.0.1:{port}\nAccept=no\nNoDelay=yes\n[Install]\nWantedBy=sockets.target\n',

@@ -263,11 +263,28 @@ fn mounts(cfgpath: &Path, cfg: &Value, external: bool) -> Result<()> {
 /// Optional per-app Compose addition written by the installer's hardware video step
 /// (graphics device for Immich). Kept next to compose.yaml and applied on every update.
 const HARDWARE: &str = "hardware.yaml";
+/// NekoServer's own rights settings for a Compose file it downloads (Immich's:
+/// no-new-privileges for each service, modules/photos.py), read with it everywhere.
+const HARDENING: &str = "security.yaml";
 /// The graphics devices Immich's hardware.yaml hands to its server. Docker refuses to
 /// create a container whose device is missing (a graphics card taken out, a driver
 /// gone), so without them Immich starts without that file and converts in software.
 fn graphics_present() -> bool {
     Path::new("/dev/dri").exists()
+}
+/// The Compose additions setup wrote next to `from` (the graphics device, the rights),
+/// copied next to a new release's file in `to`.
+fn keep_additions(from: &Path, to: &Path) -> Result<()> {
+    for name in [HARDWARE, HARDENING] {
+        if from.join(name).is_file() {
+            common::atomic(
+                &to.join(name),
+                &common::bytes(&from.join(name), 64000)?,
+                0o600,
+            )?;
+        }
+    }
+    Ok(())
 }
 fn model(config: &Value, name: &str) -> Result<Value> {
     let dir = Path::new(string(config, "data_mount")?)
@@ -288,6 +305,12 @@ fn model(config: &Value, name: &str) -> Result<Value> {
     if hardware.exists() && graphics_present() {
         private(&hardware)?;
         args.extend(["-f", &hardware_name]);
+    }
+    let hardening = dir.join(HARDENING);
+    let hardening_name = hardening.to_string_lossy();
+    if hardening.exists() {
+        private(&hardening)?;
+        args.extend(["-f", &hardening_name]);
     }
     let override_file = dir.join("maintenance-images.json");
     let override_name = override_file.to_string_lossy();
@@ -319,7 +342,7 @@ fn image_id(s: &str) -> bool {
 }
 /// A service asking for more than NekoServer's apps have. Only the keys NekoServer knows
 /// what they give an app are allowed (shared.json "compose"): anything else, such as
-/// `privileged`, `cap_add`, another container's volumes, a host name space,
+/// `privileged`, `cap_add` beyond Docker's own defaults, another container's volumes, a host name space,
 /// `use_api_socket` (Docker's own socket), a `post_start` hook, `secrets` or `configs`
 /// read from this PC's files, or a key a later Docker adds, is refused. A security
 /// option other than no-new-privileges is refused too. A downloaded Compose file (a new
@@ -337,7 +360,24 @@ fn widens_rights(v: &Value) -> bool {
             opts.iter()
                 .any(|o| !allowed.contains(&o.as_str().unwrap_or("")))
         })
-    })
+    }) || v.get("cap_add").is_some_and(|c| !docker_default_caps(c))
+        || v.get("cap_drop").is_some_and(|c| !strings(c))
+        || v.get("read_only").is_some_and(|r| !r.is_boolean())
+}
+/// A list of names only.
+fn strings(v: &Value) -> bool {
+    v.as_array()
+        .is_some_and(|list| list.iter().all(Value::is_string))
+}
+/// `cap_add` naming only capabilities Docker gives every container anyway (shared.json
+/// "compose" "cap_add"), with or without the CAP_ prefix: given back after `cap_drop: [ALL]`.
+fn docker_default_caps(v: &Value) -> bool {
+    let allowed = common::shared_list(&["compose", "cap_add"]);
+    strings(v)
+        && v.as_array().into_iter().flatten().all(|c| {
+            let name = c.as_str().unwrap_or("").to_ascii_uppercase();
+            allowed.contains(&name.strip_prefix("CAP_").unwrap_or(&name))
+        })
 }
 /// The devices a service is given: none, or the graphics chip as NekoServer's apps get it
 /// (`/dev/dri`, or one of its card / render nodes, at the same place), for Jellyfin and
@@ -537,12 +577,14 @@ fn networks_ok(name: &str, model: &Value) -> Result<()> {
         let ipam_empty = o
             .get("ipam")
             .is_none_or(|i| i.as_object().is_some_and(|m| m.is_empty()));
+        // `internal` only takes the way out away (Byparr's network with Prowlarr).
         let own = o
             .get("name")
             .is_none_or(|n| n.as_str() == Some(format!("neko-{name}_{key}").as_str()))
             && o.get("external").is_none_or(|e| *e == false)
+            && o.get("internal").is_none_or(Value::is_boolean)
             && o.keys()
-                .all(|k| ["name", "ipam", "external", "labels"].contains(&k.as_str()));
+                .all(|k| ["name", "ipam", "external", "labels", "internal"].contains(&k.as_str()));
         let shared_network = shared
             && o.get("external") == Some(&json!(true))
             && o.get("name") == Some(&json!("nekoserver-media"))
@@ -782,7 +824,7 @@ impl Places<'_> {
         p.starts_with(&own)
             || (name == "immich" && p == self.photos)
             || (name == "nextcloud" && p == self.cloud)
-            || (["radarr", "sonarr", "qbittorrent"].contains(&name) && p == library.as_path())
+            || (["radarr", "sonarr"].contains(&name) && p == library.as_path())
             // streaming: P2P Stream's cache of what plays and is not kept (p2p_stream.py).
             || (name == "jellyfin"
                 && ["movies", "tv", "streaming"]
@@ -791,9 +833,10 @@ impl Places<'_> {
             || (name == "navidrome" && p == self.music)
             // Lidarr sees the folder both music folders are in (it moves downloads in).
             || (name == "lidarr" && self.music.parent().is_some_and(|top| p == top))
-            || (name == "qbittorrent" && p == self.downloads)
+            // qBittorrent sees the films' and shows' downloads and the music's, nothing else.
+            || (name == "qbittorrent" && (p == self.downloads || p == library.join("downloads")))
             // The person's own folders, seen at /data/existing (existing_media.py).
-            || (["jellyfin", "radarr", "sonarr", "qbittorrent"].contains(&name)
+            || (["jellyfin", "radarr", "sonarr"].contains(&name)
                 && p == self.existing_media)
             || (["navidrome", "lidarr"].contains(&name) && p == self.existing_music)
     }
@@ -2657,6 +2700,12 @@ fn source_model(folder: &Path, name: &str) -> Result<Value> {
         private(&hardware)?;
         args.extend(["-f", &hardware_name]);
     }
+    let hardening = folder.join(HARDENING);
+    let hardening_name = hardening.to_string_lossy();
+    if hardening.exists() {
+        private(&hardening)?;
+        args.extend(["-f", &hardening_name]);
+    }
     args.extend(["config", "--format", "json"]);
     Ok(serde_json::from_str(&docker(&args)?)?)
 }
@@ -2805,14 +2854,8 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
         (lines.join("\n") + "\n").as_bytes(),
         0o600,
     )?;
-    // The new release keeps the graphics device the installer gave Immich.
-    if original.join(HARDWARE).is_file() {
-        common::atomic(
-            &folder.join(HARDWARE),
-            &common::bytes(&original.join(HARDWARE), 64000)?,
-            0o600,
-        )?;
-    }
+    // The new release keeps the graphics device the installer gave Immich, and its rights.
+    keep_additions(&original, &folder)?;
     Ok(Some(folder))
 }
 
@@ -5130,13 +5173,7 @@ fn load_candidate(
                     .join("\n")
                     + "\n";
             common::atomic(&files.join(".env"), env.as_bytes(), 0o600)?;
-            if current.join(HARDWARE).is_file() {
-                common::atomic(
-                    &files.join(HARDWARE),
-                    &common::bytes(&current.join(HARDWARE), 64000)?,
-                    0o600,
-                )?;
-            }
+            keep_additions(&current, &files)?;
             immich_files = Some(files.clone());
             files
         }
@@ -6108,8 +6145,20 @@ pub(crate) mod tests {
                 "volumes": [{"type": "bind", "source": "/mnt/neko/library", "target": "/lib"}]}}});
             valid_model(&m, name, data, media, &Value::Null).is_ok()
         };
-        assert!(library("radarr") && library("sonarr") && library("qbittorrent"));
+        assert!(library("radarr") && library("sonarr"));
         assert!(!library("seerr") && !library("prowlarr") && !library("navidrome"));
+        // qBittorrent sees the downloads only: not the library, nor the person's own folders.
+        let bound = |name: &str, source: &str| {
+            let m = json!({"services": {name: {"image": "sha256:1", "ports": port,
+                "volumes": [{"type": "bind", "source": source, "target": "/data"}]}}});
+            valid_model(&m, name, data, media, &Value::Null).is_ok()
+        };
+        assert!(bound("qbittorrent", "/mnt/neko/library/downloads"));
+        assert!(bound("qbittorrent", "/srv/neko/library/downloads/music"));
+        assert!(!bound("qbittorrent", "/mnt/neko/library"));
+        assert!(!bound("qbittorrent", "/mnt/neko/library/existing"));
+        assert!(!bound("qbittorrent", "/mnt/neko/library/movies"));
+        assert!(bound("radarr", "/mnt/neko/library/existing"));
         // A bind's propagation could carry mounts out of the container.
         let m = json!({"services": {"seerr": {"image": "sha256:1", "ports": port, "volumes": [
             {"type": "bind", "source": "/srv/neko/appdata/seerr", "target": "/c", "bind": {"propagation": "rshared"}}]}}});
@@ -6133,7 +6182,40 @@ pub(crate) mod tests {
         let mut published = plain.clone();
         published["ports"] = json!([{"host_ip": "127.0.0.1", "published": "8191", "target": 8191}]);
         assert!(!ok(&model("prowlarr", published), "prowlarr"));
-        assert!(!ok(&model("sonarr", plain), "sonarr"));
+        assert!(!ok(&model("sonarr", plain.clone()), "sonarr"));
+        // Byparr on a network with Prowlarr alone (no way out) and one of its own to go out.
+        let mut apart = model("prowlarr", plain.clone());
+        apart["networks"]["byparr"] =
+            json!({"name": "neko-prowlarr_byparr", "ipam": {}, "internal": true});
+        apart["networks"]["byparr-internet"] =
+            json!({"name": "neko-prowlarr_byparr-internet", "ipam": {}});
+        apart["services"]["prowlarr"]["networks"] = json!(["neko-media", "byparr"]);
+        apart["services"]["byparr"]["networks"] = json!(["byparr", "byparr-internet"]);
+        assert!(ok(&apart, "prowlarr"));
+        let mut odd = apart.clone();
+        odd["networks"]["byparr"]["internal"] = json!("yes");
+        assert!(!ok(&odd, "prowlarr"));
+        odd["networks"]["byparr"] = json!({"name": "neko-sonarr_default", "internal": true});
+        assert!(!ok(&odd, "prowlarr"));
+    }
+    /// A new Immich release keeps the graphics device and the rights setup gave Immich.
+    #[test]
+    fn a_new_release_keeps_the_additions_setup_wrote() {
+        let top = std::env::temp_dir().join(format!("neko-additions-{}", std::process::id()));
+        let (from, to) = (top.join("current"), top.join("new"));
+        fs::create_dir_all(&from).unwrap();
+        fs::create_dir_all(&to).unwrap();
+        fs::write(from.join(HARDENING), "services: {}\n").unwrap();
+        keep_additions(&from, &to).unwrap();
+        assert_eq!(
+            fs::read_to_string(to.join(HARDENING)).unwrap(),
+            "services: {}\n"
+        );
+        assert!(!to.join(HARDWARE).exists());
+        fs::write(from.join(HARDWARE), "services: {}\n").unwrap();
+        keep_additions(&from, &to).unwrap();
+        assert!(to.join(HARDWARE).is_file());
+        let _ = fs::remove_dir_all(top);
     }
     #[test]
     fn only_the_volume_compose_made_for_the_app_is_used() {
@@ -6182,7 +6264,21 @@ pub(crate) mod tests {
             &json!({"image": "x", "security_opt": ["no-new-privileges:true"]})
         ));
         assert!(!widens_rights(&json!({"image": "x"})));
+        // Rights taken away, and the linuxserver images' own given back after that.
+        for fewer in [
+            json!({"image": "x", "cap_drop": ["ALL"], "read_only": true}),
+            json!({"image": "x", "cap_drop": ["ALL"],
+                "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"]}),
+            json!({"image": "x", "cap_add": ["cap_chown"]}),
+        ] {
+            assert!(!widens_rights(&fewer), "{fewer}");
+        }
         for extra in [
+            json!({"cap_add": ["NET_ADMIN"]}),
+            json!({"cap_add": ["CHOWN", "NET_RAW"]}),
+            json!({"cap_add": "CHOWN"}),
+            json!({"cap_drop": "ALL"}),
+            json!({"read_only": "no"}),
             json!({"volumes_from": ["neko-nextcloud-nextcloud-1"]}),
             json!({"cap_add": ["SYS_ADMIN"]}),
             json!({"security_opt": ["apparmor:unconfined"]}),
@@ -8507,9 +8603,8 @@ pub(crate) mod tests {
                     "qbittorrent",
                     vec![
                         own("qbittorrent"),
-                        media.join("library"),
+                        media.join("library/downloads"),
                         d3.join("library/downloads/music"),
-                        media.join("library/existing"),
                     ],
                 ),
                 (
@@ -8685,7 +8780,6 @@ pub(crate) mod tests {
             ("jellyfin", media.join("library/existing")),
             ("radarr", media.join("library/existing")),
             ("sonarr", media.join("library/existing")),
-            ("qbittorrent", media.join("library/existing")),
             ("navidrome", data.join("library/existing")),
             ("lidarr", data.join("library/existing")),
         ] {
@@ -8705,6 +8799,7 @@ pub(crate) mod tests {
             ("navidrome", media.join("library/existing")),
             ("jellyfin", data.join("library/existing")),
             ("seerr", media.join("library/existing")),
+            ("qbittorrent", media.join("library/existing")),
         ] {
             assert_eq!(
                 refused(&theirs(name, &folder, "rslave"), name),

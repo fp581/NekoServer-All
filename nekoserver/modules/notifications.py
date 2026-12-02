@@ -15,7 +15,16 @@ import sys
 
 import native_runtime
 import outside_request
-from neko_common import SHARED, VERSION, atomic_json, safe_path, check_units, write_units, whole_number
+from neko_common import (
+    SERVICE_SANDBOX,
+    SHARED,
+    VERSION,
+    atomic_json,
+    safe_path,
+    check_units,
+    write_units,
+    whole_number,
+)
 
 DEPENDENCIES = ['dashboard']
 DESCRIPTION = 'Background ntfy alerts, grouped retries and recovery notices (Rust)'
@@ -23,6 +32,7 @@ PRIVATE_CONFIG = SHARED['private_settings']['notifications']
 # What the alert worker last managed (notify.rs writes it): "fail" while alerts don't get
 # through, which the dashboard shows as "Phone alerts are not being delivered".
 DELIVERY = '/run/nekoserver-notifications/delivery.json'
+TEST_UNIT = 'nekoserver-notifications-test.service'
 
 
 def options(config):
@@ -354,21 +364,40 @@ def test_alert(context, address, token, prompt=None, result=None):
     return None
 
 
+# The alerts' own user (systemd's, made while they run), the same for the timer's runs and
+# for the test you start by hand, so both keep the one record.
+ALERTS_USER = 'nekoserver-alerts'
+
+
+def service(binary, config, description, command):
+    """An alerts service: a user of its own (it reads the dashboard's readings and sends
+    HTTPS requests), with a copy of the root-only settings file systemd hands it
+    (LoadCredential), which the runtime reads. Its folders are systemd's own for such a
+    user, in /var/lib/private and /run/private (the names in /var/lib and /run are links)."""
+    return (
+        f'[Unit]\nDescription=NekoServer {description}\n'
+        'Wants=nekoserver-dashboard-collect.service\nAfter=nekoserver-dashboard-collect.service network-online.target\n'
+        f'[Service]\nType=oneshot\nDynamicUser=yes\nUser={ALERTS_USER}\nUMask=0077\n'
+        'StateDirectory=nekoserver-notifications\nStateDirectoryMode=0700\n'
+        'RuntimeDirectory=nekoserver-notifications\nRuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n'
+        f'LoadCredential=config:{config}\n'
+        f'ExecStart={binary} notify --config {config} {command}'
+        '--state /var/lib/private/nekoserver-notifications --runtime /run/private/nekoserver-notifications\n'
+        'TimeoutStartSec=45\nNoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\n'
+        'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+        'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\n'
+        + SERVICE_SANDBOX
+        + 'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+    )
+
+
 def definitions(binary, config):
     return {
-        'nekoserver-notifications.service': (
-            '[Unit]\nDescription=NekoServer background health notifications\n'
-            'Wants=nekoserver-dashboard-collect.service\nAfter=nekoserver-dashboard-collect.service network-online.target\n'
-            '[Service]\nType=oneshot\nUser=root\nUMask=0077\n'
-            'StateDirectory=nekoserver-notifications\nStateDirectoryMode=0700\n'
-            'RuntimeDirectory=nekoserver-notifications\nRuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n'
-            f'ExecStart={binary} notify --config {config} --snapshot /run/nekoserver-dashboard/status.json '
-            '--state /var/lib/nekoserver-notifications --runtime /run/nekoserver-notifications\n'
-            'TimeoutStartSec=45\nNoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\n'
-            'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
-            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n'
-            'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+        'nekoserver-notifications.service': service(
+            binary, config, 'background health notifications', '--snapshot /run/nekoserver-dashboard/status.json '
         ),
+        # The test message on your phone (NOTIFICATIONS.md): started by hand only.
+        TEST_UNIT: service(binary, config, 'phone alerts test message', '--test '),
         'nekoserver-notifications.timer': (
             '[Unit]\nDescription=NekoServer scheduled health notifications\n'
             '[Timer]\nOnBootSec=90s\nOnUnitInactiveSec=60s\n'
@@ -486,7 +515,7 @@ def install(context, address, token=''):
         raise RuntimeError('Invalid private notification destination or token')
     project = Path(__file__).resolve().parents[1]
     binary = native_runtime.deploy(
-        project, context.config, Path('/usr/local/lib/nekoserver-notifications') / ('v' + VERSION)
+        project, context.config, Path('/usr/local/lib/nekoserver-notifications') / ('v' + VERSION), any_user=True
     )
     if not shutil.which('curl'):
         raise RuntimeError('Install curl and system CA certificates before enabling HTTPS delivery')

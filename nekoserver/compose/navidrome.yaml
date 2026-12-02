@@ -38,6 +38,8 @@ services:
       - no-new-privileges:true
     networks:
       - neko-media
+    cap_drop:
+      - ALL
 networks:
   neko-media:
     external: true

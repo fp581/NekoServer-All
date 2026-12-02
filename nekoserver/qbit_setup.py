@@ -155,6 +155,15 @@ def share_limits(preferences):
     return dict(SHARE_LIMITS)
 
 
+def no_upnp(preferences):
+    """The preference change that stops qBittorrent opening ports on the router by itself
+    (UPnP / NAT-PMP), or {} when it is off already (or the answer has no such setting).
+    The one port other peers may reach is the peer port setup publishes on purpose."""
+    if preferences.get('upnp', False) is False:
+        return {}
+    return {'upnp': False}
+
+
 def retained(verified, actual, changes, categories, desired):
     """qBittorrent kept what setup asked for: the download folders, automatic mode (when
     Lidarr needs it) and each category's folder."""
@@ -164,6 +173,7 @@ def retained(verified, actual, changes, categories, desired):
         and ('temp_path' not in changes or path(verified.get('temp_path', '')) == changes['temp_path'])
         and ('music' not in categories or verified.get('auto_tmm_enabled') is True)
         and ('max_ratio_enabled' not in changes or verified.get('max_ratio_enabled') is True)
+        and ('upnp' not in changes or verified.get('upnp') is False)
         and all(c in actual and category_ok(c, path(actual[c].get('savePath', '')), desired) for c in categories)
     )
 
@@ -207,6 +217,7 @@ def configure(username, password, apply=False, categories=('tv', 'movies', 'musi
         # This changes only how new torrents start; existing torrents keep their mode.
         changes.update(automatic_mode(preferences, categories))
         changes.update(share_limits(preferences))
+        changes.update(no_upnp(preferences))
         fix = category_fixes(client, existing, categories, desired)
         output('qBittorrent: login verified; download paths/categories ' + ('APPLY' if apply else 'PREVIEW'))
         if apply:

@@ -44,8 +44,13 @@ class OrderTests(unittest.TestCase):
         self.assertIn('/run/reboot-required', script)  # Debian/Ubuntu: restart before changes
         import host
 
-        for name in ('docker', 'docker-compose', 'tailscale', 'caddy', 'samba', 'qrencode'):
+        for name in ('docker', 'docker-compose', 'tailscale', 'qrencode'):
             self.assertIn(name, host.APP_PACKAGES)
+        # Only when shared folders or the home gateway are wanted: their own steps install them.
+        for name in ('caddy', 'samba'):
+            self.assertNotIn(name, host.APP_PACKAGES)
+        self.assertIn("family.install(['samba'])", (ROOT / 'modules/samba.py').read_text())
+        self.assertIn("family.install(['caddy'])", (ROOT / 'gateway_tools.py').read_text())
 
     def test_missed_weekly_backups_run_at_next_start(self):
         for name in ('photo_backup.py', 'photo_preservation.py'):
