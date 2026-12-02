@@ -1561,3 +1561,84 @@ class MonitorCardTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class DownloadVpnCardTests(unittest.TestCase):
+    """The Downloads through a VPN card on the Apps page (DOWNLOAD-VPN.md)."""
+
+    def card(self, vpn, **asked):
+        return page(['vpnCard', {'status': status(download_vpn=vpn), **asked}])[0]
+
+    def test_up_it_says_so_with_the_address_it_shows_outside(self):
+        said = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'address': '185.159.157.9'})
+        words = said['words']
+        self.assertIn('Connected', words)
+        self.assertIn('Outside, downloads come from 185.159.157.9, not your home address.', words)
+        self.assertIn('VPN file: WireGuard.', words)
+        self.assertIn('Free VPN plans usually forbid', words)
+        self.assertIn('Switch off', words)
+        self.assertIn('Use this file', words)
+
+    def test_down_it_says_downloads_are_stopped_and_nothing_leaves_from_home(self):
+        words = self.card({'state': 'down', 'on': True, 'wanted': True, 'file': 'openvpn'})['words']
+        self.assertIn('Not connected', words)
+        self.assertIn('downloads are stopped until it connects', words)
+        self.assertIn('Nothing goes out from your home address', words)
+
+    def test_streaming_in_jellyfin_is_said_to_use_the_home_address_with_how_to_switch_it_off(self):
+        words = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'streaming': True})['words']
+        self.assertIn("doesn't use this VPN: what it streams still comes from your home address", words)
+        self.assertIn('P2P Stream and choose Disable', words)
+        self.assertIn('"streaming": false under "onboarding"', words)
+        self.assertNotIn('P2P Stream', self.card({'state': 'off', 'file': None})['words'])
+
+    def test_off_without_a_file_it_offers_only_the_file(self):
+        said = self.card({'state': 'off', 'on': False, 'wanted': False, 'file': None})
+        self.assertIn('Off', said['words'])
+        self.assertIn('qBittorrent downloads from your home address.', said['words'])
+        self.assertIn('VPN file: none yet.', said['words'])
+        self.assertNotIn('Switch on', said['words'])
+        self.assertIn('Use this file and switch on', said['words'])
+
+    def test_no_card_without_qbittorrent_and_no_buttons_with_the_drive_away(self):
+        self.assertIsNone(page(['vpnCard', {'status': status()}])[0])
+        words = self.card({'state': 'unknown'})['words']
+        self.assertIn('Not known while the apps drive is away.', words)
+        self.assertNotIn('Use this file', words)
+
+    def test_the_switch_sends_on_or_off(self):
+        said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='Switch on')
+        self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
+        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, press='Switch off')
+        self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'off'}])
+
+    def test_a_new_file_is_sent_with_its_login_and_the_password_is_cleared(self):
+        text = 'client\nremote 1.2.3.4 1194\nauth-user-pass\n'
+        said = self.card(
+            {'state': 'off', 'wanted': False, 'file': None},
+            file={'text': text},
+            user='me',
+            password='secret',
+        )
+        self.assertEqual(
+            said['sent'][0],
+            ['/api/control/download-vpn', {'file': text, 'switch': 'on', 'user': 'me', 'password': 'secret'}],
+        )
+        self.assertEqual(said['password'], '')
+        # No login typed: none is sent (the one kept before is used).
+        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, file={'text': '[Interface]\n'})
+        self.assertEqual(said['sent'][0][1], {'file': '[Interface]\n', 'switch': 'on'})
+
+    def test_no_file_or_one_too_big_is_said_and_nothing_sent(self):
+        said = self.card({'state': 'off', 'file': None}, file={})
+        self.assertEqual(said['sent'], [])
+        self.assertIn('Choose the file you downloaded', said['said'])
+        said = self.card({'state': 'off', 'file': None}, file={'text': 'x', 'size': 40000})
+        self.assertEqual(said['sent'], [])
+        self.assertIn('too big for a VPN file', said['said'])
+
+    def test_its_alert_opens_the_vpns_own_guide(self):
+        alert = {'id': 'download-vpn:down', 'level': 'warning', 'title': 'Downloads stopped', 'detail': 'x'}
+        issues = page(['issueDetails', status(alerts=[alert])])[0]
+        self.assertEqual([i['guide'] for i in issues if i['id'] == 'download-vpn:down'], ['vpn'])

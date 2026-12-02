@@ -699,6 +699,7 @@ const ALERT_GUIDES = [
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
   [id => id.startsWith('job:') || id === 'backup-key', 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
+  [id => id.startsWith('download-vpn:'), 'vpn'],
   [id => id.includes('heartbeat'), 'heartbeat'],
   [id => id.includes('notif'), 'notifications'],
   [id => id.includes('media') || id.startsWith('app:'), 'apps'],
@@ -1758,13 +1759,129 @@ function streamingKeyCard(s) {
   );
   return card;
 }
+/* Downloads through a VPN (DOWNLOAD-VPN.md): qBittorrent's whole traffic and Prowlarr's
+ * searches go through the person's VPN provider, with a kill switch. The card says whether
+ * it is up and the address it shows outside, switches it on or off and takes a new VPN
+ * file; the server checks the file and keeps it where only the system can read it. */
+const VPN_FILE_MAX = 32 * 1024; // shared.json "download_vpn" "max_file_bytes"
+const VPN_STREAMING =
+  'Streaming in Jellyfin (the P2P Stream plugin) has a torrent engine of its own inside Jellyfin and doesn\'t use this VPN: what it streams still comes from your home address. To stop that, switch streaming off: in Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable, and set "streaming": false under "onboarding" in my-config.json so setup leaves it off.';
+const VPN_FREE_PLANS =
+  'Free VPN plans usually forbid downloads like these (torrents) and are slow: use a paid plan that allows them.';
+/* The VPN's state: [badge class, badge word, sentence]. */
+function vpnState(v) {
+  const address = text(v.address);
+  return firstOf(
+    [
+      [v.state === 'unknown', ['unknown', 'Not known', 'Not known while the apps drive is away.']],
+      [v.changing, ['running', 'Changing', 'qBittorrent is being set up again. This takes a minute.']],
+      [
+        v.state === 'up',
+        [
+          'healthy',
+          'Connected',
+          address
+            ? 'Outside, downloads come from ' + address + ', not your home address.'
+            : 'Downloads come from the VPN, not your home address.'
+        ]
+      ],
+      [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
+      [
+        v.state === 'down',
+        [
+          'critical',
+          'Not connected',
+          'The VPN is on but not connected: downloads are stopped until it connects. Nothing goes out from your home address.'
+        ]
+      ],
+      [v.wanted && !v.file, ['warning', 'No file', 'Switched on, but no VPN file is kept yet: add one below.']]
+    ],
+    ['neutral', 'Off', 'qBittorrent downloads from your home address.']
+  );
+}
+function vpnCard(s) {
+  const v = object(s?.download_vpn);
+  if (!s?.download_vpn) return null;
+  const card = el('div', 'card download-vpn'),
+    [level, word, said] = vpnState(v);
+  card.append(el('strong', '', 'Downloads through a VPN'), badge(level, word), el('p', '', said));
+  if (text(v.message)) card.append(longText('', text(v.message)));
+  card.append(
+    el(
+      'p',
+      'muted',
+      'VPN file: ' + ({ wireguard: 'WireGuard', openvpn: 'OpenVPN' }[v.file] || 'none yet') + '. ' + VPN_FREE_PLANS
+    )
+  );
+  if (v.streaming) card.append(el('p', 'muted', VPN_STREAMING));
+  if (v.state === 'unknown') return card;
+  const on = v.wanted === true,
+    actions = el('div', 'update-actions');
+  if (on || v.file) {
+    actions.append(
+      button(on ? 'Switch off' : 'Switch on', () =>
+        withPin(() =>
+          appAction(
+            'download-vpn',
+            { switch: on ? 'off' : 'on' },
+            on ? 'Switching the download VPN off…' : 'Switching the download VPN on…'
+          )
+        )
+      )
+    );
+  }
+  card.append(actions, vpnFileForm(on));
+  return card;
+}
+/* A new VPN file (and the login an OpenVPN file may ask for): sent once, then cleared. */
+function vpnFileForm(on) {
+  const form = el('form', 'update-actions'),
+    file = el('input'),
+    user = el('input'),
+    password = el('input');
+  Object.assign(file, { type: 'file', accept: '.conf,.ovpn' });
+  Object.assign(user, { type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 256 });
+  Object.assign(password, { type: 'password', autocomplete: 'off', maxLength: 256 });
+  const field = (label, input) => {
+    const l = el('label', 'field', label);
+    l.append(input);
+    return l;
+  };
+  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch on');
+  send.type = 'submit';
+  form.append(
+    field('VPN file from your provider (.conf or .ovpn)', file),
+    field('Username (only if the OpenVPN file asks for one)', user),
+    field('Password', password),
+    send
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const chosen = file.files?.[0];
+    if (!chosen) {
+      toast('Choose the file you downloaded from your VPN provider first.');
+      return;
+    }
+    if (chosen.size > VPN_FILE_MAX) {
+      toast('This file is too big for a VPN file. Give the WireGuard or OpenVPN file of one server.');
+      return;
+    }
+    const body = { file: await chosen.text(), switch: 'on' };
+    if (user.value || password.value) Object.assign(body, { user: user.value, password: password.value });
+    password.value = '';
+    withPin(() => appAction('download-vpn', body, 'Checking the VPN file…'));
+  });
+  return form;
+}
 function renderApps() {
   const s = state.status,
     old = statusStale();
   const shown = s ? shownApps(s, state.route === 'home') : [];
   const key = state.route === 'home' ? null : streamingKeyCard(s);
+  const vpn = state.route === 'home' ? null : vpnCard(s);
   put('apps', [
     ...(key ? [key] : []),
+    ...(vpn ? [vpn] : []),
     ...(shown.length ? shown.map(app => appCard(app, old)) : [empty(noAppsMessage(s))])
   ]);
   $('app-access-note').textContent =
@@ -7526,6 +7643,19 @@ const GUIDES = {
     unit: 'docker.service',
     extra: 'sudo docker ps -a',
     setup: true
+  },
+  vpn: {
+    title: 'Downloads stopped: the download VPN is not connected',
+    intro:
+      'While the VPN is down, qBittorrent sends nothing (the kill switch), so nothing is downloaded from your home address.',
+    steps: [
+      'Open Your apps and look at the Downloads through a VPN card: it says what the server knows.',
+      'Check that your VPN plan is still active and allows torrents: free plans usually forbid them.',
+      'Download a fresh WireGuard or OpenVPN file from your provider and give it on that card: servers and keys change.',
+      'To download without the VPN for now, press Switch off on that card.'
+    ],
+    unit: 'docker.service',
+    extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
   },
   startup: {
     title: 'Get a service running again',

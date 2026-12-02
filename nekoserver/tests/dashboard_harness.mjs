@@ -114,7 +114,8 @@ const DETAILED = new Set([
   'libraryMember',
   'libraryAdd',
   'libraryAdded',
-  'libraryPick'
+  'libraryPick',
+  'vpnCard'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -146,7 +147,9 @@ const ASK_PAGE = [
   'libraryAddCard',
   'libraryAddedCard',
   'libraryShares',
-  'fileTarget'
+  'fileTarget',
+  // The Downloads through a VPN card (vpnCard below).
+  'vpnCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -780,6 +783,40 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
   await settle();
   app.NEST.found = {};
   return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
+};
+
+/* The Downloads through a VPN card on the Apps page, for a reading: every word it shows,
+   then (when asked) a button pressed or a VPN file given, and what that sent.
+   argument: {status, press: a button's words, file: {text, size}, user, password}. */
+SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true, message: 'Done.' }));
+  // The page's look at the control service after a change never answers here: it would
+  // draw the whole page, which this stand-in does not have.
+  const answered = globalThis.fetch;
+  globalThis.fetch = (path, options) => (path === '/api/control' ? new Promise(() => {}) : answered(path, options));
+  const card = app.vpnCard(status);
+  if (!card) return null;
+  const words = shown(card);
+  if (press) await buttonNamed(card, press).clicked();
+  if (file) {
+    const form = find(card, n => n.tag === 'form');
+    const input = type => find(form, n => n.tag === 'input' && n.type === type);
+    input('file').files =
+      file.text === undefined ? [] : [{ size: file.size ?? file.text.length, text: async () => file.text }];
+    input('text').value = user ?? '';
+    input('password').value = password ?? '';
+    await form.clicked({ preventDefault() {} });
+    await settle();
+    return {
+      words,
+      sent,
+      password: input('password').value,
+      said: globalThis.document.getElementById('toast').textContent
+    };
+  }
+  await settle();
+  return { words, sent };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */
