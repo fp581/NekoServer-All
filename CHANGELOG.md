@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Licence
+- **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
+
 ## v2.0.0-rc.1
 
 The first release candidate of 2.0.0: the four fixes still due, and nothing new.

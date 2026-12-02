@@ -1,6 +1,6 @@
 # Bundled native dependencies
 
-Cargo.lock records exact dependency versions. License/copyright files from the installed build dependencies and Rust toolchain are reproduced under licenses/. These notices apply to those dependencies and do not assign a license to NekoServer itself.
+Cargo.lock records exact dependency versions. License/copyright files from the installed build dependencies and Rust toolchain are reproduced under licenses/. These notices apply to those dependencies; NekoServer itself is under the GNU General Public License, version 3 (LICENSE at the top of the project).
 
 - ahash-0.8.12
 - aho-corasick-1.1.5
