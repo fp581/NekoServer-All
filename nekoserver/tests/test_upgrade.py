@@ -107,7 +107,7 @@ class UpgradeTests(unittest.TestCase):
     def journal_phase(self):
         return json.loads(self.journal.read_text())['phase'] if self.journal.exists() else None
 
-    def upgrade(self, setup, check=lambda: None, payload=None, tag=NEWER):
+    def upgrade(self, setup, check=lambda: None, payload=None, tag=NEWER, **more):
         return upgrade.upgrade(
             tag,
             self.settings,
@@ -117,6 +117,7 @@ class UpgradeTests(unittest.TestCase):
             check=check,
             journal=self.journal,
             lock=self.dir / 'setup.lock',
+            **more,
         )
 
     def test_a_beta_tag_is_read_either_way_it_is_written(self):
@@ -320,6 +321,73 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.ran, [])
         self.assertFalse(self.journal.exists())
         self.assertIn('waits for a restart', self.said[-1])
+
+    def unfinished_monthly_update(self, finished):
+        """A monthly update left unfinished (its record there), and a stand-in for the
+        newer release's  install.sh --finish-update  that finishes it, or not."""
+        monthly = self.dir / 'maintenance-resume.json'
+        monthly.write_text('{}')
+        patched = mock.patch.object(upgrade, 'MAINTENANCE_JOURNAL', str(monthly))
+        patched.start()
+        self.addCleanup(patched.stop)
+        asked = []
+
+        def finish(argv, cwd, **kwargs):
+            asked.append((argv[2:], Path(cwd).name, kwargs['env'].get('NEKOSERVER_KEEP_SYSTEM'), self.journal_phase()))
+            if finished:
+                monthly.unlink()
+            return subprocess.CompletedProcess(argv, 0 if finished else 2)
+
+        return finish, asked
+
+    def test_an_unfinished_monthly_update_is_finished_by_the_newer_release_first(self):
+        """1.2.4's monthly update could never finish (Byparr's health check), and the
+        upgrade to the release with the fix was refused while it was unfinished: the
+        server stayed stuck until --finish-update was run by hand (a real server, 1.2.8)."""
+        finish, asked = self.unfinished_monthly_update(finished=True)
+        downloads = []
+        get = lambda url, what, limit, timeout: downloads.append(url) or release(NEWER)  # noqa: E731
+        code = upgrade.upgrade(
+            NEWER,
+            self.settings,
+            out=self.said.append,
+            get=get,
+            setup=self.setup(0),
+            check=lambda: None,
+            journal=self.journal,
+            lock=self.dir / 'setup.lock',
+            finish_run=finish,
+        )
+        self.assertEqual(code, 0)
+        # Finished from the newer release's own folder, before the upgrade's record, so
+        # app updates and the way back of the monthly update never wait for it.
+        self.assertEqual(asked, [(['--finish-update'], 'nekoserver', '1', None)])
+        self.assertEqual(self.ran, [('nekoserver', 'neko', 'installing')])
+        self.assertEqual(len(downloads), 1)  # the same download goes on: its runtime is built once
+        self.assertIn(f'NekoServer {NEWER} is installed and checked', self.said)
+
+    def test_a_monthly_update_the_newer_release_cannot_finish_stops_the_upgrade(self):
+        finish, asked = self.unfinished_monthly_update(finished=False)
+        self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 2)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(self.ran, [])
+        self.assertFalse(self.journal.exists())
+        self.assertIn('could not be finished', self.said[-1])
+
+    def test_a_lock_taken_after_the_first_look_never_skips_the_finish(self):
+        # The second look asked nothing_at_work again: a lock taken in between came first
+        # in its answer, and the upgrade went on over the unfinished monthly update.
+        finish, asked = self.unfinished_monthly_update(finished=True)
+        looks = iter([None, 'The backups are at work'])
+        with mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(looks, None)):
+            self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 0)
+        self.assertEqual(len(asked), 1)
+
+    def test_setup_at_work_is_waited_for_before_a_monthly_update_is_finished(self):
+        finish, asked = self.unfinished_monthly_update(finished=True)
+        with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
+            self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 2)
+        self.assertEqual(asked, [])
 
     def test_a_good_release_is_set_up_and_checked(self):
         self.assertEqual(self.upgrade(self.setup(1)), 0)  # 1: a step still waits for you

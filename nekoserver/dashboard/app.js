@@ -5522,6 +5522,47 @@ function confirmUpgrade(tag) {
     )
   );
 }
+/* How far an upgrade at work is (1.2.8): its stage, one of four, and while the background
+ * program is compiled (most of an upgrade's time), the crates compiled of those to
+ * compile. The share of the bar each stage takes is about the time it takes on a server.
+ * Null while there is nothing to say yet, or for the way back after a failure. */
+const UPGRADE_STAGES = 4;
+function upgradeStage(p) {
+  if (!p || typeof p !== 'object') return null;
+  const runtime = object(p.runtime);
+  if (p.phase === 'downloading') return { step: 1, words: 'Downloading the release', percent: 3 };
+  if (p.phase === 'verifying') return { step: 4, words: 'Checking that every app and service runs it', percent: 95 };
+  if (p.phase !== 'installing') return null;
+  if (runtime.state === 'ready') {
+    return { step: 3, words: 'Setting up the apps and services', percent: 75 };
+  }
+  if (runtime.state === 'building' && numeric(runtime.crates_done) && numeric(runtime.crates_total)) {
+    const done = Math.min(runtime.crates_done, runtime.crates_total);
+    return {
+      step: 2,
+      words: 'Building the background program: ' + done + ' of ' + runtime.crates_total + ' crates compiled',
+      percent: 5 + Math.floor((65 * done) / Math.max(runtime.crates_total, 1))
+    };
+  }
+  return { step: 2, words: 'Getting the background program ready', percent: 5 };
+}
+function upgradeProgress(p) {
+  const stage = upgradeStage(p);
+  if (!stage) return null;
+  const box = el('div', 'upgrade-progress');
+  const bar = meter(stage.percent);
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
+  bar.setAttribute('aria-valuenow', String(stage.percent));
+  bar.setAttribute('aria-label', 'Upgrade progress');
+  box.append(
+    el('p', '', 'Upgrading to ' + text(p.to, 'the new release') + ': step ' + stage.step + ' of ' + UPGRADE_STAGES),
+    bar,
+    el('p', 'section-note', stage.words + '. This page updates about once a minute.')
+  );
+  return box;
+}
 /* An upgrade is at work: the reading says so, or one was started here and no reading
  * since has come (seen on a VM: for a minute after Upgrade, the tab offered the button
  * again). Reading times are the server's, so a phone's clock doesn't matter. */
@@ -5630,6 +5671,8 @@ function nekoserverTab(s) {
         'An upgrade is at work (or one that was cut off is being put right). App updates and the monthly check wait for it.'
       )
     );
+    const progress = upgradeProgress(r.upgrade_progress);
+    if (progress) nodes.push(progress);
   } else if (next.tag) {
     const card = el('div', 'card');
     card.append(

@@ -37,6 +37,7 @@ const CALLS = new Set([
   'gettingStarted',
   'companionWords',
   'upgradeAtWork',
+  'upgradeStage',
   'assistantSetUp',
   'askItem',
   'shownAnswer',

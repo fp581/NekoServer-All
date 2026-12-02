@@ -101,8 +101,9 @@ def below(folder, *parts):
 def unit_versions(units):
     """The releases NekoServer's installed schedules and services run from: each names
     its release's folder (/v0.49.0/). On the system disk, so they are found with the app
-    drive unplugged too. Returns (whether any is installed, the releases named)."""
-    found, any_unit = set(), False
+    drive unplugged too. Returns (whether any is installed, the release each unit names,
+    once per unit, sorted)."""
+    found, any_unit = [], False
     try:
         listed = sorted(Path(units).glob('nekoserver-*'))
     except OSError:
@@ -113,7 +114,7 @@ def unit_versions(units):
             text = unit.read_text(errors='replace') if unit.is_file() else ''
         except OSError:
             continue
-        found.update(tuple(int(n) for n in match) for match in RELEASE_IN_UNIT.findall(text))
+        found.extend({tuple(int(n) for n in match) for match in RELEASE_IN_UNIT.findall(text)})
     return any_unit, sorted(found)
 
 
@@ -337,12 +338,19 @@ def server_there(seen):
 
 
 def installed_version(seen):
-    """The release the server runs: the newest its schedules name, else the newest setup
-    kept on the app drive. None when neither says."""
-    for versions in (seen['unit_versions'], seen['kept_versions']):
-        if versions:
-            return versions[-1]
-    return None
+    """The release the server runs: the one most of its schedules and services name (on a
+    tie, the older one), else the newest setup kept on the app drive. None when neither
+    says.
+
+    Not the newest one named: `install.sh --finish-update` from a newer folder points the
+    three services that finish a monthly update at that newer release and sets up nothing
+    else, so "the newest" said "NekoServer 1.2.7 is set up on this PC" while every other
+    service still ran 1.2.4, and the update was not offered (1.2.8, a real server)."""
+    named = seen['unit_versions']
+    if named:
+        return max(sorted(set(named)), key=named.count)
+    kept = seen['kept_versions']
+    return kept[-1] if kept else None
 
 
 def cut_off(seen):

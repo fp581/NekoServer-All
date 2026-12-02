@@ -8,8 +8,10 @@ the page stops nothing.
 
 What it does, in order (a record in /etc/nekoserver-backups/upgrade.json says how far
 it got, so a power cut at any point is put right at the next start):
-1. Checks nothing else is at work: no setup, no unfinished app update or monthly check,
-   no other upgrade. App updates and the monthly check wait while the record is there.
+1. Checks nothing else is at work: no setup, no other upgrade. App updates and the
+   monthly check wait while the record is there. An unfinished app update or monthly
+   check is finished first by the newer release (its  install.sh --finish-update ), so a
+   fix in that release reaches a server whose own release cannot finish it.
 2. Downloads the release from GitHub (over HTTPS, from this project's tag) and checks it
    names the version it should. Releases are not signed yet: whoever can push a tag to
    the project's GitHub can publish a release (as for `git pull`).
@@ -109,15 +111,19 @@ def read(journal=JOURNAL):
     return read_journal(journal, FORMAT)
 
 
-def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None):
+UNFINISHED_MONTHLY = 'An app update or the monthly check is not finished yet; it is finished by itself first'
+
+
+def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
     """Why the upgrade cannot start now, or None. Setup holds its lock while it runs;
-    an unfinished app update or monthly check is finished first; an upgrade already
-    recorded is not started twice. The backups' lock is tried too: a backup or an app
-    update at work is waited for by setup, but an upgrade would then sit for hours."""
+    an unfinished app update or monthly check is finished first (`monthly`: looked at
+    too); an upgrade already recorded is not started twice. The backups' lock is tried
+    too: a backup or an app update at work is waited for by setup, but an upgrade would
+    then sit for hours."""
     if Path(journal).exists():
         return 'A NekoServer upgrade is already at work (or one was cut off and is being put right)'
-    if Path(maintenance or MAINTENANCE_JOURNAL).exists():
-        return 'An app update or the monthly check is not finished yet; it is finished by itself first'
+    if monthly and Path(maintenance or MAINTENANCE_JOURNAL).exists():
+        return UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
         return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
     return held_lock_reason(
@@ -193,6 +199,40 @@ def download(tag, work, get=fetch):
             f'The download says it is {found[1] if found else "no release"}, not {tag}; nothing was changed'
         )
     return project
+
+
+def finish_monthly_update(tag, work, log_file, get=fetch, run=subprocess.run, maintenance=None):
+    """An unfinished monthly update finished by the newer release, the way
+    `sudo bash install.sh --finish-update` does it by hand: (its folder, None) when it is
+    finished, or (its folder or None, why not). The release is downloaded first; the
+    upgrade then goes on from that same download, so its runtime is not built twice.
+
+    The release that started a monthly update finishes it, but when that release has the
+    bug that keeps it from finishing, it never can, and the upgrade with the fix was
+    refused while it was unfinished: a server stayed stuck until someone ran the newer
+    release's --finish-update by hand (Byparr's health check on 1.2.4, a real server on
+    2026-12-01)."""
+    try:
+        project = download(tag, work, get)
+    except DOWNLOAD_ERRORS as exc:
+        return None, download_words(exc, tag, work)
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1'}
+    with open(log_file, 'ab') as log:
+        code = run(
+            ['bash', str(project / 'install.sh'), '--finish-update'],
+            cwd=project,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+            timeout=6 * 3600,
+            check=False,
+        ).returncode
+    if code or Path(maintenance or MAINTENANCE_JOURNAL).exists():
+        return project, (
+            f'The unfinished monthly update could not be finished by {tag} (what happened is in {log_file})'
+        )
+    return project, None
 
 
 def ssd(config):
@@ -614,7 +654,16 @@ def room_short(config, free=None):
 
 
 def upgrade_held(
-    tag, settings, out=print, get=fetch, setup=run_setup, check=None, journal=JOURNAL, recovery=None, lock=SETUP_LOCK
+    tag,
+    settings,
+    out=print,
+    get=fetch,
+    setup=run_setup,
+    check=None,
+    journal=JOURNAL,
+    recovery=None,
+    lock=SETUP_LOCK,
+    finish_run=subprocess.run,
 ):
     config = json.loads(settings_path(settings).read_text())
     if not numbers(tag) or numbers(tag) <= numbers(VERSION):
@@ -624,7 +673,7 @@ def upgrade_held(
     if short:
         out(short)
         return 2
-    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery) or restart_pending()
+    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
     if busy:
         out(busy + '; the upgrade did not start, nothing was changed. Try again later.')
         return 2
@@ -635,6 +684,17 @@ def upgrade_held(
             f'This release\'s files are not kept on the SSD ({previous}), so there would be no way back; run  sudo bash install.sh  first'
         )
         return 2
+    downloaded = None
+    # Asked of the monthly record itself: asking nothing_at_work again and comparing its
+    # words skipped the finish (and went on with the upgrade over the unfinished update)
+    # whenever something else, a lock taken meanwhile, came first in its answer.
+    if Path(MAINTENANCE_JOURNAL).exists():
+        out(f'A monthly update is not finished; {tag} finishes it first (this can take a while)...')
+        downloaded, problem = finish_monthly_update(tag, work, upgrade_log(work, tag), get, run=finish_run)
+        if problem:
+            out(problem + '; the upgrade did not start. Try again later.')
+            return 2
+        out('The monthly update is finished; the upgrade goes on.')
     account = owner(config)
     before = steps_done(config)
     log_file = upgrade_log(work, tag)
@@ -648,7 +708,7 @@ def upgrade_held(
         units=[unit.name for unit in installed_units()],
     )
     try:
-        project = download(tag, work, get)
+        project = downloaded or download(tag, work, get)
     except DOWNLOAD_ERRORS as exc:
         # A download cut off part-way (a short archive, a connection closed early) is one
         # of these too: the record goes, and app updates and the monthly check go on.
