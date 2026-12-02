@@ -206,5 +206,21 @@ class ServiceRightsTests(unittest.TestCase):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o755, path)
 
 
+class SambaTests(unittest.TestCase):
+    def test_shares_take_smb3_signed_and_encrypted_where_it_can_and_share_no_printer(self):
+        from modules import samba
+
+        text = samba.share_config({'shares': {'Movies': 'library/movies'}}, Path('/mnt/media'), 'neko')
+        glob = text[: text.index('[Movies]')].splitlines()
+        for line in (
+            '   server min protocol = SMB3',
+            '   server signing = mandatory',
+            '   server smb encrypt = desired',
+            '   load printers = no',
+        ):
+            self.assertIn(line, glob)
+        self.assertNotIn('SMB2', text)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -111,7 +111,12 @@ def share_config(settings, media, user, placed=None, apps=None):
         '   hosts deny = ALL',
         '   smb ports = 445',
         '   disable netbios = yes',
-        '   server min protocol = SMB2_10',
+        # SMB3 only (Windows 8, macOS and phones' file apps have it), every request signed,
+        # and the data encrypted for each device that can; no printers are shared.
+        '   server min protocol = SMB3',
+        '   server signing = mandatory',
+        '   server smb encrypt = desired',
+        '   load printers = no',
         '',
     ]
     folders = {name: media / validate_share(name, rel) for name, rel in shares.items()}
