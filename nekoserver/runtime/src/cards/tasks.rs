@@ -1,4 +1,4 @@
-//! The Backup cards page's two longer tasks (0.52.3), run by the card job's own service so
+//! The Backup cards page's two longer tasks, run by the card job's own service so
 //! that they hold the backups' lock and go on when the page is closed:
 //!
 //! - "Take these cards back": the server's own set has no card (the app SSD was replaced,
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn damaged_copies_found_by_a_take_back_are_said_in_plain_words() {
-        // 1.0 round T2-02: "1 copy on the cards no longer match their checksum".
+        // One copy takes the singular ("1 copy ... matches its checksum"), not the plural.
         assert_eq!(
             damaged_words(1),
             " 1 copy on the cards no longer matches its checksum: that file is copied again from the server."

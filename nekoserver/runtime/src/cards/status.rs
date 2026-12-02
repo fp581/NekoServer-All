@@ -57,8 +57,8 @@ impl Place {
 /// (files on the cards, files waiting for one): a file is on the cards when its newest
 /// version there has its size and dates, with a healthy copy. Nothing is read but the
 /// catalogue: the scan already has each file's size and dates. A file no longer on the
-/// server (deleted, or its drive lost) is on the cards too while a card holds it: after
-/// a dead HDD, the dashboard said "0 files on the cards" over cards that held them all.
+/// server (deleted, or its drive lost) still counts as on the cards while a card holds it,
+/// so a dead HDD never makes the dashboard say "0 files on the cards" over full cards.
 pub fn count(cat: &dyn Catalogue, cands: &[Candidate]) -> Result<(u64, u64)> {
     let here: std::collections::HashSet<(&str, &str)> = cands
         .iter()

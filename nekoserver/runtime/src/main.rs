@@ -98,7 +98,7 @@ fn main() {
 }
 /// What runtime/build.py looks for in the binary it copies: the mark it gave this build
 /// (NEKOSERVER_BUILD_MARK), so a binary another build put in a shared build folder is
-/// never copied as this one (deep check plan 210). `--build-mark` shows it.
+/// never copied as this one. `--build-mark` shows it.
 const BUILD_MARK: Option<&str> = option_env!("NEKOSERVER_BUILD_MARK");
 fn entry() -> Result<()> {
     let mut argv = env::args().skip(1);
