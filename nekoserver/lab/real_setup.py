@@ -107,7 +107,7 @@ def setup_finished(data):
 
 
 def jellyfin_can_delete():
-    """Films and shows can be deleted from Jellyfin's apps (1.2.3): its account (abc, the
+    """Films and shows can be deleted from Jellyfin's apps: its account (abc, the
     PUID setup gives it) writes and removes a file in both library folders."""
     for folder in ('/data/movies', '/data/tv'):
         probe = f'{folder}/.nekoserver-delete-check'
