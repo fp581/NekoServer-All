@@ -10,8 +10,8 @@ from neko_common import app_port, local_opener
 
 
 QBITTORRENT_PORT = app_port('qbittorrent')
-# The most one request may take, its answer read whole (an answer dripping a byte at a
-# time kept every read within the socket's timeout, and setup waiting for good).
+# The most one request may take, its answer read whole: an answer dripping a byte at a
+# time keeps every read within the socket's timeout, and would keep setup waiting for good.
 REQUEST_TIME_LIMIT = 60
 # The qBittorrent download-client field that holds the category, per app: each app
 # names it after its own media (there is no field called "category"). Shared by the
@@ -130,10 +130,10 @@ def automatic_mode(preferences, categories=('music',)):
 # or 7 days, whichever comes first. Sonarr, Radarr and Lidarr remove a download (and its
 # files in the downloads folder) only once qBittorrent has stopped it at such a limit
 # (their qBittorrent client: "pausedUP"/"stoppedUP" and the limit reached), and
-# qBittorrent has no limit unless one is set: every download was shared for good. Its
-# files then stayed in the downloads folder: a second full copy where films are copied
-# into a folder of the person's, and with hard links the space of every film or episode
-# deleted or replaced by a better copy was never freed. The drive filled over the months.
+# qBittorrent has no limit unless one is set: without one every download is shared for
+# good and its files stay in the downloads folder. That is a second full copy where films
+# are copied into a folder of the person's, and with hard links the space of every film or
+# episode deleted or replaced by a better copy is never freed: the drive fills over months.
 SHARE_LIMITS = {
     'max_ratio_enabled': True,
     'max_ratio': 2,

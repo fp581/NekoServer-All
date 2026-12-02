@@ -1,9 +1,9 @@
 """What the extras page of setup shows for the AI assistant, the TV, and a change of the
-phone-alert topic (wizard specification P06, parts C, D and the last lines of A).
+phone-alert topic.
 
 Plain functions that only look and describe; the two that save something say so in their
-names (choose_assistant, record_tv_test). The alert test and the outage test of parts A
-and B are in modules/notifications.py and modules/heartbeat.py.
+names (choose_assistant, record_tv_test). The phone-alert test and the outage test are in
+modules/notifications.py and modules/heartbeat.py.
 """
 
 import json
@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from modules import assistant, notifications, tv
 from neko_common import atomic_json, media_group, safe_path
 
-# ----- C: the AI assistant's model
+# ----- The AI assistant's model
 
 PLAIN_NAMES = ('Small', 'Medium', 'Large')  # the models of assistant.MODELS, smallest first
 LATER = 'later'
@@ -170,7 +170,7 @@ def choose_assistant(ctx, choice):
     return {'status': 'chosen', 'model': choice}
 
 
-# ----- D: the TV
+# ----- The TV
 
 # What a person has to do themselves; setup opens the right window for each and waits.
 TV_NOT_AUTOMATIC = (
@@ -323,7 +323,7 @@ def record_tv_test(config, test, result, now=None):
     return tv_tests(config)
 
 
-# ----- A: a change of the phone-alert topic, shown without showing it
+# ----- A change of the phone-alert topic, shown without showing it
 
 HIDDEN = '…'
 

@@ -67,9 +67,9 @@ def profiles(value):
     return values
 
 
-# The request profiles setup picks for Seerr without asking, in this order (the user:
-# nothing is asked after the one approval that does not need the running server); the
-# first profile the app lists when it has none of them. They can be changed in Seerr.
+# The request profiles setup picks for Seerr without asking, in this order, because
+# nothing is asked after the one approval at the start; when the app has none of them,
+# the first profile it lists. They can be changed in Seerr.
 STANDARD_PROFILES = ('HD-1080p', 'HD - 720p/1080p', 'Any', 'English')
 
 
@@ -147,11 +147,9 @@ def tested_through_seerr(seerr, app, standard, connection, verify_only):
 
 # Seerr keeps what Sonarr and Radarr told it (their root folders, for an hour) and answers
 # from that; an answer older than ten seconds is given once more while Seerr asks the app
-# again behind it. So the first test after a folder was added to the app does not have
-# it yet (seen on a real server, 1.1.0: "Continue on this drive" for shows on a second
-# Extra drive ended with "Seerr cannot see the expected Arr root folder/base URL", and
-# requests stayed on the folder that had just become read-only). The app itself has the
-# folder by then (checked before), so the test is asked again, a few seconds apart.
+# again behind it. So the first test after a folder was added to the app may not show it
+# yet. The app itself has the folder by then (checked before), so the test is asked again,
+# a few seconds apart, instead of failing with "Seerr cannot see the expected Arr root folder".
 SEERR_TRIES = 5
 SEERR_WAIT = 3
 
@@ -217,16 +215,12 @@ def existing_verified(app, existing, folders, available, languages):
 
 
 def followed(seerr, app, existing, folders):
-    """NekoServer's own provider, saving requests where they are saved now (1.1.0). The
-    Media folders page said "New films are saved there from now on" for a folder chosen
-    for new downloads, while a film asked for in Seerr, which is how most are asked for,
-    was still saved in the library: the provider kept the folder it was made with, and
-    changing it was left to the person, in Seerr's settings (seen on a real server, with a
-    folder made on an Extra drive). The provider setup made ("NekoServer Radarr") follows
-    when the folder it has is one of NekoServer's own (the library's, or a folder of the
-    person's that took new files before): only its folder is changed. A provider the
-    person made, or one given a folder NekoServer does not know, is theirs and is kept.
-    Returns the provider as it is afterwards."""
+    """NekoServer's own provider, moved to the folder requests are saved in now, so a film
+    asked for in Seerr lands where the Media folders page says new films go. The provider
+    setup made ("NekoServer Radarr") follows when the folder it has is one of NekoServer's
+    own (the library's, or a folder of the person's that took new files before): only its
+    folder is changed. A provider the person made, or one given a folder NekoServer does
+    not know, is theirs and is kept. Returns the provider as it is afterwards."""
     library, directory = folders
     has = str(existing.get('activeDirectory', '')).rstrip('/')
     ours = existing.get('name') == OUR_NAME + app.capitalize()

@@ -1,8 +1,8 @@
 """Signs the server's own web browser in to each app, with the saved logins.
 
 The account step proves a login from Python and throws its session away: the browser on
-the server's desktop never saw it, so every app asked for its password the first time it
-was opened there. This step opens the desktop user's own Firefox without a window, goes
+the server's desktop never sees it, so every app would ask for its password the first time
+it is opened there. This step opens the desktop user's own Firefox without a window, goes
 to each app at the address its shortcut and the dashboard open (http://127.0.0.1:<port>/),
 types the saved login into the app's own sign-in page and checks, from that page, that the
 app now answers as signed in. The browser keeps what the app gave it (its "remember me"
@@ -285,8 +285,8 @@ DONE_SAID = (
 def tell(user, title, words, run=subprocess.run, which=shutil.which):
     """A notification on the person's desktop, when they are signed in to it (their session's
     message bus is there) and the desktop can show one. True when it was handed over.
-    1.1.0, seen on a real PC: Firefox stayed open for days, the job waited without a word,
-    and every app went on asking for its login."""
+    Without it, Firefox could stay open for days while the job waits without a word, and
+    every app goes on asking for its login."""
     bus = Path('/run/user') / str(user.pw_uid) / 'bus'
     if not bus.exists():
         return False
@@ -468,8 +468,8 @@ def main(argv=None):
         desktop.finish_later(config, None, print, own_job=True)
         return 0
     if in_use(user):
-        # Asked once a day, then watched for: closed for a minute is enough (1.1.0; before,
-        # the job looked every five minutes and said nothing, so it never met Firefox closed).
+        # Asked once a day, then watched for: closed for a minute is enough. Looking only
+        # every five minutes, and saying nothing, could miss Firefox ever being closed.
         stamp = Path(config['data_mount']) / ASKED_STAMP
         if ask_to_close(user, stamp):
             print('Browser sign-in: asked on the desktop to close Firefox for a minute')

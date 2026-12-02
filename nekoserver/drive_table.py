@@ -1,4 +1,4 @@
-"""Everything connected to this PC, as setup shows it before it asks for a drive (0.50.0).
+"""Everything connected to this PC, as setup shows it before it asks for a drive.
 
 One table serves every drive question. The terminal prints it and the setup window
 draws it; each role (the app SSD, the media HDD, the USB backup drive) is chosen by a
@@ -48,7 +48,7 @@ ROLES_AHEAD = {}
 # The UUIDs of drives the storage page chose for files or installs while it asks the
 # offline drive (not in the settings until the approval).
 TAKEN_AHEAD = []
-# The drives chosen on the storage page before Back was pressed on the review (1.1.0):
+# The drives chosen on the storage page before Back was pressed on the review page:
 # {'data_ssd': a filesystem's UUID, 'media_hdd': ..., 'usb': ...}. The page asked again
 # starts from them, where they can still have the role (recommended).
 BEFORE_BACK = {}
@@ -57,15 +57,15 @@ LOOK_AGAIN_SAID = (
     'Tip: if a drive is missing from the list below, or you format or plug one in now, type r instead of a '
     'number (in the setup window: Look again) and setup looks at the drives again.'
 )
-# The drives of a group's own given up as lost on the storage page (gate run C17), for the
+# The drives of a group's own given up as lost on the storage page, for the
 # finishing page: {name: {'what': the groups in words, 'apps': [...]}}.
 STARTED_EMPTY = {}
 # The drive-space warnings the person chose to go on with on the storage page, for the
 # drive space step of the same run: {'drives': the drives chosen, 'warned': the drives
 # warned about}. Kept here, not in the step's own file: the installer loads each step as a
 # module of its own (installer.load_modules), so what the wizard wrote into its copy of the
-# step the step never saw, and asked the same question again a minute after the approval
-# (1.1.0, found in a first install in a VM).
+# step the step would never see, and it would ask the same question again a minute after
+# the approval.
 SPACE_ACCEPTED = {}
 
 
@@ -167,7 +167,7 @@ def entry(dev, disk, **more):
         'size_note': '',
         'type': kind_of(disk),
         # The two names a drive brings with it, printed as they are on the terminal: a
-        # label with ESC in it cleared the screen or retitled the window (deep check 228).
+        # label with ESC in it could clear the screen or retitle the window.
         'model': printable(str(dev.get('model') or disk.get('model') or '').strip()),
         'label': printable(dev.get('label') or ''),
         'fstype': dev.get('fstype') or '',
@@ -228,8 +228,8 @@ def shared_rows(config):
     ]
 
 
-# A network share mounted on this PC by hand or by the desktop (gate run C1: the page did
-# not list it at all): listed, with why it is no drive for NekoServer's roles.
+# A network share mounted on this PC by hand or by the desktop: listed, with why it is no
+# drive for NekoServer's roles, so the person is not left wondering where it went.
 NETWORK_FILESYSTEMS = ('nfs', 'nfs4', 'cifs', 'smb3')
 SHARE_NOT_A_DRIVE = (
     'a network share can hold data, not the apps. To use its films, shows or music, give its folder on the '
@@ -510,8 +510,8 @@ def role_of(row, config):
     return 'usb' if config.get('photos', {}).get('external_backup_uuid') == row['uuid'] else None
 
 
-# Said with the disk Linux runs from wherever it can be chosen (0.50.0: a PC with one
-# drive, or with one drive beside it, is a server too).
+# Said with the disk Linux runs from wherever it can be chosen (a PC with one drive, or
+# with one drive beside it, is a server too).
 SYSTEM_DISK = (
     'It is the disk Linux runs from: NekoServer keeps this in a folder of it (/var/lib/nekoserver). If that disk '
     'fails, Linux and what is kept there are lost together, and a disk that fills up stops Linux too. A drive of '
@@ -659,8 +659,8 @@ def backup_verdict(row, config):
 
 
 def backup_size_verdict(row):
-    """Why a drive that could be the offline backup is too small for it, or '' (gate run
-    B4: an 8 GB drive was offered with nothing said)."""
+    """Why a drive that could be the offline backup is too small for it, or '' (so a
+    small drive is never offered with nothing said)."""
     from modules import storage
     from modules.capacity import USB_MIN
 
@@ -765,8 +765,7 @@ def for_window(table, key, config):
 
 def another_drive(key):
     """The drive to connect when none here can have the role: what to buy, in sizes a
-    shop shows (seen on a PC with one disk and too little room on it: the stop said why,
-    not what would let setup go on)."""
+    shop shows, so the stop says what would let setup go on, not only why it stopped."""
     from modules import storage
 
     smallest, recommended = storage.sizes(key)
@@ -858,7 +857,7 @@ def recommended(table, config):
     The media and backups get the biggest drive of their own that can hold them (one in
     this PC before one on a NAS); the apps get an SSD among the others, the
     biggest, else any other drive; the offline backup gets a USB drive that is neither.
-    With three drives that is the layout every server before 0.50.0 has. The disk Linux
+    With three drives that is the classic three-drive layout. The disk Linux
     runs from is recommended only where no drive of its own can have the role; with one
     drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
     an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
@@ -881,8 +880,7 @@ def recommended(table, config):
 def chosen_before_back(table, config):
     """{role: its row} for each role the settings have no drive for and the person chose a
     drive for before pressing Back on the review, while that drive is connected and may
-    still have the role (1.1.0: the page asked again offered setup's own choice, so a
-    drive chosen instead of it had to be found in the list again)."""
+    still have the role: the page asked again offers the person's own choice, not setup's."""
     has = has_role_already(table, config)
     rows = {key: saved_row(table, uuid) for key, uuid in BEFORE_BACK.items() if key in ROLES and uuid}
     return {
@@ -893,11 +891,10 @@ def chosen_before_back(table, config):
 def apps_beside_media(apps, media, config):
     """The apps' drive: the one found, or the media's drive of its own when no other
     drive of its own was found for the apps and that one can hold both. Never a hard
-    disk in place of an SSD Linux runs from (1.1.0): the apps' databases are written to
-    all the time, and on a laptop's hard disk each write took so long that the apps'
-    accounts timed out and Nextcloud never finished installing (seen on a real PC with
-    one SSD, Linux's, and one hard disk). The apps then stay on the SSD, in a folder of
-    it, and the hard disk has the media and the backups."""
+    disk in place of an SSD Linux runs from: the apps' databases are written to all the
+    time, and on a laptop's hard disk each write can take so long that the apps' accounts
+    time out and Nextcloud never finishes installing. The apps then stay on the SSD, in a
+    folder of it, and the hard disk has the media and the backups."""
     if of_its_own(apps) or not of_its_own(media):
         return apps
     if verdict(media, 'data_ssd', config) or shared_verdict(media):
@@ -1056,8 +1053,8 @@ def wait_to_look_again(why, input_fn=None, out_fn=print):
     """No drive here can have a role, on a page that can be made again: said with what to
     do, and waited for. Never returns: LookAgain once the person has formatted or connected
     a drive (Enter, or the window's Look again), or setup stops with the reason (stop,
-    Ctrl+D). 1.1.0: setup stopped at once, and the whole of it had to be run again for a
-    drive formatted a minute later."""
+    Ctrl+D). Waiting here spares running the whole of setup again for a drive formatted a
+    minute later."""
     input_fn = input_fn or input
     out_fn(why.rsplit('\n', 1)[0])
     out_fn(
@@ -1084,8 +1081,8 @@ def none_chosen(skippable, stopped):
 
 def last_time(row, key):
     """What a rerun says about a drive chosen before. One chosen on the storage page of
-    this very run is said as that: "Last time you chose" puzzled a first install, where
-    the choice was a minute old and there was no last time."""
+    this very run is said as that: "Last time you chose" would puzzle a first install,
+    where the choice is a minute old and there was no last time."""
     chosen = brief(row)
     if ROLES_AHEAD.get(key) == row['uuid']:
         return f'As chosen before the approval, {chosen} is {role(key)}.'

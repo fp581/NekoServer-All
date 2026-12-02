@@ -264,7 +264,7 @@ def chosen_numbers(text, count, recommended=()):
 
 
 def ticked_ones(matches, recommended, existing):
-    """The rows ticked when the list opens (the user's decision after the gate): the
+    """The rows ticked when the list opens: the
     recommended ones the live catalogue has, and the sources Prowlarr has already, so
     Continue (or Enter alone) accepts them."""
     have = {(row.get('implementation'), row.get('name')) for row in existing or []}
@@ -509,7 +509,7 @@ def created_indexer(entry, name, key):
     # Cloudflare turned Byparr away (it is stricter with some connections, and Byparr
     # may still be starting); a site already opened through Byparr comes here at once.
     # The source is added all the same, through Byparr: Prowlarr tries it again at
-    # every search, so it is not left to be added by hand (the user, 2026-11-29).
+    # every search, so it is not left to be added by hand.
     made = next((row for row in listed('prowlarr', key, INDEXERS) if already_there([row], entry)), None)
     if made is not None:
         return made  # Prowlarr finished saving it after all
@@ -523,7 +523,7 @@ def created_indexer(entry, name, key):
 # Byparr (compose/prowlarr.yaml, beside Prowlarr) opens such pages as a browser would.
 # Prowlarr uses it as its "FlareSolverr" proxy, for the sources that carry the proxy's
 # tag, so it is given only to the sites Cloudflare guards: every other site is reached
-# directly, as before. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
+# directly. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
 # Seerr asks Sonarr and Radarr, so this is the one place it is needed.
 
 BYPARR_URL = 'http' + '://byparr:8191/'  # on the apps' own network, as in_docker says
@@ -539,16 +539,15 @@ FORCE_SAVE = '?forceSave=true'
 def blocked_by_cloudflare(reason):
     """Prowlarr's words for a site Cloudflare guards: "blocked by CloudFlare Protection",
     or, when Prowlarr already sent it to FlareSolverr (Byparr) by itself and Cloudflare
-    turned that away, "Empty cookies returned by FlareSolverr" (The Pirate Bay, real-apps
-    run of 2026-11-29)."""
+    turned that away, "Empty cookies returned by FlareSolverr" (The Pirate Bay, say)."""
     reason = reason.lower()
     return 'cloudflare' in reason or 'flaresolverr' in reason
 
 
 # Byparr starts its browser after Prowlarr starts it: until then it answers Prowlarr's
 # test of the proxy with "408 RequestTimeout", even with forceSave. Tried this often, this
-# far apart (a minute in all), before the sites behind Cloudflare are left as they are
-# (real-apps run of 2026-11-30: 1337x was left out, the next site a moment later worked).
+# far apart (a minute in all), before the sites behind Cloudflare are left as they are:
+# without it, one site can be left out while the next, a moment later, works.
 BYPARR_TRIES = 5
 BYPARR_WAIT = 15  # seconds
 wait = time.sleep
@@ -605,11 +604,10 @@ CLOUDFLARE_CHECKED = ('appdata', 'prowlarr', 'nekoserver-cloudflare-checked.json
 
 
 def unblock_existing(key, existing, root=None):
-    """Sources added before (a rerun, an upgrade from 1.1.0) that Cloudflare turns away:
-    the Byparr tag added. Tried: the ones Prowlarr marks as failing, and, once each, every
-    one not tried yet (`root`'s record). Only the failing ones were tried before, and a site
-    added by hand on 1.1.0 that had not failed a search yet stayed as it was, so Cloudflare
-    still turned it away after the upgrade (the user, 2026-11-29)."""
+    """Sources added before (a rerun, an upgrade) that Cloudflare turns away: the Byparr
+    tag added. Tried: the ones Prowlarr marks as failing, and, once each, every one not
+    tried yet (`root`'s record), so a site added by hand that has not failed a search yet
+    is not left for Cloudflare to keep turning away."""
     try:
         failing = {row.get('indexerId') for row in listed('prowlarr', key, '/indexerstatus')}
     except RuntimeError:
@@ -696,7 +694,7 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
     if existing or not picker:
         # Prowlarr has sources already (an update, a rerun), or the answer was kept: they
         # stay, and the picker is not shown; it comes only while there are none (an update
-        # asks nothing after the approval, gate run D). The recommended ones it lacks are
+        # asks nothing after the approval). The recommended ones it lacks are
         # added either way.
         if existing:
             print(sources_kept(existing))
@@ -930,7 +928,7 @@ def new_login(app, key, found, username, password, refused=None):
     """Save the current qBittorrent login in the client setup made, then test it. Its other
     settings stay as they are. The app tests a client before it saves it, and qBittorrent
     bans the address of an app that tried an old login too often (a server rebuilt with
-    the old Sonarr's settings, T1-R13): that test is refused until the ban ends, so the
+    the old Sonarr's settings): that test is refused until the ban ends, so the
     save is forced (forceSave) and the test comes after it. A test refused for a ban or a
     login puts the client in `refused`, for clear_ban."""
     entry = copy.deepcopy(found)
@@ -1288,8 +1286,8 @@ def library_host(category, root, media, music=None):
     return safe_path(Path(media) / 'library' / category)
 
 
-# The profile setup picks for Lidarr's music folder, without asking (the user: nothing is
-# asked after the one approval that does not need the running server). Its name in
+# The profile setup picks for Lidarr's music folder, without asking (nothing is asked
+# after the one approval that does not need the running server). Its name in
 # Lidarr; the first one when Lidarr has none of that name. It can be changed in Lidarr.
 STANDARD_PROFILE = 'Standard'
 
@@ -1350,9 +1348,9 @@ KEPT_THERE = {'sonarr': '/series', 'radarr': '/movie', 'lidarr': '/artist'}
 def forget_root_folders(app, key, category, config, apply):
     """The app's root folders at a place under /data/existing that no folder of the
     settings is connected at any more, taken off the app's list when nothing the app
-    keeps is in them (1.1.0, seen on a real server: a folder taken away on the Media
-    folders page stayed in Sonarr as a folder to save new shows in, and what was saved
-    there went into the bare mount folder, which no app plays from). Taking a root folder
+    keeps is in them. Otherwise a folder taken away on the Media folders page stays in
+    Sonarr as a folder to save new shows in, and what is saved there goes into the bare
+    mount folder, which no app plays from. Taking a root folder
     off the list deletes no files. One the app still has films, shows or artists in is
     theirs to sort out and is kept; so is every folder elsewhere. Trouble here is said
     and never fails the step: the folders that are wanted are there by now."""

@@ -70,7 +70,7 @@ def check_locations(config):
     for key, value in places.items() if isinstance(places, dict) else ():
         if key in LOCATIONS and value not in drives and isinstance(storage.get(value), dict):
             raise RuntimeError(f'locations.{key}: ' + not_a_drive(config, value))
-    # "backups" (1.0.1): moved to the media drive or an extra drive from the dashboard.
+    # "backups": moved to the media drive or an extra drive from the dashboard.
     if not isinstance(places, dict) or any(
         k not in (*LOCATIONS, 'backups') or v not in drives or (k, v) == ('backups', 'ssd') for k, v in places.items()
     ):
@@ -207,8 +207,8 @@ FREE_NAMES = ('modules', 'profiles', 'storage', 'drives', 'placement', 'install'
 
 
 def unknown_settings(config, template, where='the settings file'):
-    """A warning for each key no release knows: a mistyped one ("media.servics") was
-    taken silently and its setting left at the default (deep check 292). Inside a group
+    """A warning for each key no release knows, so a mistyped one ("media.servics") is not
+    taken silently with its setting left at the default. Inside a group
     only a key close to a known one is named, since setup itself saves answers
     ("wanted") under any group."""
     import difflib
@@ -265,7 +265,7 @@ def _time(value):
 KNOWN_STEPS = 'profile_steps_known'
 # Settings files made before that record existed (before 0.39.5): the release each step
 # joined the template's profiles, so a step the file's release already had (and you took
-# out) stays out. Steps added from now on are found through the record instead.
+# out) stays out. Steps added later are found through the record instead.
 STEP_ADDED = {
     'account_credentials': (0, 21, 0),
     'accounts': (0, 21, 0),

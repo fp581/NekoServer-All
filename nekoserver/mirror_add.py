@@ -1,4 +1,4 @@
-"""Job D of the Drives page (1.0.1 contract §7): a mirror that lost a drive gets its
+"""Job D of the Drives page: a mirror that lost a drive gets its
 replacement from the dashboard.
 
 storage_jobs.py runs it as root (`run` for the job, `resume` at boot, `offers` for its look)
@@ -321,7 +321,7 @@ def mirror_folder(array, ctx):
 
 
 def drive_gone(array, ctx):
-    """T1-18, before the job starts and before each write to the mirror: the words that
+    """Before the job starts and before each write to the mirror: the words that
     refuse it when the mirror's drive is away or another drive is mounted in its place;
     None when it is there (or the mirror is mounted nowhere, so no drive names it)."""
     folder = mirror_folder(array, ctx)
@@ -536,12 +536,12 @@ def finish(journal, ctx):
     undo = journal.get('undo') or {}
     array = find((journal.get('request') or {}).get('array'), ctx.run, ctx.sys_block)
     if array is None:
-        # Btrfs lists no such pool: its drive is unplugged (T5 on 57eb40c), so it waits too.
+        # Btrfs lists no such pool: its drive is unplugged, so it waits too.
         gone = 'The drive of this pool is not connected. Plug it in (the same drive), then try again.'
     else:
         gone = drive_gone(array, ctx) if array['kind'] == 'btrfs' else None
     if gone:
-        # It waits for the drive (T1-18): the journal stays as it is, a start that finds
+        # It waits for the drive: the journal stays as it is, a start that finds
         # the drive away is not one of the HOLD_RUNS, and the next start finishes it.
         return {'state': 'failed', 'message': 'The copy onto the new drive waits. ' + gone, 'advice': None}
     runs = undo.get('runs', 0) + 1
@@ -592,7 +592,7 @@ class Context:
         away=None,
     ):
         self.run = run
-        # T1-18: `away(folder)`: None when the drive mounted at `folder` is there and the one
+        # `away(folder)`: None when the drive mounted at `folder` is there and the one
         # the settings name, else what is wrong ("missing", "other"); storage_jobs gives
         # neko_common.drive_away. Without one, nothing is checked.
         self.away = away or (lambda folder: None)

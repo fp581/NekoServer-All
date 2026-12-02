@@ -132,8 +132,8 @@ def default_route(run=command):
 
 
 def chosen(rows, is_wireless=None, route=None):
-    """The home network among several connections, without asking (the user, 2026-11-11:
-    a home PC is on its home network): a cable before Wi-Fi, and among equals the one
+    """The home network among several connections, without asking (a home PC is
+    on its home network): a cable before Wi-Fi, and among equals the one
     this PC reaches the internet through; else the first Linux lists."""
     route = default_route() if route is None else route
     is_wireless = is_wireless or wireless

@@ -1,4 +1,4 @@
-"""Media a person already has, used where it is (0.50.0, page P03).
+"""Media a person already has, used where it is.
 
 A folder of films, shows or music on a drive or a network share is checked, mounted into
 the library at a fixed place, and added to Jellyfin or Navidrome as a library of its own.
@@ -136,8 +136,8 @@ FIX_ON_NAS = 'On the NAS, give this PC (or the account {uid}:{gid}) access to th
 FIX_LOCAL = 'Give the account {uid}:{gid} access to it yourself (for example add it to the folder\'s group).'
 # A drive from Windows or a camera (NTFS, exFAT, FAT) keeps no Linux owners or
 # permissions: whoever mounted it owns every file, and chown, chmod or a group change
-# nothing. The one fix is the mount's own options (deep check 816: an NTFS drive of films
-# was told "the NAS maps every account", or to add the account to the folder's group).
+# nothing. The one fix is the mount's own options, so the advice must not be the NAS's or
+# the folder-group advice given for other drives.
 FIX_WINDOWS = (
     'The drive is formatted for Windows (NTFS, exFAT or FAT), which keeps no Linux owners: its owner is set when '
     'it is mounted. Add  uid={uid},gid={gid}  to its mount options (Disks: "Edit Mount Options", or its line in '
@@ -154,8 +154,8 @@ def fix_for(fstype, uid, gid):
     return (FIX_WINDOWS if fstype in WINDOWS_STYLE else FIX_LOCAL).format(uid=uid, gid=gid)
 
 
-# As the pages that ask about them say it (existing_page.KINDS): "films", not "movies" (1.1.0:
-# one message said "New films are saved there" and "New movies are downloaded to").
+# As the pages that ask about them say it (existing_page.KINDS): "films", not "movies", so
+# every message uses the same word.
 WHAT = {'movies': 'films', 'tv': 'shows', 'music': 'music'}
 
 
@@ -198,8 +198,8 @@ def drives_copies(path):
 def own_on_drives(config):
     """[(folder, what it holds)]: NekoServer's own folders on its Extra drives, which the
     Drives page put there: a kind of data moved to one (its folders, as placement names
-    them), and the copies a move keeps, makes or deletes at a drive's top (T3-101-2: a
-    drive holding moved photos or an old copy was accepted as a films folder)."""
+    them), and the copies a move keeps, makes or deletes at a drive's top. None of them
+    may be taken for a folder of films."""
     import storage_jobs
 
     found = []
@@ -527,7 +527,7 @@ def check(
 # others are read-only), or neither (new files go to NekoServer's own library). "mount",
 # "share" and "fstype" are what the folder was on when it was chosen: later checks want
 # the same thing mounted there. "slot": the folder's name under library/existing (see
-# slot_of); settings saved by 0.51 have none, and mean the names 0.51 gave.
+# slot_of); older settings have none, and mean the original names (slot()).
 
 FACTS = SHARED['media_folders']
 FOLDERS_PER_KIND = FACTS['folders_per_kind']
@@ -565,7 +565,7 @@ def is_full(config, category):
 
 
 def free_slot(entries, category, use):
-    """The slot of a folder newly put into the settings: the one 0.51 gave the first
+    """The slot of a folder newly put into the settings: the original one for the first
     folder of its use ("movies", "movies-new") when no folder of the kind has it, else
     "<kind>-2", "<kind>-3" ..., the first one no folder has. Slots are never moved up
     when a folder is taken away: the others keep theirs."""
@@ -578,8 +578,8 @@ def free_slot(entries, category, use):
 
 def read_only_now(entry):
     """A folder that takes no new files any more, as its settings entry: one that took
-    only the new files stays connected as an ordinary folder used where it is (the
-    owner's decision on PR 89: its files stay in the apps' libraries), under its slot."""
+    only the new files stays connected as an ordinary folder used where it is, so its
+    files stay in the apps' libraries, under its slot."""
     return {**entry, 'use': IN_PLACE, 'new_files': False, 'slot': slot_of(entry)}
 
 
@@ -721,9 +721,9 @@ def extras(config):
 
 
 def slot(category, use=IN_PLACE):
-    """The slot 0.51 gave a folder of this use: the kind, or "<kind>-new" for a folder
+    """The original slot of a folder of this use: the kind, or "<kind>-new" for a folder
     that only takes the new files. The first folder of each use still gets it
-    (free_slot), and settings without "slot" mean it."""
+    (free_slot), and older settings without "slot" mean it."""
     category_of(category)
     if use not in USES:
         raise RuntimeError(f'Not a way to use a folder: {use!r}')
@@ -737,9 +737,9 @@ def is_slot(category, name):
 
 
 def slot_of(entry):
-    """A folder's name under library/existing and /data/existing: as saved, or the one
-    0.51 gave (settings saved by 0.51 have none). Kept for as long as the folder is
-    connected, so the apps' libraries and root folders stay where they are."""
+    """A folder's name under library/existing and /data/existing: as saved, or the
+    original one (slot()) for older settings that saved none. Kept for as long as the
+    folder is connected, so the apps' libraries and root folders stay where they are."""
     return entry.get('slot') or slot(entry['holds'], entry['use'])
 
 
@@ -798,7 +798,7 @@ def not_backed_up(config):
 
 
 def backed_up(config):
-    """The person's music folders the music backup copies too (G7): [{'slot', 'path'}],
+    """The person's music folders the music backup copies too: [{'slot', 'path'}],
     'path' where setup mounts it (mount_point), as the runtime's music copy reads them."""
     return [
         {'slot': e['slot'], 'path': str(mount_point(config, e['holds'], e['slot']))}
@@ -855,11 +855,10 @@ def new_files_ready(config, category, **how):
 def open_to_the_apps(entry):
     """Whether the apps may write in a connected folder. One of the person's own is
     read-only unless new files are saved there: what is in it is theirs, and no app
-    changes it. A folder NekoServer made on an Extra drive ("made", 1.1.0) holds only what
-    the apps saved, so it stays open when new downloads move on to the next drive: Sonarr
-    saves a new episode in the folder its show is in already, and replaces or deletes a
-    file there (seen on a real server: after "Continue on this drive" on a second Extra
-    drive, the shows on the first could take no new episode until moved by hand)."""
+    changes it. A folder NekoServer made on an Extra drive ("made") holds only what the
+    apps saved, so it stays open when new downloads move on to the next drive: Sonarr
+    saves a new episode in the folder its show is in already, and replaces or deletes
+    files there, so a read-only folder would stop those shows from getting new episodes."""
     return bool(entry['new_files'] or entry.get('made'))
 
 
@@ -1006,9 +1005,9 @@ def disconnected(run, mounted, point):
 def closed_to_new_files(run, point):
     """The folder still connected at `point` made read-only. It could not be disconnected
     (an app has it open), and it may be one that took new files: left as it was, the apps
-    went on saving into a folder the person had taken back or replaced, while setup said
-    nothing new was written there. False when even that is refused (an app is writing a
-    file there right now)."""
+    would go on saving into a folder the person had taken back or replaced, while setup
+    said nothing new was written there. False when even that is refused (an app is
+    writing a file there right now)."""
     try:
         run(['mount', '-o', 'remount,bind,ro', str(point)], 120)
     except RuntimeError:
@@ -1070,8 +1069,8 @@ def mounted_row(config, entry, tools, log):
         return row
     mode = 'rw' if open_to_the_apps(entry) else 'ro'
     # The folder was changed: what is connected there is the one chosen before. A remount
-    # would only change its options and leave the old folder in the library (review of
-    # 0.51.2: the settings and the checks named the new folder, the apps saw the old one).
+    # would only change its options and leave the old folder in the library, while the
+    # settings and the checks name the new one.
     if mounted(point) is not None and not same_folder(point, entry['path']):
         if not disconnected(run, mounted, point):
             written = written_there(closed_to_new_files(run, point))
@@ -1163,15 +1162,15 @@ TOO_OLD = (
 
 
 YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
-# A folder NekoServer made on an Extra drive (1.1.0) is not "your folder": its library says
-# where it is, as the dashboard names that drive.
+# A folder NekoServer made on an Extra drive is not "your folder": its library says where
+# it is, as the dashboard names that drive.
 ON_A_DRIVE = '(Extra drive {drive})'
 
 
 def library_name(entry):
     """What the library for one of the person's folders is called in the app, after its
     slot (so it never changes): "Movies (your folder)", "Movies (new, your folder)" for
-    the folder 0.51 made for new files only, "Movies (your folder 2)" for a second one.
+    the "<kind>-new" slot (new files only), "Movies (your folder 2)" for a second one.
     A folder NekoServer made on an Extra drive: "Movies (Extra drive d4)" (a kind has one
     folder on a drive, so no two are called the same). A library made before under the
     other name is found by its folder and keeps its name."""
@@ -1207,8 +1206,8 @@ def library_row(check_name, make, too_old=()):
 
 def has_library(values, path, kind, entry):
     """A library of Jellyfin's (`values`) has the folder `path`. Of the right kind, or said:
-    Jellyfin reads films as films only in a library for films (review of 0.51.2: a folder
-    of films in a music library passed, on its path alone)."""
+    Jellyfin reads films as films only in a library for films, so the path alone is not
+    enough."""
     found = [x for x in values if path in [str(p).rstrip('/') for p in x['Locations']]]
     wrong = next((x for x in found if str(x.get('CollectionType') or '').casefold() != kind), None)
     if wrong:
@@ -1330,11 +1329,9 @@ def made_on_a_drive(kind, name):
 def empty_library_removed(client, library, place, slot_name):
     """True when a library left over was removed from Jellyfin: one NekoServer made for
     that place (its name, and no other folder in it) in which Jellyfin lists nothing, so
-    nothing watched goes with it (1.1.0, seen on a real server: a folder made on an Extra
-    drive and taken away again a minute later left "TV Shows (your folder 2)" in Jellyfin,
-    and the page sent the person to Jellyfin's settings and to setup for an empty library).
-    Removing a library deletes no files. Anything not exactly so, or not answered: False,
-    and the library is said as before."""
+    nothing watched goes with it, and the person is not sent to remove an empty library by
+    hand. Removing a library deletes no files. Anything not exactly so, or not answered:
+    False, and the library is said as before."""
     kind = next((kind for kind in CATEGORIES if is_slot(kind, slot_name)), None)
     name, ident = str(library.get('Name', '')), library.get('ItemId')
     ours = kind is not None and (
@@ -1371,8 +1368,8 @@ NOT_SHARED = (
 def navidrome_share(call, library, name, listeners):
     """Let the logins NekoServer keeps that are not administrators (`listeners`, by user
     name) play this library too. Navidrome shows such a user only the libraries given to
-    them, and setup gives them when it makes the account: a library added afterwards was
-    not theirs (review of 0.51.2). What they may play already is kept as it is;
+    them, and setup gives them only when it makes the account, so a library added
+    afterwards must be given here. What they may play already is kept as it is;
     administrators see every library anyway."""
     if not listeners:
         return

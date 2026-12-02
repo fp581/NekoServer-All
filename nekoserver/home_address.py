@@ -2,9 +2,8 @@
 
 The home addresses of the apps (https://192.168.1.20:8443/), the dashboard's own and the
 shared folders are bound to the address this server had when setup ran. A new router, or
-one that hands out another address after a restart, leaves them answering nowhere; until
-1.1.0 the dashboard then asked the person to run setup again in a terminal (seen on a real
-server moved to another home: every home address was dead until someone did).
+one that hands out another address after a restart, leaves them answering nowhere until
+setup runs again for the new address.
 
 This job looks every few minutes (modules/gateway_lan.py installs its timer). When the
 saved address is no longer this server's and the home network gives it another one, and

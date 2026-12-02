@@ -8,9 +8,9 @@ The window never says "type", "Enter", "number" or "yes/no": a choice is a butto
 password is a password box, and something that can wait has a "Skip for now" button. The
 terminal's last line says how to answer there.
 
-A question is asked through `ask` (or `yes_no`, `confirm`): the code keeps reading the
-answer as it always did ("yes", "2", an address), so nothing about what an answer does is
-decided here. Only the words are.
+A question is asked through `ask` (or `yes_no`, `confirm`): the calling code reads the
+answer itself ("yes", "2", an address), so nothing about what an answer does is decided
+here. Only the words are.
 
 The golden file tests/golden/questions.txt lists every question read from the source, so
 a change to one shows in review.
@@ -504,8 +504,8 @@ Q = {
         'how': 'Type yes to restore, or no to go back, then press Enter. Enter alone does nothing.',
         'above': True,
     },
-    # Asked only when a monthly snapshot's app versions are not all on this PC (what the
-    # snapshot holds and what Docker has was looked at; "Is this a new server?" is gone).
+    # Asked only when a monthly snapshot's app versions are not all on this PC (worked
+    # out from what the snapshot holds and what Docker has, never asked).
     'restore_app_versions': {
         'screen': 'Recovery',
         'title': 'Put the app versions saved in this snapshot back on this PC too?',
@@ -595,8 +595,8 @@ def window(key, choices=None, **values):
         'skip_label': asked['skip_label'] or SKIP,
         # Enter alone takes the first in the terminal: the window shows it as the main button.
         'first': asked['how'] == FIRST_OF_TWO,
-        # The answer shown as the main button: the window highlighted "yes" for every
-        # yes/no, also where the terminal's default (or the safe answer) is no.
+        # The answer shown as the main button: "yes" unless the question names another
+        # (where the terminal's default, or the safe answer, is no).
         'main': Q[key].get('main', 'yes' if asked['kind'] == 'yesno' else None),
     }
     if asked['kind'] == 'yesno':
@@ -618,8 +618,8 @@ def shown(key, choices=None, leave=False, extra=None, **values):
 def ask(key, prompt=None, choices=None, **values):
     """Ask the question in both places and return what was answered, as typed: the window's
     buttons give the same answers the terminal takes. `choices`: [(answer, label)] for a
-    list made at run time (the connections of this PC, the drives). EOFError as ever when
-    the question was left (Ctrl+D, or the window's Skip on a step that can be left)."""
+    list made at run time (the connections of this PC, the drives). EOFError when the
+    question was left (Ctrl+D, or the window's Skip on a step that can be left)."""
     prompt = prompt or input
     with shown(key, choices, **values):
         return prompt(terminal(key, choices, **values))

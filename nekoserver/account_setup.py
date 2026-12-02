@@ -307,7 +307,7 @@ def arr(client, entry, config, app):
         client.call(endpoint, 'PUT', current)
         # The app saves the new sign-in settings at once but applies them only after a
         # restart (its settings page says "restart required"): until then there is no
-        # sign-in page, and the password check below found no session. Restart it and
+        # sign-in page, and the password check below would find no session. Restart it and
         # wait for it to answer again.
         client.call(arr_endpoint(app, '/system/restart'), 'POST')
         time.sleep(5)
@@ -616,8 +616,8 @@ def verify_project(config, app, quarantined=False):
         ]
     ).split()
     if not ids:
-        # Said as what it is: "identity check did not match" sent a beginner to sign in to
-        # an app that never started (then asked to finish it by hand, again and again).
+        # Said as what it is (the app never started), not as "identity check did not
+        # match", which would send a beginner to sign in to an app that is not there.
         raise stopped
     check(len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0]))
     values = json.loads(docker(['inspect', ids[0]]))
@@ -801,8 +801,8 @@ def not_verified(config, app, entry, exc, output, pending):
     """An account step that failed with `exc`: marked to be set up again, added to
     `pending`, and said with its reason and what to do."""
     if not isinstance(exc, NotRunning):
-        # (An app that never ran refused nothing: marked so, the next run asked
-        # "couldn't sign in ... with the saved credentials" of each of them.)
+        # Not for an app that never ran: it refused nothing, and marked "needs setup" the
+        # next run would ask "couldn't sign in ... with the saved credentials" of it.
         store.update(config, app, state='needs_setup')
     pending.append(app)
     # The reason, never the password: the checks' own messages name no values.
@@ -811,8 +811,8 @@ def not_verified(config, app, entry, exc, output, pending):
     reason = ODD_ANSWER if isinstance(exc, AttributeError) else str(exc) or type(exc).__name__
     # An app that stopped answering part-way through its step (no reply in time, or its
     # own "not ready" while it restarts) refused nothing either: said as that, and tried
-    # again, never "has an account of its own" (1.1.0: seen on a slow drive, where every
-    # app's step timed out and each was told to re-type a login that was right).
+    # again, never "has an account of its own": on a slow drive every app's step can time
+    # out, and the person must not be told to re-type a login that is right.
     silent = isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
@@ -823,7 +823,7 @@ def not_verified(config, app, entry, exc, output, pending):
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')
 
 
-# T1-R10: after a new HDD, Immich restarts over and over until its photos are back, so
+# After a new HDD, Immich restarts over and over until its photos are back, so
 # waiting for it never helps.
 PHOTOS_FIRST = (
     'Immich cannot start yet: its photos are not on this drive (a new or emptied HDD), and it restarts '

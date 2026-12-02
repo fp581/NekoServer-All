@@ -75,8 +75,8 @@ ARCHIVE_SUFFIX = '.tar.gz'
 MIGRATE_JOURNAL = Path('/etc/nekoserver-backups/migrate.json')  # migrate.py JOURNAL
 FORMAT = 'neko-upgrade-v1'
 ARCHIVE = 'https://codeload.github.com/fp581/NekoServer-All/tar.gz/refs/tags/{tag}'
-# A release's tag, the ways one was really written (v0.46.1-beta, 0.47.4-beta) and the numbered
-# pre-releases from 2.0.0 on (v2.0.0-beta.1, v2.0.0-rc.1): the runtime's rule too.
+# A release's tag, in every form tags take (v0.46.1-beta, 0.47.4-beta, and numbered
+# pre-releases such as v2.0.0-beta.1 or v2.0.0-rc.1): the same rule as the runtime's.
 TAG = re.compile(SHARED['release_tag'])
 # The status the installer records for a step that worked (installer.py
 # complete_status); a step waiting for you (Tailscale's sign-in, say) was waiting
@@ -139,8 +139,8 @@ def owner(config):
 
 def unpack(bundle, target, tag):
     """The release's files into `target`, refusing links, devices, absolute paths and paths
-    out of the folder: tarfile's 'data' filter, done by hand on Python 3.11.0 to 3.11.3,
-    which lack it (Debian 12 has 3.11.2: the upgrade stopped there with an AttributeError)."""
+    out of the folder: tarfile's 'data' filter, done by hand because Python 3.11.0 to
+    3.11.3 lack it (Debian 12 ships 3.11.2)."""
     refused = RuntimeError(f'The download of {tag} is not a NekoServer release; nothing was changed')
     if hasattr(tarfile, 'data_filter'):
         try:
@@ -239,10 +239,10 @@ def steps_unfinished(config):
 def setup_profile(config, modules=None):
     """The profile this server's setup runs ("full" from the guided setup; a smaller one,
     or None for the steps switched on in the settings, when set up so by hand), as setup
-    recorded it. The upgrade and the way back run the same one: they ran "full" for
-    everyone, which set up apps a smaller installation never had (the review of 0.47.2).
-    Not recorded yet (set up before 0.47.3): the smallest profile that covers every step
-    done, so nothing is left out and nothing is added."""
+    recorded it. The upgrade and the way back run the same one, so they never set up apps
+    a smaller installation does not have. When none is recorded (a server set up by an
+    older release): the smallest profile that covers every step done, so nothing is left
+    out and nothing is added."""
     import installer
 
     profiles = config.get('profiles') or {}
@@ -279,10 +279,10 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
     profile = setup_profile(json.loads(settings_path(settings).read_text()))
     chosen = ['--profile', profile] if profile else []
     atomic_write(project / 'my-config.json', Path(settings).read_bytes(), 0o600)
-    # Waiting for the backups' lock as a Drives job does (storage_jobs SETUP_LOCK_WAIT):
-    # without a terminal setup did not wait at all, so a nightly job that took the lock
-    # for a moment while giving way failed a step, and the release was put back (or, on
-    # the way back, the server was left needing you).
+    # Waits for the backups' lock as a Drives job does (storage_jobs SETUP_LOCK_WAIT).
+    # Without a terminal, setup would not wait at all: a nightly job holding the lock for
+    # a moment would fail a step and the release would be put back (or, on the way back,
+    # the server left needing you).
     env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT)}
     if account:
         env['SUDO_USER'] = account
@@ -304,13 +304,12 @@ def setup_problem(setup, project, settings, account, log_file):
     that ran past its time (six hours) is a failure like any other, never an exception
     that would skip putting the previous release back. Exit code 1 alone says little:
     the installer ends with it when a step only waits for you (so it did before the
-    upgrade too, which is not its doing), a release before 0.48.1 ended with it when a
-    step failed, and install.sh ends with it for its own refusals before the installer
-    starts (the setup lock held by another run, its preflight, a missing prerequisite).
-    So what the run wrote to the log decides: a FAILED line is a failed step, and
-    without the installer's Finished line the steps never ran (the review of 0.48.0: a
-    step new in the release that failed, which the check never looks at, passed for a
-    waiting one, and a refusal on the way back was blamed on the services)."""
+    upgrade too, which is not its doing), older releases end with it when a step failed,
+    and install.sh ends with it for its own refusals before the installer starts (the
+    setup lock held by another run, its preflight, a missing prerequisite). So what the
+    run wrote to the log decides: a FAILED line is a failed step (even one new in the
+    release, which the check never looks at), and without the installer's Finished line
+    the steps never ran (a refusal, not a fault of the services)."""
     import installer
 
     log_file = Path(log_file)
@@ -434,8 +433,8 @@ UNIT_KINDS = ('.service', '.timer', '.socket')  # as the uninstaller (uninstalle
 def restart_pending(root='/'):
     """Why the upgrade can't start: an earlier system update waits for a restart. Setup
     then stops before changing anything (install.sh, exit 3), the new release's and the
-    old one's alike, so the upgrade would only fail, then fail to go back (the audit of
-    0.46.2). None when none waits, or it can't be told."""
+    old one's alike, so the upgrade would only fail, then fail to go back. None when none
+    waits, or it can't be told."""
     import host
 
     try:
@@ -449,16 +448,15 @@ def restart_pending(root='/'):
 
 def installed_units(units=None):
     """NekoServer's unit files (`nekoserver-*` services, timers and sockets): never the
-    copies kept beside them (`.before-<time>`, the audit of 0.46.2: such a copy names an old
-    release and failed every upgrade's check)."""
+    copies kept beside them (`.before-<time>`), which name an old release and would fail
+    every upgrade's check."""
     return sorted(p for p in Path(units or UNITS).glob('nekoserver-*') if p.suffix in UNIT_KINDS and p.is_file())
 
 
 def stopped_for_good(name, run):
     """`name` switched off and no longer running. A template (`x@.service`) is no unit of its
     own: systemd can't stop it by that name, so it is switched off and its instances
-    (`x@<anything>.service`) are stopped instead (the review of 0.47.0: the stop of the
-    template's own name always failed, so the way back never passed)."""
+    (`x@<anything>.service`) are stopped instead."""
     quiet = {'capture_output': True, 'text': True, 'check': False}
     if '@.' in name:
         instances = name.replace('@.', '@*.')
@@ -479,9 +477,8 @@ def added_units(before, units=None, run=None):
     """The units the newer release added (not there before the upgrade), switched off and
     removed when its release is put back: the older setup writes only its own, so the new
     ones would keep running the newer release's program. Returns (removed, stuck): a unit
-    that did not stop keeps its file, so it is still seen and the way back does not pass
-    (the review of 0.46.3: a failed stop was ignored and the file removed, so the check
-    after it missed the newer service that still ran)."""
+    that did not stop keeps its file, so the check after it still sees the newer service
+    running and the way back does not pass."""
     run = run or subprocess.run
     removed, stuck = [], []
     for unit in installed_units(units):
@@ -503,9 +500,8 @@ KEEP_LOGS = 10
 def tidy(work, journal=JOURNAL, keep_logs=KEEP_LOGS):
     """Once an upgrade has finished (its record is gone), its download and the release
     unpacked from it go, with the release's build folder (gigabytes): the release it set up
-    keeps its own copy on the SSD (installer/releases). Only the newest logs stay. They
-    stayed for good before (the review of 0.47.2). Nothing else in the folder is touched,
-    and nothing while an upgrade is unfinished."""
+    keeps its own copy on the SSD (installer/releases). Only the newest logs stay. Nothing
+    else in the folder is touched, and nothing while an upgrade is unfinished."""
     import shutil
 
     if Path(journal).exists() or not Path(work).is_dir():
@@ -530,11 +526,10 @@ def tidy(work, journal=JOURNAL, keep_logs=KEEP_LOGS):
     return removed
 
 
-# The units a release added, with that release: an upgrade started by a release before
-# 0.46.3 keeps no list of the units it found (`units` in its record), so a way back from
-# there takes these out by name when the release put back is older than theirs. Seen on
-# the rig: 0.46.2 put back with 0.46.3's dashboard socket left holding the port, and its
-# dashboard could never start ("Address already in use").
+# The units a release added, with that release. An upgrade record written by a release
+# before 0.46.3 has no list of the units it found (`units` in its record), so a way back
+# from there takes these out by name when the release put back is older than theirs: a
+# newer unit left behind (the dashboard socket) would hold the older dashboard's port.
 ADDED_SINCE = {'nekoserver-dashboard.socket': (0, 46, 3)}
 
 
@@ -568,10 +563,10 @@ def upgrade(tag, settings, out=print, **more):
 
 def upgrades_folder(settings):
     """This server's upgrade folder, read from the settings before the work starts (None
-    when they can't be read). Read again at the end, the settings may be gone: putting the
-    previous release back removes the copy of the newer one on the SSD, and the settings
-    file of `upgrade.py resume` run from that copy with it (seen on the VM: the download
-    and the build folder, gigabytes, then stayed in installer/upgrades)."""
+    when they can't be read). It is read at the start because at the end the settings may
+    be gone: putting the previous release back removes the copy of the newer one on the
+    SSD, and with it the settings file `upgrade.py resume` was run with. Read too late, the
+    download and the build folder (gigabytes) would stay in installer/upgrades."""
     try:
         return ssd(json.loads(settings_path(settings).read_text())) / UPGRADES
     except (OSError, ValueError, RuntimeError, KeyError, TypeError):
@@ -599,9 +594,9 @@ UPGRADE_ROOM = 6 * 1000**3
 
 
 def room_short(config, free=None):
-    """Why the SSD has too little room for an upgrade, or None. Nothing looked first: a
-    nearly full SSD failed the build part-way, the old setup then ran on a full SSD, and a
-    way back that did not pass left the download and the build on it."""
+    """Why the SSD has too little room for an upgrade, or None. Checked first because a
+    nearly full SSD would fail the build part-way, run the old setup on a full SSD, and
+    leave the download and the build on it when the way back did not pass."""
     try:
         left = free if free is not None else shutil.disk_usage(ssd(config)).free
     except OSError:
@@ -685,9 +680,8 @@ NO_ROOM = (
 
 
 def download_words(exc, tag, work):
-    """What to say of a download that failed. A full SSD was said as Python's own
-    "[Errno 28] No space left on device", which names neither the drive nor what to do
-    (deep check 601, the update run on a nearly full SSD)."""
+    """What to say of a download that failed. A full SSD is named with what to do, not
+    as Python's own "[Errno 28] No space left on device", which says neither."""
     if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         return NO_ROOM.format(tag=tag, work=work)
     return str(exc) or type(exc).__name__
@@ -720,9 +714,9 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     for name in removed:
         out(f'Removed {name}: the newer release added it')
     if stuck:
-        # The older setup never runs beside a newer release's service still at work (it
-        # ran first before, and the failure was only said after it: the review of 0.47.2).
-        # Still "going_back": some services may be removed already, and resume finishes it.
+        # The older setup never runs beside a newer release's service still at work, so a
+        # failure here stops before it. Still "going_back": some services may be removed
+        # already, and resume finishes it.
         out(
             'These services of the newer release did not stop: '
             + ', '.join(stuck)
@@ -764,11 +758,11 @@ HIDDEN = '.going-back'  # the end of a runtime copy's name while the way back hi
 def newer_runtimes_hidden(home, previous):
     """While the previous release's setup runs: the runtime copies of newer releases in
     `home` (installer/runtime) are moved to a hidden name, with a link left at their own
-    name. The guard of a release before 0.47.10 (capabilities.newer_installed) knows
-    nothing of the upgrade's record: it saw the services still pointing at the newer
-    runtime and stopped the way back with "this server already runs ..." (the review of
-    0.47.10). The guard and the cleanup after setup count only real folders, never links,
-    while every service the newer setup wrote still finds its program through the link.
+    name. The guard of an older release (capabilities.newer_installed) knows nothing of
+    the upgrade's record: seeing the services still pointing at the newer runtime, it
+    would stop the way back with "this server already runs ...". The guard and the
+    cleanup after setup count only real folders, never links, while every service the
+    newer setup wrote still finds its program through the link.
     Afterwards each copy gets its own name back, as before; one hidden when the power was
     cut is put back first."""
     import native_runtime
@@ -826,8 +820,8 @@ def resume_held(settings, out, setup, journal):
             f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
-        # 1, not 0: nothing was upgraded, so the report says "partial", not "pass" (deep
-        # check 316: the dashboard showed the cut-off upgrade as a success).
+        # 1, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
+        # dashboard never shows a cut-off upgrade as a success.
         return 1
     config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
@@ -853,16 +847,14 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     """An upgrade's record closed because the server already runs, whole, the release it
     was for or a newer one: this release (the one running this) is that release, every
     step that worked before the upgrade works, and the dashboard and every service run it.
-    That is so when a person ran setup themself after an upgrade that did not finish.
-    Seen on the rig: 0.46.3 installed by hand over a failed upgrade to it, and the next
-    start put 0.46.2 back over it. `by_hand` (a person's setup run just ended): the
-    release the server had before counts too, which is what a failed way back asks for.
-    Says so and returns True; otherwise changes nothing. A runtime copy the way back hid
-    (newer_runtimes_hidden) gets its own name back with the record: a way back cut off
-    before the older setup marked a step running (a power cut, `systemctl stop`) left the
-    copy hidden, and the next start closed the record here without giving it back, so the
-    link stayed at the copy's name for good and every later setup of that release refused
-    it ("Refusing symlink path")."""
+    That is so when a person ran setup themself after an upgrade that did not finish:
+    without this, the next start would put the older release back over their install.
+    `by_hand` (a person's setup run just ended): the release the server had before counts
+    too, which is what a failed way back asks for. Says so and returns True; otherwise
+    changes nothing. A runtime copy the way back hid (newer_runtimes_hidden) gets its own
+    name back with the record, even when the way back was cut off early (a power cut,
+    `systemctl stop`): otherwise the link would stay at the copy's name for good and every
+    later setup of that release would refuse it ("Refusing symlink path")."""
     saved = saved or read(journal)
     if saved is None or saved.get('phase') == 'downloading':
         return False
@@ -872,18 +864,18 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
         return False
     if not by_hand and saved.get('phase') == 'going_back':
         # The way back had begun: it may have removed the newer release's services already
-        # (added_units). Cut off then (a power cut), the next start found the newer release
-        # passing its check and closed the record on it, with those services gone. A way
-        # back that began is finished. (One that ended without passing is "back_failed".)
+        # (added_units), so the newer release could pass its check with those services
+        # gone. A way back that began is finished. (One that ended without passing is
+        # "back_failed".)
         return False
     if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
         # At a start, the release running this may be the failed one itself: the way back
         # cut off (a power cut) before the older setup rewrote the resume service. A step
-        # new in it that failed is not among those checked, so the check passed and the
-        # record was closed on a release that failed. A person's setup that ended whole
-        # leaves no such step; one that did not finish is put back like the upgrade. Cut
-        # off while it was checked, setup had ended whole: a step that failed then failed
-        # before the upgrade too, and the check decides.
+        # new in it that failed is not among those checked, so the check alone could pass
+        # a release that failed. A person's setup that ended whole leaves no such step; one
+        # that did not finish is put back like the upgrade. Cut off while it was checked,
+        # setup had ended whole: a step that failed then failed before the upgrade too, and
+        # the check decides.
         return False
     before = [step for step in saved.get('before') or [] if isinstance(step, str)]
     if checked(check or (lambda: verify(config, 'v' + VERSION, before))) is not None:
@@ -900,7 +892,7 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
 def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
     """After a setup run a person started (never the upgrade's own): an upgrade's record
     left open is closed when the server now passes the check (settled). Without this the
-    record stayed until the next start, and app updates and the monthly check waited.
+    record would stay until the next start, and app updates and the monthly check wait.
     The upgrade's report ends with it too ("pass" on the release it was for, "partial" on
     the one the server had), or the dashboard would go on saying the upgrade needs you.
     Nothing happens while an upgrade or a drive move is at work."""
@@ -943,8 +935,8 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     except (OSError, ValueError):
         old = {}
     # Another upgrade at work (its record names another release): this start is refused
-    # by the lock, and its report must not stand for the one at work. It wrote "running",
-    # then "fail" over the running upgrade's report: the dashboard called it failed.
+    # by the lock, and must not write its report over the running upgrade's, or the
+    # dashboard would call the running one failed.
     at_work = read(journal) if journal.exists() else None
     tag = unit.split('@', 1)[1] if '@' in unit else None
     if at_work and tag and str(at_work.get('to') or '') != tag:
@@ -998,7 +990,7 @@ def keep_report(path, row):
 
 def settings_for_run(path):
     """The settings, with the places the Drives page recorded when the file is older than
-    them, brought up to date and said (T1-17)."""
+    them, brought up to date and said."""
     from neko_common import take_places
 
     config = read_settings(path)
@@ -1036,8 +1028,8 @@ def main():
 def service_code(code, journal=JOURNAL):
     """What the upgrade's service ends with: a failure only when the upgrade needs you (its
     record is still there, the report says "fail"). Put back, or nothing changed, is said
-    in the report ("partial"): ending with 1 then left the service failed, and the
-    dashboard showed "Its service could not run (exit 1)" in place of what happened."""
+    in the report ("partial") and ends with 0, so the dashboard shows what happened rather
+    than "Its service could not run (exit 1)"."""
     return code if code and journal.exists() else 0
 
 

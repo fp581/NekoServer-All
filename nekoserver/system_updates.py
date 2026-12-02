@@ -108,7 +108,7 @@ def restart_needed(family, run=call, running=None, modules=Path('/usr/lib/module
     elif family == 'debian':
         # Debian keeps the running kernel's modules when a newer kernel is installed, and
         # writes /run/reboot-required only with update-notifier: a newer kernel of the same
-        # kind waiting is a restart needed too (the review of 0.46.1).
+        # kind waiting is a restart needed too.
         newer = newer_kernel(kernel, [p.name for p in modules.iterdir() if p.is_dir()])
         if newer:
             needed.append(f'a newer Linux kernel ({newer}) is installed and starts at the next restart')
@@ -135,7 +135,7 @@ def newer_kernel(running, installed):
     def parts(name):
         """((6, 1, 0, 26), 'amd64') from '6.1.0-26-amd64' (Debian 12, Ubuntu), and
         ((6, 12, 48, 0), 'amd64') from '6.12.48+deb13-amd64' (Debian 13: its release tag
-        after a +, the review of 0.46.3); None for another form."""
+        after a +); None for another form."""
         version, _, rest = name.partition('-')
         version = version.partition('+')[0]
         numbers = version.split('.')

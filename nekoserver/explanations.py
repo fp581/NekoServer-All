@@ -219,7 +219,7 @@ EXTRAS = (
         'shows how much memory each model needs before you choose one.',
         'installs': (),
     },
-    # Family Nest (2.0.0): read everywhere through neko_common.nest_enabled. Off until
+    # Family Nest: read everywhere through neko_common.nest_enabled. Off until
     # switched on, also on a server set up before (an upgrade changes nothing).
     {
         'id': 'family_nest',
@@ -251,7 +251,7 @@ EXTRAS = (
         # One of the two, by what the NAS offers.
         'installs': ('open-iscsi', 'nfs-utils'),
     },
-    # Backup cards (0.52.0): read everywhere through neko_common.cards_enabled, which
+    # Backup cards: read everywhere through neko_common.cards_enabled, which
     # takes this entry, so the switch is defined here only. Off until switched on, also
     # on a server set up before (an upgrade changes nothing).
     {
@@ -354,7 +354,7 @@ ALWAYS = (
     'Shared folders on your home network',
 )
 # Until each of these has its own page before the review, setup asks about it when it
-# gets there (the pages of 0.50.0 are built one by one; this list shrinks with them).
+# gets there (this list shrinks as each gets a page of its own).
 # The drives are not among them any more: the storage page comes before the review.
 ASKED_DURING = {
     'notifications': 'your ntfy notification address: the address your phone subscribes to for server alerts',
@@ -382,7 +382,7 @@ def apps_to_install(config, now):
         if extra.get('group'):
             wanted['media_apps'][extra['key']] = now[extra['id']] and offered(config, extra)
     # The photos step's own rule: a settings file without "deploy_immich" (taken out by
-    # hand) sets no Immich up, so the review does not promise one (plan 96).
+    # hand) sets no Immich up, so the review does not promise one.
     if neko_common.immich_wanted(wanted):
         apps.append('Immich: your photos, with a backup from your phone')
     for app in neko_common.media_services(wanted):
@@ -400,7 +400,7 @@ def review(config):
 
     now = states(config)
     apps = apps_to_install(config, now)
-    # A server set up already (an update, gate run D): its apps are there, its PIN chosen.
+    # A server set up already (an update): its apps are there, its PIN chosen.
     again = neko_common.server_exists(config)
     extras = [
         extra['title']
@@ -410,7 +410,7 @@ def review(config):
     left_out = left_out_titles(now)
     asked = [words for key, words in ASKED_DURING.items() if key not in now or now[key]]
     if neko_common.media_group(config, 'downloads'):
-        # Once Prowlarr runs (the user's decision after the gate: it needs Prowlarr).
+        # Only with the download apps: asking for sources needs Prowlarr running.
         asked.append(SOURCES_ASKED)
     if not again and not backup_chosen_ahead():
         asked.append(BACKUP_PASSWORD_ASKED)
@@ -434,7 +434,7 @@ def backup_chosen_ahead():
 
 
 # What the review says is always set up and what happens next: a first install's words,
-# or those of a server set up already (an update, gate run D).
+# or those of a server set up already (an update).
 UPDATE_HAPPENS = (
     'This takes a few minutes, longer when new app versions are downloaded. Your accounts, settings and files are kept.'
 )

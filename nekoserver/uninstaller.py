@@ -192,7 +192,7 @@ PERSONAL = {
 PHOTOS_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key == 'photos')
 # The number of the old copies in the checklist.
 OLD_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key == 'old')
-# A move on the Drives page (1.0.1, storage_jobs.OLD_NAME) keeps the kind's files as they
+# A move on the Drives page (storage_jobs.OLD_NAME) keeps the kind's files as they
 # were in nekoserver-old-<kind>-<id> on the drive they left; one being deleted from the
 # dashboard is renamed nekoserver-deleting-... first.
 OLD_COPY = re.compile(r'nekoserver-(old|deleting)-(backups|photos|movies|music|cloud)-[0-9a-f]{16}')
@@ -233,8 +233,8 @@ SSD_DATA = (
 def top_folder(what):
     """The folder at the top of a drive that holds `what` ("photos", "music", "cloud"), from
     the table setup and the runtime share (shared.json "locations"): the first part of
-    that group's first folder. Each can be on the SSD or the HDD since 0.46.0, so both
-    drives are looked at for it (the review of 0.47.9: Nextcloud's files on the SSD stayed)."""
+    that group's first folder. Each can be on the SSD or the HDD, so both
+    drives are looked at for it."""
     return SHARED['locations'][what]['folders'][0].split('/')[0]
 
 
@@ -245,7 +245,7 @@ DRIVE_PLACES = {
     'backups': (('media', 'backups'), ('media', 'recovery-snapshots'), ('data', 'backups')),
 }
 
-# ---- a group's own drive (0.50.0, gate run C18) ------------------------------------------
+# ---- a group's own drive ---------------------------------------------------------------------
 # "locations" and "install" in the settings place a group's files, or its apps' settings
 # and databases, on a drive of its own under "storage", mounted at EXTRA_MOUNTS/<name>.
 EXTRA = 'drive:'  # the plan's name for such a drive: drive:<name>
@@ -254,7 +254,7 @@ INSTALL = 'install'  # in a drive's "holds": a group's apps are installed there
 # The kinds of files (shared.json "locations") each choice covers.
 CHOICE_HOLDS = {'photos': ('photos',), 'media': ('music', 'movies'), 'cloud': ('cloud',)}
 GROUP_NAMES = {'photos': 'Photos', 'movies': 'Movies and shows', 'music': 'Music', 'cloud': 'Nextcloud'}
-# The backups moved to a drive of its own (1.0.1, placement.DATA_FOLDERS): its folder
+# The backups moved to a drive of its own (placement.DATA_FOLDERS): its folder
 # 'backups', and the photo archive in 'photos' (photos/archive), which goes with the
 # photos as on the HDD.
 BACKUPS = 'backups'
@@ -313,7 +313,7 @@ def held_words(holds):
 
 
 def extra_records(settings):
-    """{name: record} of every drive of its own under "storage" (1.0.1: the dashboard's
+    """{name: record} of every drive of its own under "storage" (the dashboard's
     Drives page adds one before anything is moved onto it), with the same checks as
     group_drives."""
     return {
@@ -329,7 +329,7 @@ def extra_records(settings):
     }
 
 
-# Where the Media folders page makes a folder on an Extra drive (part C): <dN>/media/<kind>.
+# Where the Media folders page makes a folder on an Extra drive: <dN>/media/<kind>.
 MADE_TOP = 'media'
 
 
@@ -427,7 +427,7 @@ def find_settings(root=ROOT, system='/'):
     it, the drives setup recorded in /etc (newest of DRIVE_RECORDS) on top of the template, so
     that a fresh download still finds the real mount folders and UUIDs. Then the places the
     Drives page last wrote (neko_common.current_places, read before anything is removed): a
-    my-config.json from before a move never wins silently (T1-16, drill 10)."""
+    my-config.json from before a move never wins silently."""
     settings, source = _found_settings(root, system)
     if not settings or source.startswith('the template'):
         return settings, source  # nothing on the drives is removed: no places to take
@@ -574,7 +574,7 @@ def no_containers_why(which=shutil.which, euid=os.geteuid):
 def inside_home(folder, home):
     """The folder is in the home, once links are followed. Each person makes their own
     Desktop (a link) and names their own in user-dirs.dirs: one leading out of the home
-    had root delete a nekoserver-*.desktop file in /opt (seen in a chroot copy)."""
+    would have root delete a nekoserver-*.desktop file elsewhere (in /opt, say)."""
     real, top = os.path.realpath(folder), os.path.realpath(home)
     return real == top or real.startswith(top.rstrip('/') + '/')
 
@@ -620,7 +620,7 @@ class Plan:
             folders['external_backup_mount'],
         )
         storage = settings.get('storage', {}) if isinstance(settings.get('storage'), dict) else {}
-        # A role kept on the disk Linux runs from (0.50.0, "folder" in its record) carries
+        # A role kept on the disk Linux runs from ("folder" in its record) carries
         # that disk's own UUID: never a drive of NekoServer's to look for in /etc/fstab, where
         # that UUID is the system's own line. Its line is found by its mount folder.
         self.uuids = {
@@ -636,7 +636,7 @@ class Plan:
             'media': storage.get('media_hdd') if isinstance(storage.get('media_hdd'), dict) else {},
             'external': {'uuid': photos.get('external_backup_uuid')},
         }
-        # A group's own drive (0.50.0, gate run C18): mounted at /mnt/nekoserver-drives/<name>
+        # A group's own drive: mounted at /mnt/nekoserver-drives/<name>
         # and checked like the SSD and the HDD before anything on it goes.
         self.placed = group_drives(settings)
         for name, record in extra_records(settings).items():
@@ -668,7 +668,7 @@ class Plan:
     # ---- what each choice covers
     def units(self):
         folder = self.at(UNITS)
-        # Sockets too (the OpenRGB proxy's, 0.40.1): left on, one would start its service again.
+        # Sockets too (the OpenRGB proxy's): left on, one would start its service again.
         return sorted(p.name for p in folder.glob('nekoserver-*.*') if p.suffix in UNIT_KINDS and p.is_file())
 
     def system_paths(self):
@@ -693,7 +693,7 @@ class Plan:
                 continue
             try:
                 found.extend(without_locks(path))
-            except OSError:  # setup's folder in /run is root's own (a dry run without sudo, gate run B8)
+            except OSError:  # setup's folder in /run is root's own (a dry run without sudo)
                 self.could_not_look(path)
         return found
 
@@ -772,7 +772,7 @@ class Plan:
     def ours(path):
         """A shortcut NekoServer wrote: a plain file (never followed through a link) that
         names it. The desktop folders are each person's own: a pipe named like a shortcut
-        kept the plan waiting for good, and a link to /dev/zero filled the memory."""
+        would keep the plan waiting for good, and a link to /dev/zero would fill the memory."""
         return b'NekoServer' in (start_of(path, follow=False) or b'')
 
     def samba(self):
@@ -801,8 +801,8 @@ class Plan:
     def samba_service(self, own):
         """(the Samba service, True when it is to be switched off, the words for the plan), or
         (None, False, '') when Samba is not installed or already off. Off only when NekoServer
-        switched it on: its record says it was off before, or (no record, from a release
-        before it was kept) smb.conf is NekoServer's own. Your own smb.conf means your Samba."""
+        switched it on: its record says it was off before, or (no record, from an older
+        install that did not keep one) smb.conf is NekoServer's own. Your own smb.conf means your Samba."""
         record = _json_object(self.at(SAMBA_BEFORE))
         if record is not None and (
             record.get('format') != 'neko-samba-before-v1'
@@ -901,8 +901,8 @@ class Plan:
 
     def docker_down(self):
         """Whether Docker cannot start (docker.service failed: a drive it keeps its data on is
-        missing, say). Asking it then waited out each call's minute while its socket tried
-        to start it again, and the terminal stayed empty for two minutes (T4-u2)."""
+        missing, say). Asking it then would wait out each call's minute while its socket tries
+        to start it again, and the terminal would stay empty for minutes."""
         said = self.run(['systemctl', 'show', DOCKER_SERVICE, '--property=ActiveState'], 30)
         return 'ActiveState=failed' in said.split()
 
@@ -1297,8 +1297,8 @@ class Plan:
         return bool(found.strip())
 
     def places(self):
-        """Every drive and folder NekoServer uses, by name and with what is on it (gate run
-        C18: a group's own drive was never named). Only the drives can lose anything, and
+        """Every drive and folder NekoServer uses (a group's own drive too), by name and with
+        what is on it. Only the drives can lose anything, and
         only what the choices below list; the person's own folders and shares never do."""
         lines = ['== The drives and folders NekoServer uses:']
         for drive, words in (('data', 'the SSD: the apps'), ('media', 'the HDD: media files and backups')):
@@ -1347,7 +1347,7 @@ class Plan:
 
     def made_on(self, folder):
         """The Extra drive a folder of the person's was made on by the Media folders page
-        (part C: <dN>/media/<kind>, saved with "made": "dN"), when it is one the plan names
+        (<dN>/media/<kind>, saved with "made": "dN"), when it is one the plan names
         and the folder is on it; else ''."""
         name = folder.get('made', '')
         if name not in self.placed:
@@ -1356,7 +1356,7 @@ class Plan:
 
     def made_lines(self, name):
         """The folders the Media folders page made on drive `name` for the person's films,
-        shows or music: theirs, so kept whatever is chosen (T3-101-4)."""
+        shows or music: theirs, so kept whatever is chosen."""
         return [
             '       '
             + folder['path']
@@ -1396,9 +1396,8 @@ class Plan:
 
     def kept_without_database(self, chosen):
         """What the person keeps whose app's database goes with the apps' data: kept as
-        files, which a new installation's empty app does not show (0.51.2 user check:
-        photos kept, the apps' data removed, setup again started Immich empty beside
-        them, and nothing said so at either end)."""
+        files, which a new installation's empty app does not show: photos kept with the apps'
+        data removed means a later setup starts Immich empty beside them, so it is said."""
         if 'data' not in chosen:
             return []
         return [
@@ -1550,8 +1549,8 @@ def remove(plan, chosen, run=run, out=print, rmtree=shutil.rmtree, root='/', cal
 
 def _remove_idle_run_folders(plan, out):
     """NekoServer's folders in /run that hold nothing but lock files nobody uses any more
-    (/run/nekoserver-dashboard and /run/nekoserver-heartbeat stayed behind, each with its
-    job's lock, until the next restart). The services are stopped by now, so each lock is
+    (/run/nekoserver-dashboard and /run/nekoserver-heartbeat, say, each with its job's
+    lock, which would otherwise stay until the next restart). The services are stopped by now, so each lock is
     taken here first: one that a program still holds keeps its file and its folder, so
     nothing that waits on it ever gets a second lock under the same name."""
     for folder in sorted(plan.root.glob('run/nekoserver-*')):
@@ -1843,7 +1842,7 @@ def _admitted(plan, call):
 
 # Said with a cut-off job's record when Docker cannot start (a drive it needs is missing,
 # say): its resume service needs Docker, so "start it, or restart" could not work, and
-# NekoServer could not be removed at all (T4-u1 of the 1.0 round).
+# NekoServer could not be removed at all.
 DOCKER_DOWN = (
     ' That service needs Docker, and Docker cannot start now (docker.service: {state}; often a drive it keeps its '
     'data on is missing), so it cannot finish yet. Connect the missing drive and restart the computer. If that '
@@ -1863,7 +1862,7 @@ def _no_cut_off_job(plan, call):
         record = str(path)
         if job != 'maintenance' and plan.at(record).exists():
             # Not only "failed": with a drive it needs missing, docker.service (RequiresMountsFor=)
-            # is never started, so it stays "inactive" and never fails (T1-R17, on Debian). A
+            # is never started, so it stays "inactive" and never fails. A
             # Docker still starting ("activating", just after a boot) is not: the job is about
             # to finish by itself, and its record must not be set aside then.
             state = (call(['systemctl', 'is-active', DOCKER_SERVICE], 30)[1].split() or ['unknown'])[0]
@@ -1880,8 +1879,9 @@ def _no_cut_off_job(plan, call):
 
 def _before_the_questions(plan, call):
     """What stops an uninstall whatever is chosen, checked before anything is asked: a
-    cut-off job, an unfinished monthly update. The person was asked everything, typed the
-    phrase, and only then was told it cannot go on (T4-u1). Checked again later as before."""
+    cut-off job, an unfinished monthly update. Otherwise the person would be asked
+    everything, type the phrase, and only then be told it cannot go on. Checked again
+    later as well."""
     import neko_common
 
     blocked = neko_common.pending_maintenance(
@@ -2065,9 +2065,9 @@ def _reset_docker_root(path, call, out):
     """Docker stopped (and checked stopped) before its data-root setting changes, so it
     never writes into a folder that is about to go."""
     out('Stopping Docker and taking its data-root setting out of ' + DAEMON_JSON)
-    # The socket first: stopped together, a Docker that fails to start (a drive missing) was
-    # started again by its socket, and the stop ended "Job for docker.service canceled"
-    # (T4-u1). A Docker that is not running afterwards (stopped or failed) is what matters.
+    # The socket first: stopped together, a Docker that fails to start (a drive missing) is
+    # started again by its socket, and the stop ends "Job for docker.service canceled".
+    # A Docker that is not running afterwards (stopped or failed) is what matters.
     call(['systemctl', 'stop', 'docker.socket'], 120)
     code, said = call(['systemctl', 'stop', DOCKER_SERVICE], 300)
     _, state = call(['systemctl', 'is-active', DOCKER_SERVICE], 30)
@@ -2444,7 +2444,7 @@ def replace_system_file(path, text):
     return backup
 
 
-# The blocks setup writes in /etc/fstab for folders mounted inside its drives (0.50.0),
+# The blocks setup writes in /etc/fstab for folders mounted inside its drives,
 # each from its first line to its last: a person's own media used where it is
 # (existing_media.py) and the apps installed on another drive (modules/storage.py).
 FSTAB_BLOCKS = (
@@ -2680,7 +2680,7 @@ Nothing is ever formatted; what you keep stays as it is.'''
 
 
 def main(argv):
-    # Only these words: anything else (a typo of --dry-run, say) once ran the real removal.
+    # Only these words: anything else (a typo of --dry-run, say) must never run the real removal.
     if any(arg in ('-h', '--help') for arg in argv):
         print(USAGE)
         return 0
@@ -2699,7 +2699,7 @@ def main(argv):
     settings, source = find_settings()
     if dry:
         return dry_run(settings, source)
-    # Said first: looking (Docker's containers, the drives) can take a while (T4-u2).
+    # Said first: looking (Docker's containers, the drives) can take a while.
     print('Looking at what NekoServer installed on this PC...', flush=True)
     plan = Plan(settings)
     print('Settings: ' + source)
@@ -2718,7 +2718,7 @@ NEEDS_SUDO = (
 def dry_run(settings, source, plan_of=None, out=None):
     """What each choice would remove; nothing is changed, and no password is needed. What
     this account may not read is left out and said so; should something still be out of
-    reach, the person is told to run it with sudo, never shown a traceback (gate run B8)."""
+    reach, the person is told to run it with sudo, never shown a traceback."""
     out = out or print
     out('Settings: ' + source)
     try:
@@ -2740,9 +2740,9 @@ def dry_run(settings, source, plan_of=None, out=None):
 
 
 def window_session(settings):
-    """The setup window for this menu too (setup_gui.session, since 0.50.0). Whatever
-    keeps it from loading (a download with files missing, say) leaves the terminal
-    alone, as before: removing NekoServer must work on a broken one."""
+    """The setup window for this menu too (setup_gui.session). Whatever keeps it from
+    loading (a download with files missing, say) leaves the menu in the terminal alone:
+    removing NekoServer must work on a broken one."""
     import contextlib
 
     try:

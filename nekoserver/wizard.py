@@ -140,7 +140,7 @@ WELCOME = [
 ]
 
 
-# The same on a server that is set up already (an update or a change, gate run D).
+# The same on a server that is set up already (an update or a change).
 UPDATE_WELCOME = [
     f'Welcome to NekoServer {VERSION}.',
     '',
@@ -206,9 +206,9 @@ def release_version(name, prefix=''):
 def earlier_candidates(root=ROOT):
     """The settings files of the server already set up on this PC, for a release folder
     without settings yet: the person's own files first, newest release first, then
-    setup's copies on the SSD, newest first. Before 0.38.0 each release had a folder
-    named for its version, so `git pull` left my-config.json (git does not track it) in
-    the earlier one; setup also keeps a copy on the SSD with the release it ran."""
+    setup's copies on the SSD, newest first. Older releases each had a folder named for
+    their version, so `git pull` left my-config.json (git does not track it) in the
+    earlier one; setup also keeps a copy on the SSD with the release it ran."""
     root = Path(root)
     own, kept = [], []
     for folder in root.parent.iterdir() if root.parent.is_dir() else ():
@@ -284,8 +284,8 @@ def setup_window(path, output):
 def no_window_said(url, user=None):
     """No window could be opened here (a server without a desktop, set up over SSH, say):
     the terminal is enough, and another computer can show the window through an SSH
-    tunnel, which reaches it as this PC itself and as the account that ran sudo (deep
-    check 259: "open it in a browser on this PC" on a PC that has no browser)."""
+    tunnel, which reaches it as this PC itself and as the account that ran sudo. Never
+    tell the person to open a browser on this PC: it may have none."""
     port = url.split(':')[2].split('/')[0]
     user = user or os.environ.get('SUDO_USER') or 'you'
     return (
@@ -366,8 +366,8 @@ def show_first_page(config, output, more=False):
     a numbered line with its mark. Returns the extras in the order of their numbers.
 
     The apps are shown; what comes after them (the optional extras, the storage extras) is
-    one line, "More options", until `more` (1.1.0: twelve switches with a paragraph each
-    filled two screens before the first question; the window folds them the same way).
+    one line, "More options", until `more`: unfolded, their switches and paragraphs fill
+    two screens before the first question. The window folds them the same way.
     Each keeps its number either way, and what is switched on among them is named."""
     output('')
     output('=== ' + explanations.PAGE_TITLE + ' ===')
@@ -474,7 +474,7 @@ def first_answer(config, extras, question, asking):
 
 def first_page_question(path, window):
     """The question under the first page."""
-    # On a server that is set up already (an update, gate run D) its apps are installed:
+    # On a server that is set up already (an update) its apps are installed:
     # what this page holds is that nothing changes before the approval.
     if neko_common.server_exists(read_json(path) or {}):
         first = 'Nothing changes until you approve.'
@@ -583,8 +583,8 @@ def choose_storage(path, output):
             return storage.choose_ahead(read_json(path) or {}, output)
     except RuntimeError as problem:
         output(f'\nSetup stopped: {problem}')
-        # The setup window says it too (it showed only "Setup has ended", the reason and
-        # what to buy or do being in the terminal alone): its stopped page, as before setup.
+        # The setup window says it too, with the reason and what to buy or do, on the same
+        # stopped page it shows when setup stops before it starts.
         setup_progress.event(
             'finished',
             title=setup_gui.STOPPED_TITLE,
@@ -612,7 +612,7 @@ def keep_storage(path, chosen):
 
 def remember_drives_for_back(answer, chosen):
     """Back on the review: the storage page asked again starts from the drives chosen on
-    this one (1.1.0). Forgotten once setup starts or stops."""
+    this one. Forgotten once setup starts or stops."""
     from modules import storage as storage_step
 
     storage_step.chosen_before(None if answer in (APPROVED, STOPPED) else chosen)
@@ -686,7 +686,7 @@ def show_steps(heading, names, states, fallback, output):
 
 
 # What a blocked step's record names as the steps it waits for: the installer's own list,
-# or (in a record from before 0.40.2) the step names in its reason.
+# or (in a record written by an older release) the step names in its reason.
 WAITED_FOR = re.compile(r"'([a-z0-9_]+)'")
 
 
@@ -831,8 +831,8 @@ NEXT_REVIEW = [
     '  1. Look at "How things stand" above: each line that is not done says what is left.',
     '  2. Run  sudo bash install.sh  again any time: it checks again and keeps everything done.',
 ]
-# Every step done, but the first checkup and backup found something: there is no "What
-# needs you" list to point at (the 0.47.10 round: the screen said to fix its first item).
+# Every step done, but the first checkup and backup found something. There is no "What
+# needs you" list here, so the screen must not point at one.
 NEXT_CHECKUP = [
     '  1. Look at the items under "First checkup and backup" above; the checklist on the dashboard explains each one.',
     '  2. Backups, weekly app updates and the monthly backup check run on their own. Run  sudo bash install.sh  again any '
@@ -903,7 +903,7 @@ def sorted_steps(plan, states):
     return by_status
 
 
-# ---- the finishing page's states (0.50.0, the wizard: P09) --------------------------------
+# ---- the finishing page's states ------------------------------------------------------------
 # What is so for each app, kept apart: installed, signed in, opens, tried by a person;
 # and for the server: a backup made, a restore tried. Nothing here sums them into one
 # "all done" (finish_states.py judges; these are the words).
@@ -964,8 +964,8 @@ TEST_TITLES = {
 OUTCOMES = {
     'ready': 'Installation complete. Scheduled backups and updates are enabled.',
     'ready_unscheduled': 'NekoServer is ready.',
-    # Neutral on purpose: the terminal's headline above it says "almost ready" or how many
-    # things stop setup, and this line said "incomplete" right under "almost ready".
+    # Neutral on purpose: the terminal's headline above it already says "almost ready" or
+    # how many things stop setup, and a second verdict here could contradict it.
     'pending': 'Not finished yet. What is left is listed below.',
     'attention': 'Setup needs attention.',
 }
@@ -1116,8 +1116,8 @@ def step_groups(config, states, ran=()):
     by_status = sorted_steps(plan, states)
     by_status['waiting'] += [n for n in by_status['blocked'] if causes(n, states) == [n]]  # waits for nothing known
     # What can wait: an optional extra, and a step whose own work is done and whose rest
-    # is for the person whenever they like (`later`: the phone, the offline drive). Until
-    # 1.1.0 those two made a server with every app working read "Setup is incomplete".
+    # is for the person whenever they like (`later`: the phone, the offline drive). Neither
+    # makes a server whose apps all work read "Setup is incomplete".
     later = {n for n in by_status['waiting'] if states[n].get('later') is True}
     optional = [n for n in by_status['broken'] + by_status['waiting'] if n in OPTIONAL or n in later]
     for group in ('broken', 'waiting'):
@@ -1146,9 +1146,8 @@ def show_end(config, data, plan, states, page, output):
     """Where everything is: the apps' addresses, the passwords, the phone page, the dashboard."""
 
     def waiting(step):
-        # A step this run set out to do that has not worked yet: what it makes isn't there
-        # (seen on a new PC whose drives were not formatted: the screen pointed at a
-        # dashboard and a passwords command that did not exist).
+        # A step this run set out to do that has not worked yet: what it makes (the
+        # dashboard, the passwords command) isn't there, so the screen does not point at it.
         return step in plan and states.get(step, {}).get('status') != 'success'
 
     show_addresses(data, output)
@@ -1185,7 +1184,7 @@ def played(data):
     return finish_states.person_tests(data).get('play_video') == finish_states.SEEN
 
 
-# ---- NekoServer is already on this PC (0.50.0, the wizard: P00) --------------------------
+# ---- NekoServer is already on this PC ------------------------------------------------------
 # Shown only when something of a server, or saved answers, is found (install_state.py):
 # what it is, and the choices that apply. Never on a PC with nothing on it.
 EXISTING_TITLE = 'NekoServer was found on this PC. What would you like to do?'
@@ -1206,7 +1205,7 @@ MISSING_NEXT = (
 
 
 # The finishing page's line for a group set up again on the drive that replaced its lost
-# one (modules/storage.settings_start_empty, gate run C17).
+# one (modules/storage.settings_start_empty).
 STARTED_EMPTY_SAID = (
     '{what}: set up again on the drive that replaced the lost one, with empty settings. To bring their settings '
     'back from a backup: sudo bash install.sh --recover, then "App settings, from a nightly backup".'
@@ -1222,9 +1221,9 @@ def started_empty_lines():
 
 def found_said(found):
     """The lines under the title: what is on this PC. A drive of the settings that is not
-    connected comes first (gate run C10: a replaced SSD was not noticed)."""
+    connected comes first, so a replaced drive is noticed."""
     missing = [MISSING_SAID[key] for key in found.get('missing') or () if key in MISSING_SAID]
-    # A drive of a group's own (gate run C17): named by what it holds.
+    # A drive of a group's own: named by what it holds.
     missing += [f'The drive for {words} is not connected.' for words in (found.get('missing_groups') or {}).values()]
     if missing:
         missing.append(MISSING_NEXT)
@@ -1305,8 +1304,8 @@ def choice_said(found, choice):
         return 'Finish what was cut off', 'Nothing else can be changed until this is finished.'
     if choice == 'continue' and not goes_straight_on(found, choice):
         # The usual way (run): the first page, the drives and the review come first, then
-        # every step again. "Goes on at Tailscale" read as if it went straight there
-        # (deep check plan 198).
+        # every step again. The line says so, so it does not read as going straight to the
+        # step where it stopped.
         where = f' (it stopped at "{title(job["step"])}")' if job.get('step') else ''
         return (
             'Continue unfinished setup',
@@ -1367,7 +1366,7 @@ def existing_installation(found, prompt=input, output=print):
         if answer.isdecimal() and 1 <= int(answer) <= len(choices):
             return choices[int(answer) - 1]
         output(f'Type a number from 1 to {len(choices)}, or no.')
-    # Said, or setup ended at the third typo with only "Nothing was changed".
+    # Said, so setup does not end after the third typo with only "Nothing was changed".
     output(f'None of the {TRIES_ON_THE_MENU} answers was a number from the list, so setup stops here.')
     return None
 
@@ -1557,10 +1556,8 @@ def finish_once(code, path, default_state, output, window, ran):
     window.delivered.wait(3)
     import finish_page
 
-    # Only where a window is there to be done with: on a PC without one (a server reached
-    # over ssh) the line "The setup window stays open for its buttons" named a window that
-    # was never there, and setup waited for an Enter that meant nothing (1.1.0, a first
-    # install in a VM).
+    # Only where a window is open: on a PC without one (a server reached over ssh) there is
+    # no window to keep open and no reason to wait for an Enter.
     again = keep_window_open(output, retries=finish_page.retries(shown_page)) if setup_progress.has_window() else None
     return (0 if complete and finished_all else 1), again
 
@@ -1601,7 +1598,7 @@ STAY_SAID = 'The setup window stays open for its buttons. Press Enter here when 
 def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
-    Enter in the terminal ends it. With nobody at the terminal it ends at once, as before.
+    Enter in the terminal ends it. With nobody at the terminal it ends at once.
     `retries`: the steps the page offers to try again; returns the one its button chose
     (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
@@ -1708,8 +1705,8 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     setup_progress.enable()
     setup_stages.begin()
     window = setup_window(path, output) if prompt is builtins.input else None
-    # "Continue unfinished setup" goes straight to the steps left (gate runs B7 and J03:
-    # the first page, the drive questions and "Change any of these answers?" came first).
+    # "Continue unfinished setup" goes straight to the steps left, without the first page,
+    # the drive questions or "Change any of these answers?" again.
     straight = goes_straight_on(found, choice)
     if straight:
         output('Going on with what was left: ' + ', '.join(title(step) for step in found.get('waiting') or []) + '.')
@@ -1720,8 +1717,8 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
             if neko_common.server_exists(read_json(path) or {}):
-                # A server set up before: its apps were not touched (1.1.0, a "no" at the review
-                # of a running server was told "No apps were set up").
+                # A server set up before: its apps were not touched and keep running, so
+                # "No apps were set up" would be wrong.
                 output('Nothing was changed. Your apps keep running as they are.')
             else:
                 output(

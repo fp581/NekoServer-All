@@ -155,8 +155,8 @@ def docker_info(config):
 def shown_units(value):
     """The unit names in a list `systemctl show` printed. A name with an escaped character
     (`mnt-nekoserver\\x2dmedia.mount`, the usual media drive's) is printed as it is by an
-    older systemd and quoted, with the backslash doubled, by a newer one (seen on the rig,
-    systemd 262: the Docker guard then failed this check on every such server)."""
+    older systemd and quoted, with the backslash doubled, by a newer one (systemd 262 and
+    later); both forms are read, or the Docker guard check fails on every such server."""
     try:
         return set(value.split()) | set(shlex.split(value))
     except ValueError:
@@ -210,10 +210,9 @@ DATA = '/data'
 def drive_problem(config, keys):
     """Why the drives under `keys` are not the ones setup chose, or None: the runtime's own
     check (check-drives: UUID, filesystem, Btrfs subvolume, the NAS disk's WWN, no copy
-    connected, two filesystems), the one every job makes. This compared the UUID and
-    filesystem only, so it passed a drive every backup refused (the review of 0.47.1).
-    The SSD and the HDD must also take new files: the right drive that Linux turned
-    read-only after write errors passed as mounted (deep check 431). The USB drive is
+    connected, two filesystems), the one every job makes, so this check never passes a
+    drive the backups refuse. The SSD and the HDD must also take new files: the right
+    drive, turned read-only by Linux after write errors, is not good enough. The USB drive is
     judged by its identity alone (the recovery menu leaves it mounted read-only)."""
     try:
         verify_storage(config, keys, writable='usb' not in keys)
@@ -225,9 +224,8 @@ def drive_problem(config, keys):
 def job_states(config, ask=None):
     """(states, None) or (None, why): the backups', the outage monitor's and the phone
     alerts' states as the dashboard shows them, worked out by the runtime
-    (`nekoserver-runtime job-states`, collect.rs). This kept a copy of those rules
-    (status_checks), which already disagreed: a worker systemd could not start, or a run
-    cut off part-way, passed here (the review of 0.47.1)."""
+    (`nekoserver-runtime job-states`, collect.rs). The rules live there only, so this check
+    and the dashboard never disagree."""
     import tempfile
 
     try:
@@ -350,8 +348,8 @@ def mounts_ok(config, app, svc, binds):
         else:
             expected = None
         # Photos are uploaded and the database written there: read-only, the
-        # folder would be the right one and Immich still unusable (review of
-        # 0.51.2: only the paths were checked). The same for an app's own data.
+        # folder would be the right one and Immich still unusable, so being writable
+        # is checked too, not only the path. The same for an app's own data.
         return expected is None or bound(binds, expected, targets, writable=True)
     destination = {'seerr': '/app/config', 'navidrome': DATA}.get(app, '/config')
     mounts = bound(binds, str(Path(config['data_mount']) / 'appdata' / app), (destination,), writable=True)
@@ -360,7 +358,7 @@ def mounts_ok(config, app, svc, binds):
     library = files_root(config, 'music' if app in ('navidrome', 'lidarr') else 'movies') / 'library'
     # (folder, where the app sees it, whether the app only reads it)
     if app == 'jellyfin':
-        # Writable since 1.2.3: films and shows are deleted from Jellyfin's apps.
+        # Writable: films and shows can be deleted from Jellyfin's apps.
         needed = [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
     elif app == 'navidrome':
         needed = [('music', '/music', True)]
@@ -410,10 +408,8 @@ def media_audit(state, detail):
 
 def media_checks(config, run=None):
     """The media apps' configuration as the runtime's own check finds it (media.rs, the one
-    the dashboard shows): it is run once now (it only reads), and its report is read. This
-    kept a check of its own before (media-health.py), which already disagreed with the
-    runtime's: a Prowlarr link or a root folder passed here and not there (the review of
-    0.47.0)."""
+    the dashboard shows): it is run once now (it only reads), and its report is read. There
+    is no second copy of those rules here, so this check and the dashboard never disagree."""
     run = run or subprocess.run  # looked up now, so a test's stand-in is the one used
     quiet = {'capture_output': True, 'text': True, 'check': False}
     if run(['systemctl', 'cat', MEDIA_CHECK], timeout=30, **quiet).returncode != 0:
@@ -429,7 +425,7 @@ def media_checks(config, run=None):
     if not written_since(report, started):
         # The check stopped before it wrote its report (a drive its guard refused, its
         # lock, broken settings): the report there is an older run's, and its PASS rows
-        # are not this check's (the review of 0.47.10). A check that found failing rows
+        # are not this check's. A check that found failing rows
         # also ends with an error, but after its report: that one is read.
         why = (getattr(ran, 'stderr', '') or getattr(ran, 'stdout', '') or '').strip()[:300]
         detail = 'The media check did not write a new report, so its last results are not shown as current'
@@ -518,8 +514,8 @@ def host_network():
 def control_check():
     """The control service (fans, lights, app controls) runs, on the computer's own
     network: after restarting an app it checks that the app answers on 127.0.0.1, which
-    only works there (in a private network of its own, as 0.39.6 to 0.40.0 set it up,
-    every restart from the dashboard ended as a failure)."""
+    only works there (in a private network of its own, every restart from the dashboard
+    would end as a failure)."""
     if not service(CONTROL_UNIT):
         return 'fail', 'The fan, light and app control service must be active and enabled.'
     own, host_net = network_of(CONTROL_UNIT), host_network()
@@ -1074,7 +1070,7 @@ def external_row(check):
     )
     state = external['status']
     # Mounted: also the NAS disk setup chose, as the weekly copy checks it (the
-    # UUID alone passed a restored or copied LUN).
+    # UUID alone would pass a restored or copied LUN).
     problem = drive_problem(config, ('usb',)) if state == 'mounted' else None
     check.add(
         'external:identity',
@@ -1089,8 +1085,8 @@ def backup_rows(check):
     """Each backup this server has: done recently, with its timer on."""
     if not any(step in check.modules for step in BACKUP_STEPS):
         return
-    # Their reports live on the drives: only read from the drives setup chose (the
-    # review of 0.47.2: a refused SSD still gave its reports, and they passed).
+    # Their reports live on the drives: only read from the drives setup chose, so a
+    # refused SSD's old reports never pass.
     states, why = check.states_now() if check.drives else (None, 'drive verification is required before reading them')
     rows = states['backups'] if states else []
     if not states:
@@ -1518,9 +1514,9 @@ def main(argv=None):
     if os.geteuid() != 0:
         print('Run with sudo for complete local inspection.', file=sys.stderr)
         return 2
-    # The settings file read with what is wrong with it named: through load_json a broken
-    # or missing file was read as no settings, and the check said only "Configuration or
-    # selected dependency profile is invalid".
+    # The settings file read with what is wrong with it named (load_json would read a
+    # broken or missing file as no settings, and the check could only say "Configuration or
+    # selected dependency profile is invalid").
     try:
         config = installer.read_json(a.config)
     except installer.InstallerError as exc:

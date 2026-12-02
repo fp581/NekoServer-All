@@ -193,7 +193,7 @@ def listed(text, left_out=None):
     """showmount's lines ("/volume1/media 192.168.1.0/24,192.168.1.30") as [(folder,
     who)]; a folder NekoServer could not name in /etc/fstab (a space in it, a letter
     other than A to Z) is left out, and added to `left_out` when given, so setup can say
-    why it is not offered (deep check 478: "/volume1/My Films" was silently missing)."""
+    why it is not offered (a folder such as "/volume1/My Films" is never silently missing)."""
     found = []
     for line in text.splitlines():
         # The folder, then who may use it (one word, the last on the line).

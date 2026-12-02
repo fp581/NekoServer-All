@@ -79,7 +79,7 @@ def still_works(name, states, waiting, plan, title, optional):
     ]
     parts = ['This part is optional: the rest of the server does not need it.'] if optional else []
     # A count, not their names: "System check, Tailscale, Drives on the NAS and 29 more"
-    # told a person nothing (and named a part their server does not have).
+    # tells a person nothing (and can name a part their server does not have).
     if len(done) == 1:
         parts.append('The one part already set up is not affected.')
     else:
@@ -114,9 +114,9 @@ def you_can_do(reason, fix, tried_out, waits=False):
         ]
     return [
         CAN_DO,
-        # The same words wherever the card is shown: at a terminal setup asks "Retry this
-        # step now?" right under it, which "offers to retry it once the other steps are
-        # done" contradicted; in the window the retry comes once the others are done.
+        # Words true wherever the card is shown: at a terminal setup asks "Retry this step
+        # now?" right under it, which "offers to retry it once the other steps are done"
+        # would contradict; in the window the retry comes once the others are done.
         f'Setup asks whether to retry it. Or retry later: run  {RUN_AGAIN}  again '
         'and it tries only what did not finish. The details say what the step reported.',
     ]
