@@ -47,6 +47,7 @@ CHECKED = {
     'maintenance-resume': [('maintenance', 'run'), ('maintenance', 'mounts'), GUARD],
     'update-check': [('maintenance', 'check_updates'), ('maintenance', 'mounts'), GUARD],
     'update-apps': [('maintenance', 'update_apps'), ('maintenance', 'mounts'), GUARD],
+    'system-update': [('system_update', 'run'), GUARD],
     'hdd-policy': [('os_policy', 'run'), GUARD],
     'music-backup': [('music_backup', 'run'), *COORDINATE],
     'storage-guard': [('startup', 'run'), ('backup', 'open_job'), GUARD],

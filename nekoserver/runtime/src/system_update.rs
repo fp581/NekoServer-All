@@ -240,6 +240,10 @@ pub fn run(a: &Args) -> Result<()> {
     let cfg = common::json(&cfgpath, 2_000_000);
     let kind = Kind::from(&a.value("kind", ""))?;
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
+    let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
+    // The drives first: with the apps drive away its folder is a plain one on the system
+    // disk, and the report (and the lock) would be written there.
+    backup::guard(&cfgpath, &data, &media)?;
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.

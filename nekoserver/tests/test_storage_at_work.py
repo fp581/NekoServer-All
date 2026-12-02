@@ -24,6 +24,7 @@ WRITE = {
     'nekoserver-drive-return.service',
     'nekoserver-favourite-shows.service',
     'nekoserver-host-backup.service',
+    'nekoserver-system-update@.service',
     'nekoserver-host-resume.service',
     'nekoserver-immich-db-backup.service',
     'nekoserver-immich-resume.service',
