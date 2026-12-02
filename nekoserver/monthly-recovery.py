@@ -33,8 +33,8 @@ def verify(snapshot):
             digest = hashlib.file_digest(source, 'sha256').hexdigest()
         if digest != manifest.get('sha256', {}).get(name):
             raise damaged(snapshot, name, path.name)
-    # The encrypted password archive, and (since 0.28.7) the key copy and certificate
-    # that open it.
+    # The encrypted password archive, and (in all but the oldest snapshots) the key copy and
+    # certificate that open it.
     for key, name in (
         ('secrets', 'secrets.tar.cms'),
         ('secrets_key', 'secrets-key.p8'),
@@ -58,7 +58,7 @@ def private_copy(source, folder, name, expected):
     SHA-256): an open, read-only descriptor of it. Everything after (unpacking, the
     comparison, loading the images) reads this one copy, never the snapshot's file again:
     a file changed after its check would otherwise be unpacked and compared as it is then,
-    and pass (the review of 0.47.2). The caller removes it."""
+    and pass. The caller removes it."""
     digest = hashlib.sha256()
     out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
     try:
@@ -72,8 +72,8 @@ def private_copy(source, folder, name, expected):
             raise RuntimeError(f'Snapshot checksum mismatch: {Path(source).name} changed after it was checked')
     except BaseException:
         # A copy that stopped part-way (the backup drive failed to read, no room left)
-        # or did not match goes too: left behind, it blocked the removal of its folder,
-        # and that error hid the real one (the review of 0.47.9).
+        # or did not match goes too: left behind, it would block the removal of its
+        # folder, and that error would hide the real one.
         os.close(out)
         remove_quietly(name, folder)
         raise
@@ -269,8 +269,7 @@ def main(argv=None):
             load_images(args.snapshot, manifest)
     except TOOL_ERRORS as exc:
         # Said in plain words, never as a traceback: the recovery menu shows this tool's
-        # own output and adds nothing (seen on the loop drives of 0.51.2 with a damaged
-        # snapshot).
+        # own output and adds nothing (a damaged snapshot ends here, say).
         print('The monthly backup was not restored: ' + reason(exc), file=sys.stderr)
         if args.stage and not staged_before and os.path.lexists(args.stage):
             print(

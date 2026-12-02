@@ -91,7 +91,7 @@ def check_metadata(row):
     for key, maximum in (('uid', 2**32 - 2), ('gid', 2**32 - 2), ('mode', 0o7777), ('size', 2**63 - 1)):
         if type(row.get(key)) is not int or not 0 <= row[key] <= maximum:
             raise RuntimeError('Invalid file metadata')
-    # When the file was last changed (recorded since 0.27.x host / 0.28.5 app snapshots).
+    # When the file was last changed. Optional: older snapshots do not record it.
     if 'mtime' in row and (
         type(row['mtime']) is not int
         or abs(row['mtime']) > 2**62
@@ -100,9 +100,8 @@ def check_metadata(row):
     ):
         raise RuntimeError('Invalid file metadata')
     # Setuid/setgid file execution is never needed for restored settings: those bits are
-    # never given back (restored_mode). A snapshot that recorded them is still restored
-    # (the review of 0.47.0: nightly app snapshots kept them, and refusing made the whole
-    # snapshot impossible to restore).
+    # never given back (restored_mode). A snapshot that recorded them is still restored,
+    # since nightly app snapshots can hold them and refusing would make it unrestorable.
 
 
 def check_row(kind, snapshot, row, inventory):
@@ -192,11 +191,10 @@ def restore(kind, snapshot, destination, preserve_owners=False):
 
 
 def finish(kind, manifest, target, preserve_owners):
-    """The report, owners and times, all through the restore folder opened at the start
-    (the review of 0.46.3: it was closed before them, so a folder put at its path then got
-    the owners and times, and a report saying everything was restored and verified). The
-    path is checked again after each, so the restore never says it worked once the folder
-    it began in is not there any more."""
+    """The report, owners and times, all through the restore folder opened at the start, so
+    a different folder put at the same path meanwhile never gets them. The path is checked
+    again after each, so the restore never says it worked once the folder it began in is
+    not there any more."""
     rows = manifest['files']
     # Privately retain evidence before applying original directory permissions. Owners
     # count as restored only after every chown/chmod worked: a failure leaves the
@@ -244,8 +242,8 @@ def copy_row(kind, snapshot, target, row):
         shutil.copyfileobj(source, output, 65536)
         output.flush()
         os.fsync(output.fileno())
-        # Dropped from memory, so the check reads what the drive holds (read from memory,
-        # a drive that did not keep the bytes passed).
+        # Dropped from memory, so the check reads what the drive holds: a check against
+        # the memory copy would pass even when the drive did not keep the bytes.
         os.posix_fadvise(output.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
         output.seek(0)
         found = hashlib.sha256()
@@ -327,7 +325,7 @@ def main(kind, description, argv=None):
         else:
             restore(kind, args.snapshot, args.destination, args.preserve_owners)
             print(kind.restored_message)
-    # Ctrl+C too: said like any other stop (it was a Python traceback), with what is left.
+    # Ctrl+C too: said like any other stop, with what is left, not as a Python traceback.
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, KeyboardInterrupt) as exc:
         print(kind.failed_message + ' Reason: ' + failure_reason(exc), file=sys.stderr)
         if args.command == 'restore' and not existed and Path(args.destination).exists():

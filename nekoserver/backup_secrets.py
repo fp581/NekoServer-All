@@ -6,9 +6,8 @@ an OpenSSL CMS envelope, ``secrets.tar.cms``. The unattended backup encrypts it 
 a public certificate, so it needs no password at night. The matching private key
 is protected by a backup password chosen once during setup and typed twice (on
 setup's accounts page, before anything is installed; PBKDF2-SHA256, 600,000 iterations), and a copy travels with every snapshot, so
-restoring needs only that password. Keys made before 0.28.5 open with the sudo
-password that was current then (setup accepted it after a sudo check, which a
-passwordless sudo rule let through unchecked, so it is no longer used).
+restoring needs only that password. Backups made before release 0.28.5 open with
+the sudo password that was current when they were made.
 
 Usage:
   sudo python3 backup_secrets.py --setup            # choose the backup password (asks once)
@@ -37,16 +36,15 @@ ARCHIVE_NAME = 'secrets.tar.cms'
 SUBJECT = '/CN=NekoServer backup secrets'
 MIN_LENGTH = 8
 # Said when the password opens this server's backup key but the backup was sealed with an
-# earlier one (the key made again: a new install, or a new backup password). It said
-# "Wrong password for this backup", and the person tried the right new password again.
+# earlier one (the key made again: a new install, or a new backup password). "Wrong
+# password" would be misleading here: the password is right, just not for this backup.
 EARLIER_KEY = (
     'This backup was made with an earlier backup key, before this server\'s key was made again '
     '(a new install, or a new backup password), so your current backup password does not open it. '
     'Enter the backup password you had when this backup was made; nothing was restored'
 )
-# Said for a password that opens neither the backup nor this server's key: what it is,
-# and what to do when it is forgotten (deep check 243: "Wrong password for this backup"
-# alone left the person typing guesses).
+# Said for a password that opens neither the backup nor this server's key: which password
+# it is, and what to do when it is forgotten, so the person is not left typing guesses.
 WRONG_PASSWORD = (
     'Wrong password for this backup; nothing was restored. It is the backup password of the server that made '
     'this backup, chosen in its setup (on a rebuilt server, the old one; not your login password, unless you '
@@ -137,7 +135,7 @@ KEPT_KEY = (
 
 def kept_key(key_dir=KEY_DIR):
     """Which backup password is in force: the key is kept in /etc, not on the data drives,
-    so after new drives setup goes on with a password chosen long before (T4-alma)."""
+    so after new drives setup goes on with a password chosen long before."""
     import datetime
 
     day = datetime.date.fromtimestamp((key_dir / KEY_NAME).stat().st_mtime).isoformat()
@@ -221,9 +219,8 @@ def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, us
     out('Choose the new backup password (at least 8 characters; your login password is fine too).')
     stamp = stamp or time.strftime('%Y%m%d-%H%M%S')
     # The new key is made in a folder of its own while the password is asked: the key in
-    # use stays where it is until the new one is whole (review of 0.51.2: it was moved
-    # aside before the question, so a backup running meanwhile found no key and kept the
-    # passwords unencrypted).
+    # use stays where it is until the new one is whole, so a backup running meanwhile
+    # always finds a key and never keeps the passwords unencrypted.
     staging = key_dir / f'.new-key-{stamp}'
     try:
         setup(ask, out, staging, intro=False)
@@ -238,8 +235,8 @@ def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, us
         ) from None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    # Setup seals a list only for the weekly USB copy: without one it made none, and the
-    # person was told a list with the new password was there (deep check 360).
+    # Setup seals a list only for the weekly USB copy, so the message depends on whether
+    # there is one: without it, the next monthly snapshot is the first list with the new key.
     out(NEW_LIST_BY_SETUP if usb_copy() else NEW_LIST_MONTHLY)
 
 
@@ -265,7 +262,7 @@ def sha256(path):
 def snapshot_files(snapshot):
     """Check that ``snapshot`` is a monthly snapshot whose encrypted password archive matches
     its recorded checksum, and return its three files and whether its key copy is
-    damaged (its checksum, recorded since 0.28.7, doesn't match)."""
+    damaged (its checksum doesn't match; older snapshots record none)."""
     snapshot = absolute(snapshot, 'Snapshot')
     if not snapshot.is_dir():
         raise RuntimeError('Snapshot directory not found')
@@ -299,8 +296,8 @@ def snapshot_files(snapshot):
 
 
 def key_damaged(sums, key, cert):
-    """Whether the snapshot's key copy fails its checksum (recorded since 0.28.7). A
-    damaged certificate stops the restore: no other copy can stand in for it."""
+    """Whether the snapshot's key copy fails its checksum (older snapshots record none, and
+    pass). A damaged certificate stops the restore: no other copy can stand in for it."""
     if sums.get('secrets_cert') and sha256(cert) != sums['secrets_cert']:
         raise RuntimeError(
             'The backup certificate in this snapshot is damaged (checksum mismatch); '
@@ -334,14 +331,13 @@ def opening_key(key, cert, password, damaged, key_dir=KEY_DIR, out=print):
 
 
 def asked_restore(snapshot, destination, out=print):
-    """restore, with the backup password asked through getpass (in the setup window too
-    while it watches the prompts: the recovery menu calls this, not a program of its own,
-    whose question only the terminal saw)."""
+    """restore, with the backup password asked through getpass, so the setup window asks
+    it too while it watches the prompts (the recovery menu calls this in its own process)."""
     try:
         return restore(snapshot, destination, getpass.getpass(RESTORE_PROMPT), out=out)
     except OSError as exc:
-        # A folder on a read-only or full drive ended in a traceback (seen through the
-        # recovery menu); said as one plain line, with what to do.
+        # A folder on a read-only or full drive: said as one plain line, with what to do,
+        # not as a traceback.
         raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
 
 
