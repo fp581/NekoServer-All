@@ -41,8 +41,7 @@ STEP_EXPLANATIONS = {
     'backup check (backups verified, and a test restore).',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',
     'family_nest': "Installs restic and the Family Nest's schedule; keeps room for a family member's backups, reachable over Tailscale only.",
-    'family_library': 'With Family Nest keeping family backups: a Tailscale machine of its own that offers only '
-    'Jellyfin, Navidrome and Seerr, for sharing the films, shows and music you choose with family.',
+    'family_library': 'Gives your films, shows and music a Tailscale machine of their own, to share what you choose with family.',
 }
 
 # What each system package is for (NekoServer's names; a family may call them differently).
