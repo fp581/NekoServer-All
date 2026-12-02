@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.2.x (latest stable) | Yes |
-| 2.0.0 betas and release candidates | Yes, for testing |
+| 2.0.x (latest stable) | Yes |
+| 1.2.x | Security fixes until 2.0.0 has been out for three months |
 | Older releases | No: upgrade from the dashboard |
 
 ## Reporting a vulnerability
