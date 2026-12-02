@@ -27,7 +27,7 @@ Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent come with **Also find an
 
 Also included: shared folders on your home network (Samba) and, if you want them, watching on a TV connected to the server (Steam Big Picture) and phone alerts when something fails (ntfy).
 
-**What you can switch on** (setup's first page): a TV connected to the server, phone alerts, outage alerts, the AI assistant, drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
+**What you can switch on** (setup's first page): a TV connected to the server (it needs **Movies and shows**: its TV mode opens Jellyfin), phone alerts, outage alerts, the AI assistant, drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
 
 ---
 
@@ -35,6 +35,7 @@ Also included: shared folders on your home network (Samba) and, if you want them
 
 **A PC that stays on**, with:
 
+- **A 64-bit Intel or AMD PC** (x86_64). A Raspberry Pi or another ARM board will not do.
 - **Linux, 64-bit (x86_64)**, already installed, up to date, and connected to the internet. One of:
   - **Arch Linux** or **Nyarch**
   - **Debian 12** or newer, or **Ubuntu 24.04** or newer (also Linux Mint and other Ubuntu-based systems built on those)
@@ -64,7 +65,19 @@ The TV extras (Steam Big Picture on a TV) come from your Linux's own repositorie
 
 ## Install
 
-Open a **terminal** (Ctrl+Alt+T on most desktops), logged in as your normal user, and run:
+Open a **terminal** (Ctrl+Alt+T on most desktops), logged in as your normal user.
+
+**First, check that `sudo` works.** Type `sudo true` and press Enter. It asks for your own login password (nothing appears while you type it; that is normal). If it then says nothing, `sudo` works: go on below.
+
+If it says `command not found`, or that you are `not in the sudoers file` (Debian does this when a root password was set during its installation):
+
+- Become root: type `su -` and give the root password.
+- On Debian: `apt install sudo`, then `usermod -aG sudo yourname` (your own login name).
+- On Arch: `pacman -S sudo`, then `usermod -aG wheel yourname`, then `echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel`.
+- On another Linux: install sudo with its package manager and let your account use it.
+- Type `exit`, log out, log in again, and check `sudo true` again.
+
+Then run:
 
 ```bash
 git clone https://github.com/fp581/NekoServer-All.git
@@ -74,7 +87,7 @@ sudo bash install.sh
 
 `git: command not found`? Ubuntu Desktop and some other systems don't come with git. Install it with `sudo apt update && sudo apt install git` (Fedora and RHEL: `sudo dnf install git`; openSUSE: `sudo zypper install git`; Arch: `sudo pacman -S git`), then run the three lines again.
 
-That's it: one command does everything. Before its questions start, it works on its own for a while (usually 5 to 15 minutes, longer on a slow connection):
+That's it: one command does everything. After the approval only these stop it: signing in to Tailscale, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them), and, if you switched them on, Ask Neko's model and the addresses for phone alerts and outage warnings. Before its questions start, it works on its own for a while (usually 5 to 15 minutes, longer on a slow connection):
 
 1. It **gets the system ready and installs the packages the apps need** (Docker, Tailscale, Caddy, Samba and a few tools), switched off until their own setup step. It needs 5 GB free on the system disk and stops before changing anything if there is less. How this works on each Linux is under *What setup does on your Linux* below.
 2. It **builds NekoServer's own background program** (the Rust runtime that runs the backups, the dashboard and the checks) on your PC: it installs Rust from your Linux's own packages and compiles the program, the first time and after each update. Nothing of it is downloaded ready-made.
