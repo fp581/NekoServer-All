@@ -333,6 +333,8 @@ fn expected_service(name: &str, service: &str) -> bool {
         "nextcloud" => ["nextcloud", "cron", "database", "redis"].contains(&service),
         // Byparr opens Cloudflare-guarded pages for Prowlarr, beside it (compose/prowlarr.yaml).
         "prowlarr" => ["prowlarr", "byparr"].contains(&service),
+        // The download VPN's container beside qBittorrent, when it is switched on.
+        _ if name == vpn("app") => service == name || service == vpn("service"),
         _ => service == name && MEDIA.contains(&name),
     }
 }
@@ -363,6 +365,57 @@ fn widens_rights(v: &Value) -> bool {
     }) || v.get("cap_add").is_some_and(|c| !docker_default_caps(c))
         || v.get("cap_drop").is_some_and(|c| !strings(c))
         || v.get("read_only").is_some_and(|r| !r.is_boolean())
+}
+/// One fact of the download VPN's exception to the Compose rules (shared.json "compose"
+/// "vpn"): in qBittorrent's own project only, gluetun may add NET_ADMIN and have the
+/// tunnel device, bind the download VPN's files read-only and also answer for qBittorrent
+/// on the apps' network; qBittorrent then runs in gluetun's network.
+fn vpn(key: &str) -> &'static str {
+    common::SHARED["compose"]["vpn"][key].as_str().unwrap_or("")
+}
+/// The VPN container in the VPN app's own project.
+fn is_vpn(name: &str, service: &str) -> bool {
+    name == vpn("app") && service == vpn("service")
+}
+/// The VPN app itself, running in the VPN container's network.
+fn behind_vpn(name: &str, service: &str, v: &Value) -> bool {
+    name == vpn("app") && service == name && v["network_mode"] == vpn("network_mode")
+}
+/// The service as the general rules (widens_rights) judge it: without what the download
+/// VPN's exception allows that one service (NET_ADMIN for gluetun, gluetun's network for
+/// qBittorrent). Anything else it asks for is still judged.
+fn without_vpn_rights(name: &str, service: &str, v: &Value) -> Value {
+    let mut v = v.clone();
+    if is_vpn(name, service) {
+        let allowed = common::shared_list(&["compose", "vpn", "cap_add"]);
+        if let Some(caps) = v.get_mut("cap_add").and_then(Value::as_array_mut) {
+            caps.retain(|c| {
+                let cap = c.as_str().unwrap_or("").to_ascii_uppercase();
+                !allowed.contains(&cap.strip_prefix("CAP_").unwrap_or(&cap))
+            });
+        }
+    }
+    if behind_vpn(name, service, &v) {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("network_mode");
+        }
+    }
+    v
+}
+/// The devices of the VPN container: the tunnel device only, at the same place.
+fn vpn_device_only(name: &str, service: &str, v: &Value) -> bool {
+    let allowed = common::shared_list(&["compose", "vpn", "devices"]);
+    is_vpn(name, service)
+        && v["devices"].as_array().is_some_and(|list| {
+            list.iter().all(|d| {
+                device_mapping(d).is_some_and(|(source, target, rights)| {
+                    allowed.contains(&source.as_str())
+                        && source == target
+                        && !rights.is_empty()
+                        && rights.chars().all(|c| "rwm".contains(c))
+                })
+            })
+        })
 }
 /// A list of names only.
 fn strings(v: &Value) -> bool {
@@ -399,42 +452,44 @@ fn gpu_only(service: &str, v: &Value) -> bool {
                     !d.is_empty() && d.len() <= 4 && d.bytes().all(|b| b.is_ascii_digit())
                 })
     };
-    let mapping = |d: &Value| -> Option<(String, String, String)> {
-        if let Some(text) = d.as_str() {
-            let mut parts = text.split(':');
-            let source = parts.next()?.to_string();
-            let target = parts.next().unwrap_or(&source).to_string();
-            let rights = parts.next().unwrap_or("rwm").to_string();
-            return parts.next().is_none().then_some((source, target, rights));
-        }
-        let o = d.as_object()?;
-        if o.keys()
-            .any(|k| !["source", "target", "permissions"].contains(&k.as_str()))
-        {
-            return None;
-        }
-        let source = o.get("source")?.as_str()?.to_string();
-        let target = o
-            .get("target")
-            .and_then(Value::as_str)
-            .unwrap_or(&source)
-            .to_string();
-        let rights = o
-            .get("permissions")
-            .and_then(Value::as_str)
-            .unwrap_or("rwm")
-            .to_string();
-        Some((source, target, rights))
-    };
     ["jellyfin", "immich-server"].contains(&service)
         && list.iter().all(|d| {
-            mapping(d).is_some_and(|(source, target, rights)| {
+            device_mapping(d).is_some_and(|(source, target, rights)| {
                 chip(&source)
                     && source == target
                     && !rights.is_empty()
                     && rights.chars().all(|c| "rwm".contains(c))
             })
         })
+}
+/// One device as Compose shows it, "/dev/dri:/dev/dri[:rwm]" or {"source", "target",
+/// "permissions"}: (source, target, rights).
+fn device_mapping(d: &Value) -> Option<(String, String, String)> {
+    if let Some(text) = d.as_str() {
+        let mut parts = text.split(':');
+        let source = parts.next()?.to_string();
+        let target = parts.next().unwrap_or(&source).to_string();
+        let rights = parts.next().unwrap_or("rwm").to_string();
+        return parts.next().is_none().then_some((source, target, rights));
+    }
+    let o = d.as_object()?;
+    if o.keys()
+        .any(|k| !["source", "target", "permissions"].contains(&k.as_str()))
+    {
+        return None;
+    }
+    let source = o.get("source")?.as_str()?.to_string();
+    let target = o
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or(&source)
+        .to_string();
+    let rights = o
+        .get("permissions")
+        .and_then(Value::as_str)
+        .unwrap_or("rwm")
+        .to_string();
+    Some((source, target, rights))
 }
 /// A named volume as Docker makes it by itself: on its own storage, never one defined to
 /// bind a folder of this PC (driver_opts "o: bind", "device: /"), another driver's, one
@@ -539,12 +594,23 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
     let expected = match name {
         "immich" | "nextcloud" => 4,
         "prowlarr" => 2,
+        _ if name == vpn("app") && services.contains_key(vpn("service")) => 2,
         _ => 1,
     };
     if services.len() != expected {
         return Err(Error::new(
             "Unexpected services; automated maintenance refused",
         ));
+    }
+    // The VPN container runs only with qBittorrent in its network, and qBittorrent only
+    // runs in it while it is there (compose/gluetun.yaml).
+    if name == vpn("app")
+        && services.contains_key(vpn("service"))
+            != services
+                .get(name)
+                .is_some_and(|v| behind_vpn(name, name, v))
+    {
+        return Err(Error::new("Unsupported Compose isolation"));
     }
     networks_ok(name, model)?;
     for (service, v) in services {
@@ -570,6 +636,7 @@ fn networks_ok(name: &str, model: &Value) -> Result<()> {
     let refused = || Err(Error::new("Unsupported Compose network"));
     let shared = MEDIA.contains(&name);
     let mut known = vec![];
+    let mut shared_keys = vec![];
     for (key, v) in model["networks"].as_object().into_iter().flatten() {
         let Some(o) = v.as_object() else {
             return refused();
@@ -594,22 +661,29 @@ fn networks_ok(name: &str, model: &Value) -> Result<()> {
             return refused();
         }
         known.push(key.as_str());
+        if shared_network {
+            shared_keys.push(key.as_str());
+        }
     }
-    for v in model["services"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(_, v)| v)
-    {
+    for (service, v) in model["services"].as_object().into_iter().flatten() {
         if shared && v.get("container_name").is_some() {
             return refused(); // a name of its own on the shared network
         }
+        // The VPN container may also answer for its app (qBittorrent, which runs in its
+        // network) on the shared network: that name only, nothing else.
+        let vpn_alias = |key: &str, n: &Value| {
+            is_vpn(name, service)
+                && shared_keys.contains(&key)
+                && *n == json!({"aliases": [vpn("alias")]})
+        };
         let joined: Vec<&str> = match &v["networks"] {
             Value::Null => vec![],
             Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
             Value::Object(map) => {
-                if map.values().any(|n| {
-                    n.as_object().is_some_and(|o| !o.is_empty()) || !(n.is_null() || n.is_object())
+                if map.iter().any(|(key, n)| {
+                    !vpn_alias(key, n)
+                        && (n.as_object().is_some_and(|o| !o.is_empty())
+                            || !(n.is_null() || n.is_object()))
                 }) {
                     return refused(); // aliases, a fixed address, a MAC, driver options
                 }
@@ -768,7 +842,9 @@ fn snapshot_ok(model: &Value, upload: &Path, database: &Path) -> Result<()> {
 }
 /// A service of the app's own that keeps to NekoServer's isolation.
 fn isolated(name: &str, service: &str, v: &Value) -> bool {
-    expected_service(name, service) && !widens_rights(v) && gpu_only(service, v)
+    expected_service(name, service)
+        && !widens_rights(&without_vpn_rights(name, service, v))
+        && (gpu_only(service, v) || vpn_device_only(name, service, v))
 }
 /// The folders one app may bind: its own settings, and your files where setup put them.
 struct Places<'a> {
@@ -788,6 +864,9 @@ struct Places<'a> {
 }
 impl Places<'_> {
     fn volume_ok(&self, service: &str, volume: &Value) -> Result<()> {
+        if is_vpn(self.name, service) {
+            return self.vpn_volume_ok(volume);
+        }
         if volume["type"] == "bind" {
             // A bind's own options: only these, and propagation only inwards (rslave or
             // slave: a share mounted later is seen; shared could carry mounts out).
@@ -817,6 +896,24 @@ impl Places<'_> {
         }
         Ok(())
     }
+    /// The VPN container sees only the download VPN's own files, read-only: the VPN
+    /// file, its login and what its control server may answer (download_vpn.rs files).
+    fn vpn_volume_ok(&self, volume: &Value) -> Result<()> {
+        let options_ok = volume["bind"]
+            .as_object()
+            .is_none_or(|o| o.keys().all(|k| k == "create_host_path"));
+        let source = Path::new(volume["source"].as_str().unwrap_or(""));
+        if volume["type"] == "bind"
+            && volume["read_only"] == true
+            && options_ok
+            && crate::download_vpn::files(self.data)
+                .iter()
+                .any(|f| f == source)
+        {
+            return Ok(());
+        }
+        Err(Error::new("Uncovered container bind mount"))
+    }
     fn bind_ok(&self, p: &Path) -> bool {
         let name = self.name;
         let own = self.data.join("appdata").join(name);
@@ -842,9 +939,16 @@ impl Places<'_> {
     }
 }
 /// The app's own port on this PC only (qBittorrent's peer port excepted); its helpers
-/// publish nothing.
+/// publish nothing. qBittorrent in the VPN's network publishes nothing itself: the VPN
+/// container publishes its page (and its own control server), on this PC only.
 fn published_ok(name: &str, service: &str, v: &Value) -> Result<()> {
-    if service == name || service == "immich-server" {
+    if behind_vpn(name, service, v) {
+        if v["ports"].as_array().is_some_and(|p| !p.is_empty()) {
+            return Err(Error::new("Unexpected supporting service publication"));
+        }
+        return Ok(());
+    }
+    if service == name || service == "immich-server" || is_vpn(name, service) {
         let ports = v["ports"]
             .as_array()
             .ok_or_else(|| Error::new("Application port missing"))?;
@@ -1742,6 +1846,7 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
     // no address on the bridge.
     model["networks"] = json!({"restore":{"internal":true,"driver_opts":{"com.docker.network.bridge.inhibit_ipv4":"true"}}});
     model.as_object_mut().unwrap().remove("volumes");
+    without_vpn(&mut model);
     for (service, v) in model["services"].as_object_mut().unwrap() {
         let map = v.as_object_mut().unwrap();
         for key in [
@@ -1787,6 +1892,27 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
         model["volumes"] = Value::Object(volumes);
     }
     Ok(model)
+}
+/// The restore test runs without the download VPN's container: the test's network has
+/// no way out, which is all the VPN is for, and its files are no app data (they are not
+/// in the snapshot). qBittorrent is then tested on the test's own network.
+fn without_vpn(model: &mut Value) {
+    let Some(services) = model["services"].as_object_mut() else {
+        return;
+    };
+    if services.remove(vpn("service")).is_none() {
+        return;
+    }
+    for v in services.values_mut() {
+        if let Some(o) = v.as_object_mut() {
+            if o.get("network_mode") == Some(&json!(vpn("network_mode"))) {
+                o.remove("network_mode");
+            }
+            if let Some(after) = o.get_mut("depends_on").and_then(Value::as_object_mut) {
+                after.remove(vpn("service"));
+            }
+        }
+    }
 }
 /// A bind mount of the restored model led into the rehearsal's own folder (`stage`), or
 /// left as it is for this PC's clock (/etc/localtime).
@@ -2649,7 +2775,7 @@ fn pin_unpinned_with(
 ) -> Result<Vec<String>> {
     let mut pinned = vec![];
     for name in names {
-        if pinned_by_id(data, name) {
+        if pinned_by_id(data, name, &models[name.as_str()]) {
             continue;
         }
         // What the containers run now (the image IDs), never the tags the settings name.
@@ -2666,13 +2792,21 @@ fn pin_unpinned_with(
     }
     Ok(pinned)
 }
-/// The app's pins (maintenance-images.json) name each image by ID.
-fn pinned_by_id(data: &Path, name: &str) -> bool {
+/// The app's pins (maintenance-images.json) name each image by ID, for every service of
+/// its `model` now: a service added since (the download VPN's container beside
+/// qBittorrent) runs its image by tag until it is pinned too.
+fn pinned_by_id(data: &Path, name: &str, model: &Value) -> bool {
     let pins = data
         .join("compose")
         .join(name)
         .join("maintenance-images.json");
-    fs::symlink_metadata(&pins).is_ok() && model_images_all_ids(&common::json(&pins, 64_000))
+    let pins = common::json(&pins, 64_000);
+    model_images_all_ids(&pins)
+        && model["services"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .all(|(service, _)| pins["services"].get(service).is_some())
 }
 /// Every service of the model names its image by ID ("sha256:…").
 fn model_images_all_ids(model: &Value) -> bool {
@@ -4914,7 +5048,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
     for name in &names {
         // Never a download for an app not pinned by image ID: it would move the app's tag
         // to an image setup would then start untested.
-        if !pinned_by_id(data, name) {
+        if !pinned_by_id(data, name, &models[name.as_str()]) {
             said.push(format!(
                 "{name}: not looked for (its images could not be pinned: is it running?)"
             ));
@@ -6385,16 +6519,51 @@ pub(crate) mod tests {
             64_000,
         );
         assert_eq!(pins["services"]["jellyfin"]["image"], json!(id));
-        assert!(pinned_by_id(&root, "jellyfin"));
+        assert!(pinned_by_id(&root, "jellyfin", &tags["jellyfin"]));
         // Not running: no pin by tag is written, and its new version is not downloaded.
         assert!(!root.join("compose/immich/maintenance-images.json").exists());
-        assert!(!pinned_by_id(&root, "immich"));
+        assert!(!pinned_by_id(&root, "immich", &tags["immich"]));
         let source = include_str!("maintenance.rs");
         let check = &source[source.find("fn look_for_updates(").unwrap()..];
         assert!(
-            check.find("if !pinned_by_id(data, name)").unwrap()
+            check
+                .find("if !pinned_by_id(data, name, &models[name.as_str()])")
+                .unwrap()
                 < check.find("download_updates(cfg").unwrap()
         );
+        let _ = fs::remove_dir_all(root);
+    }
+    /// The download VPN switched on after qBittorrent was pinned: its container is pinned
+    /// too before any new version is looked for, so it is never compared by its tag.
+    #[test]
+    fn a_service_added_since_the_pin_is_pinned_too() {
+        let root = std::env::temp_dir().join(format!("neko-pins-vpn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("compose/qbittorrent")).unwrap();
+        let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
+        common::atomic_json(
+            &root.join("compose/qbittorrent/maintenance-images.json"),
+            &json!({"services": {"qbittorrent": {"image": id('a')}}}),
+        )
+        .unwrap();
+        let alone = json!({"services": {"qbittorrent": {"image": id('a')}}});
+        let with_vpn = json!({"services": {"qbittorrent": {"image": id('a')},
+            "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"}}});
+        assert!(pinned_by_id(&root, "qbittorrent", &alone));
+        assert!(!pinned_by_id(&root, "qbittorrent", &with_vpn));
+        let running = |_: &str, model: &mut Value| -> Result<()> {
+            model["services"]["gluetun"]["image"] = json!(id('b'));
+            Ok(())
+        };
+        let models = json!({ "qbittorrent": with_vpn });
+        let pinned = pin_unpinned_with(&root, &["qbittorrent".into()], &models, &running).unwrap();
+        assert_eq!(pinned, ["qbittorrent"]);
+        assert!(pinned_by_id(&root, "qbittorrent", &models["qbittorrent"]));
+        let pins = common::json(
+            &root.join("compose/qbittorrent/maintenance-images.json"),
+            64_000,
+        );
+        assert_eq!(pins["services"]["gluetun"]["image"], json!(id('b')));
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -9571,5 +9740,191 @@ mod split_helpers {
         assert!(not_ready("navidrome", 60, &Error::new("x"))
             .to_string()
             .starts_with("navidrome was not ready after 1 minute (x)."));
+    }
+}
+#[cfg(test)]
+mod vpn_compose {
+    use super::*;
+    /// qBittorrent's project with the download VPN, as `docker compose config --format
+    /// json` shows the file modules/media.py writes (compose/gluetun.yaml beside
+    /// compose/qbittorrent.yaml).
+    fn behind_vpn_model() -> Value {
+        let file = |name: &str, target: &str| {
+            json!({"type": "bind", "source": format!("/srv/n/secrets/download-vpn/{name}"),
+                "target": target, "read_only": true, "bind": {"create_host_path": false}})
+        };
+        json!({
+            "name": "neko-qbittorrent",
+            "services": {
+                "qbittorrent": {
+                    "image": "lscr.io/linuxserver/qbittorrent:latest", "command": null, "entrypoint": null,
+                    "restart": "unless-stopped", "network_mode": "service:gluetun",
+                    "cap_drop": ["ALL"], "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"],
+                    "security_opt": ["no-new-privileges:true"],
+                    "depends_on": {"gluetun": {"condition": "service_started", "restart": true, "required": true}},
+                    "environment": {"WEBUI_PORT": "8080"},
+                    "volumes": [
+                        {"type": "bind", "source": "/srv/n/appdata/qbittorrent", "target": "/config", "bind": {"create_host_path": true}},
+                        {"type": "bind", "source": "/mnt/m/library/downloads", "target": "/data/downloads", "bind": {"create_host_path": false}},
+                        {"type": "bind", "source": "/srv/n/library/downloads/music", "target": "/data/downloads/music", "bind": {"create_host_path": false}}
+                    ]
+                },
+                "gluetun": {
+                    "image": "qmcgaw/gluetun:v3.41.3", "command": null, "entrypoint": null,
+                    "restart": "unless-stopped", "cap_add": ["NET_ADMIN"],
+                    "devices": [{"source": "/dev/net/tun", "target": "/dev/net/tun", "permissions": "rwm"}],
+                    "security_opt": ["no-new-privileges:true"],
+                    "environment": {"VPN_SERVICE_PROVIDER": "custom", "VPN_TYPE": "openvpn"},
+                    "networks": {"neko-media": {"aliases": ["qbittorrent"]}},
+                    "ports": [
+                        {"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp"},
+                        {"mode": "ingress", "host_ip": "127.0.0.1", "target": 8000, "published": "8190", "protocol": "tcp"}
+                    ],
+                    "volumes": [
+                        file("control.toml", "/gluetun/auth/config.toml"),
+                        file("custom.ovpn", "/gluetun/custom.ovpn"),
+                        file("openvpn_user", "/run/secrets/openvpn_user"),
+                        file("openvpn_password", "/run/secrets/openvpn_password")
+                    ]
+                }
+            },
+            "networks": {"neko-media": {"name": "nekoserver-media", "ipam": {}, "external": true}}
+        })
+    }
+    fn checked(model: &Value, name: &str) -> Result<()> {
+        valid_model(
+            model,
+            name,
+            Path::new("/srv/n"),
+            Path::new("/mnt/m"),
+            &Value::Null,
+        )
+    }
+
+    #[test]
+    fn qbittorrent_behind_the_download_vpn_passes_the_update_check() {
+        assert!(checked(&behind_vpn_model(), "qbittorrent").is_ok());
+        // And without it (its file as before: its own page and network).
+        let mut plain = behind_vpn_model();
+        let services = plain["services"].as_object_mut().unwrap();
+        services.remove("gluetun");
+        let q = services["qbittorrent"].as_object_mut().unwrap();
+        q.remove("network_mode");
+        q.remove("depends_on");
+        q.insert("networks".into(), json!({"neko-media": null}));
+        q.insert(
+            "ports".into(),
+            json!([{"host_ip": "127.0.0.1", "target": 8080, "published": "8080"}]),
+        );
+        assert!(checked(&plain, "qbittorrent").is_ok());
+    }
+
+    #[test]
+    fn the_vpns_rights_are_allowed_to_gluetun_beside_qbittorrent_only() {
+        let refused = |change: &dyn Fn(&mut Value)| {
+            let mut m = behind_vpn_model();
+            change(&mut m);
+            checked(&m, "qbittorrent").is_err()
+        };
+        fn g(m: &mut Value) -> &mut Value {
+            &mut m["services"]["gluetun"]
+        }
+        // More rights than the VPN needs.
+        assert!(refused(
+            &|m| g(m)["cap_add"] = json!(["NET_ADMIN", "SYS_ADMIN"])
+        ));
+        assert!(refused(&|m| g(m)["cap_add"] = json!(["NET_RAW"])));
+        assert!(refused(&|m| g(m)["privileged"] = json!(true)));
+        assert!(refused(&|m| g(m)["devices"] = json!(["/dev/sda:/dev/sda"])));
+        assert!(refused(
+            &|m| g(m)["devices"] = json!(["/dev/net/tun:/dev/other"])
+        ));
+        assert!(refused(&|m| g(m)["network_mode"] = json!("host")));
+        // Another name on the apps' network, or another alias.
+        assert!(refused(&|m| {
+            g(m)["networks"] = json!({"neko-media": {"aliases": ["sonarr"]}})
+        }));
+        assert!(refused(&|m| {
+            g(m)["networks"] =
+                json!({"neko-media": {"aliases": ["qbittorrent"], "ipv4_address": "172.18.0.9"}})
+        }));
+        // A port beyond this PC, or another folder (writable, or not the VPN's own).
+        assert!(refused(&|m| g(m)["ports"][0]["host_ip"] = json!("0.0.0.0")));
+        assert!(refused(&|m| g(m)["volumes"][1]["read_only"] = json!(false)));
+        assert!(refused(&|m| {
+            g(m)["volumes"][1]["source"] = json!("/srv/n/secrets/accounts/vault.json")
+        }));
+        assert!(refused(&|m| {
+            g(m)["volumes"][1]["source"] = json!("/srv/n/appdata/qbittorrent")
+        }));
+        // qBittorrent in another network than gluetun's, or publishing a port of its own there.
+        assert!(refused(&|m| {
+            m["services"]["qbittorrent"]["network_mode"] = json!("host")
+        }));
+        assert!(refused(&|m| {
+            m["services"]["qbittorrent"]["ports"] =
+                json!([{"host_ip": "127.0.0.1", "target": 8080, "published": "8080"}])
+        }));
+        // gluetun alone, with qBittorrent on its own network: nothing to send through it.
+        assert!(refused(&|m| {
+            let q = m["services"]["qbittorrent"].as_object_mut().unwrap();
+            q.remove("network_mode");
+            q.insert("networks".into(), json!({"neko-media": null}));
+        }));
+        // A third service.
+        assert!(refused(&|m| {
+            m["services"]["extra"] = json!({"image": "x"});
+        }));
+    }
+
+    #[test]
+    fn no_other_app_or_service_gets_the_vpns_rights() {
+        let gluetun = behind_vpn_model()["services"]["gluetun"].clone();
+        let port = json!([{"host_ip": "127.0.0.1", "target": 8096, "published": "8096"}]);
+        // Jellyfin (or any other app) asking for NET_ADMIN, the tunnel or the alias.
+        for (key, value) in [
+            ("cap_add", json!(["NET_ADMIN"])),
+            ("devices", json!(["/dev/net/tun:/dev/net/tun"])),
+            (
+                "networks",
+                json!({"neko-media": {"aliases": ["qbittorrent"]}}),
+            ),
+            ("network_mode", json!("service:gluetun")),
+        ] {
+            let mut m = json!({"services": {"jellyfin": {"image": "x", "ports": port.clone()}},
+                "networks": {"neko-media": {"name": "nekoserver-media", "ipam": {}, "external": true}}});
+            m["services"]["jellyfin"][key] = value;
+            assert!(checked(&m, "jellyfin").is_err(), "{key}");
+        }
+        // A gluetun service in another app's project.
+        for app in ["sonarr", "prowlarr", "jellyfin"] {
+            let mut m = json!({"services": {app: {"image": "x", "ports": port.clone()}},
+                "networks": {"neko-media": {"name": "nekoserver-media", "ipam": {}, "external": true}}});
+            m["services"]["gluetun"] = gluetun.clone();
+            assert!(checked(&m, app).is_err(), "{app}");
+        }
+        // Another service of qBittorrent's project named otherwise, with gluetun's rights.
+        let mut m = behind_vpn_model();
+        let renamed = m["services"]["gluetun"].clone();
+        m["services"].as_object_mut().unwrap().remove("gluetun");
+        m["services"]["vpn"] = renamed;
+        m["services"]["qbittorrent"]["network_mode"] = json!("service:vpn");
+        assert!(checked(&m, "qbittorrent").is_err());
+    }
+
+    #[test]
+    fn the_restore_test_runs_qbittorrent_without_the_vpn() {
+        let model = behind_vpn_model();
+        let stage = std::env::temp_dir().join(format!("neko-vpn-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&stage);
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let services = clone["services"].as_object().unwrap();
+        assert_eq!(services.keys().collect::<Vec<_>>(), ["qbittorrent"]);
+        let q = &services["qbittorrent"];
+        assert!(q.get("network_mode").is_none());
+        assert_eq!(q["networks"], json!(["restore"]));
+        assert!(q["depends_on"].as_object().is_none_or(|d| d.is_empty()));
+        let _ = fs::remove_dir_all(&stage);
     }
 }
