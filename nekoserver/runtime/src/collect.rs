@@ -3097,6 +3097,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     integrity_alerts(&mut out, s);
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
+    vpn_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
     json!(out.0)
@@ -3750,6 +3751,20 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
+/// none of qBittorrent's traffic out (the kill switch), so downloads wait.
+fn vpn_alerts(out: &mut Alerts, s: &Value) {
+    if s["download_vpn"]["state"] == "down" {
+        out.add(
+            VPN_DOWN.into(),
+            "warning",
+            "Downloads stopped: the download VPN is not connected".into(),
+            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
+        );
+    }
+}
+/// The alert of a download VPN that is down (notify.rs gives it its phone label).
+pub(crate) const VPN_DOWN: &str = "download-vpn:down";
 /// The phone alerts' last delivery check is overdue (over 3 minutes old, or dated ahead):
 /// only while their timer runs. A timer switched off by choice ("wanted": false) is not
 /// an overdue delivery check.
@@ -3993,6 +4008,11 @@ pub fn run(a: &Args) -> Result<()> {
     result["streaming_key_needed"] = json!(
         ok && common::json(&data.join("reports/streaming-needs-key.json"), 4000)["needed"] == true
     );
+    // Downloads through a VPN: whether it is on and up, and the address it shows outside
+    // (the Apps page's card; Needs attention when it is on but down).
+    if let Some(vpn) = crate::download_vpn::reading(&cfg, ok.then_some(data)) {
+        result["download_vpn"] = vpn;
+    }
     result["tv"] = tv(&cfg, ok.then_some(data));
     result["assistant"] = assistant(&cfg, ok.then_some(data));
     // The apps the Tailscale gateway really publishes (its own report): only those get an
@@ -4104,6 +4124,43 @@ fn unwritable(result: &mut Value, why: &str) {
     }
 }
 
+#[cfg(test)]
+mod vpn_tests {
+    use super::*;
+    /// The download VPN on but down: downloads are stopped by its kill switch, which
+    /// Needs attention (and the phone) says. Up, starting, off or not known: nothing.
+    #[test]
+    fn a_download_vpn_that_is_on_but_down_needs_attention() {
+        let raised = |state: &str| {
+            alerts(&json!({"download_vpn": {"state": state}}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == VPN_DOWN)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let down = raised("down");
+        assert_eq!(down.len(), 1);
+        assert_eq!(down[0]["level"], "warning");
+        let detail = down[0]["detail"].as_str().unwrap();
+        assert!(detail.contains("Downloads through a VPN card"), "{detail}");
+        assert!(detail.contains("switch it off"), "{detail}");
+        for quiet in ["up", "starting", "off", "unknown"] {
+            assert!(raised(quiet).is_empty(), "{quiet}");
+        }
+        assert!(alerts(&json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["id"] != VPN_DOWN));
+        // Its phone label: an alert without one is never sent.
+        assert_eq!(
+            crate::notify::label_of(VPN_DOWN).as_deref(),
+            Some("Downloads stopped: the download VPN is not connected")
+        );
+    }
+}
 #[cfg(test)]
 mod os_tests {
     use super::*;

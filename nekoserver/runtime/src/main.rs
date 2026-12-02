@@ -8,6 +8,7 @@ mod cardset;
 mod collect;
 mod common;
 mod control;
+mod download_vpn;
 mod drive_return;
 mod drives;
 mod fans;
@@ -123,7 +124,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -138,6 +139,7 @@ fn entry() -> Result<()> {
         "system-update" => vec!["config", "kind"],
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
+        "download-vpn" => vec!["config", "file", "login"],
         "job-states" => vec!["config"],
         "nest" => vec!["config", "job"],
         "nest-kit" => vec!["kit", "find"],
@@ -226,6 +228,7 @@ fn entry() -> Result<()> {
         "update-apps" => maintenance::update_apps(&a),
         "check-compose" => maintenance::check_compose(&a),
         "check-drives" => backup::check_drives(&a),
+        "download-vpn" => download_vpn::keep_command(&a),
         "job-states" => collect::job_states(&a),
         "nest" => nest::run(&a),
         "nest-kit" => kit::read_command(&a),

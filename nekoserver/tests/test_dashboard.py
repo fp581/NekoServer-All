@@ -99,6 +99,8 @@ class DashboardFilesTests(unittest.TestCase):
             'drive': 'drives',
             'data': 'drives',
             'mirror': 'drives',
+            # The Downloads through a VPN card on Your apps.
+            'download': 'apps',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()

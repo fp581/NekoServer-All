@@ -54,6 +54,8 @@ extern "C" fn on_stop(_: libc::c_int) {
 }
 
 /// Short coded answers, shown by the page like the server's other errors.
+/// The longest request line the control service reads.
+pub(crate) const REQUEST_LINE: u64 = 128 * 1024;
 fn refuse(code: &str, message: &str) -> Value {
     json!({"ok": false, "error": code, "message": message})
 }
@@ -1335,7 +1337,7 @@ fn restore_tool() -> PathBuf {
 }
 
 /// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 7] = [
+const CHANGES_APPS: [&str; 8] = [
     "app_restart",
     "app_update_now",
     "app_upgrade_nekoserver",
@@ -1343,6 +1345,7 @@ const CHANGES_APPS: [&str; 7] = [
     "app_media_change",
     "app_recommended_sources",
     "app_streaming_key",
+    "app_download_vpn",
 ];
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
@@ -1419,6 +1422,12 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             (None, _) => refuse("E42", "App controls are switched off on this server"),
             (Some(config), Some(key)) => start_streaming_key(config, key),
             _ => refuse("E42", "Which key?"),
+        },
+        // The Downloads through a VPN card on the Apps page: switch it on or off, or give a
+        // new VPN file; set up by a background service (download_vpn.py apply).
+        "app_download_vpn" => match &service.config {
+            None => refuse("E42", "App controls are switched off on this server"),
+            Some(config) => download_vpn(config, request),
         },
         // "Join the beta" or "Leave the beta" on the Updates page.
         "app_release_channel" => match (&service.config, request["channel"].as_str()) {
@@ -1729,6 +1738,70 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
             "That could not be started. Is setup or an update running? Try again when it has finished.",
         ),
     }
+}
+/// The Downloads through a VPN card (the PIN is already checked): a new VPN file (with its
+/// login, for an OpenVPN file that asks for one) is checked and kept root-only on the app
+/// SSD, the switch is kept there too, and the background service then sets qBittorrent and
+/// Prowlarr up for it. A refused file changes nothing.
+fn download_vpn(config: &Path, request: &Value) -> Value {
+    use crate::download_vpn as vpn;
+    let switch = match request["switch"].as_str() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        None => None,
+        Some(_) => return refuse("E42", "Switch it on, or off?"),
+    };
+    let file = request["file"].as_str().filter(|f| !f.trim().is_empty());
+    if switch.is_none() && file.is_none() {
+        return refuse("E42", "Which VPN file?");
+    }
+    let cfg = common::json(config, 64000);
+    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
+        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
+    else {
+        return refuse(
+            "E47",
+            "The apps drive is not connected, so nothing can be changed now. Nothing was changed.",
+        );
+    };
+    if let Some(text) = file {
+        let login = match (request["user"].as_str(), request["password"].as_str()) {
+            (Some(u), Some(p)) if !u.is_empty() || !p.is_empty() => Some((u, p)),
+            _ => None,
+        };
+        if let Err(why) = vpn::keep(&data, text, login) {
+            return refuse("E42", &why);
+        }
+    }
+    if switch == Some(true) && vpn::kept(&data).is_none() {
+        return refuse(
+            "E42",
+            "Add the file from your VPN provider first: the VPN can't be switched on without it.",
+        );
+    }
+    if let Some(on) = switch {
+        if vpn::choose(&data, on, common::now()).is_err() {
+            return refuse(
+                "E47",
+                "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
+            );
+        }
+    }
+    let unit = common::SHARED["download_vpn"]["service"]
+        .as_str()
+        .unwrap_or("");
+    if common::probe(&["systemctl", "start", "--no-block", unit], 30).0 != 0 {
+        return refuse(
+            "E47",
+            "That could not be started. Is setup or an update running? Try again when it has finished.",
+        );
+    }
+    let message = match switch {
+        Some(true) => "Switching the download VPN on. qBittorrent restarts inside the VPN; this card shows when it is up.",
+        Some(false) => "Switching the download VPN off. qBittorrent restarts without it, on your home connection.",
+        None => "The new VPN file is kept. If the VPN is on, it restarts with it; this card shows when it is up.",
+    };
+    json!({"ok": true, "message": message})
 }
 /// The channel chosen on the Updates page, kept on the SSD (updates::choose_channel); then
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
@@ -2109,7 +2182,9 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
                 let Ok(reading) = stream.try_clone() else {
                     return;
                 };
-                if BufReader::new(reading.take(65536))
+                // Room for the largest request the web service passes on: a VPN file
+                // (serve.rs VPN_FILE_BODY) with the PIN and the login.
+                if BufReader::new(reading.take(REQUEST_LINE))
                     .read_line(&mut line)
                     .is_err()
                 {
@@ -2381,6 +2456,26 @@ mod tests {
         s.fans.lock().unwrap().controller.inventory.outputs[n]
             .id
             .clone()
+    }
+
+    /// The VPN card's request: a switch that is neither on nor off, or nothing to do, is
+    /// refused before anything is looked at; with the app SSD not there, nothing changes.
+    #[test]
+    fn the_vpn_card_says_what_was_wrong_and_changes_nothing_without_the_ssd() {
+        let config = Path::new("/nonexistent/neko-tests/config.json");
+        let said = |request: Value| {
+            let answer = download_vpn(config, &request);
+            (
+                answer["error"].as_str().unwrap_or("").to_string(),
+                answer["message"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        assert_eq!(said(json!({"switch": "maybe"})).1, "Switch it on, or off?");
+        assert_eq!(said(json!({})).1, "Which VPN file?");
+        assert_eq!(said(json!({"file": "  "})).1, "Which VPN file?");
+        let (code, message) = said(json!({"switch": "on"}));
+        assert_eq!(code, "E47");
+        assert!(message.contains("apps drive is not connected"), "{message}");
     }
 
     #[test]

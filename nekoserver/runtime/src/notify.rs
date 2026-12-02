@@ -34,6 +34,9 @@ fn label(id: &str) -> Option<String> {
             return Some("Outage alerts: the outside monitor is not reached".into())
         }
         "battery" => return Some("The server is running on its battery".into()),
+        crate::collect::VPN_DOWN => {
+            return Some("Downloads stopped: the download VPN is not connected".into())
+        }
         "home-network" => {
             return Some("Home addresses stopped: this server's address at home changed".into())
         }

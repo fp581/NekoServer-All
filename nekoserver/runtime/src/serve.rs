@@ -302,6 +302,20 @@ fn allowed(port: u16, public: Option<&str>) -> (Vec<String>, Vec<String>) {
 pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
 /// Largest request body accepted (fan curves and colours are small).
 const MAX_BODY: usize = 4096;
+/// The one request that carries a file: a VPN file given on the Downloads through a VPN
+/// card. A provider's OpenVPN file holds its certificates and is often bigger than
+/// MAX_BODY; the file itself may be at most shared.json's "max_file_bytes" (32 KB), sent
+/// as JSON (its line ends written out) with the PIN and the login.
+const VPN_FILE_PATH: &str = "/api/control/download-vpn";
+const VPN_FILE_BODY: usize = 72 * 1024;
+/// The largest body accepted for a request to `path`.
+fn body_limit(path: &[u8]) -> usize {
+    if path == VPN_FILE_PATH.as_bytes() {
+        VPN_FILE_BODY
+    } else {
+        MAX_BODY
+    }
+}
 
 /// Ask the control service (one JSON line each way).
 fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'static str> {
@@ -355,6 +369,9 @@ const MEDIA_FIELDS: [&str; 11] = [
     "drive",
     "when_full",
 ];
+/// The Downloads through a VPN card's fields: "switch" (on or off), "file" (the VPN file's
+/// text) and, for an OpenVPN file that asks for a login, "user" and "password".
+const VPN_FIELDS: [&str; 4] = ["switch", "file", "user", "password"];
 /// The Family Nest page's fields (nest/page.rs checks each one): the slot it makes or
 /// changes, the invite it pairs with, what is backed up and when, a restore, the Recovery
 /// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
@@ -452,6 +469,15 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     }
     // The Media folders page's fields, for its own requests only (media_folders.rs
     // checks each one).
+    // The Downloads through a VPN card: the switch, a VPN file and its login, for its own
+    // request only (control.rs checks each one).
+    if op == "app_download_vpn" {
+        for key in VPN_FIELDS {
+            if let Some(v) = body.get(key) {
+                request[key] = v.clone();
+            }
+        }
+    }
     if op.starts_with("app_media_") {
         for key in MEDIA_FIELDS {
             if let Some(v) = body.get(key) {
@@ -737,8 +763,9 @@ fn read_head(stream: &mut TcpStream, start: Instant, mut buf: Vec<u8>) -> Option
         }
     }
 }
-/// The body's length from Content-Length: none or 0, or for a POST up to MAX_BODY.
-fn body_length(given: &[&[u8]], post: bool) -> Option<usize> {
+/// The body's length from Content-Length: none or 0, or for a POST up to `limit`
+/// (body_limit: MAX_BODY, more only for the VPN file).
+fn body_length(given: &[&[u8]], post: bool, limit: usize) -> Option<usize> {
     let length = match given {
         [] => Some(0),
         [v] => std::str::from_utf8(v)
@@ -746,7 +773,7 @@ fn body_length(given: &[&[u8]], post: bool) -> Option<usize> {
             .and_then(|v| v.parse::<usize>().ok()),
         _ => None,
     };
-    length.filter(|n| *n == 0 || (post && *n <= MAX_BODY))
+    length.filter(|n| *n == 0 || (post && *n <= limit))
 }
 /// The rest of a body of `length` bytes after what came with the head, read until
 /// `start` + REQUEST_TIME.
@@ -856,7 +883,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         reply_error(&mut stream, "E41", head);
         return;
     }
-    let Some(length) = body_length(&cl, post) else {
+    let Some(length) = body_length(&cl, post, body_limit(wanted.as_bytes())) else {
         refuse_unread(&mut stream, "E42", head);
         return;
     };
@@ -996,6 +1023,7 @@ fn control(
             "update-sources" => "app_recommended_sources",
             "release-channel" => "app_release_channel",
             "app-streaming-key" => "app_streaming_key",
+            "download-vpn" => "app_download_vpn",
             "desktop-close" => "desktop_close",
             "desktop-force" => "desktop_force",
             "ask" => "app_ask",
@@ -1277,8 +1305,8 @@ struct Pending {
     accepted: Instant,
 }
 /// The request is in, as far as the gatherer is concerned: its head and the body its
-/// Content-Length names (up to MAX_BODY; any other is for the worker to refuse), or a head
-/// too long to be one (the worker answers 431).
+/// Content-Length names (up to its path's body_limit; any other is for the worker to
+/// refuse), or a head too long to be one (the worker answers 431).
 fn gathered(buf: &[u8]) -> bool {
     let Some(end) = buf.windows(4).position(|b| b == b"\r\n\r\n") else {
         return buf.len() >= HEAD_LIMIT;
@@ -1294,7 +1322,8 @@ fn gathered(buf: &[u8]) -> bool {
         .find(|h| h.name.eq_ignore_ascii_case("content-length"))
         .and_then(|h| std::str::from_utf8(h.value).ok()?.parse::<usize>().ok())
         .unwrap_or(0);
-    length > MAX_BODY || buf.len() >= end + 4 + length
+    let path = req.path.unwrap_or("").split('?').next().unwrap_or("");
+    length > body_limit(path.as_bytes()) || buf.len() >= end + 4 + length
 }
 
 /// A connection whose request has come in whole: when it was accepted, and the request.
@@ -2093,6 +2122,78 @@ mod tests {
         // Another page's request never carries them: a passphrase stays with Family Nest.
         let other = control_request("app_recommended_sources", &body, &who, None);
         assert!(other.get("passphrase").is_none() && other.get("invite").is_none());
+    }
+
+    #[test]
+    fn the_vpn_cards_fields_reach_the_control_service_for_its_own_request_only() {
+        let who = Who {
+            local: false,
+            source: Some("ip:100.64.0.2".into()),
+        };
+        let body = json!({"pin": "1234", "switch": "on", "file": "[Interface]\n", "user": "me",
+            "password": "secret", "other": 1});
+        let sent = control_request("app_download_vpn", &body, &who, None);
+        for key in ["pin", "switch", "file", "user", "password"] {
+            assert_eq!(sent[key], body[key], "{key}");
+        }
+        assert!(sent.get("other").is_none());
+        // The page's name for it, and no other request carries the file or the login.
+        assert!(include_str!("serve.rs").contains("\"download-vpn\" => \"app_download_vpn\""));
+        for op in [
+            "app_restart",
+            "app_streaming_key",
+            "nest_settings",
+            "app_media_change",
+        ] {
+            let other = control_request(op, &body, &who, None);
+            for key in ["switch", "file", "user", "password"] {
+                assert!(other.get(key).is_none(), "{op} {key}");
+            }
+        }
+        // Every field the control service reads is passed on.
+        let control = include_str!("control.rs");
+        let start = control.find("fn download_vpn(config").unwrap();
+        let body = &control[start..start + control[start..].find("\n}\n").unwrap()];
+        for field in body.split("request[\"").skip(1) {
+            let field = &field[..field.find('"').unwrap()];
+            assert!(VPN_FIELDS.contains(&field), "{field}");
+        }
+    }
+
+    #[test]
+    fn only_the_vpn_file_may_be_bigger_than_the_other_requests() {
+        assert_eq!(body_limit(b"/api/control/download-vpn"), VPN_FILE_BODY);
+        for path in [
+            "/api/control/fan",
+            "/api/control/download-vpn/x",
+            "/api/control/ask",
+            "/",
+        ] {
+            assert_eq!(body_limit(path.as_bytes()), MAX_BODY, "{path}");
+        }
+        // A provider's OpenVPN file at the largest NekoServer keeps (32 KB), sent as JSON
+        // with the PIN and a login, fits; and the control service reads all of it.
+        let file = "a".repeat(32 * 1024 - 64) + &"\n".repeat(64);
+        let sent = json!({"pin": "123456", "switch": "on", "file": file, "user": "u".repeat(256),
+            "password": "p".repeat(256)})
+        .to_string();
+        assert!(sent.len() <= VPN_FILE_BODY);
+        assert!(sent.len() + 4096 <= crate::control::REQUEST_LINE as usize);
+        let length = sent.len().to_string();
+        let path = VPN_FILE_PATH;
+        assert_eq!(
+            body_length(&[length.as_bytes()], true, body_limit(path.as_bytes())),
+            Some(sent.len())
+        );
+        assert_eq!(
+            body_length(&[length.as_bytes()], true, body_limit(b"/api/control/fan")),
+            None
+        );
+        let head = format!("POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n");
+        assert!(!gathered(head.as_bytes()));
+        assert!(gathered(format!("{head}{sent}").as_bytes()));
+        let fan = head.replace(path, "/api/control/fan");
+        assert!(gathered(fan.as_bytes()), "refused at once, by the worker");
     }
 
     #[test]
