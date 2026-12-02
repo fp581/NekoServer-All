@@ -58,6 +58,8 @@ class ContainerRightsTests(unittest.TestCase):
             ('family-nest.yaml', 'tailscale'),
             ('family-nest.yaml', 'rest-server'),
             ('family-library.yaml', 'tailscale'),
+            # Its browser runs as the image's own user (1000): seen opening a page without any.
+            ('prowlarr.yaml', 'byparr'),
         ):
             block = service(file, name)
             self.assertEqual(listed(block, 'cap_drop'), ['ALL'], f'{file} {name}')
