@@ -1,4 +1,5 @@
-"""Family Nest needs restic 0.16.0 or newer. Debian 12 has 0.14.0, so on a beta.2 VM
+"""Family Nest needs restic 0.17.0 or newer (0.16.0 until 2.0.0's restores left SELinux
+labels alone: --exclude-xattr). Debian 12 has 0.14.0, so on a beta.2 VM
 setup said "ready" and the dashboard refused every slot with "restic 0.14.0 is too old".
 Setup now installs restic's official release instead, checked against its checksum."""
 
@@ -50,7 +51,8 @@ class ResticTests(unittest.TestCase):
         )
 
     def test_a_new_enough_system_restic_is_used_and_nothing_is_downloaded(self):
-        chosen = self.program({'/usr/bin/restic': 'restic 0.16.4 compiled with go1.22'})
+        # Fedora 45's restic 0.19.1.
+        chosen = self.program({'/usr/bin/restic': 'restic 0.19.1 compiled with go1.25'})
         self.assertEqual(chosen, '/usr/bin/restic')
         self.assertEqual(self.fetched, [])
 

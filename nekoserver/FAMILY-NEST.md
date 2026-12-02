@@ -39,8 +39,8 @@ elsewhere before you rely on it.
 - NekoServer 2.0.0 or later on **both** servers, with Tailscale signed in (setup does it).
 - On the nest, free room on the media drive for the slot, plus 2 GB.
 - On setup's first page, under **Optional extras**, switch on **Family Nest - backups with
-  family** on both servers. Setup installs restic and OpenSSL. Family Nest needs restic 0.16.0 or newer; where the
-  system's own is older (Debian 12 has 0.14.0), setup installs restic 0.18.1 from restic's own
+  family** on both servers. Setup installs restic and OpenSSL. Family Nest needs restic 0.17.0 or newer; where the
+  system's own is older (Debian 12 has 0.14.0, Ubuntu 24.04 0.16.4), setup installs restic 0.18.1 from restic's own
   GitHub releases instead, after checking it is the published file. On the nest, setup also
   starts the backup service (rest-server), on its Tailscale address only.
 
@@ -300,6 +300,9 @@ can't show those.
 
 ### restic versions
 
-restic 0.16 (Debian 12, Ubuntu 24.04) works. restic 0.17 and later stop at once on a full
-slot or a refused login; 0.16 tries again for about 15 minutes before it gives up, so on
-0.16 those failures show after that wait.
+Family Nest needs restic 0.17.0 or newer: a restore leaves the SELinux label of each file
+to the computer it lands on (`--exclude-xattr security.selinux`), which older restic can't.
+Without it, a Debian server's backup restored onto Fedora (restic 0.19) reported every file
+as an error, though every byte was in place. Debian 12 (0.14) and Ubuntu 24.04 (0.16)
+get restic 0.18.1 from setup; Fedora's own (0.19) is used as it is. restic 0.17 and later
+stop at once on a full slot or a refused login.

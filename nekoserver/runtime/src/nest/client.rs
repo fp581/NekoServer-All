@@ -785,7 +785,19 @@ fn restore_into(
     if target != Path::new("/") {
         common::directory(target, 0o750)?;
     }
-    let mut args = restic::args(&["restore", snapshot, "--json", "--verify", "--target"]);
+    // The SELinux label is this computer's, never the backup's: restic 0.19 (Fedora's)
+    // removed the label from every file a Debian backup brought back, SELinux refused,
+    // and a restore with every byte in place ended "Fatal: There were 18 errors" (the
+    // Fedora VM, 2 December 2026). --exclude-xattr needs restic 0.17 (minimum_restic).
+    let mut args = restic::args(&[
+        "restore",
+        snapshot,
+        "--json",
+        "--verify",
+        "--exclude-xattr",
+        "security.selinux",
+        "--target",
+    ]);
     args.push(target.display().to_string());
     for path in includes {
         args.extend(["--include".to_string(), path.clone()]);
@@ -799,9 +811,39 @@ fn restore_into(
         }
     })?;
     if done.code != 0 {
-        return Err(Error::new(&restic::reason(&done.stderr, &secrets(invite))));
+        // What restic said about the files themselves, not only its last line ("There
+        // were 18 errors" told no one what went wrong).
+        let reason = restic::reason(&done.stderr, &secrets(invite));
+        return Err(Error::new(&match restore_problems(&done.stderr) {
+            Some(problems) => format!("{reason}: {problems}"),
+            None => reason,
+        }));
     }
     Ok(last)
+}
+
+/// restic's per-file restore errors, said in a line: how many, and the first one in its
+/// own words (JSON "error" messages, or the plain "ignoring error for <file>: <why>").
+pub fn restore_problems(stderr: &str) -> Option<String> {
+    let found: Vec<String> = stderr
+        .lines()
+        .filter_map(|line| {
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                if v["message_type"] == "error" {
+                    let item = v["item"].as_str().unwrap_or("");
+                    let why = v["error"]["message"].as_str().unwrap_or("");
+                    return Some(format!("{item}: {why}"));
+                }
+                return None;
+            }
+            line.strip_prefix("ignoring error for ").map(str::to_string)
+        })
+        .collect();
+    let first = found.first()?;
+    Some(match found.len() {
+        1 => crate::common::sanitize(first),
+        n => format!("{n} files, the first: {}", crate::common::sanitize(first)),
+    })
 }
 
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
@@ -1056,5 +1098,24 @@ mod tests {
         for bad in ["srv/photos", "/srv/../etc", "/srv/./x", ""] {
             assert_eq!(browse_path(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_restore_s_errors_are_said_in_restic_s_own_words() {
+        let json_errors = [
+            r#"{"message_type":"error","error":{"message":"xattr.LRemove: permission denied"},"during":"restore","item":"/srv/a.txt"}"#,
+            r#"{"message_type":"error","error":{"message":"xattr.LRemove: permission denied"},"during":"restore","item":"/srv/b.txt"}"#,
+            "Fatal: There were 2 errors",
+        ]
+        .join("\n");
+        assert_eq!(
+            restore_problems(&json_errors).unwrap(),
+            "2 files, the first: /srv/a.txt: xattr.LRemove: permission denied"
+        );
+        let plain = "ignoring error for /srv/a.txt: xattr.LRemove /x security.selinux: permission denied\nFatal: There were 1 errors";
+        assert!(restore_problems(plain)
+            .unwrap()
+            .starts_with("/srv/a.txt: xattr.LRemove"));
+        assert_eq!(restore_problems("Fatal: wrong password"), None);
     }
 }
