@@ -153,8 +153,8 @@ function linkSpeed(mbps) {
 /* ---------- vocabulary ---------- */
 /* How each app looks on the page: its icon, which group it is in, and their order. Its
  * name, description and ports are the server's to say (shared.json, which setup and the
- * runtime read; the collector puts them in each app's row): this kept a copy of its own,
- * already worded differently (the review of 0.47.1). The two shortcuts are the page's own. */
+ * runtime read; the collector puts them in each app's row), so the page keeps no copy
+ * of its own that could drift from them. The two shortcuts are the page's own. */
 const CATALOG = {
   jellyfin: { icon: '▶', category: 'everyday' },
   immich: { icon: '✿', category: 'everyday' },
@@ -609,9 +609,8 @@ function focusName(n) {
 }
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [data-focus]';
 /* Redraw, and give keyboard focus back to the same control when it was rebuilt: the one
- * with the same name (the first of several alike, the same one of them). Only keyed
- * controls came back before, so a keyboard user on an app's ⋯ or an update's button was
- * sent back to the top of the page at every refresh (deep check 156). */
+ * with the same name (the first of several alike, the same one of them), so a keyboard
+ * user on an app's ⋯ or an update's button is not sent back to the top at every refresh. */
 function withFocus(draw) {
   const was = document.activeElement;
   if (!was || was === document.body) {
@@ -731,8 +730,8 @@ function issueCollector() {
 const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates']);
 function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run and the
-   * weekly update night (each app is stopped while its new version goes in; deep check
-   * 616: Jellyfin read "needs attention, restart it" while it was being updated). */
+   * weekly update night (each app is stopped while its new version goes in). While one
+   * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
     const raw = text(alert.id),
@@ -944,10 +943,9 @@ function firstDue(jobs) {
 /* The server check is still to do (never run, unfinished, or made for other settings);
  * a check that found a problem is an issue instead. */
 const CHECK_TO_DO = new Set(['unknown', 'pending', 'outdated']);
-/* What a new server still has to do, none of it a problem (the user's choice, after the VM
- * installs: it was "2 things need a look" on a server with nothing wrong): its first
- * backups, and finishing the server check. Shown on Home as "Getting started"; it goes
- * away once they are done. */
+/* What a new server still has to do, none of it a problem, so it is not counted as
+ * "things that need a look": its first backups, and finishing the server check. Shown on
+ * Home as "Getting started"; it goes away once they are done. */
 function gettingStarted(s) {
   const parts = [],
     all = copyJobs(list(s?.backups)),
@@ -1131,15 +1129,13 @@ function heroStatus() {
   );
 }
 /* Every copy job either passed or has not run yet, and at least one has not: [true, when
- * the first is due] ("Not all checked yet" said nothing had run yet as if something were
- * unchecked). */
+ * the first is due]. A job still to run for the first time is not "unchecked". */
 function onlyFirstRuns(jobs) {
   const waiting = jobs.filter(firstRun);
   return [waiting.length > 0 && jobs.every(j => j.status === 'pass' || firstRun(j)), firstDue(waiting), waiting.length];
 }
 /* No backup has made a copy yet: a new server. Once one has, the others still to run are
- * no longer "first backups" (seen after an upgrade: five had passed, and the tile said
- * "First run" with the monthly check's date). */
+ * no longer "first backups", and the tile does not say "First run". */
 function noCopyYet(jobs) {
   return !jobs.some(j => numeric(j.last_success));
 }
@@ -1724,8 +1720,8 @@ function noAppsMessage(s) {
     'No matching apps.'
   );
 }
-/* Streaming in Jellyfin with no TMDB key (1.2.3): setup asks for it only at a terminal,
- * so an upgrade from here or on the update night never did. Pasted here, it goes to the
+/* Streaming in Jellyfin with no TMDB key: setup asks for it only at a terminal, so an
+ * upgrade from here or on the update night cannot ask. Pasted here, it goes to the
  * server once (the control service keeps it for the service that gives it to P2P Stream,
  * which removes it); the field is cleared and the key is never shown again. */
 function streamingKeyCard(s) {
@@ -1904,7 +1900,7 @@ function renderAskLog() {
 }
 /* Small models write Markdown, and the page shows text as it is: so the marks come out
  * (bold stars, code ticks, the # of a heading, a line of stars alone) and a list item
- * gets a dot (the 0.49.0 gate: "**running too slow**" on the page). */
+ * gets a dot, so "**running too slow**" never shows with its stars. */
 function plainWords(words) {
   return words
     .replace(/\*\*|`/g, '')
@@ -2017,8 +2013,7 @@ function bugBox(report) {
         toast('Copied.');
         return;
       }
-      // The browser cannot copy here, or did not allow it (the 0.49.0 gate): the report
-      // is selected instead.
+      // The browser cannot copy here, or did not allow it: the report is selected instead.
       area.select();
       toast('The report is selected: copy it from there.');
     })
@@ -2038,8 +2033,8 @@ function askUnlock(
   unlockDialog(then, 'ASK NEKO', why);
 }
 /* Neko reads at most the first question_chars characters of a question (the server's
- * number, in the status): a longer one is said, not cut without a word (the box's
- * maxlength used to cut a pasted question silently). Empty when the question fits. */
+ * number, in the status): a longer one is said, not cut without a word (so the box has
+ * no maxlength, which would cut a pasted question silently). Empty when the question fits. */
 function askTooLong(question, s = state.status) {
   const limit = Number(object(s?.assistant).question_chars),
     length = [...question].length;
@@ -2055,7 +2050,7 @@ function askTooLong(question, s = state.status) {
     ', so the rest is left out: shorten it to keep what matters.'
   );
 }
-/* Ask pressed with nothing but spaces in the box: before, nothing happened and nothing was said. */
+/* Ask pressed with nothing but spaces in the box: said, rather than doing nothing. */
 const ASK_EMPTY = 'Type your question in the box first: it is empty, or holds only spaces.';
 function askNote() {
   $('ask-note').textContent = askTooLong($('ask-input').value.trim());
@@ -2075,14 +2070,14 @@ function sendQuestion() {
   void askNeko(question, item);
 }
 /* The last question of this chat that Neko answered whole, and its answer, sent with the
- * next question so a follow-up ("And how do I do that?") is understood: each question
- * reached Neko alone before (deep check 642). The answer is cut to what fits in a request
- * the web service takes (serve.rs MAX_BODY, 4096 bytes) with the new question. */
+ * next question so a follow-up ("And how do I do that?") is understood. The answer is cut
+ * to what fits in a request the web service takes (serve.rs MAX_BODY, 4096 bytes) with the
+ * new question. */
 const ASK_BODY = 4096;
 const EARLIER_CHARS = 2500; // what the server keeps of it (assist.rs EARLIER_ANSWER_CHARS)
 /* The last item of `items` that passes `test`, or null. A plain loop from the end, because
  * Array findLast is missing in browsers Ask Neko otherwise works in (Chrome 93-96,
- * Firefox 98-103): there, every question to Neko failed before it was sent. */
+ * Firefox 98-103), where using it would make every question fail before it is sent. */
 function lastMatching(items, test) {
   for (let i = items.length - 1; i >= 0; i--) {
     if (test(items[i])) {
@@ -2112,8 +2107,8 @@ async function askNeko(question, item) {
     askUnlock(() => askNeko(question, item));
     return;
   }
-  // Emptied only now that it is sent: emptied at once, a question typed while the PIN
-  // was locked out (wrong PINs) was lost when the PIN dialog was closed (deep check 165).
+  // Emptied only now that it is sent, so a question is not lost when the PIN dialog is
+  // closed (for example while the PIN is locked out after wrong tries).
   if ($('ask-input').value.trim() === question) {
     $('ask-input').value = '';
     $('ask-note').textContent = '';
@@ -2298,9 +2293,8 @@ const RESTORE_NAMES = {
   app_restore: 'apps',
   host_restore: 'host & user files'
 };
-/* How a restore test is tried and recorded. "Try each once" said neither, and a restore
- * done with the recovery menu left the page at "Not yet": it counts only once recorded
- * (deep check 500/501). */
+/* How a restore test is tried and how it is recorded: a restore done with the recovery
+ * menu counts only once it is recorded, until then the page says "Not yet". */
 const RESTORE_HOW =
   ' Try one with the recovery menu (sudo bash install.sh --recover; RECOVERY.md), look at what came back, then record it: in the NekoServer folder, sudo python3 acceptance.py --profile full --save --manual, and answer yes for that test.';
 /* Restore confidence for the backups this server actually makes: each kind of data
@@ -2402,8 +2396,8 @@ function nextRun(timer) {
 function blockedNext(job) {
   return onDemand(job) ? 'You can start it once the drive is back.' : 'Runs again once the drive is back.';
 }
-/* What the weekly USB copy brings back when the server's own drives are both lost (1.0.0:
- * the app settings too, encrypted like the password list). */
+/* What the weekly USB copy brings back when the server's own drives are both lost (the
+ * app settings too, encrypted like the password list). */
 const USB_COMES_BACK =
   'With the SSD and the HDD both lost, the USB drive brings back the photos and Nextcloud files it copies, ' +
   'the list of app passwords and the newest app settings (those two open with the backup password).';
@@ -2455,8 +2449,8 @@ function backupCard(job, fresh) {
   return card;
 }
 /* When to have the USB drive plugged in for its full check: the monthly check runs early
- * on the 1st (02:30 unless chosen otherwise). "The night of the 1st" read as the evening
- * of the 1st, after the check had run (deep check 798): the time is named instead. */
+ * on the 1st (02:30 unless chosen otherwise). The time is named, because "the night of the
+ * 1st" reads as the evening of the 1st, after the check has run. */
 function usbCheckWhen(check, monthlyAt) {
   if (!String(check.id).startsWith('usb_')) {
     return '';
@@ -2566,7 +2560,7 @@ function renderBackups() {
   put('restore-status', [restoreBox(s)]);
 }
 
-/* ---------- backup cards (0.52.0) ---------- */
+/* ---------- backup cards ---------- */
 /* Backup cards are switched on (setup's first page): the readings carry the set. */
 function cardsOn(s = state.status) {
   return object(s?.cards).enabled === true;
@@ -2914,9 +2908,8 @@ const NEST = {
   restorePick: '', // the restore point chosen
   previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
   // Until when (ms) the page keeps looking after a button that starts a job. The job
-  // writes "uploading" a moment after it starts, so the one look right after the press
-  // saw the last backup's "Backed up" and the page stopped looking: it said "Backed up,
-  // 3 min ago" all through a new two-minute upload (beta.2 VM).
+  // writes "uploading" a moment after it starts, so a single look right after the press
+  // would still see the last backup's "Backed up" and stop looking for the whole upload.
   followUntil: 0,
   asking: new Set(), // requests on their way (nestAsk)
   // The family library (docs/AFTER-2.0.md idea 6): asked once the host side is shown and
@@ -2969,8 +2962,8 @@ async function lookAtNest(quiet = false) {
     unlockDialog(lookAtNest, 'FAMILY NEST', NEST_PIN);
     return;
   } else if (answer.error === 'E43') {
-    // The unlock ran out while the page looked again by itself: it kept showing the last
-    // state ("Uploading 40%") for good. What it showed goes, and the page says why.
+    // The unlock ran out while the page looked again by itself: what it showed goes, so a
+    // last state ("Uploading 40%") is not left up for good, and the page says why.
     forgetNest();
     NEST.refused = 'Locked: the PIN is needed again. Press Look again.';
   } else if (quiet !== true) {
@@ -3124,9 +3117,8 @@ function nestStatusLines(status) {
   const lines = [];
   const progress = object(status.progress);
   // restic counts what it has read, not what has reached the nest: with an upload limit
-  // or a slow connection it read everything in seconds and the page said 100% for the
-  // whole upload (30 MB at 2 Mbps: two minutes at 100%, seen on a beta.2 VM). Once all
-  // is read, the page says the rest is on its way, without a number it does not have.
+  // or a slow connection it reads everything in seconds and would show 100% for the
+  // whole upload. Once all is read, the page says the rest is on its way, without a number it does not have.
   if (status.state === 'uploading' && numeric(progress.percent) && progress.percent < 1) {
     const left = numeric(progress.seconds_remaining)
       ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
@@ -3175,13 +3167,13 @@ function nestUsage(usage, words) {
   return nodes;
 }
 // A slot's size in GB, which the server sends as a number: text() takes only words, and
-// gave the person "601 KB of ? GB used" for a 2 GB slot (seen on a beta.2 VM).
+// would show "? GB" here.
 function slotSize(n) {
   return Number.isFinite(n) ? String(n) : '?';
 }
 // A restore point's folders and the folders backed up are lists of words: list() keeps
-// rows (objects) only, and left the Folders box empty after a save (a second Save then
-// backed up nothing) and every restore point without a folder to restore (beta.2 VM).
+// rows (objects) only, and would drop them all: an empty Folders box after a save (so a
+// second Save backs up nothing) and restore points with no folder to restore.
 function nestBackupCard(c) {
   const status = object(c.status),
     nest = object(c.nest);
@@ -3346,7 +3338,7 @@ function nestRestoreCard(c) {
   }
   const listed = object(c.snapshots);
   const points = list(listed.snapshots);
-  // The list job's own words: a failed look (the nest offline) did nothing on the page.
+  // The list job's own words, so a failed look (the nest offline) is said on the page.
   if (nestAskingForPoints(listed)) {
     card.append(el('p', '', 'Asking the nest for its restore points…'));
   } else if (text(listed.error) && (listed.error_at || 0) >= (listed.at || 0)) {
@@ -3772,7 +3764,7 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
-/* A Tailscale machine of the server's own (2.1, docs/AFTER-2.0.md ideas 1 and 6): signed
+/* A Tailscale machine of the server's own (docs/AFTER-2.0.md, ideas 1 and 6): signed
    in once by the owner, it is what family members are given. Shared with them, it lets
    them reach what it offers and nothing else of this server, with no access rule. `w`:
    its words (NEST_MACHINE, libraryMachine). */
@@ -4738,7 +4730,7 @@ function voltageRow(v) {
   return row;
 }
 /* The badge sits on the Temperatures card: it counts the temperatures shown there, not
- * every fan and voltage reading too ("6 found" above one sensor, deep check 308). */
+ * every fan and voltage reading too. */
 function sensorBadge({ live, temps, fresh }) {
   if (!live) {
     return ['unknown', state.liveError || 'Waiting'];
@@ -4965,7 +4957,7 @@ function unlockDialog(
   requestAnimationFrame(() => input.focus());
 }
 /* What the Family Nest page showed, forgotten: the Recovery Kit and an invite open a
-   family's backups, and stayed on screen after Lock, back without the PIN. */
+   family's backups, so they must not stay on screen after Lock or come back without the PIN. */
 function forgetNest() {
   NEST.answer = null;
   // The family library too: it was read behind the PIN.
@@ -5274,8 +5266,8 @@ function fanName(fan, names = fanNames()) {
 function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
-/* How far a curve's temperature must fall before its fan slows down: a curve saved before
-   1.1.0 had none (0); a new curve starts at 2 °C. */
+/* How far a curve's temperature must fall before its fan slows down: an older saved curve
+   has none (0); a new curve starts at 2 °C. */
 function savedHysteresis(s) {
   if (numeric(s.hysteresis)) {
     return clamp(s.hysteresis, 0, 10);
@@ -5289,7 +5281,7 @@ function sensorLabel(i, count) {
   }
   return count > 1 ? 'Follows the hottest of' : 'Follows';
 }
-/* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
+/* The temperatures a saved curve follows: "sensors", or the one "sensor" of an older curve. */
 function curveSensors(s, temps) {
   const given = values(s.sensors).filter(id => typeof id === 'string' && id);
   if (given.length) {
@@ -7195,12 +7187,12 @@ function confirmUpgrade(tag) {
   );
 }
 /* An upgrade is at work: the reading says so, or one was started here and no reading
- * since has come (seen on a VM: for a minute after Upgrade, the tab offered the button
- * again). Reading times are the server's, so a phone's clock doesn't matter. */
+ * has come since (so the tab does not offer the button again in the meantime). Reading
+ * times are the server's, so a phone's clock doesn't matter. */
 function upgradeAtWork(release, s, asked) {
   return !!release.upgrading || (asked !== null && asked !== undefined && s.generated_at === asked);
 }
-/* The recommended download sources an update found Prowlarr lacking (1.2.0): the update
+/* The recommended download sources an update found Prowlarr lacking: the update
  * had nobody to ask, so the question is here. Either answer is kept by setup, so the
  * card goes for good; until the next reading it is hidden once answered. */
 function recommendedSourcesCard(s) {
@@ -7330,7 +7322,7 @@ function nekoserverTab(s) {
       )
     );
     if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
-      // The update night upgrades by itself once the release has waited (1.2.3).
+      // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
         el(
@@ -7356,8 +7348,8 @@ function nekoserverTab(s) {
   } else {
     nodes.push(el('p', '', 'Up to date.'));
   }
-  // The daily check looks for a new release once a day; a release out since then was
-  // not offered until the next day, with no way to look sooner from here (1.2.3).
+  // The daily check looks for a new release once a day; this button looks now, so a
+  // release out since then need not wait for the next day.
   const look = el('div', 'update-actions');
   look.append(
     button('Check for updates', () => withPin(() => appAction('update-check', {}, 'Looking for a new release…')))
@@ -7482,8 +7474,8 @@ function installedScript(name) {
   const root = state.status?.storage.find(d => d.id === 'data_ssd')?.mount,
     version = state.status?.version || '';
   const safeRoot = typeof root === 'string' && /^\/[A-Za-z0-9_./-]+$/.test(root) && !root.split('/').includes('..');
-  // A release's number, numbered betas and release candidates too (2.0.0-beta.2): on a
-  // beta the Help guides lost their ready-to-copy commands.
+  // A release's number, numbered betas and release candidates too (2.0.0-beta.2), so the
+  // Help guides keep their ready-to-copy commands on a beta.
   return safeRoot && RELEASE_NUMBER.test(version) ? root + '/installer/releases/v' + version + '/' + name : null;
 }
 function installer(recover = false) {
@@ -7588,8 +7580,7 @@ const GUIDES = {
     extra: 'lsblk -f\nfindmnt\ndf -h'
   },
   /* A drive whose own health check (SMART) warns: it may die, so the backups and a new
-   * drive come first (deep check 618; the storage guide spoke of connecting it and of
-   * free space). */
+   * drive come first. */
   health: {
     title: 'A drive is wearing out or failing',
     intro: 'A drive whose health check warns can stop working any day. Act while it still works.',
@@ -7684,8 +7675,7 @@ const GUIDES = {
     ],
     unit: 'nekoserver-openrgb.service'
   },
-  /* Deep check 256 ("The PC got slow"): Help had no guide for it, and Processes alone
-   * does not say what is normal. */
+  /* "The PC got slow": Processes alone does not say what is normal, so Help explains it. */
   slow: {
     title: 'The server is slow',
     intro: 'Usually one app is busy for a while, and that is normal. Processes shows which one.',
@@ -7710,8 +7700,7 @@ const GUIDES = {
 };
 /* Whether the text was copied. A page opened over plain http has no Clipboard API at
  * all (navigator.clipboard is not there), and a browser may refuse: both are "no", so
- * the caller can say so and offer the text to select (the review of 0.49.0: with the
- * API missing, Copy did nothing and said nothing). */
+ * the caller can say so and offer the text to select, rather than doing nothing. */
 async function copied(value) {
   if (typeof navigator.clipboard?.writeText !== 'function') {
     return false;
@@ -7957,7 +7946,7 @@ function systemTheme() {
 /* The two themes (DASHBOARD.md, "Themes"), each light and dark: Professional, a calm panel
  * where only the status has colour (professional.css), and Moonlit Neko, with the cat. The
  * names its light and dark are given in the switch and in Settings. Professional is the
- * one a browser starts with (1.1.0; index.html names it too, so the first paint is its
+ * one a browser starts with (index.html names it too, so the first paint is its
  * colours); the cat is a choice in Settings, kept by a browser that made it. */
 const LOOKS = {
   professional: {
@@ -7976,7 +7965,7 @@ const LOOKS = {
     light: 'Lamplight',
     words: 'Purple and peach, the cat on every page, and friendly words.'
   },
-  // More colours for the Professional layout (1.1.0, the Themes page; theme.css).
+  // More colours for the Professional layout (the Themes page; theme.css).
   'high-contrast': {
     name: 'High contrast',
     short: 'High contrast',
@@ -8079,9 +8068,9 @@ function toggleTheme() {
   applyPreferences();
   setTimeout(() => root.classList.remove('theme-easing'), 500);
 }
-/* ---------- each person's theme, kept on the server (1.1.0, the Themes page) ----------
- * The choices (theme, light or dark, text size, the cat's motion) were kept in each
- * browser alone. The server now keeps them for the person Tailscale names, and for the
+/* ---------- each person's theme, kept on the server (the Themes page) ----------
+ * The choices (theme, light or dark, text size, the cat's motion) are kept by the server
+ * for the person Tailscale names, and for the
  * server's own browser, so they follow that person to every device; someone on the home
  * network has no name there, and their choice stays in their browser (the page says
  * which). The browser's own copy is still what the page starts with, so nothing flashes. */
@@ -8546,9 +8535,10 @@ async function mediaChange(body, starting) {
     MEDIA.looks += 1; // sent and answered: what the page shows next is from after it
   }
   if (body.change === 'look' && answer.error !== 'E43') {
-    // Said on the page until a look goes through: a look refused (the app SSD away) left
-    // the page saying "This server plays no films, shows or music", or showing the last
-    // answer as if it were now. One refused because a change is at work follows it.
+    // Said on the page until a look goes through: otherwise a look refused (the app SSD
+    // away) would leave the page saying "This server plays no films, shows or music", or
+    // showing the last answer as if it were now. One refused because a change is at work
+    // follows it.
     MEDIA.refused = answer.ok ? null : answer;
   }
   if (answer.ok) {
@@ -8869,7 +8859,7 @@ document.addEventListener('click', e => {
     infoOpen.close();
   }
 });
-/* The three ways to use a new drive for a kind (1.1.0), and a fourth where this server
+/* The three ways to use a new drive for a kind, and a fourth where this server
  * downloads none of that kind. [value, the choice, what it means]. `all`: what is moved by
  * "Replace the old drive" (films and shows are kept together, so both go). */
 function mediaWays(kind) {
@@ -8962,13 +8952,11 @@ function mediaRadio(name, value, label, checked, onChange) {
   return wrap;
 }
 /* The form opened from a drive's own "Use for films, shows or music" (the Drives page) is
- * about that drive: the first kind it can still take a folder of is chosen. Before 1.1.0
- * the form kept its kind, and when that kind had a folder on the drive already it chose
- * another drive without a word (or "Use it where it is" when no drive was left).
+ * about that drive: the first kind it can still take a folder of is chosen, so the form never
+ * picks another drive without a word.
  * Returns what to say when that drive can take nothing more (said under the form).
  * `fresh`: the folders were looked at since the button was pressed. A drive made a minute
- * ago is in no earlier look (seen on a real server: the form opened with "Use it where
- * it is", and the drive appeared in it a moment later, unchosen): until a look has ended
+ * ago is in no earlier look, so the form would open without it: until a look has ended
  * the form waits, and what was asked for is kept. */
 function mediaAskedDrive(kinds, f, fresh = true) {
   const drive = f.asked;
@@ -9320,7 +9308,7 @@ async function mediaBrowse(path) {
  * the control service checks each request and the server's own tool does it as root, with
  * a journal, so a power cut is finished or undone at the next start. Every change needs
  * the PIN; erasing a disk and deleting an old copy ask for it again, with the words the
- * server gives typed to confirm (1.0.1-contract.md). */
+ * server gives typed to confirm. */
 const DRIVES = {
   answer: null, // storage-state's last answer: {looked_at, look, storage_job}
   asked: 0, // when storage-state was last asked (ms), 0: not since the page was opened
@@ -9377,8 +9365,8 @@ function driveOutcome(job) {
       text(r.message, 'A change was cut off. It is finished or put back at the next start, or now with Try again.')
     ];
   }
-  // Said once: the job's own words name the power cut for most ends (the page read "The power
-  // went off during the job; it was finished at the start. The power went off during it.").
+  // Said once: the job's own words name the power cut for most ends, so it is added only
+  // when they do not.
   const cut =
     r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off during it.' : '';
   return firstOf(
@@ -9432,10 +9420,9 @@ async function drivesState() {
   }
   return answer;
 }
-/* Why the last look can no longer be trusted, or '' (1.1.0). Seen on a real server: a
- * drive plugged in while the server was off was offered as the look of hours before had
- * found it ("Use this drive", nothing erased) though it was blank by then, and the server
- * refused the press. The page asks for a look itself when the disks it shows are not the
+/* Why the last look can no longer be trusted, or ''. An old look can offer a drive as it
+ * was then ("Use this drive", nothing erased) though it has changed since, and the server
+ * would refuse the press. The page asks for a look itself when the disks it shows are not the
  * ones looked at (one plugged in, taken out, or of another size), and when the look was
  * made before the server last started. The words are the reason, asked for once each. */
 function drivesLookStale(answer) {
@@ -9454,8 +9441,7 @@ function drivesLookStale(answer) {
     return 'disks:' + connectedLine;
   }
   // The same disk with other contents than the look found: emptied or formatted on another
-  // PC and plugged back in (1.1.0, seen on a real server: a disk that was blank by then was
-  // still offered as "Use this drive", which the job then refused).
+  // PC and plugged back in. The page must not offer it as it was.
   const looked = list(object(answer.look).disks);
   const changed = connected.filter(disk => {
     const row = object(looked.find(found => found.by_id === disk.by_id));
@@ -9592,7 +9578,7 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
   form.append(...(asked ? [typedField] : []), pinField, actions);
   openDialog(eyebrow, title, [...intro, form, said]);
   // Now, not a frame later: showModal has put the focus on the close button, and a confirm
-  // read (or typed into) before the next frame would find it there (GitHub CI, 1.0.1).
+  // read (or typed into) before the next frame would find it there.
   (asked ? typed : pin).focus();
 }
 /* Sent from a dialog: its own refusal is said inside it, so only an accepted one is followed. */
@@ -9657,8 +9643,8 @@ function extraDriveActions(d, row, busy, actions, nodes) {
   }
 }
 /* An Extra drive of the settings that is not connected (the last look found no disk that is
- * it): said, with the way to plug it back in or to stop using it. Until 1.1.0 the page showed
- * nothing of it, and a drive that died could never be taken out of the settings. */
+ * it): said, with the way to plug it back in or to stop using it, so a drive that died can
+ * still be taken out of the settings. */
 function awayDriveCard(row, busy) {
   const card = el('article', 'card drive-disk'),
     name = text(row.drive_words, 'Extra drive');
@@ -9753,7 +9739,7 @@ function driveDiskCard(d, look, busy, signed) {
   }
   return card;
 }
-/* "Your music is", "your photos are" (T4-101-3: "Your music are"). */
+/* "Your music is", "your photos are": the verb agrees with the kind. */
 function isOrAre(words) {
   return words === 'music' ? 'is' : 'are';
 }
@@ -10027,7 +10013,7 @@ function mirrorCard(a, look, busy) {
   }
   return card;
 }
-/* A change that could not be finished: "Try again" and "Give it up" (T1-20). */
+/* A change that could not be finished: "Try again" and "Give it up". */
 function stuckActions(job) {
   const j = object(job);
   return j.unfinished === true && j.working !== true;
@@ -10059,7 +10045,7 @@ function drivesOutcomeBox(job) {
   }
   return [box];
 }
-/* A job a journal waits with (T1-18): the drives it needs, "Try again" once they are all
+/* A job a journal waits with: the drives it needs, "Try again" once they are all
  * there, and "Give it up" when one is away (storage.rs `stuck`). */
 const AWAY_SAID = { missing: 'not connected', other: 'another disk is in its place' };
 function stuckNeeds(stuck) {
@@ -10173,7 +10159,7 @@ function drivesFollow(reach) {
   }
 }
 /* The control service out of reach (E21): setup restarts it for a second or two in every
- * run, a Drives job's too (T4-101-2). Signed out, nothing is kept; signed in, the last
+ * run, a Drives job's too. Signed out, nothing is kept; signed in, the last
  * answer is kept for when it is back, and while a job is at work the page still shows it
  * (its own looks go on through the gap); a new look waits until the service answers. */
 function drivesReach(signed, controlError, working) {
@@ -10268,9 +10254,8 @@ function route() {
     NEST.drawn = '';
   }
   if (state.route === 'media' && before !== 'media') {
-    // Looked at again each time the page is come to (1.1.0, a real server: films and shows
-    // moved to another drive on the Drives page were still shown in their old place here,
-    // until the page was loaded again).
+    // Looked at again each time the page is come to, so data moved on the Drives page is
+    // not shown in its old place here.
     MEDIA.asked = false;
   }
   state.routed = true; // the other pages are hidden from here on: only this page's cats load

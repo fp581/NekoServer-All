@@ -1,5 +1,5 @@
 /* The setup window's theme, as on the dashboard: two looks, each dark or light.
-   Professional (quiet colours) is the one it starts with (1.1.0); the ◐ button changes to
+   Professional (quiet colours) is the one it starts with; the ◐ button changes to
    Moonlit Neko, the cat's colours, and back. The ☾ / ☀ button changes between dark and
    light. Both choices are remembered in this browser, for as long as it keeps them for
    this window's address (the dashboard keeps its own, in Settings).
