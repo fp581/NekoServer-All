@@ -3000,10 +3000,11 @@ def verify_storage(config, keys=('data_ssd', 'media_hdd'), ask=None, writable=Fa
 
 def compose_image_override(manifest):
     """Extra Compose files next to a manifest, in order: the hardware video addition
-    (graphics device, see modules/hardware_video.py), then maintenance's private
-    immutable image pins. Both must be private and root-owned."""
+    (graphics device, see modules/hardware_video.py), NekoServer's rights settings for a
+    downloaded file (security.yaml, modules/photos.py), then maintenance's private
+    immutable image pins. All must be private and root-owned."""
     out = []
-    for name in ('hardware.yaml', 'maintenance-images.json'):
+    for name in ('hardware.yaml', 'security.yaml', 'maintenance-images.json'):
         path = safe_path(Path(manifest).parent / name)
         if not path.exists():
             continue

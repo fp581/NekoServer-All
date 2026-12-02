@@ -8,6 +8,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -78,6 +79,41 @@ class ContainerRightsTests(unittest.TestCase):
         for wider in ('NET_ADMIN', 'SYS_ADMIN', 'NET_RAW', 'SYS_PTRACE', 'ALL'):
             self.assertNotIn(wider, compose['cap_add'])
         self.assertNotIn('privileged', compose['service_keys'])
+
+
+class NoNewPrivilegesTests(unittest.TestCase):
+    def test_every_nextcloud_service_runs_with_no_new_privileges(self):
+        from modules import nextcloud
+
+        config = {'data_mount': '/srv/nekoserver', 'media_mount': '/mnt/nekoserver-media', 'nextcloud': {}}
+        services = nextcloud.model(config, 'nextcloud:31-apache')['services']
+        self.assertEqual(sorted(services), ['cron', 'database', 'nextcloud', 'redis'])
+        for name, settings in services.items():
+            self.assertEqual(settings['security_opt'], ['no-new-privileges:true'], name)
+
+    def test_immichs_own_file_gets_no_new_privileges_from_an_addition_read_everywhere(self):
+        import tempfile
+
+        import neko_common
+        from modules import photos
+
+        text = photos.hardening()
+        for name in ('immich-server', 'immich-machine-learning', 'redis', 'database'):
+            self.assertIn(f'  {name}:\n    security_opt:\n      - no-new-privileges:true\n', text)
+        self.assertNotIn('cap_add', text)
+        with tempfile.TemporaryDirectory() as folder:
+            compose = Path(folder) / 'compose.yaml'
+            compose.write_text('services: {}\n')
+            addition = Path(folder) / photos.HARDENING
+            addition.write_text(text)
+            addition.chmod(0o600)
+            owner = mock.patch.object(Path, 'stat', return_value=mock.Mock(st_uid=0, st_mode=0o100600))
+            with owner:
+                self.assertEqual(neko_common.compose_image_override(compose), ['-f', str(addition)])
+        # The runtime reads it too, and a new Immich release keeps it.
+        runtime = (ROOT / 'runtime/src/maintenance.rs').read_text(encoding='utf-8')
+        self.assertIn('const HARDENING: &str = "security.yaml";', runtime)
+        self.assertIn('for name in [HARDWARE, HARDENING] {', runtime)
 
 
 if __name__ == '__main__':

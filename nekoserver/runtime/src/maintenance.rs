@@ -263,11 +263,28 @@ fn mounts(cfgpath: &Path, cfg: &Value, external: bool) -> Result<()> {
 /// Optional per-app Compose addition written by the installer's hardware video step
 /// (graphics device for Immich). Kept next to compose.yaml and applied on every update.
 const HARDWARE: &str = "hardware.yaml";
+/// NekoServer's own rights settings for a Compose file it downloads (Immich's:
+/// no-new-privileges for each service, modules/photos.py), read with it everywhere.
+const HARDENING: &str = "security.yaml";
 /// The graphics devices Immich's hardware.yaml hands to its server. Docker refuses to
 /// create a container whose device is missing (a graphics card taken out, a driver
 /// gone), so without them Immich starts without that file and converts in software.
 fn graphics_present() -> bool {
     Path::new("/dev/dri").exists()
+}
+/// The Compose additions setup wrote next to `from` (the graphics device, the rights),
+/// copied next to a new release's file in `to`.
+fn keep_additions(from: &Path, to: &Path) -> Result<()> {
+    for name in [HARDWARE, HARDENING] {
+        if from.join(name).is_file() {
+            common::atomic(
+                &to.join(name),
+                &common::bytes(&from.join(name), 64000)?,
+                0o600,
+            )?;
+        }
+    }
+    Ok(())
 }
 fn model(config: &Value, name: &str) -> Result<Value> {
     let dir = Path::new(string(config, "data_mount")?)
@@ -288,6 +305,12 @@ fn model(config: &Value, name: &str) -> Result<Value> {
     if hardware.exists() && graphics_present() {
         private(&hardware)?;
         args.extend(["-f", &hardware_name]);
+    }
+    let hardening = dir.join(HARDENING);
+    let hardening_name = hardening.to_string_lossy();
+    if hardening.exists() {
+        private(&hardening)?;
+        args.extend(["-f", &hardening_name]);
     }
     let override_file = dir.join("maintenance-images.json");
     let override_name = override_file.to_string_lossy();
@@ -2678,6 +2701,12 @@ fn source_model(folder: &Path, name: &str) -> Result<Value> {
         private(&hardware)?;
         args.extend(["-f", &hardware_name]);
     }
+    let hardening = folder.join(HARDENING);
+    let hardening_name = hardening.to_string_lossy();
+    if hardening.exists() {
+        private(&hardening)?;
+        args.extend(["-f", &hardening_name]);
+    }
     args.extend(["config", "--format", "json"]);
     Ok(serde_json::from_str(&docker(&args)?)?)
 }
@@ -2826,14 +2855,8 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
         (lines.join("\n") + "\n").as_bytes(),
         0o600,
     )?;
-    // The new release keeps the graphics device the installer gave Immich.
-    if original.join(HARDWARE).is_file() {
-        common::atomic(
-            &folder.join(HARDWARE),
-            &common::bytes(&original.join(HARDWARE), 64000)?,
-            0o600,
-        )?;
-    }
+    // The new release keeps the graphics device the installer gave Immich, and its rights.
+    keep_additions(&original, &folder)?;
     Ok(Some(folder))
 }
 
@@ -5151,13 +5174,7 @@ fn load_candidate(
                     .join("\n")
                     + "\n";
             common::atomic(&files.join(".env"), env.as_bytes(), 0o600)?;
-            if current.join(HARDWARE).is_file() {
-                common::atomic(
-                    &files.join(HARDWARE),
-                    &common::bytes(&current.join(HARDWARE), 64000)?,
-                    0o600,
-                )?;
-            }
+            keep_additions(&current, &files)?;
             immich_files = Some(files.clone());
             files
         }
