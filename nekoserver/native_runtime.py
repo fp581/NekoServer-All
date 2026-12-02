@@ -74,24 +74,30 @@ LARGEST_RUNTIME = 100 * 1024 * 1024
 LARGEST_RECORD = 64 * 1024
 
 
-def release_build_problem(root, record, blob):
-    """Why the downloaded build is not this folder's runtime, or None when it is: the
-    static build of this release, from these very sources, and the binary its record
-    describes."""
+def record_problem(root, record):
+    """Why the release build's record is not of this folder's runtime, or None when it
+    is: the static build of this release, from these very sources. Asked before the
+    program is downloaded: a folder with other sources (a checkout with changes of its
+    own) fetched tens of MB only to throw them away."""
     if not isinstance(record, dict):
         return 'its build record is not one'
     if record.get('version') != VERSION:
         return f'it was built for {record.get("version")}, not {VERSION}'
     if record.get('target') != TARGET or record.get('static') is not True:
         return 'it is not the static release build'
-    if hashlib.sha256(blob).hexdigest() != record.get('binary_sha256') or blob[:6] != b'\x7fELF\x02\x01':
-        return 'the program is not the one its build record describes'
     hashes = record.get('source_sha256')
     if not isinstance(hashes, dict) or set(hashes) != expected_sources(root):
         return 'its build record lists other source files than this folder has'
     for rel in sorted(hashes):
         if hashlib.sha256((root / rel).read_bytes()).hexdigest() != hashes[rel]:
             return f'it was built from another {rel} than this folder has'
+    return None
+
+
+def binary_problem(record, blob):
+    """Why the downloaded program is not the one its record describes, or None."""
+    if hashlib.sha256(blob).hexdigest() != record.get('binary_sha256') or blob[:6] != b'\x7fELF\x02\x01':
+        return 'the program is not the one its build record describes'
     return None
 
 
@@ -112,8 +118,10 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
     url = lambda name: RELEASE_DOWNLOAD.format(version=VERSION, name=name)  # noqa: E731
     try:
         record = json.loads(get(url(RELEASE_RECORD), 'The runtime\'s build record', LARGEST_RECORD, timeout=60))
-        blob = get(url(RELEASE_BINARY), 'The release\'s runtime', LARGEST_RUNTIME, timeout=600)
-        problem = release_build_problem(root, record, blob)
+        problem = record_problem(root, record)
+        if problem is None:
+            blob = get(url(RELEASE_BINARY), 'The release\'s runtime', LARGEST_RUNTIME, timeout=600)
+            problem = binary_problem(record, blob)
     except (RuntimeError, OSError, ValueError) as exc:
         problem = f'it could not be downloaded ({exc})'
     if problem is None:

@@ -374,6 +374,15 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertIn('could not be finished', self.said[-1])
 
+    def test_a_lock_taken_after_the_first_look_never_skips_the_finish(self):
+        # The second look asked nothing_at_work again: a lock taken in between came first
+        # in its answer, and the upgrade went on over the unfinished monthly update.
+        finish, asked = self.unfinished_monthly_update(finished=True)
+        looks = iter([None, 'The backups are at work'])
+        with mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(looks, None)):
+            self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 0)
+        self.assertEqual(len(asked), 1)
+
     def test_setup_at_work_is_waited_for_before_a_monthly_update_is_finished(self):
         finish, asked = self.unfinished_monthly_update(finished=True)
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):

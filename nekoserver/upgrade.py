@@ -685,7 +685,10 @@ def upgrade_held(
         )
         return 2
     downloaded = None
-    if nothing_at_work(lock=lock, journal=journal, recovery=recovery) == UNFINISHED_MONTHLY:
+    # Asked of the monthly record itself: asking nothing_at_work again and comparing its
+    # words skipped the finish (and went on with the upgrade over the unfinished update)
+    # whenever something else, a lock taken meanwhile, came first in its answer.
+    if Path(MAINTENANCE_JOURNAL).exists():
         out(f'A monthly update is not finished; {tag} finishes it first (this can take a while)...')
         downloaded, problem = finish_monthly_update(tag, work, upgrade_log(work, tag), get, run=finish_run)
         if problem:

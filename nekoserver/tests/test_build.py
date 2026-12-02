@@ -507,6 +507,12 @@ class ReleaseBuildTests(unittest.TestCase):
             self.assertEqual(list((self.root / 'bin').iterdir()), [], why)
         self.progress.assert_not_called()
 
+    def test_the_program_is_not_downloaded_when_the_record_is_of_other_sources(self):
+        other = {**self.record, 'source_sha256': {**self.record['source_sha256'], 'src/main.rs': '0' * 64}}
+        self.assertFalse(self.take(self.get(record=other)))
+        # Only the small record was fetched: not tens of MB to throw away.
+        self.assertEqual([url.rsplit('/', 1)[-1] for url in self.asked], [self.native.RELEASE_RECORD])
+
     def test_a_download_that_does_not_start_here_is_not_kept(self):
         broken = lambda *args, **kwargs: mock.Mock(returncode=127, stdout='')  # noqa: E731
         self.assertFalse(self.take(self.get(), run=broken))
