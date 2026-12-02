@@ -1,4 +1,6 @@
 //! Scheduled, GET-only local API audit. Never persists credentials or raw responses.
+//! Its one HTTP client (`call`) also serves the family library (nest/library.rs), which
+//! makes and removes family members' logins in the same apps.
 use crate::{
     backup,
     common::{self, Error, Result, MEDIA_APPS},
@@ -55,42 +57,73 @@ fn decoded_chunks(mut bytes: &[u8]) -> Result<Vec<u8>> {
 }
 /// A key the app does not (or no longer) accept: setup renews it, checks only report it.
 const REJECTED: &str = "API rejected the key";
+/// What was asked for is not there (404): a family member's login removed by hand in the
+/// app is gone already, which is what removing it wanted.
+pub(crate) const NOT_THERE: &str = "API: not there";
 fn success(code: Option<u16>) -> Result<()> {
     match code {
-        Some(200) => Ok(()),
+        // 204: a change Jellyfin made, with nothing to say.
+        Some(200 | 201 | 204) => Ok(()),
         Some(401 | 403) => Err(Error::new(REJECTED)),
+        Some(404) => Err(Error::new(NOT_THERE)),
         _ => Err(Error::new("API returned non-success status")),
     }
+}
+/// Not a real header: Jellyfin's sign-in with a password (/Users/AuthenticateByName)
+/// takes the client's MediaBrowser header without a token. The family library signs in as
+/// the administrator so that Jellyfin knows who shares its playlist (an API key is no user).
+pub(crate) const JELLYFIN_SIGN_IN: &str = "Jellyfin-Sign-In";
+/// Jellyfin's MediaBrowser header, with the session's token once there is one.
+fn media_browser(token: Option<&str>) -> String {
+    let token = token
+        .map(|t| format!(", Token=\"{t}\""))
+        .unwrap_or_default();
+    format!(
+        "Authorization: MediaBrowser Client=\"NekoServer\", Device=\"Runtime\", DeviceId=\"nekoserver-runtime\", Version=\"{}\"{token}\r\n",
+        crate::VERSION
+    )
 }
 /// The request's credential headers: the API key as the app wants it, checked first.
 fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
     let Some((header, key)) = auth else {
         return Ok(String::new());
     };
-    if !["X-Api-Key", "X-Emby-Token"].contains(&header)
+    if header == JELLYFIN_SIGN_IN {
+        return Ok(media_browser(None));
+    }
+    if !["X-Api-Key", "X-Emby-Token", "X-ND-Authorization"].contains(&header)
         || key.is_empty()
         || !key.bytes().all(|b| b.is_ascii_graphic())
     {
         return Err(Error::new("Invalid local credential"));
     }
-    let mut headers = format!("{header}: {key}\r\n");
+    // Navidrome's session token goes in its own header, as a bearer token.
+    let bearer = if header == "X-ND-Authorization" {
+        "Bearer "
+    } else {
+        ""
+    };
+    let mut headers = format!("{header}: {bearer}{key}\r\n");
     if header == "X-Emby-Token" {
         // Jellyfin 12 no longer reads a key from X-Emby-Token alone (401); it wants
         // it in the MediaBrowser Authorization header. Older Jellyfin takes either.
-        headers.push_str(&format!(
-            "Authorization: MediaBrowser Client=\"NekoServer\", Device=\"Runtime\", DeviceId=\"nekoserver-runtime\", Version=\"{}\", Token=\"{key}\"\r\n",
-            crate::VERSION
-        ));
+        headers.push_str(&media_browser(Some(key)));
     }
     Ok(headers)
 }
-/// The whole answer, read within 5 seconds of `start`: (its bytes, where its headers end).
-fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Option<usize>)> {
+/// How long a request may take, whole answer read: the checks ask small questions.
+pub(crate) const QUICK: Duration = Duration::from_secs(5);
+/// The whole answer, read within `wait` of `start`: (its bytes, where its headers end).
+fn read_answer(
+    stream: &mut TcpStream,
+    start: Instant,
+    wait: Duration,
+) -> Result<(Vec<u8>, Option<usize>)> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 8192];
     let mut header_end = None;
     loop {
-        let left = Duration::from_secs(5)
+        let left = wait
             .checked_sub(start.elapsed())
             .ok_or_else(|| Error::new("API deadline"))?;
         stream.set_read_timeout(Some(left))?;
@@ -114,19 +147,43 @@ fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Optio
     }
 }
 fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
+    call(app, "GET", endpoint, auth, None, QUICK)
+}
+/// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
+/// when one is given, answered within `wait`; its JSON answer, or null for an answer with
+/// nothing in it.
+pub(crate) fn call(
+    app: &str,
+    method: &str,
+    endpoint: &str,
+    auth: Option<(&str, &str)>,
+    body: Option<&Value>,
+    wait: Duration,
+) -> Result<Value> {
     if !endpoint.starts_with('/') || endpoint.starts_with("//") || endpoint.contains(['\r', '\n']) {
         return Err(Error::new("Invalid local endpoint"));
+    }
+    if !["GET", "POST", "PUT", "DELETE"].contains(&method) {
+        return Err(Error::new("Invalid local method"));
     }
     let port = port(app)?;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut request=format!("GET {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer-MediaHealth\r\n");
+    let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer\r\n");
     request.push_str(&auth_headers(auth)?);
+    let sent = body.map(Value::to_string).unwrap_or_default();
+    if body.is_some() {
+        request.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            sent.len()
+        ));
+    }
     request.push_str("\r\n");
+    request.push_str(&sent);
     stream.write_all(request.as_bytes())?;
-    let (bytes, header_end) = read_answer(&mut stream, start)?;
+    let (bytes, header_end) = read_answer(&mut stream, start, wait)?;
     let end = header_end.ok_or_else(|| Error::new("Incomplete HTTP response"))?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut response = httparse::Response::new(&mut headers);
@@ -169,6 +226,9 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
         }
         raw.to_vec()
     };
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
     serde_json::from_slice(&body).map_err(Into::into)
 }
 fn arr_key(data: &Path, app: &str) -> Option<String> {
@@ -451,7 +511,7 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     }
     Ok(true)
 }
-fn encoded(value: &str) -> String {
+pub(crate) fn encoded(value: &str) -> String {
     value
         .bytes()
         .map(|b| {
@@ -527,7 +587,7 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
 /// Jellyfin's own NekoServer key (`secrets/jellyfin-readiness.key`, written by setup);
 /// Seerr's saved link to this server only as a fallback. Jellyfin alone never needs
 /// Seerr. Same rules as `media_readiness.jellyfin_key` in Python.
-fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
+pub(crate) fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
     let own = common::safe(&data.join("secrets/jellyfin-readiness.key"))
         .ok()
         .filter(|p| p.is_file())
@@ -1111,6 +1171,8 @@ mod tests {
     #[test]
     fn a_rejected_key_is_told_apart_from_other_errors() {
         assert!(success(Some(200)).is_ok());
+        assert!(success(Some(204)).is_ok());
+        assert_eq!(success(Some(404)).unwrap_err().to_string(), NOT_THERE);
         for code in [401, 403] {
             assert_eq!(success(Some(code)).unwrap_err().to_string(), REJECTED);
         }
@@ -1291,6 +1353,17 @@ mod split_tests {
             "{jellyfin}"
         );
         assert!(jellyfin.ends_with("Token=\"abc123\"\r\n"), "{jellyfin}");
+        // Jellyfin's sign-in: the client's header, without a token.
+        let sign_in = auth_headers(Some((JELLYFIN_SIGN_IN, "x"))).unwrap();
+        assert!(
+            sign_in.starts_with("Authorization: MediaBrowser Client="),
+            "{sign_in}"
+        );
+        assert!(!sign_in.contains("Token"), "{sign_in}");
+        assert_eq!(
+            auth_headers(Some(("X-ND-Authorization", "abc123"))).unwrap(),
+            "X-ND-Authorization: Bearer abc123\r\n"
+        );
         for (header, key) in [
             ("Cookie", "abc123"),
             ("X-Api-Key", ""),
@@ -1331,7 +1404,7 @@ mod split_tests {
             stream.write_all(&answer[20..]).unwrap();
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let (bytes, header_end) = read_answer(&mut stream, Instant::now()).unwrap();
+        let (bytes, header_end) = read_answer(&mut stream, Instant::now(), QUICK).unwrap();
         app.join().unwrap();
         assert_eq!(bytes, answer.to_vec());
         assert_eq!(header_end, Some(answer.len() - "{\"Id\":\"x\"}".len()));
@@ -1346,7 +1419,7 @@ mod split_tests {
             let _ = stream.write_all(&answer);
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let read = read_answer(&mut stream, Instant::now());
+        let read = read_answer(&mut stream, Instant::now(), QUICK);
         drop(stream);
         app.join().unwrap();
         read

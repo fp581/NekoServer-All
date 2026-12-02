@@ -37,6 +37,7 @@ pub mod connect;
 pub mod host;
 pub mod invite;
 pub mod kit;
+pub mod library;
 pub mod machine;
 pub mod page;
 pub mod restic;

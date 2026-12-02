@@ -182,6 +182,8 @@
     "images": "nekoserver-nest",
     "mounts": "/srv/nekoserver-nest",
     "settings": "/etc/nekoserver-nest/settings.json",
+    "library_settings": "/etc/nekoserver-nest/library.json",
+    "library_project": "nekoserver-library",
     "unit": "nekoserver-nest@",
     "timer": "nekoserver-nest-tick.timer",
     "mounts_unit": "nekoserver-nest-mount.service",

@@ -103,8 +103,31 @@ access back is one click. The limit is the owner's upload speed, so the page cap
 streams a family member may run, and at what quality. The guide says in one line that what
 may be shared depends on where the films came from.
 
+**Built (2 December 2026, branch `feature/family-library`):** setup's `family_library`
+step starts the library machine (compose/family-library.yaml) on the apps' Docker network
+with the list of ports it passes through (Jellyfin, Navidrome, Seerr: data, so another
+kind of share is one more entry); the runtime keeps `tailscale serve` in line with that
+list (nest/machine.rs, shared with the nest's machine) and makes each family member's
+logins (nest/library.rs): Jellyfin with the chosen libraries, a limit on devices
+signed in at once and a quality cap; Navidrome with the chosen music libraries; Seerr allowed to ask only, with a
+weekly limit; and a shared "Family picks" playlist. Only what the owner chooses is shared:
+titles picked one by one or by a filter, everything but the titles unticked, or whole
+libraries (a Jellyfin tag per family member, which their policy requires or blocks). The
+dashboard's Family Nest page has the cards; FAMILY-NEST.md "Share your library" is the
+guide. Jellyfin caps the quality only for someone outside the home, and the library
+machine comes from a private Docker address, so its address is taken out of Jellyfin's
+home networks (kept up to date every 10 minutes). Still to do: the test on the two VMs
+with the two Tailscale accounts, above all that this makes the quality cap hold.
+
+**Planned second way, the mounted library:** for a family member who runs NekoServer too,
+the library machine would also offer the chosen media folders as a read-only network share
+(SMB or NFS, folder by folder), which their NekoServer adds to their own Jellyfin and
+Navidrome as one more library. They then have one place to watch from, with their own
+history. What it costs: the files are read over the internet as they play, sharing is a
+whole folder at a time, and both sides need NekoServer.
+
 ## Order and testing
 
 3 and 2 first (small, no new moving parts; done), then 1 (proven on the VMs before it
-is built), then 6 (it reuses 1), then 4, then 5. Every one is tested on the two VMs with the two Tailscale accounts,
+is built), then 6 (it reuses 1; built), then 4, then 5. Every one is tested on the two VMs with the two Tailscale accounts,
 as 2.0.0's help was, and goes into the guide (FAMILY-NEST.md), the README and the Wiki.

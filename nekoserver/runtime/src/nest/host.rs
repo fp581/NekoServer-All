@@ -197,7 +197,7 @@ pub fn room(path: &Path) -> Result<(u64, u64)> {
 /// only), else this server's own address as before. (address, Tailscale name, whether
 /// it is the nest's own machine.)
 pub fn reached_at(place: &Place) -> (String, String, bool) {
-    reached_from(&super::machine::status(), &place.settings["host"])
+    reached_from(&super::machine::NEST.status(), &place.settings["host"])
 }
 
 fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {
@@ -974,6 +974,9 @@ fn note_address(place: &Place) {
 
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
+    // The family library's machine lives beside the nest's (docs/AFTER-2.0.md idea 6):
+    // kept passing through its apps, also on a nest without slots yet.
+    super::library::keep(place);
     if slots(place).is_empty() {
         return Ok(());
     }
