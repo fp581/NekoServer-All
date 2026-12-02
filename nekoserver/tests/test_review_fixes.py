@@ -1260,6 +1260,30 @@ class ImageDownloadTests(unittest.TestCase):
         self.assertIn('trying again in 30 seconds (1 of 5)', logged[0])
         self.assertIn('toomanyrequests', logged[0])  # the registry's own reason is shown
 
+    def test_a_registry_that_drops_the_connection_is_tried_again(self):
+        # GitHub's registry closing the connection: Docker's message ends with ": EOF".
+        dropped = RuntimeError(
+            'seerr (docker compose pull) failed: seerr Error Get "https://ghcr.io/v2/": EOF\n'
+            'Error response from daemon: Get "https://ghcr.io/v2/": EOF'
+        )
+        for error in (dropped, RuntimeError('x failed: 502 Bad Gateway'), RuntimeError('x failed: 504')):
+            answers = iter([error, 'ok'])
+
+            def run(argv, timeout, what):
+                answer = next(answers)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            slept = []
+            with mock.patch.object(neko_common, 'checked_run', side_effect=run):
+                self.assertEqual(neko_common.pull_images(['docker', 'compose', 'pull'], 'x', sleep=slept.append), 'ok')
+            self.assertEqual(slept, [30], str(error))
+        # A word merely containing "eof" is not a dropped connection.
+        with mock.patch.object(neko_common, 'checked_run', side_effect=RuntimeError('x failed: manifest unknown')):
+            with self.assertRaises(RuntimeError):
+                neko_common.pull_images(['docker', 'compose', 'pull'], 'x', sleep=lambda s: None)
+
     def test_other_pull_failures_and_a_registry_that_stays_busy_still_fail(self):
         with mock.patch.object(
             neko_common, 'checked_run', side_effect=RuntimeError('x failed: no space left on device')

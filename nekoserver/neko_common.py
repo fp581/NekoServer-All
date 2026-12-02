@@ -2123,11 +2123,18 @@ TRANSIENT_PULL = (
     'too many requests',
     'tls handshake timeout',
     'unexpected eof',
+    # A registry closing the connection mid-answer: Docker ends its message with ": EOF".
+    ': eof',
     'i/o timeout',
+    'context deadline exceeded',
     'connection reset',
     'temporary failure',
     'service unavailable',
+    'bad gateway',
+    'gateway timeout',
+    '502',
     '503',
+    '504',
 )
 PULL_RETRY_WAITS = (30, 60, 120, 240, 480)
 
