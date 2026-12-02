@@ -6199,6 +6199,25 @@ pub(crate) mod tests {
         odd["networks"]["byparr"] = json!({"name": "neko-sonarr_default", "internal": true});
         assert!(!ok(&odd, "prowlarr"));
     }
+    /// A new Immich release keeps the graphics device and the rights setup gave Immich.
+    #[test]
+    fn a_new_release_keeps_the_additions_setup_wrote() {
+        let top = std::env::temp_dir().join(format!("neko-additions-{}", std::process::id()));
+        let (from, to) = (top.join("current"), top.join("new"));
+        fs::create_dir_all(&from).unwrap();
+        fs::create_dir_all(&to).unwrap();
+        fs::write(from.join(HARDENING), "services: {}\n").unwrap();
+        keep_additions(&from, &to).unwrap();
+        assert_eq!(
+            fs::read_to_string(to.join(HARDENING)).unwrap(),
+            "services: {}\n"
+        );
+        assert!(!to.join(HARDWARE).exists());
+        fs::write(from.join(HARDWARE), "services: {}\n").unwrap();
+        keep_additions(&from, &to).unwrap();
+        assert!(to.join(HARDWARE).is_file());
+        let _ = fs::remove_dir_all(top);
+    }
     #[test]
     fn only_the_volume_compose_made_for_the_app_is_used() {
         let ours = json!({"Driver": "local", "Options": null, "Labels": {
