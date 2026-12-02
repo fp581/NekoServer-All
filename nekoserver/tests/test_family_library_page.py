@@ -1,4 +1,4 @@
-"""The family library on the Family Nest page (docs/AFTER-2.0.md idea 6), as the dashboard
+"""The family library on the Family Nest page (docs/family-sharing-design.md idea 6), as the dashboard
 draws it (dashboard_harness.mjs): the library machine's sign-in, a family member's card
 with the steps in their own names, adding one (their login shown once), and picking
 their films and shows. Never an example name: the machine's and the member's own."""

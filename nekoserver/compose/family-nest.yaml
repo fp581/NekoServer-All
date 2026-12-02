@@ -7,7 +7,7 @@
 # Private repositories: each login reaches its own slot only. The logins (hashes only)
 # are in the auth folder on the app SSD.
 #
-# The nest is its own Tailscale machine (2.1, docs/AFTER-2.0.md idea 1): rest-server lives
+# The nest is its own Tailscale machine (2.1, docs/family-sharing-design.md idea 1): rest-server lives
 # in the network of the `tailscale` container, which joins the owner's Tailscale as
 # "<server>-nest" once the owner signs it in from the dashboard. Sharing that machine with
 # a family member lets them reach the backup service and nothing else of this server, with

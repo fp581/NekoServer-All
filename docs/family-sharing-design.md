@@ -1,7 +1,7 @@
-# After 2.0.0: what Family Nest learns from similar projects
+# Family sharing: design notes
 
-Written on 1 December 2026, during the 2.0.0-rc.1 soak. Nothing here goes into 2.0.0:
-it is built on the branch `feature/after-2.0`, for 2.1.
+What Family Nest and the family library learn from similar projects, and how each part is
+built. Everything here is part of NekoServer 2.0.0.
 
 We looked at the other projects that back up to a friend's or family member's server, to
 learn from them. We take ideas, never code: PeerStash is AGPL-3.0 and Backup Buddies is

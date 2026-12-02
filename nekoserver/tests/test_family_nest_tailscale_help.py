@@ -140,7 +140,7 @@ class WhatTheNestSeesTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class NestMachineTests(unittest.TestCase):
-    """The nest as its own Tailscale machine (docs/AFTER-2.0.md idea 1): signed in once
+    """The nest as its own Tailscale machine (docs/family-sharing-design.md idea 1): signed in once
     from its card, then a slot invited there needs one step, sharing that machine."""
 
     ON = {'state': 'on', 'name': 'nekotest-nest-1', 'address': '100.110.79.102'}
@@ -180,7 +180,7 @@ class NestMachineTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class BringBackOneFileTests(unittest.TestCase):
     """A restore point looked through folder by folder, and one file brought back into a
-    new folder of its own (docs/AFTER-2.0.md idea 4)."""
+    new folder of its own (docs/family-sharing-design.md idea 4)."""
 
     POINT = {'id': 'ab12', 'paths': ['/srv/photos']}
     LISTED = {
@@ -219,7 +219,7 @@ class BringBackOneFileTests(unittest.TestCase):
         )
 
     def test_a_second_nest_s_card_says_which_nest(self):
-        # docs/AFTER-2.0.md idea 5: each nest's cards send its id ("" for the first).
+        # docs/family-sharing-design.md idea 5: each nest's cards send its id ("" for the first).
         [answer] = page(
             ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside', 'id': 'n2'})
         )

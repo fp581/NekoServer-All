@@ -1,4 +1,4 @@
-"""The family library during setup (modules/family_library.py, docs/AFTER-2.0.md idea 6):
+"""The family library during setup (modules/family_library.py, docs/family-sharing-design.md idea 6):
 which apps its Tailscale machine passes through, when it is set up at all, and the
 Compose file it starts, without root, Docker or a real Tailscale."""
 

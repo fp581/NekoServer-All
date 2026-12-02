@@ -2912,7 +2912,7 @@ const NEST = {
   // would still see the last backup's "Backed up" and stop looking for the whole upload.
   followUntil: 0,
   asking: new Set(), // requests on their way (nestAsk)
-  // The family library (docs/AFTER-2.0.md idea 6): asked once the host side is shown and
+  // The family library (docs/family-sharing-design.md idea 6): asked once the host side is shown and
   // after each of its changes, not every few seconds (it asks Jellyfin and Navidrome).
   library: null, // the last nest-library answer's "library"
   libraryAsked: false,
@@ -2981,7 +2981,7 @@ function pollNest() {
 }
 /* Send a request of the page; its words come from the server. True when it was taken. */
 /* Backing up to one more family nest: a second copy in another house, so one house
-   being offline or lost does not matter (docs/AFTER-2.0.md idea 5). */
+   being offline or lost does not matter (docs/family-sharing-design.md idea 5). */
 function nestMoreCard() {
   const card = el('article', 'card');
   const box = el('textarea');
@@ -3028,7 +3028,7 @@ function nestForgetCard(m) {
   return card;
 }
 /* nestAsk for a card of one nest this home backs up to: the request says which ("" the
-   first; docs/AFTER-2.0.md idea 5). */
+   first; docs/family-sharing-design.md idea 5). */
 function askFor(c, op, body = {}, after = null) {
   return nestAsk(op, { ...body, nest: text(c.id) }, after);
 }
@@ -3214,7 +3214,7 @@ function nestBackupCard(c) {
 /* What the person keeping the nest can see of this home's backups, said as plainly as the
    guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their dashboard shows sizes
    and dates, never files; their server keeps a key only to remove old backups. The idea
-   is Backup Buddies' "what your buddy sees" (docs/AFTER-2.0.md). */
+   is Backup Buddies' "what your buddy sees" (docs/family-sharing-design.md). */
 function nestVisibleHelp(nest) {
   const who = text(nest.from, 'the nest\u2019s owner');
   const box = el('details');
@@ -3416,7 +3416,7 @@ function fileTarget(folder, name) {
     .slice(0, 60);
   return text(folder).replace(/\/+$/, '') + '-' + (plain || 'file');
 }
-/* "Bring back one file" (docs/AFTER-2.0.md idea 4): a restore point looked through one
+/* "Bring back one file" (docs/family-sharing-design.md idea 4): a restore point looked through one
    folder at a time (the browse job, client.rs browse), and one file brought back into the
    new folder, like a whole restore, so nothing is overwritten. */
 function nestBrowseBox(c, point, target) {
@@ -3764,7 +3764,7 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
-/* A Tailscale machine of the server's own (docs/AFTER-2.0.md, ideas 1 and 6): signed
+/* A Tailscale machine of the server's own (docs/family-sharing-design.md, ideas 1 and 6): signed
    in once by the owner, it is what family members are given. Shared with them, it lets
    them reach what it offers and nothing else of this server, with no access rule. `w`:
    its words (NEST_MACHINE, libraryMachine). */
@@ -4017,7 +4017,7 @@ function nestHostCard(h) {
   }
   return card;
 }
-/* ---- the family library (docs/AFTER-2.0.md idea 6) ----
+/* ---- the family library (docs/family-sharing-design.md idea 6) ----
    Films, shows and music shared with family by streaming, through a Tailscale machine of
    the server's own that offers only the players (nest/library.rs). Nothing is shared
    until the owner chooses it. */
@@ -4496,7 +4496,7 @@ function renderNest() {
     } else {
       nodes.push(nestPairCard());
     }
-    // The nests added after the first (docs/AFTER-2.0.md idea 5): each with its own cards.
+    // The nests added after the first (docs/family-sharing-design.md idea 5): each with its own cards.
     const more = list(NEST.answer.more_nests);
     for (const m of more.filter(m => m.paired)) {
       nodes.push(

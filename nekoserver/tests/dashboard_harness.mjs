@@ -735,7 +735,7 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
 };
 
-/* The family library's cards (docs/AFTER-2.0.md idea 6). */
+/* The family library's cards (docs/family-sharing-design.md idea 6). */
 // The library machine's card: the library part of the page's state.
 SPECIAL.libraryMachine = lib => {
   keptPage();

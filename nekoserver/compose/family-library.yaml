@@ -1,5 +1,5 @@
 # The family library (modules/family_library.py, FAMILY-NEST.md "Share your library",
-# docs/AFTER-2.0.md idea 6): a Tailscale machine of this server's own, "<server>-library",
+# docs/family-sharing-design.md idea 6): a Tailscale machine of this server's own, "<server>-library",
 # that family members stream from. It joins the apps' Docker network and passes through
 # only the ports of the apps it offers (Jellyfin, Navidrome, Seerr: one
 # `tailscale serve --tcp` each, which the runtime keeps in line with what setup listed,
