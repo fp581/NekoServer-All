@@ -215,15 +215,10 @@ class RecloneNoteTests(unittest.TestCase):
     both READMEs say how to clone again and keep the settings."""
 
     def test_both_readmes_say_to_clone_again_and_copy_the_settings(self):
-        for path in (ROOT.parent / 'README.md', ROOT / 'README.md'):
-            with self.subTest(readme=path):
-                if path.parent != ROOT and not path.is_file():
-                    # The suite run from a copy of this folder alone: the repository's
-                    # own README is not there to check.
-                    self.skipTest('the repository README is not next to this copy of the folder')
-                text = path.read_text()
-                self.assertIn('before 0.40.0', text)
-                self.assertIn('my-config.json', text)
-                self.assertRegex(text, r'[Cc]lone it again')
+        # The install manual says it (the front page links to it).
+        text = (ROOT / 'README.md').read_text()
+        self.assertIn('before 0.40.0', text)
+        self.assertIn('my-config.json', text)
+        self.assertRegex(text, r'[Cc]lone it again')
         guide = (ROOT / 'README.md').read_text()
         self.assertIn('cp NekoServer-All.old/nekoserver/my-config.json NekoServer-All/nekoserver/', guide)

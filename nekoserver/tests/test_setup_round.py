@@ -990,8 +990,10 @@ class DocsTests(unittest.TestCase):
                 text = path.read_text()
                 self.assertIn('one drive is enough', text.lower().replace('*', ''))
                 self.assertNotIn('three drives besides the disk linux is on', text.lower().replace('*', ''))
-                self.assertIn('16 GB', text)
-                self.assertIn('sudo apt install git', text)
+        # The install manual has the details (the front page links to it).
+        manual = (ROOT / README).read_text()
+        self.assertIn('16 GB', manual)
+        self.assertIn('sudo apt install git', manual)
         guide = (ROOT / README).read_text()
         for size in ('20 GB', '100 GB', '50 GB', '500 GB'):
             self.assertIn(size, guide)

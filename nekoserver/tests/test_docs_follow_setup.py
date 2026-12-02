@@ -114,8 +114,9 @@ class NoSudoTests(unittest.TestCase):
     def test_the_readme_says_what_to_do_before_the_first_sudo(self):
         """Debian installed with a root password has no sudo, so the README's first commands
         would stop with "command not found" or "not in the sudoers file". Before the first
-        command the README says what to do, in install.sh's words."""
-        readme = (ROOT.parent / 'README.md').read_text()
+        command the install manual says what to do, in install.sh's words."""
+        # The install manual (the front page links to it for these steps).
+        readme = (ROOT / 'README.md').read_text()
         before = readme.split('## Install')[1].split('```bash')[0]
         for words in ('command not found', 'not in the sudoers file', 'su -', 'apt install sudo', 'usermod -aG sudo'):
             self.assertIn(words, before)
@@ -200,7 +201,8 @@ class FirstReadTests(unittest.TestCase):
     """What a first-time reader of the README is told matches what setup and install.sh do."""
 
     def readme(self):
-        return (ROOT.parent / 'README.md').read_text()
+        # The install manual: the repository's front page is a short overview linking to it.
+        return (ROOT / 'README.md').read_text()
 
     def test_the_no_sudo_passage_covers_arch_too(self):
         # Arch can be installed without sudo too; there it is the wheel group.
@@ -217,7 +219,7 @@ class FirstReadTests(unittest.TestCase):
     def test_the_shared_folders_are_said_to_need_something_to_share(self):
         # With no app, or Nextcloud alone, the shares step shares nothing.
         self.assertIn('def anything_to_share(', (ROOT / 'modules' / 'samba.py').read_text())
-        for doc in (ROOT.parent / 'README.md', ROOT / 'README.md', ROOT / 'GUIDED-SETUP.md'):
+        for doc in (ROOT / 'README.md', ROOT / 'GUIDED-SETUP.md'):
             said = [
                 line
                 for line in doc.read_text().splitlines()
@@ -339,7 +341,7 @@ class NeedsTests(unittest.TestCase):
 
     # The guides that offer each extra that needs another (a card of its own; a switch
     # inside a card needs no words, the card it is in says it).
-    OFFERED_IN = {'tv': ('../README.md', 'GUIDED-SETUP.md', 'TV-SETUP.md')}
+    OFFERED_IN = {'tv': ('README.md', 'GUIDED-SETUP.md', 'TV-SETUP.md')}
 
     def test_a_guide_that_offers_an_extra_says_what_it_needs(self):
         import explanations
