@@ -1,0 +1,32 @@
+# The family library (modules/family_library.py, FAMILY-NEST.md "Share your library",
+# docs/AFTER-2.0.md idea 6): a Tailscale machine of this server's own, "<server>-library",
+# that family members stream from. It joins the apps' Docker network and passes through
+# only the ports of the apps it offers (Jellyfin, Navidrome, Seerr: one
+# `tailscale serve --tcp` each, which the runtime keeps in line with what setup listed,
+# nest/library.rs). Shared with a family member in Tailscale, it lets them reach those
+# ports and nothing else of this server: no SSH, no dashboard, no other app.
+#
+# It runs tailscaled itself, as the nest's machine does: the image's start-up script waits
+# only 60 seconds for a sign-in, then starts over with a new sign-in link (seen on the
+# VMs). Its state (who it is, and what it passes through) stays on the app SSD, so it is
+# the same machine after a restart. No port is published on this server. Setup fills in
+# the NEKO_ value; the default after ":-" is only for `docker compose config` in CI.
+services:
+  tailscale:
+    image: tailscale/tailscale:v1.104.7
+    container_name: nekoserver-library-tailscale
+    entrypoint:
+      - tailscaled
+      - --state=/var/lib/tailscale/tailscaled.state
+      - --tun=userspace-networking
+    volumes:
+      - "${NEKO_LIBRARY_TAILSCALE:-/srv/nekoserver/nest/library/tailscale}:/var/lib/tailscale"
+    networks:
+      - neko-media
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+networks:
+  neko-media:
+    external: true
+    name: nekoserver-media

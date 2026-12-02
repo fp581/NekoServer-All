@@ -72,6 +72,7 @@ STEPS = {
     'maintenance': 'Weekly app updates and a monthly backup check',
     'backup_cards': 'Backup cards',
     'family_nest': 'Family Nest',
+    'family_library': 'Family library',
 }
 
 # The headings the steps are shown under while setup runs (setup_stages.grouped), in
@@ -112,6 +113,7 @@ STEP_GROUPS = (
             'maintenance',
             'backup_cards',
             'family_nest',
+            'family_library',
         ),
     ),
     ('Checks', ('media_monitor', 'heartbeat', 'notifications')),

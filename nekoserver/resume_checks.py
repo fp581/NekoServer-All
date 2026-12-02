@@ -276,6 +276,7 @@ TRUSTED = {
     'maintenance': OWN_REPORT,
     'backup_cards': 'cards printed or saved by you',
     'family_nest': 'its own jobs check their state each time they run',
+    'family_library': 'the dashboard\'s Family Nest page looks at its machine each time it is opened',
 }
 
 
