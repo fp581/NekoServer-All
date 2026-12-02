@@ -33,12 +33,12 @@ from neko_common import atomic_write, stop_on_hangup
 
 OS_RELEASE = '/etc/os-release'
 # Every system package the apps need outside their containers, by NekoServer's names.
+# Samba and Caddy are installed by their own steps, only when shared folders or the home
+# gateway are wanted (modules/samba.py, gateway_tools.caddy_account).
 APP_PACKAGES = (
     'docker',
     'docker-compose',
     'tailscale',
-    'caddy',
-    'samba',
     'hdparm',
     'smartmontools',
     'qrencode',
