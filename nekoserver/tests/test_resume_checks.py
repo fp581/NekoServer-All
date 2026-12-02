@@ -358,14 +358,15 @@ class TheFoundPage(unittest.TestCase):
         )
 
     def test_a_step_left_for_the_person_is_where_setup_stopped_not_the_one_waiting_for_it(self):
-        """1.1.0, a first install in a VM: the Tailscale sign-in was left for later, the step
-        after it waited for it, and the page said setup had stopped at that later step."""
+        """The Tailscale sign-in left for later, and the step after it waiting for it: the
+        page names the sign-in, not the later step, as where setup stopped."""
         states = {'system': 'success', 'storage': 'needs_setup', 'docker': 'blocked', 'media': 'blocked'}
         job = install_state.judge(self.seen(states))['job']
         self.assertEqual((job['step'], job['done']), ('storage', 1))
 
     def test_the_parts_done_after_the_step_that_waits_are_counted_too(self):
-        """1.1.0, a first install in a VM: "1 earlier part is done" with 30 done after it."""
+        """The count of parts done includes those after the one where setup stopped, not
+        only the earlier ones."""
         states = {'system': 'success', 'storage': 'needs_setup', 'docker': 'success', 'media': 'success'}
         job = install_state.judge(self.seen(states))['job']
         self.assertEqual((job['step'], job['done']), ('storage', 3))

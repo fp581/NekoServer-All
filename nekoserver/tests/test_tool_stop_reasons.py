@@ -1,9 +1,8 @@
-"""Standalone tools that stop say why, not only that they stopped (deep check plan 1).
+"""Standalone tools that stop say why, not only that they stopped.
 
-Seen on a fresh Ubuntu with no drive connected and the runtime not built:
-`acceptance.py --save` said "could not finish; inspect configuration and local services",
-`source_import.py` said "unavailable; check configured mounts and source inventory".
-The reason (the HDD not mounted, the runtime not built) was there, and thrown away."""
+With no drive connected and the runtime not built, `acceptance.py --save` and
+`source_import.py` name the reason (the HDD not mounted, the runtime not built) rather
+than a vague "could not finish; inspect configuration"."""
 
 import contextlib
 import io
@@ -72,8 +71,8 @@ class StopReasonTests(unittest.TestCase):
 
 class RoomTests(unittest.TestCase):
     def test_a_small_restore_refused_for_the_reserve_says_so(self):
-        """A restore of a few photos onto a nearly full drive said "the restore needs 0.0 GB
-        and 0.1 GB is free": the 5 GB the drive must keep free is what refuses it."""
+        """A small restore onto a nearly full drive is refused for the 5 GB the drive must keep
+        free, and says so, not "the restore needs 0.0 GB and 0.1 GB is free"."""
         gib, mib = neko_common.GIB, 1024**2
         with mock.patch('shutil.disk_usage', return_value=mock.Mock(total=100 * gib, free=100 * mib)):
             with self.assertRaises(RuntimeError) as caught:
@@ -87,8 +86,9 @@ class RoomTests(unittest.TestCase):
 
 class TimeZoneTests(unittest.TestCase):
     def test_a_misspelt_time_zone_is_said_with_the_one_meant(self):
-        """Deep check plan 99: "Europe/Londn" and "europe/london" were "not installed under
-        /usr/share/zoneinfo", which sends a person looking for something to install."""
+        """A mistyped zone ("Europe/Londn", "europe/london") is called a typo, not "not
+        installed under /usr/share/zoneinfo", which sends a person looking for something to
+        install."""
         for typed, meant in (('Europe/Londn', 'Europe/London'), ('europe/london', 'Europe/London')):
             with self.subTest(typed=typed), self.assertRaises(RuntimeError) as caught:
                 neko_common.host_timezone({'timezone': typed})
@@ -100,11 +100,10 @@ class TimeZoneTests(unittest.TestCase):
 
 class ClosedTerminalTests(unittest.TestCase):
     def test_immich_runs_again_when_the_terminal_closes_during_a_snapshot(self):
-        """Deep check 452: `recover.py snapshot --apply` stops Immich while every photo is
-        copied (hours) and starts it again in a finally block. A closed terminal or a
-        dropped SSH connection (SIGHUP), or a `kill` (SIGTERM), ended the tool on the spot:
-        Immich stayed off until the next restart of the PC, with nobody told. Run as a
-        program of its own, the copy stood in for by a wait."""
+        """`recover.py snapshot --apply` stops Immich while every photo is copied (hours) and
+        starts it again in a finally block. A closed terminal or a dropped SSH connection
+        (SIGHUP), or a `kill` (SIGTERM), must still run that block, or Immich stays off until
+        the PC restarts. Run as a program of its own, the copy stood in for by a wait."""
         import signal
         import subprocess
 

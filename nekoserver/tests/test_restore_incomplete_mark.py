@@ -1,8 +1,7 @@
-"""1.0 round T1-R15: a recovery-menu restore killed part-way (kill -9, a power cut) left a
-folder under restored/ with only some of the files, no sign that it was incomplete (only
-Ctrl+C says so, and a kill cannot print), and the next menu run did not mention it. The
-restore now marks its folder as incomplete while it writes, and the menu, when it starts,
-names any folder still marked, with the words Ctrl+C uses."""
+"""A recovery-menu restore killed part-way (kill -9, a power cut) leaves a folder under restored/
+with only some of the files, and a kill cannot print a warning. The restore marks its folder as
+incomplete while it writes, and the menu, when it starts, names any folder still marked, with
+the words Ctrl+C uses."""
 
 import sys
 import tempfile

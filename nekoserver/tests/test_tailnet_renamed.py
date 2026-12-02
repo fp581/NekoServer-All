@@ -1,10 +1,9 @@
-"""1.0 round T1-R16: the server's Tailscale name changed (renamed in the admin console, or
-added again and given a "-1" name) while its Serve routes were still stored under the old
-name. Setup's "Access from anywhere" then failed on every run with "Gateway command failed
-(tailscale serve --bg): try `tailscale serve --help`": `tailscale serve --bg --https=8443
-off` looks under the current name only, and answers "failed to remove web serve: handler
-does not exist" (tailscale 1.104.7). A route that is already not there under the current
-name is not a failure, and a failure says tailscale's own reason."""
+"""The server's Tailscale name can change (renamed in the admin console, or added again
+and given a "-1" name) while its Serve routes are still stored under the old name.
+`tailscale serve --bg --https=8443 off` looks under the current name only and answers
+"failed to remove web serve: handler does not exist" (tailscale 1.104.7). Setup's
+"Access from anywhere" treats a route already absent under the current name as no
+failure, and a real failure says tailscale's own reason."""
 
 import json
 import subprocess

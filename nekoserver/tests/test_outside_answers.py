@@ -1,5 +1,5 @@
-"""Odd answers from outside services, from a stand-in web server on this PC: setup's
-downloads say what went wrong in plain words (deep check 237)."""
+"""Odd answers from outside services, from a stand-in web server on this PC: setup's downloads say
+what went wrong in plain words."""
 
 import http.server
 import sys
@@ -59,8 +59,8 @@ class OutsideAnswerTests(unittest.TestCase):
         cls.server.server_close()
 
     def test_a_cut_off_or_odd_answer_is_said_in_plain_words(self):
-        """Python's own words came out before: "got more than 65536 bytes when reading
-        header line", "IncompleteRead(10 bytes read, 990 more expected)"."""
+        """Never Python's own words, such as "got more than 65536 bytes when reading header line"
+        or "IncompleteRead(10 bytes read, 990 more expected)"."""
         for path in ('/header', '/cut'):
             with self.subTest(path=path), self.assertRaises(RuntimeError) as said:
                 neko_common.fetch(self.base + path, 'Finding the current Immich release', 100_000, 10)
@@ -72,8 +72,8 @@ class OutsideAnswerTests(unittest.TestCase):
             neko_common.fetch(self.base + '/big', 'Downloading Immich v1.2.3\'s compose file', 1000, 10)
 
     def test_an_answer_that_trickles_in_stops_at_the_time_limit(self):
-        """The time limit was per read: a server sending a byte a second kept setup
-        waiting for good (seen: 40 s against a limit of 5)."""
+        """The time limit is for the whole answer, not per read: a server sending a byte a second
+        must not keep setup waiting for good."""
         started = time.monotonic()
         with self.assertRaisesRegex(RuntimeError, r'answered too slowly \(not within 2 seconds\); try again later'):
             neko_common.fetch(self.base + '/drip', 'Finding the current Nextcloud release', 100_000, 2)

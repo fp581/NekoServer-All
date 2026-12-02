@@ -1,4 +1,4 @@
-"""The apps follow-ups (0.39.6): imports that a container can't redirect with a symlink,
+"""Imports that a container can't redirect with a symlink,
 connections to a removed app taken away, a changed qBittorrent password passed on to the
 download apps, and qBittorrent's automatic mode switched on only for Lidarr."""
 
@@ -147,9 +147,8 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertEqual(source_import.copy_source(self.entry, self.media, apply=True)['copied'], 0)
 
     def test_a_file_still_being_downloaded_is_named_with_how_to_copy_it_later(self):
-        # Deep check plan 341: qBittorrent's .!qB (and .part) files were left out without
-        # a word, and the source was then recorded as imported, so the finished download
-        # was never copied and nothing said so.
+        # qBittorrent's .!qB (and .part) files are downloads not finished yet: the source is
+        # not recorded as imported, or the finished download would never be copied.
         (self.source / 'Album/track2.flac.!qB').write_bytes(b'half')
         (self.source / 'Other.part').write_bytes(b'half')
         result = source_import.copy_source(self.entry, self.media, apply=True)
@@ -161,8 +160,8 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertFalse((self.media / 'library/music/Album/track2.flac.!qB').exists())
 
     def test_a_file_with_two_names_is_counted_once_and_kept_as_a_link(self):
-        # D13: a hard-linked file (a download that Sonarr or Radarr linked into another
-        # folder) was counted twice for room and copied twice.
+        # A hard-linked file (a download that Sonarr or Radarr linked into another folder) is
+        # counted once for room and copied once.
         (self.source / 'Seeding').mkdir()
         os.link(self.source / 'Album/track.flac', self.source / 'Seeding/track.flac')
         with mock.patch.object(source_import, 'stable_inodes', return_value=True):
@@ -209,9 +208,9 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertEqual(plain['bytes'], 5)
 
     def test_a_second_name_the_drive_cannot_link_is_counted_for_room(self):
-        """Review of 0.51.3: on a library drive without hard links each second name is
-        copied as a file of its own, but the room was counted for one copy and the report
-        said the second name "takes no room of its own"."""
+        """On a library drive without hard links each second name is copied as a file of its
+        own, so the room is counted for both copies, and the report never says the second
+        name "takes no room of its own"."""
         (self.source / 'Seeding').mkdir()
         os.link(self.source / 'Album/track.flac', self.source / 'Seeding/track.flac')
         refused = OSError(errno.EPERM, 'Operation not permitted')
@@ -236,8 +235,8 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertIn('Copied again', result['reason'])
 
     def test_a_download_programs_own_leftover_is_not_imported_as_media(self):
-        # D7: qBittorrent keeps the pieces of files you did not choose in a hidden
-        # ".<torrent>.parts" file beside the download. It was copied into the library.
+        # qBittorrent keeps the pieces of files you did not choose in a hidden
+        # ".<torrent>.parts" file beside the download: it is never copied into the library.
         leftover = 'Album/.0123456789abcdef0123456789abcdef01234567.parts'
         (self.source / leftover).write_bytes(b'pieces')
         for apply in (False, True):
@@ -394,8 +393,9 @@ class RemovedAppConnectionTests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_an_app_whose_group_was_switched_off_counts_as_taken_out(self):
-        """Deep check 750: Music switched off at a later setup run. Lidarr was stopped but
-        stayed in media.services, so Prowlarr kept its link to it and warned for good."""
+        """Music switched off at a later setup run: Lidarr is stopped but stays in
+        media.services. It counts as taken out, so Prowlarr's link to it goes, or Prowlarr
+        warns for good."""
         from modules import onboarding
 
         every = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
@@ -532,7 +532,7 @@ class QbitAutomaticModeOnlyForLidarrTests(unittest.TestCase):
 
 class CopyModeTests(unittest.TestCase):
     def test_a_copy_is_never_more_open_than_its_original(self):
-        # Sonar: no copy may give other accounts more than read, and only when the original did.
+        # No copy may give other accounts more than read, and only when the original did.
         for original, copied in ((0o644, 0o664), (0o640, 0o660), (0o600, 0o660), (0o777, 0o664), (0o606, 0o664)):
             with self.subTest(oct(original)):
                 self.assertEqual(source_import.copy_mode(SimpleNamespace(st_mode=0o100000 | original)), copied)

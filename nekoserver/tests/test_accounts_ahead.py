@@ -1,6 +1,5 @@
-"""The accounts page and the backups page before the one approval (0.50.0, after gate run A;
-the user: nothing is asked after "Install selected apps" but what needs the running
-server). The dashboard PIN and the shared folders' password are on the accounts page,
+"""The accounts page and the backups page come before the one approval: nothing is asked
+after "Install selected apps" but what needs the running server. The dashboard PIN and the shared folders' password are on the accounts page,
 made for you or typed, and the steps after the approval take them without asking."""
 
 import json
@@ -37,8 +36,7 @@ def settings(folder, **more):
 def setUpModule():
     """These tests are about the logins, the PIN and the shared folders' password. Whether
     the backup password is asked too depends on a key file of the machine they run on (a
-    set-up server has one, a build machine has none: they passed here and failed there);
-    it has its own tests (test_asked_before_approval)."""
+    set-up server has one, a build machine has none), so it has its own tests (test_asked_before_approval)."""
     patch = mock.patch.object(account_store, 'backup_wanted', return_value=False)
     patch.start()
     unittest.addModuleCleanup(patch.stop)
@@ -71,7 +69,7 @@ class AheadTests(unittest.TestCase):
         self.assertFalse(any(pin in line for line in self.said))  # never said
 
     def test_enter_alone_takes_the_recommended_passwords_made_for_you(self):
-        # Gate run B1: "Type 1 or 2." answered Enter alone, the one question that did.
+        # Enter alone takes the recommended answer here, as at every other question.
         typed = iter([''])
         account_store.ask_ahead(
             settings(self.folder), lambda q='': next(typed), mock.Mock(side_effect=AssertionError), self.said.append
@@ -123,9 +121,8 @@ class AheadTests(unittest.TestCase):
         return config
 
     def test_no_shared_folders_password_is_asked_where_nothing_is_shared(self):
-        """Deep check 792: the page read a "samba" section the settings never have, so a
-        server with nothing to share (only Nextcloud chosen) was asked for a shared folders
-        password at every run, which the shared folders step then never used."""
+        """A server with nothing to share (only Nextcloud chosen) is not asked for a shared
+        folders password, which no step would use."""
         no_pdbedit = mock.patch('shutil.which', return_value=None)
         pin_set = mock.patch.object(account_store.Path, 'exists', return_value=True)
         with no_pdbedit, pin_set:
@@ -162,9 +159,8 @@ class AheadTests(unittest.TestCase):
             self.assertEqual(account_store.other(config, 'dashboard_pin'), '12345678')
 
     def test_a_pin_asked_again_and_left_empty_is_no_longer_shown(self):
-        """Deep check 409: the PIN file removed to choose a new PIN (DASHBOARD.md), and
-        the new one left empty: the dashboard has no PIN, and "Show login" still showed
-        the old one."""
+        """With the PIN file removed to choose a new PIN (DASHBOARD.md) and the new one left
+        empty, the dashboard has no PIN, and "Show login" no longer shows the old one."""
         config = settings(self.folder)
         never = mock.Mock(side_effect=AssertionError('asked'))
         with mock.patch.object(account_store, 'check_parent'), mock.patch.object(account_store, 'private'):
@@ -189,10 +185,9 @@ class AheadTests(unittest.TestCase):
 
 
 class SharesOfAnotherAccountTests(unittest.TestCase):
-    """Deep check 400: the shared folders belong to another account than the person who
-    runs setup (a second administrator, or "samba_user" in the settings). Samba was asked
-    about the person at the keyboard, found no password, and every run made a new one:
-    "Show login" then showed a password Samba never got, in place of the real one."""
+    """The shared folders can belong to another account than the person who runs setup
+    (a second administrator, or "samba_user" in the settings). Samba is asked about that
+    account, so no run makes a new password and "Show login" shows the one Samba has."""
 
     def setUp(self):
         self.addCleanup(account_store.AHEAD.clear)

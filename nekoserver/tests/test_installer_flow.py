@@ -55,8 +55,8 @@ class InstallerFlowTests(unittest.TestCase):
         )
 
     def test_setup_records_the_profile_it_ran_and_a_single_step_never_changes_it(self):
-        """For the upgrade to run the same steps (upgrade.setup_profile; the review of
-        0.47.2: it ran "full" for everyone)."""
+        """The upgrade reads this record (upgrade.setup_profile) to run the same steps, not
+        "full" for everyone."""
         settings = json.loads(self.config.read_text())
         settings['profiles'] = {**settings['profiles'], 'tiny': ['stopper']}
         self.config.write_text(json.dumps(settings))
@@ -70,8 +70,8 @@ class InstallerFlowTests(unittest.TestCase):
                 )
 
     def test_a_narrower_run_keeps_the_profile_the_server_was_set_up_with(self):
-        """The review of 0.47.9: a repair with --profile foundation on a full installation
-        recorded "foundation", so the next upgrade set up the foundation alone and left the
+        """A repair with --profile foundation on a full installation does not record
+        "foundation", or the next upgrade would set up the foundation alone and leave the
         installed apps out."""
         settings = json.loads(self.config.read_text())
         settings['profiles'] = {**settings['profiles'], 'tiny': ['stopper'], 'wide': ['stopper', 'storage']}
@@ -116,7 +116,7 @@ class InstallerFlowTests(unittest.TestCase):
                 installer._execute(args, self.root)
             self.assertEqual(list(elsewhere.iterdir()), [])
             self.assertFalse(self.state.exists())
-            # Without the link the state is kept on the SSD, as before.
+            # Without the link the state is kept on the SSD.
             (data / 'installer').unlink()
             args = self.args()
             with self.assertRaises(KeyboardInterrupt):
@@ -151,9 +151,9 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertIn('sudo bash install.sh --recover', printed[-1])
 
     def test_ctrl_c_at_retry_this_step_keeps_why_the_step_failed(self):
-        """J03: a step failed, and the person pressed Ctrl+C (or the SSH connection dropped)
-        at "Retry this step now?". The state file kept the step "running", with no reason,
-        so the next run and the dashboard could not say what had gone wrong."""
+        """Ctrl+C (or a dropped SSH connection) at "Retry this step now?" after a failed step
+        records the failure and its reason, not "running", so the next run and the dashboard
+        can say what went wrong."""
 
         def fails(ctx):
             raise RuntimeError('the drive is busy')
@@ -171,11 +171,10 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(json.loads(state.read_text())['photos'], {'status': 'failed', 'reason': 'the drive is busy'})
 
     def test_a_closed_terminal_stops_setup_as_ctrl_c_does(self):
-        """Deep check 457: a closed terminal or a dropped SSH connection (SIGHUP), and a
-        `kill` or the PC shutting down (SIGTERM), ended setup on the spot. Nothing a step
-        tidies in a finally block ran: the USB drive mounted to measure it stayed mounted
-        read-only, where the weekly copy could not use it. Run as a program of its own (the
-        signal ended the whole Python before), with the step stood in for."""
+        """A closed terminal or dropped SSH connection (SIGHUP), and a `kill` or the PC shutting
+        down (SIGTERM), still run what a step tidies in a finally block (such as unmounting a
+        USB drive mounted to measure it). Run as a program of its own, since the signal ends
+        the whole Python, with the step stood in for."""
         import signal
         import subprocess
 
@@ -213,8 +212,8 @@ class InstallerFlowTests(unittest.TestCase):
                 self.assertNotIn('Traceback', ran.stderr)
 
     def test_a_slip_in_setups_own_code_says_what_to_do(self):
-        """Deep check 291: a KeyError recorded only "'data_ssd'", shown as is on the
-        finishing screen and the dashboard."""
+        """An unexpected error is recorded as a plain sentence with its type and place, not a
+        bare KeyError text such as "'data_ssd'"."""
         (self.root / 'modules' / 'slip.py').write_text("DEPENDENCIES = []\ndef run(ctx):\n    return {}['data_ssd']\n")
         with (
             mock.patch('config_checks.validate'),
@@ -229,8 +228,8 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertIn(str(self.state / 'install.log'), reason)
 
     def test_the_exit_code_tells_a_failed_step_from_one_that_waits_for_you(self):
-        """The upgrade reads it (upgrade.setup_problem): until 0.48.1 both ended with 1, so
-        a step that failed passed for one that only waits for you."""
+        """The upgrade reads it (upgrade.setup_problem): a failed step must not pass for one
+        that only waits for you."""
         (self.root / 'modules' / 'breaker.py').write_text(
             'DEPENDENCIES = []\ndef run(ctx):\n    raise RuntimeError("the image could not be pulled")\n'
         )
@@ -266,7 +265,7 @@ class InstallerFlowTests(unittest.TestCase):
             installer.validate_config(config)
 
     def test_a_media_app_mistyped_by_hand_is_named(self):
-        # Plan 96: only "media.services must contain unique known services" was said.
+        # The message names the mistyped app, not only that the list is wrong.
         config = json.loads(self.config.read_text())
         for services, said in (
             (['jellyfin', 'jelyfin'], 'names an app NekoServer does not have: jelyfin'),
@@ -300,8 +299,8 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertFalse((default / 'install.log').exists())
 
     def test_the_setup_log_starts_anew_past_its_size_and_keeps_the_one_before(self):
-        """Deep check 212: install.log took every run's lines for good (each upgrade and
-        "Run setup again" adds a run), with no size limit."""
+        """install.log gets a run's lines from every upgrade and "Run setup again", so it is
+        kept to a size limit."""
         STEP_OK = 'DEPENDENCIES = []\ndef run(ctx):\n    ctx.log("hello from the step")\n'
         (self.root / 'modules' / 'storage.py').write_text(STEP_OK)
         self.state.mkdir(mode=0o700)
@@ -312,7 +311,7 @@ class InstallerFlowTests(unittest.TestCase):
             self.assertLess(log.stat().st_size, 10_000)
             self.assertIn('START storage', log.read_text())
             self.assertTrue((self.state / 'install.log.1').read_text().startswith('[old run] line'))
-            # A small log is added to, as before.
+            # A small log is added to.
             installer._execute(self.args(module='storage'), self.root)
         self.assertEqual(log.read_text().count('START storage'), 2)
 
@@ -331,8 +330,8 @@ class InstallerFlowTests(unittest.TestCase):
         return '\n'.join(said), json.loads(self.config.read_text())
 
     def test_a_beta_channel_from_before_1_0_0_moves_to_stable_once(self):
-        # 1.0.0: "stable" is the default. Every settings file from before said "beta" (the
-        # template did), so the upgrade's setup run moves it, without a question, once.
+        # "stable" is the default. Settings files from before 1.0.0 say "beta" (the template
+        # did), so the upgrade's setup run moves them, without a question, once.
         self.assertEqual(json.loads((ROOT / 'config.json').read_text())['maintenance']['nekoserver_channel'], 'stable')
         config = json.loads(self.config.read_text())
         config.pop(installer.CHANNEL_REVIEWED, None)
@@ -343,7 +342,7 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertIs(saved[installer.CHANNEL_REVIEWED], True)
         self.assertIn('offered stable NekoServer releases only from now on', said)
         self.assertIn('press Join the beta on the dashboard\'s Updates page', said)
-        # The owner sets "beta" again on 1.0.0: setup again (and the next upgrade's) keeps it.
+        # The owner then sets "beta" again: setup again (and the next upgrade's) keeps it.
         saved['maintenance']['nekoserver_channel'] = 'beta'
         self.config.write_text(json.dumps(saved))
         for _ in range(2):
@@ -362,9 +361,8 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertIs(saved[installer.CHANNEL_REVIEWED], True)
 
     def test_backup_counts_at_an_earlier_default_are_never_lowered_without_asking(self):
-        # v0.30.0 keeps 7 nightly backups and 4 weekly database copies (3 monthly, as
-        # before). An earlier settings file holds 14 and 8, which may be someone's choice:
-        # without anyone at the keyboard they stay, run after run.
+        # An older settings file may hold 14 nightly backups and 8 weekly database copies,
+        # which may be someone's choice: without anyone at the keyboard they stay, run after run.
         template = json.loads((ROOT / 'config.json').read_text())
         self.assertEqual(
             (
@@ -373,10 +371,10 @@ class InstallerFlowTests(unittest.TestCase):
                 template['photos']['database_keep'],
                 template['maintenance']['keep_snapshots'],
             ),
-            (3, 3, 4, 3),  # 0.50.0: 3 nightly backups of each kind, 1 to 7 at most
+            (3, 3, 4, 3),  # 3 nightly backups of each kind, 1 to 7 at most
         )
         config = json.loads(self.config.read_text())
-        config.pop('backup_counts_reviewed', None)  # a settings file from before 0.50.0
+        config.pop('backup_counts_reviewed', None)  # an older settings file
         config['app_backup']['keep_snapshots'] = 14
         config['host_backup']['keep_snapshots'] = 14
         config['photos']['database_keep'] = 8
@@ -440,9 +438,8 @@ OLD = 'UUID=aaa /srv/nekoserver ext4 defaults,nofail,x-systemd.device-timeout=15
 
 
 class SettingsFileTests(unittest.TestCase):
-    """Seen on a fresh Ubuntu 24.04: `install.sh --check --config <file>` said only
-    "ERROR: Expecting value: line 1 column 1 (char 0)" for a file that was not JSON, and
-    "[Errno 2] No such file or directory" for one that was not there."""
+    """`install.sh --check --config <file>` names the file and says in plain words that it
+    is not JSON or is not there, never a bare parser or Errno message."""
 
     def test_an_unreadable_settings_file_is_named_with_what_is_wrong(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -505,7 +502,7 @@ class FstabTests(unittest.TestCase):
             lines[1], 'UUID=aaa /srv/nekoserver btrfs defaults,nofail,x-systemd.device-timeout=90s,subvol=/@data 0 2'
         )
         self.assertNotIn('subvol', lines[2])  # the filesystem's default tree
-        # Unchanged on the next run; a line from before 0.28.7 for that drive is upgraded.
+        # Unchanged on the next run; an older line for that drive (shorter timeout) is upgraded.
         self.assertFalse(storage.install_fstab(specs, self.fstab))
         self.fstab.write_text(
             'UUID=aaa /srv/nekoserver btrfs defaults,nofail,x-systemd.device-timeout=15s,subvol=/@data 0 2\n'
@@ -634,8 +631,8 @@ class PrivateEntryTests(unittest.TestCase):
 
 
 class CheckpointKeysTests(unittest.TestCase):
-    """Seen on a VM: the phone step said "Ctrl+C leaves it pending", and Ctrl+C ended setup
-    with six steps still to run. The words say what each key does."""
+    """A step that waits for the person says what each key does: Ctrl+D leaves it pending,
+    Ctrl+C stops setup."""
 
     def run_step(self, key):
         shown = []
@@ -657,7 +654,7 @@ class CheckpointKeysTests(unittest.TestCase):
         self.assertEqual(self.run_step(KeyboardInterrupt)[0], 'stopped')
 
     def test_a_step_left_for_later_says_how_to_finish_it_in_plain_words(self):
-        # 1.0-rc T3-3: it said "Step remains pending. Reapply this profile to resume".
+        # Plain words, never "Reapply this profile to resume".
         shown = '\n'.join(self.run_step(EOFError)[1])
         self.assertIn(
             'This step is left for later. Run  sudo bash install.sh  again to finish it; your answers are kept.', shown
@@ -665,7 +662,7 @@ class CheckpointKeysTests(unittest.TestCase):
         self.assertNotIn('profile', shown)
 
     def test_the_playback_test_stops_nothing_during_the_run(self):
-        # 1.1.0: it was a step of its own that waited for an answer; now it is only noted.
+        # The playback test is only noted for later; it never waits for an answer.
         from modules import onboarding
 
         with (

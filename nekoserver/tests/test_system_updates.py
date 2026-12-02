@@ -1,6 +1,6 @@
 """system_updates.py: what the System tab shows, read from each family's package manager
-without changing anything. The apt output below is the shape a real Ubuntu 24.04 lab
-machine gave (122 updates, as apt itself counted)."""
+without changing anything. The apt output below has the shape a real Ubuntu 24.04
+gives (122 updates, as apt itself counted)."""
 
 import io
 import json
@@ -110,7 +110,7 @@ class ReadTests(unittest.TestCase):
         self.assertTrue(by_name['libc6']['reboot'] and by_name['linux-image-6.8.0-49-generic']['reboot'])
         self.assertFalse(by_name['base-files']['reboot'])
         self.assertEqual(by_name['docker.io']['restarts'], ['Docker (every app restarts)'])
-        # Found in the lab: systemd-dev is not systemd, and needs no restart.
+        # systemd-dev is not systemd, and needs no restart.
         self.assertFalse(s.REBOOT.match('systemd-dev'))
         self.assertTrue(s.REBOOT.match('systemd'))
         # Arch without pacman-contrib: said how to see them.
@@ -136,7 +136,7 @@ class ReadTests(unittest.TestCase):
             )
 
     def test_a_newer_debian_kernel_waiting_means_a_restart(self):
-        """The review of 0.46.1: Debian keeps the running kernel's modules when a newer
+        """Debian keeps the running kernel's modules when a newer
         kernel is installed, and with no update-notifier there is no flag either."""
         with tempfile.TemporaryDirectory() as tmp:
             modules = Path(tmp) / 'modules'
@@ -151,7 +151,7 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(s.restart_needed('debian', quiet, '6.1.0-26-amd64', modules, flag), (s.NOT_REQUIRED, []))
         self.assertEqual(s.newer_kernel('6.10.2-1-amd64', ['6.9.12-1-amd64', '6.10.11-1-amd64']), '6.10.11-1-amd64')
         self.assertIsNone(s.newer_kernel('weird', ['6.1.0-1-amd64']))
-        # Debian 13 names its kernels 6.12.48+deb13-amd64 (the review of 0.46.3).
+        # Debian 13 names its kernels 6.12.48+deb13-amd64.
         self.assertEqual(
             s.newer_kernel('6.12.43+deb13-amd64', ['6.12.43+deb13-amd64', '6.12.48+deb13-amd64']), '6.12.48+deb13-amd64'
         )

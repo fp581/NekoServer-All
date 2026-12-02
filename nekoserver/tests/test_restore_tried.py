@@ -54,8 +54,8 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertEqual(restore_tried(backups, ['cloud_restore'])['result'], ['pass', 'Yes'])
 
     def test_not_yet_says_how_to_try_a_restore_and_record_it(self):
-        # Deep check 500/501: "Try each once, so you know it works" said neither how, nor
-        # that a restore done with the recovery menu counts only once it is recorded.
+        # The words say how to try a restore, and that one done with the recovery menu counts
+        # only once it is recorded.
         backups = [row('archive', ['independent_restore']), row('external', ['independent_restore', 'cloud_restore'])]
         for passed in ([], ['independent_restore']):
             words = restore_tried(backups, passed)['words']
@@ -130,9 +130,9 @@ console.log(JSON.stringify(rows));'''
         self.assertEqual(self.issues(rows), ['timer:archive'])
 
     def test_the_log_commands_name_the_service_that_ran(self):
-        """0.45.8: with weekly photo backups the archive job runs as the database copy's
-        service, and an upgrade as nekoserver-upgrade@<release>; the page named the
-        usual service (or none), so its log commands showed the wrong logs."""
+        """With weekly photo backups the archive job runs as the database copy's service, and
+        an upgrade as nekoserver-upgrade@<release>: the page names the service that really
+        ran, so its log commands show the right logs."""
         failed = {'status': 'fail', 'timer': {}, 'last_success': 1.0}
         rows = [
             {**failed, 'id': 'archive', 'unit': 'nekoserver-immich-db-backup.service'},
@@ -164,8 +164,8 @@ def backup_badge(job):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class UsbAwayCardTests(unittest.TestCase):
-    """Deep check 496: the USB drive left unplugged for the weekly copy. Its alert is a
-    warning saying so (collect.rs usb_away); the backup's card said an urgent "Failed"."""
+    """The USB drive left unplugged for the weekly copy is a warning saying so (collect.rs
+    usb_away), on the alert and on the backup's card alike, never an urgent "Failed"."""
 
     def test_the_card_says_the_usb_drive_was_not_plugged_in(self):
         away = {'id': 'external', 'status': 'fail', 'usb_away': True, 'timer': {'installed': True}}

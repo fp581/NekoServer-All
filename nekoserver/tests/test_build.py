@@ -80,7 +80,7 @@ class FailureTests(unittest.TestCase):
             calls.index(['cargo', 'build', '--release', '--locked', '--offline']),
         )
         # The retried download is the first cargo call, and none after it uses the network
-        # (cleaning reads crates.io's index too, so it once failed first, called a failed clean).
+        # (cleaning reads crates.io's index too, and would fail first, called a failed clean).
         cargo_calls = [argv for argv in calls if argv[0] == 'cargo']
         self.assertEqual(cargo_calls[0], ['cargo', 'fetch', '--locked'])
         self.assertTrue(all('--offline' in argv for argv in cargo_calls[1:]), cargo_calls)
@@ -90,8 +90,8 @@ class FailureTests(unittest.TestCase):
         self.assertNotIn('Traceback', printed)
 
     def test_a_binary_another_build_put_in_the_shared_folder_is_not_copied(self):
-        """Deep check plan 210: two builds sharing one CARGO_TARGET_DIR each copied the binary
-        the other had just compiled, and recorded their own sources beside it."""
+        """Two builds sharing one CARGO_TARGET_DIR: each copies the binary it compiled itself,
+        never the one the other just made, with its own sources recorded beside it."""
         with tempfile.TemporaryDirectory() as tmp:
             project, shared = Path(tmp) / 'runtime', Path(tmp) / 'target'
             (project / 'bin').mkdir(parents=True)
@@ -253,9 +253,8 @@ class BuildNeededTests(unittest.TestCase):
         )
 
     def test_a_runtime_not_built_yet_is_said_so_with_how_to_build_it(self):
-        """Seen running recover.py check in a fresh download on a new Ubuntu: "a file or
-        folder it needs does not exist: …/runtime/build.json. Check the path." Nothing was
-        wrong with a path; the runtime had not been built yet."""
+        """In a fresh download the runtime is not built yet: that is said, with how to build
+        it, not "a file or folder it needs does not exist: …/runtime/build.json"."""
         import native_runtime
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -266,7 +265,7 @@ class BuildNeededTests(unittest.TestCase):
         self.assertIn('python3 runtime/build.py', str(caught.exception))
 
     def test_a_module_in_a_folder_of_its_own_is_one_of_the_sources(self):
-        # 0.51.0: the card engine is in src/cardset/. A change there is a change of the
+        # The card engine is in src/cardset/. A change there is a change of the
         # runtime's sources too, so a build without it in its record is built again.
         import native_runtime
 
@@ -532,7 +531,7 @@ class ToolchainTests(unittest.TestCase):
         self.assertEqual(family.installed, [['rust', 'gcc'], ['rustc-1.85', 'cargo-1.85']])
 
     def test_debian_12_gets_rustc_web_debians_newer_rust(self):
-        """The reported case: stock Debian 12 has rustc 1.63, and the versioned names Ubuntu
+        """Stock Debian 12 has rustc 1.63, and the versioned names Ubuntu
         uses (rustc-1.85) do not exist there."""
         import host
 

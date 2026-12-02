@@ -3,8 +3,8 @@
    status, {"fail": "gone"} as a server that is no longer there); argv[3] "start"
    presses Start setup on the choose screen. What the page did is printed as JSON. */
 import { setImmediate as settle } from 'node:timers/promises';
-// The first page's cards and part titles, the ones folded under "More options" too (1.1.0:
-// the optional and storage extras are in a closed <details> after the apps).
+// The first page's cards and part titles, the ones folded under "More options" too (the
+// optional and storage extras are in a closed <details> after the apps).
 function firstPageCards() {
   return (elements.extras?.children ?? []).flatMap(node =>
     node.className === 'more-options' ? node.children[1].children : [node]

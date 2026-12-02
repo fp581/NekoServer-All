@@ -1,7 +1,7 @@
-"""0.50.0, the wizard (P03): media you already have. The user's own case: a folder of films
-on a NAS was given to setup, and Jellyfin could not see it once it ran. Now the
+"""The setup page for media you already have, such as a folder of films on a NAS: the
 folder is asked for once, checked as the apps' account, mounted into the apps before they
-start, and given a library of its own in Jellyfin (music: in Navidrome). The person may
+start, and given a library of its own in Jellyfin (music: in Navidrome), so the apps can see
+it. The person may
 also have new ones saved there, or have the folder copied into the library instead.
 
 The checks, the mounting and the library are existing_media's
@@ -78,8 +78,8 @@ class PageTests(unittest.TestCase):
         self.assertNotIn(existing_page.ASKED, ctx.config)
 
     def test_a_kind_whose_folders_were_all_refused_is_asked_about_again(self):
-        """Review of 0.51.2 (P2): three folders that could not be used ended with "Run setup
-        again to give one", but the question was saved as answered, so it never came."""
+        """When no folder given could be used, the page says "Run setup again to give one" and
+        does not save the question as answered, so the next run really asks again."""
         refused = existing_media.Refused('not_a_folder', path='/mnt/x')
         ctx = context(media_apps={'music': False})
         said = []
@@ -180,9 +180,9 @@ class PageTests(unittest.TestCase):
         self.assertIn('No folder of films is used for now. Run setup again to give one.', said)
 
     def test_a_folder_dragged_in_or_copied_from_a_shell_is_the_folder(self):
-        """Deep check 481: a folder dragged into the terminal comes in quotes, one copied
-        from a shell has its spaces escaped, and ~ is the person's home: each was "is not a
-        folder on this PC" (setup runs as root, through sudo)."""
+        """A folder dragged into the terminal comes in quotes, one copied from a shell has its
+        spaces escaped, and ~ is the person's home (not root's, though setup runs through
+        sudo): each is read as the folder it names."""
         import pwd
 
         with tempfile.TemporaryDirectory() as d:
@@ -228,8 +228,8 @@ def writable(found, ok=True, **more):
 
 
 class NewFilesTests(unittest.TestCase):
-    """ "Save new ones here too" (the user: the server should use that location for the
-    rest of the library's downloads as well)."""
+    """ "Save new ones here too": the server uses that folder for the library's later
+    downloads as well."""
 
     def ask(self, checks, *answers, **settings):
         ctx, said = context(storage=dict(DRIVES), **settings), []
@@ -273,8 +273,8 @@ class NewFilesTests(unittest.TestCase):
 
 
 class MoreFoldersTests(unittest.TestCase):
-    """More than one folder of a kind (0.52, the owner's decision 1): setup asks for any
-    other folder after the first, with the limit and the words of the dashboard's page."""
+    """More than one folder of a kind: setup asks for any other folder after the first,
+    with the limit and the words of the dashboard's page."""
 
     def found(self, path):
         return {**FOUND, 'path': path}
@@ -332,8 +332,8 @@ class MoreFoldersTests(unittest.TestCase):
 
 class DownloadOnlyStaysTests(unittest.TestCase):
     def test_a_folder_only_for_new_ones_stays_used_when_another_takes_them(self):
-        """The owner's decision 2 on PR 89, in setup too: 0.51 dropped the folder that took
-        only the new films, and the films saved there left the library."""
+        """The folder that took only the new films stays connected when another folder takes
+        them, so the films saved there stay in the library."""
         new = writable(FOUND, path='/mnt/big/new-films', mount='/mnt/big', share='/dev/sdd1', fstype='ext4')
         kids = {**FOUND, 'path': '/mnt/tank/kids'}
         checks = [dict(FOUND), writable(FOUND, ok=False), new, dict(kids), writable(kids)]
@@ -405,10 +405,9 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(existing_page.copy(context()), [])
 
     def test_a_copy_the_import_stops_stays_on_the_list(self):
-        """Review of 0.51.3: an import that stopped and said why (no room, the folder
-        away) as its row's status, not as an error, was logged as "Copied into the library:
-        0 files" and the folder taken off the list, so setup run again after freeing room
-        never copied it."""
+        """An import that stopped and said why (no room, the folder away) in its row's status,
+        not as an error, is not "Copied into the library: 0 files": the folder stays on the
+        list, so setup run again after freeing room still copies it."""
         wanted = [{'holds': 'music', 'path': '/mnt/tank/music'}]
         for row in (
             {
@@ -458,8 +457,8 @@ class MusicTests(unittest.TestCase):
             return music.run(ctx), made, ctx
 
     def test_lidarr_is_named_only_while_it_is_set_up(self):
-        """Sweep J05: with Lidarr taken out, the step still said "Lidarr imports into the
-        same folder"."""
+        """With Lidarr taken out, the step does not say "Lidarr imports into the same
+        folder"."""
         _, _, ctx = self.music_step([])
         self.assertTrue([line for line in ctx.logs if 'Lidarr imports into the same folder' in line])
         _, _, ctx = self.music_step([], music_downloads=False)
@@ -468,8 +467,8 @@ class MusicTests(unittest.TestCase):
         self.assertNotIn('Lidarr', said[0])
 
     def test_a_server_without_jellyfin_gets_it_too(self):
-        """Review of 0.51.2: the library was made with Jellyfin's (onboard.py --libraries,
-        given only with Jellyfin among the apps), so a music-only server never got it."""
+        """The music library is made on a music-only server too, not only alongside Jellyfin's
+        (onboard.py --libraries, which runs only with Jellyfin among the apps)."""
         import neko_common
 
         rows = [{'check': 'navidrome:existing:music', 'status': 'pass'}]
@@ -534,9 +533,9 @@ class SetupTests(unittest.TestCase):
         self.assertLess(source.index('existing_page.mount(context)'), source.index('compose_up('))
 
     def test_a_folder_connected_while_the_apps_run_restarts_the_apps_that_see_it(self):
-        """Deep check 391, tried with real mounts: a folder connected (or switched back to
-        read-only) while the apps run reaches them read-write, whatever the PC's mount
-        says. Only an app started anew sees it as it is."""
+        """A folder connected (or switched back to read-only) while the apps run reaches them
+        read-write, whatever the PC's mount says: only an app started anew sees it as it is,
+        so those apps are restarted."""
         from modules import media
 
         ctx = self.with_folder()
@@ -577,11 +576,10 @@ class SetupTests(unittest.TestCase):
         self.assertLess(source.index('restart_for_own_folders(manifests'), source.index('stop_unselected(compose_dir'))
 
     def test_setup_run_again_restarts_no_app_for_a_folder_as_it_was(self):
-        """Deep check 597/610 (the update to 0.51.3, run with real mounts): a folder that is
-        connected already is remounted at every setup run, with the options it has. That
-        was counted as a change, so every setup run and every upgrade restarted the apps
-        that see it (a film playing in Jellyfin stopped, downloads were cut off) and said
-        "Your own folders changed". Only a remount that turns it read-only or back is one."""
+        """A folder that is connected already is remounted at every setup run, with the
+        options it has: that is no change, so no app is restarted (a film playing in Jellyfin
+        would stop, downloads would be cut off). Only a remount that turns it read-only or
+        back is a change."""
         ctx = self.with_folder()
         point = '/mnt/nekoserver-media/library/existing/movies'
         writable = {point: True}

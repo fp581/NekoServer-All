@@ -101,8 +101,8 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(self.ts.calls, [])
 
     def test_its_own_routes_are_taken_over_when_the_ssd_with_its_journal_was_replaced(self):
-        """Gate run C10: the app SSD replaced, so the journal of NekoServer's routes was
-        gone, and its own routes from before read as "a route of your own"."""
+        """With the app SSD replaced, the journal of NekoServer's routes is gone: its own
+        routes from before are still recognised, not read as "a route of your own"."""
         self.apply()
         before = self.ts.current()
         (self.data / 'gateway/tailnet-owned.json').unlink()

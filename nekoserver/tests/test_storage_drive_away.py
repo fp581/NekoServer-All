@@ -1,11 +1,9 @@
-"""T1-18 (1.0.1 drill 7): with Extra drive d3 gone (a blank disk in its place), "Move
-back" of films from their old copy on the media drive was taken, ended "The job stopped
-after the switch: [Errno 1] Operation not permitted: '/mnt/nekoserver-drives/d3/library'",
-and the start failed the same way every time, holding up every other job. Now every drive a
-job uses is checked before it starts and before each write (there, and the same drive); the
-"Move back" from a lost drive is the way out; the start finishes or undoes a cut-off job
-without a drive that is away; and a job the start can not finish can be tried again or
-given up."""
+"""A storage job with a drive that is gone (a blank disk in its place).
+
+Every drive a job uses is checked before it starts and before each write (that it is there, and
+the same drive); a "Move back" from a lost drive is the way out; the start finishes or undoes a
+cut-off job without a drive that is away; and a job the start cannot finish can be tried again
+or given up, never holding up every other job."""
 
 import json
 import sys
@@ -69,8 +67,8 @@ class ProbeTests(unittest.TestCase):
         return mock.patch.object(neko_common.subprocess, 'run', return_value=found)
 
     def test_a_bind_of_a_folder_is_a_mount_with_its_filesystems_uuid(self):
-        """Review of cdcbc14: os.path.ismount is False for a bind of a folder on the same
-        filesystem (a role kept on the disk Linux runs from); findmnt shows it."""
+        """os.path.ismount is False for a bind of a folder on the same filesystem (a role kept on
+        the disk Linux runs from); findmnt shows it."""
         with self.findmnt(0, 'root-uuid\n'), mock.patch('os.path.ismount', return_value=False):
             self.assertEqual(neko_common.mounted_uuid('/srv/x'), 'root-uuid')
         with self.findmnt(1, ''):
@@ -79,7 +77,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(neko_common.mounted_uuid('/srv/x'), '')
 
     def test_of_two_mounts_on_one_folder_the_top_one_counts(self):
-        """Review of f2a8bb7: findmnt lists a hidden lower mount first; paths reach the last."""
+        """findmnt lists a hidden lower mount first; paths reach the last."""
         with self.findmnt(0, 'd3-uuid\nanother-uuid\n'):
             self.assertEqual(neko_common.mounted_uuid('/srv/x'), 'another-uuid')
 
@@ -258,8 +256,8 @@ class AtTheStartTests(Jobs):
             path.write_text(json.dumps(self.config))
 
     def test_t1_18_an_undo_onto_a_lost_drive_is_turned_round_and_finished(self):
-        """The drill's state: "back" of films d3 -> media, setup refused, the undo (unswitch)
-        cut off copying onto d3, which is gone; the films already in media's old copy."""
+        """A "Move back" of films from d3 to media, refused by setup; the undo was cut off while
+        copying onto d3, which is gone; the films already in media's old copy."""
         films = storage_jobs.paths(self.config, 'movies', 'media')[0]
         kept = self.root / f'media/nekoserver-old-movies-{OLD}'
         self.files(kept / films.relative_to(self.root / 'media'), **{'a.mkv': 'film'})
@@ -377,8 +375,8 @@ class AtTheStartTests(Jobs):
         self.assertEqual(last_result(self.root)['state'], 'resumed')
 
     def test_try_again_resumes_under_the_lock_with_the_apps_stopped(self):
-        """Review of cdcbc14: the start's resume assumes no app runs (it copies the new
-        place back and deletes the staging); "Try again" runs it as the start would."""
+        """The start's resume assumes no app runs (it copies the new place back and deletes the
+        staging); "Try again" runs it as the start would."""
         self.config['locations'] = {'photos': 'media'}
         self.write_settings()
         journal(

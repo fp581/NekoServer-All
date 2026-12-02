@@ -1,6 +1,6 @@
-"""The 0.40.1 apps fixes: a decode-only chip is an answer, Nextcloud with two-factor
-sign-in, odd file names, smb3 and automount shares, FAT and exFAT drives whose inode
-numbers change, existing logins with dots or spaces, and Seerr without Sonarr and Radarr."""
+"""App edge cases: a decode-only chip is an answer, Nextcloud with two-factor sign-in,
+odd file names, smb3 and automount shares, FAT and exFAT drives whose inode numbers
+change, existing logins with dots or spaces, and Seerr without Sonarr and Radarr."""
 
 import json
 import os
@@ -121,7 +121,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
         self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NEXTCLOUD_TWO_FACTOR)
 
     def test_two_factor_required_only_of_others_does_not_excuse_a_wrong_password(self):
-        """QA-07: required for some groups only, or for everyone but the administrator's group:
+        """Required for some groups only, or for everyone but the administrator's group:
         Nextcloud takes a plain password from the administrator, so a 401 means a wrong one."""
         import account_setup
 
@@ -248,8 +248,8 @@ class OddFileNameTests(unittest.TestCase):
             json.dumps(row)  # the report can be saved
 
     def test_files_left_out_are_counted_in_words_that_fit_the_count(self):
-        """Deep check 485: "1 files were not copied", and a list cut at ten said nothing of
-        the rest (484)."""
+        """The count of files not copied reads right for one file, and a list cut at ten
+        says how many more there are."""
         import source_import as si
 
         one = si.with_skipped({}, ['Album/bad.flac'])['reason']

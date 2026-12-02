@@ -1,4 +1,4 @@
-"""0.50.0: a folder a NAS shares over NFS as the media drive or the backup drive
+"""A folder a NAS shares over NFS as the media drive or the backup drive
 (nfs_exports.py, modules/network_storage.py and what the drives step, the weekly copy
 and the recovery menu do with one). showmount, mount and the NAS's answers are stood in
 for; the checks of a shared folder run on a real folder of this machine."""
@@ -460,8 +460,8 @@ class StepTests(unittest.TestCase):
         self.assertIn('starting with / and without spaces', said)  # "media" was not a folder's name
 
     def test_a_folder_named_with_a_space_or_an_accent_is_said_not_left_out_silently(self):
-        """Deep check 478: "/volume1/My Films" was missing from the list with no word why,
-        and "/volume1/Música" typed was told "without spaces", which it was."""
+        """Folders whose names have spaces or letters with accents ("/volume1/My Films",
+        "/volume1/Música") are listed and taken, never refused as having spaces."""
         config = {'network_storage': {'wanted': True}}
         shown = '/volume1/media *\n/volume1/My Films *\n/volume1/Música *\n'
         ctx, _, _ = self.step(config, [NAS, '/volume1/Música', '1', ''], shown=shown)

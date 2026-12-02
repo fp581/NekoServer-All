@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard, job D: a mirror's lost drive replaced, on loop devices
+"""Storage from the dashboard, job D: a mirror's lost drive replaced, on loop devices
 (root tier).
 
 Run as root through tests/mirror-loop-tests.sh (it sets NEKOSERVER_STORAGE_TEST=1, under
@@ -25,8 +25,8 @@ import storage_jobs  # noqa: E402
 
 MIB = 1024 * 1024
 ROOT = os.name == 'posix' and os.geteuid() == 0 and os.environ.get(storage_jobs.TEST_FLAG) == '1'
-# WSL's one kernel, shared by every distro, panics in md (md_handle_request, 2026-11-25):
-# an mdadm array made there restarts every distro. Real md runs only on the VM.
+# WSL's one kernel, shared by every distro, panics in md (md_handle_request): an mdadm
+# array made there restarts every distro. Real md runs only on a virtual machine.
 WSL = 'microsoft' in os.uname().release.lower() if hasattr(os, 'uname') else False
 MD_SKIP = 'a WSL kernel panics in md and takes every distro down: run on the VM'
 

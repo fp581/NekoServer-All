@@ -74,8 +74,8 @@ class StageTests(unittest.TestCase):
         self.assertFalse((out / 'verified.json.tmp').exists())
 
     def test_a_folder_swapped_in_between_the_parts_is_never_marked_checked(self):
-        """0.45.8: the folder was named by its path for each part, so one swapped in after
-        the first part got the second part and the record that the copy was complete."""
+        """A folder swapped in after the first part is noticed: it never gets the second part
+        or the record that the copy is complete."""
         out, moved = self.dir / 'staged', self.dir / 'moved-away'
         real = monthly.subprocess.run
 
@@ -97,16 +97,16 @@ class StageTests(unittest.TestCase):
         self.assertFalse((moved / 'verified.json').exists())
 
     def test_a_missing_folder_above_the_destination_is_said_in_plain_words(self):
-        # Seen on the test VM: --stage /mnt/.../restored/stage with no "restored" folder yet
-        # ended in a traceback from the room check.
+        # --stage /mnt/.../restored/stage with no "restored" folder yet: plain words, not a
+        # traceback from the room check.
         with self.assertRaisesRegex(RuntimeError, 'folder above the recovery directory does not exist'):
             monthly.stage(self.snapshot, self.dir / 'nowhere' / 'staged')
         self.assertFalse((self.dir / 'nowhere').exists())
 
     def test_an_archive_changed_after_its_check_is_never_unpacked_or_marked(self):
-        """The review of 0.47.2: unpacking and the comparison read the archive again by its
-        name, so one changed after its checksum check was unpacked, compared with itself, and
-        the copy marked checked."""
+        """Unpacking and the comparison use the archive that was checked, not the file read
+        again by its name: one changed after its checksum check is never unpacked, compared
+        with itself and marked checked."""
         archive(self.snapshot / 'media.tar', {'photo.jpg': b'something else'})  # after the check
         out = self.dir / 'staged'
         with self.assertRaisesRegex(RuntimeError, 'changed after it was checked'):
@@ -153,8 +153,8 @@ class StageTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith('.neko-images-')], [])
 
     def test_a_docker_that_does_not_answer_is_said_and_not_waited_for(self):
-        """Deep check 280: `docker info` had no time limit, so a stuck Docker held the
-        monthly recovery for good with nothing said."""
+        """`docker info` has a time limit, so a stuck Docker cannot hold the monthly recovery
+        for good with nothing said."""
         images = self.snapshot / 'images.tar'
         images.write_bytes(b'images')
         manifest = {'sha256': {'images': hashlib.sha256(b'images').hexdigest()}}
@@ -169,9 +169,9 @@ class StageTests(unittest.TestCase):
         self.assertIn('sudo systemctl restart docker', str(caught.exception))
 
     def test_a_copy_that_fails_part_way_leaves_nothing_behind_and_keeps_its_own_error(self):
-        """The review of 0.47.9: a read error from the backup drive left the partial copy in
-        the hidden work folder, so removing the folder failed with "Directory not empty" and
-        that error replaced the real one; every retry left another folder."""
+        """A read error from the backup drive leaves no partial copy in the hidden work folder:
+        otherwise removing the folder fails with "Directory not empty", that error hides the
+        real one, and every retry leaves another folder."""
         images = self.snapshot / 'images.tar'
         images.write_bytes(b'images')
         manifest = {'sha256': {'images': hashlib.sha256(b'images').hexdigest()}}
@@ -200,8 +200,8 @@ class StageTests(unittest.TestCase):
         self.assertEqual([p.name for p in (self.dir / 'staged').iterdir() if p.name.startswith('.')], [])
 
     def test_a_full_or_read_only_drive_is_said_in_plain_words_not_a_traceback(self):
-        """Seen through the recovery menu: a restore onto a drive that was full, read-only,
-        or too small for the reserve ended in a Python traceback, and nothing else was said."""
+        """A restore onto a drive that is full, read-only, or too small for the reserve says
+        why in the recovery menu, never with a Python traceback."""
         out = self.dir / 'staged'
         for error, reason in (
             (OSError(28, 'No space left on device'), 'No space left on device'),
@@ -252,9 +252,8 @@ class CommandLineTests(unittest.TestCase):
         return code, err.getvalue()
 
     def test_a_damaged_snapshot_is_said_in_plain_words_and_nothing_is_unpacked(self):
-        """Seen on the loop drives of 0.51.2: a byte changed in data.tar on the HDD ended
-        the recovery menu's restore in a Python traceback ("Snapshot checksum mismatch:
-        data"), and the menu said nothing after it."""
+        """A byte changed in data.tar on the HDD: the recovery menu's restore says so in its
+        own words, not with a Python traceback ("Snapshot checksum mismatch: data")."""
         data = self.snapshot / 'data.tar'
         body = bytearray(data.read_bytes())
         body[600] ^= 0xFF

@@ -1,4 +1,4 @@
-"""Any number of drives works, one drive included (the user, after gate run B): one drive
+"""Any number of drives works, one drive included: one drive
 of its own may hold the apps, the media and the backups, as the disk Linux runs from
 may. The drive is mounted once (storage.ONE_DRIVE) and each role is a folder of it, bound
 at the role's usual place; the backups on the same drive are said once. Two drives work
@@ -41,8 +41,8 @@ class OneDriveTests(DriveListCase):
         table = self.table(dict(FOLDERS), inventory(SYSTEM, ONE))
         best = drive_table.recommended(table, dict(FOLDERS))
         self.assertEqual((best['data_ssd']['name'], best['media_hdd']['name']), ('sdb1', 'sdb1'))
-        # A hard disk is the media's and the backups' alone when Linux runs from an SSD
-        # (1.1.0): the apps' databases stay on the SSD (test_drive_table.py has the cases).
+        # A hard disk is the media's and the backups' alone when Linux runs from an SSD:
+        # the apps' databases stay on the SSD (test_drive_table.py has the cases).
         slow = drive_table.recommended(self.table(dict(FOLDERS), inventory(SYSTEM, HDD)), dict(FOLDERS))
         self.assertEqual(slow['media_hdd']['name'], 'sdb1')
         self.assertIn(slow['data_ssd']['name'], ('nvme0n1', 'sdb1'))  # Linux's SSD where it has the room
@@ -152,9 +152,8 @@ if __name__ == '__main__':
 
 
 class OneDriveWordsTests(unittest.TestCase):
-    """Gate run B3: on one drive the photos question offered "the media drive: 105 GB free"
-    and "the SSD: 105 GB free", the same drive twice, and the log said "your only copy on
-    another drive is the weekly USB backup" with no offline drive."""
+    """On one drive the photos question offers that drive once (not as "the media drive"
+    and "the SSD" both), and the log names a copy on another drive only when there is one."""
 
     def one(self, **photos):
         folders = storage.SHARED_FOLDERS

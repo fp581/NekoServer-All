@@ -73,7 +73,7 @@ const CALLS = new Set([
   'stuckWords',
   'drivesReach',
   'isOrAre',
-  // Fans & lights (1.1.0): curve points, several temperatures, groups, Copy to…, names.
+  // Fans & lights: curve points, several temperatures, groups, Copy to…, names.
   'insertPoint',
   'withoutPoint',
   'curveTemperature',

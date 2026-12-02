@@ -1,10 +1,10 @@
-"""1.0 round T1-R10: after a new HDD, setup run before the photos are restored said only
-"Immich administrator: not verified (it did not answer within 180 seconds; it may still be
-starting ...)". Immich was in fact restarting over and over: its database on the SSD knows
-its folders, none of them is on the new drive (setup makes the missing ones again only once
-the restored photos are there, T1-R6), and its log says so at every start. Waiting never
-helps, so setup says to restore the photos first and that Immich starts once setup is run
-again after that. A new Immich that is slow or stopped is never told to restore anything."""
+"""After a new HDD, setup run before the photos are restored finds Immich restarting over
+and over: its database on the SSD knows its folders, none of them is on the new drive (setup
+makes the missing ones again only once the restored photos are there), and its log says so
+at every start. Waiting never helps, so setup says to restore the photos first and that
+Immich starts once setup is run again after that, not only "Immich administrator: not
+verified (it did not answer within 180 seconds ...)". A new Immich that is slow or stopped
+is never told to restore anything."""
 
 import sys
 import tempfile
@@ -19,7 +19,7 @@ import account_setup  # noqa: E402
 import account_store  # noqa: E402
 import neko_common  # noqa: E402
 
-# Immich's own words when a folder its database knows has lost its marker (T1-R6's log).
+# Immich's own words when a folder its database knows has lost its marker.
 LOOP = (
     '[Nest] 7  - 11/22/2026, 9:14:03 PM   ERROR [Microservices:StorageService] Failed to read '
     '(/data/encoded-video/.immich): Error: ENOENT: no such file or directory, open '

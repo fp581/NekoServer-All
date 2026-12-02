@@ -185,10 +185,8 @@ class FailureCardTests(unittest.TestCase):
         return dict(card['lines'])
 
     def test_a_step_that_waits_for_the_person_is_not_said_to_have_failed(self):
-        """1.1.0, seen on a real server: the phone step left for later and the offline drive
-        not chosen stood under "These steps did not finish", each with "waits for you:" and
-        a list of finished steps by name ("System check, Tailscale, Drives on the NAS and
-        29 more", on a server with no NAS)."""
+        """A step left for later and a drive not chosen are not listed under "These steps did not
+        finish", and a card never lists finished steps by name."""
         import failure_card
 
         states = {

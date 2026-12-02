@@ -1,8 +1,8 @@
-"""Deep check 563: Seerr on a phone. Once a request has arrived, Seerr shows "Play on
-Jellyfin" (and its alerts link there). The link is built from Seerr's Jellyfin "External
-URL", and setup left that empty, so it led to the address Seerr itself uses inside Docker,
-http://jellyfin:8096, which no phone can open. Each gateway now puts its Jellyfin address
-there: the Tailscale one over a home one, never over an address someone typed."""
+"""Seerr on a phone: once a request has arrived, Seerr shows "Play on Jellyfin" (and its
+alerts link there). The link is built from Seerr's Jellyfin "External URL"; left empty, it
+leads to http://jellyfin:8096, the address Seerr uses inside Docker, which no phone can
+open. Each gateway puts its Jellyfin address there: the Tailscale one over a home one,
+never over an address someone typed."""
 
 import http.server
 import json

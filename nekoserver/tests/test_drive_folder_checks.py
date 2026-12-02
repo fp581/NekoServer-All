@@ -1,4 +1,4 @@
-"""Two checks of the drives' folders that 0.52.2 split out (mutation test T6): onboarding
+"""Two checks of the drives' folders: onboarding
 takes a drive only by its real, mounted folder, and the recovery tools run Immich only
 from the Compose files setup left on the app SSD."""
 

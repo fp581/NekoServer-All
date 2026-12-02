@@ -120,15 +120,14 @@ class UpgradeTests(unittest.TestCase):
         )
 
     def test_a_beta_tag_is_read_either_way_it_is_written(self):
-        """0.46.1 was published as v0.46.1-beta, which the upgrade refused as no release."""
+        """A tag such as v0.46.1-beta is still read as a release, whatever its spelling."""
         self.assertEqual(upgrade.numbers('v0.46.1-beta'), (0, 46, 1, 2, 0))
         self.assertEqual(upgrade.numbers('v0.46.1Beta'), (0, 46, 1, 2, 0))
         self.assertIsNone(upgrade.numbers('v0.46.1-bata'))
-        # Seen after 0.47.4: published as "0.47.4-beta" (and 0.47.0 as "v0.47.0-Beta"),
-        # which no server was offered. The runtime reads the same rule (updates.rs).
+        # Tags without the "v" or with "Beta" count too. The runtime reads the same rule (updates.rs).
         self.assertEqual(upgrade.numbers('0.47.4-beta'), (0, 47, 4, 2, 0))
         self.assertEqual(upgrade.numbers('v0.47.0-Beta'), (0, 47, 0, 2, 0))
-        # From 2.0.0 the betas and release candidates are numbered, and rank in that order.
+        # Numbered betas and release candidates rank in that order, before the release.
         ranks = [upgrade.numbers(t) for t in ('v2.0.0-beta.1', 'v2.0.0-beta.2', 'v2.0.0-rc.1', 'v2.0.0')]
         self.assertEqual(ranks, sorted(ranks))
         self.assertEqual(len(set(ranks)), 4)
@@ -137,8 +136,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('release_tag', (ROOT / 'runtime/src/updates.rs').read_text())
 
     def test_a_kept_copy_of_a_unit_is_not_a_service_behind(self):
-        """The audit of 0.46.2: the gateway's `.before-<time>` copy named an old release, so
-        every upgrade failed its check, and so did putting the release back."""
+        """A kept `.before-<time>` copy of a unit names an old release; counting it would fail
+        every upgrade's check and every way back."""
         (self.units / 'nekoserver-gateway-lan.service').write_text(f'ExecStart=/usr/local/lib/x/v{VERSION}/y\n')
         (self.units / 'nekoserver-gateway-lan.service.before-20261104').write_text(
             'ExecStart=/usr/local/lib/x/v0.45.0/y\n'
@@ -146,8 +145,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
 
     def test_going_back_removes_the_units_the_newer_release_added(self):
-        """The audit of 0.46.2: the older setup rewrites only its own units, so a new one
-        kept running the newer release's program after it was put back."""
+        """The older setup rewrites only its own units, so the way back must remove a unit the
+        newer release added, or it keeps running the newer program."""
         (self.units / 'nekoserver-dashboard.service').write_text('old\n')
         added = self.units / 'nekoserver-foo.timer'
 
@@ -169,9 +168,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-foo.timer'], ran)
 
     def test_a_newer_service_that_does_not_stop_keeps_the_way_back_from_passing(self):
-        """The review of 0.46.3: a failed stop was ignored and the unit's file removed, so
-        the check after it missed the newer service that still ran, and the way back said
-        it had worked."""
+        """A newer service that does not stop keeps its unit file and fails the way back, so
+        the way back never claims success while that service still runs."""
         (self.units / 'nekoserver-dashboard.service').write_text('old\n')
         added = self.units / 'nekoserver-foo.service'
 
@@ -193,8 +191,8 @@ class UpgradeTests(unittest.TestCase):
         )
 
     def test_the_older_setup_never_runs_beside_a_newer_service_still_at_work(self):
-        """The review of 0.47.2: the way back ran the older setup first, and only then said
-        that the newer release's service had not stopped."""
+        """The way back stops the newer services before it runs the older setup, and does not
+        run it at all while one of them still runs."""
         added = self.units / 'nekoserver-foo.service'
         ran = []
 
@@ -215,8 +213,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue(any('upgrade.py resume' in line for line in self.said), self.said)
 
     def test_setup_runs_the_profile_this_server_is_set_up_with(self):
-        """The review of 0.47.2: every upgrade ran "full", which set up apps a smaller
-        installation never had."""
+        """An upgrade runs the profile this server was set up with, so it never adds apps a
+        smaller installation does not have."""
         import installer
 
         profiles = {'full': ['storage', 'photos', 'nextcloud'], 'media': ['storage']}
@@ -227,7 +225,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.setup_profile(config, modules), 'media')
         record.write_text(json.dumps({'format': installer.PROFILE_FORMAT, 'profile': None}))
         self.assertIsNone(upgrade.setup_profile(config, modules))
-        # Not recorded (set up before 0.47.3): the smallest profile covering the steps done.
+        # No profile recorded (an older server): the smallest profile covering the steps done.
         record.unlink()
         self.state({'storage': 'success'})
         self.assertEqual(upgrade.setup_profile(config, modules), 'media')
@@ -258,8 +256,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(seen[1][2:], ['--apply'])
 
     def test_a_finished_upgrade_leaves_only_its_newest_logs(self):
-        """The review of 0.47.2: every upgrade's download, unpacked release and build folder
-        stayed on the SSD for good."""
+        """A finished upgrade removes its download, unpacked release and build folder, so they
+        do not fill the SSD."""
         work = self.data / 'installer/upgrades'
         (work / 'v9.9.9/nekoserver/runtime/target').mkdir(parents=True)
         (work / 'v9.9.9.tar.gz').write_text('x')
@@ -287,8 +285,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse((work / 'v9.9.9').exists())
 
     def test_a_template_unit_the_newer_release_added_is_switched_off_with_its_instances(self):
-        """The review of 0.47.0: a template (x@.service) can't be stopped by its own name, so
-        "disable --now" always failed, the way back never passed, and its instances ran on."""
+        """A template (x@.service) cannot be stopped by its own name: its instances are stopped
+        by pattern, so the way back can pass and nothing of the newer release runs on."""
         (self.units / 'nekoserver-dashboard.service').write_text('old\n')
         added = self.units / 'nekoserver-foo@.service'
 
@@ -313,8 +311,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(['systemctl', 'stop', 'nekoserver-foo@*.service'], ran)
 
     def test_an_upgrade_waits_for_a_pending_restart(self):
-        """The audit of 0.46.2: setup stops at once when a restart waits (exit 3), the old
-        release's too, so the upgrade failed and then failed to go back."""
+        """Setup stops at once when a restart waits (exit 3), the older release's too, so an
+        upgrade does not start until the restart is done."""
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
             self.assertEqual(self.upgrade(self.setup(0)), 2)
         self.assertEqual(self.ran, [])
@@ -349,11 +347,10 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('sudo bash install.sh  in ' + str(self.previous), self.said[-1])
 
     def test_a_failed_step_and_a_refusal_by_install_sh_are_failed_setups(self):
-        """The review of 0.48.0: exit code 1 meant a step that only waits for you, a step
-        that failed (releases before 0.48.1) and install.sh's own refusal before the
-        installer ran (the setup lock, its preflight), and the upgrade took all three for
-        the first. The log says which: the installer's FAILED lines, and its Finished
-        line, which a refusal never reaches."""
+        """Exit code 1 can mean a step that only waits for you, a failed step (older releases)
+        or install.sh refusing before the installer ran (the setup lock, its preflight). The
+        log tells them apart: the installer's FAILED lines, and its Finished line, which a
+        refusal never reaches."""
         import installer
 
         log_file = self.data / 'installer/upgrades/test.log'
@@ -374,7 +371,7 @@ class UpgradeTests(unittest.TestCase):
         found = problem(installer.STEP_FAILED, failed_photos, stamped + FINISHED)
         self.assertIn('FAILED photos: the compose file is wrong', found)
         self.assertTrue(found.startswith('its setup ended with a failed step'), found)
-        # A release before 0.48.1 ended with 1 for a failed step as well: its log says so.
+        # An older release ends with 1 for a failed step as well: its log says so.
         self.assertIn('FAILED photos', problem(1, failed_photos, stamped + FINISHED))
         # install.sh's own refusal: no installer line at all; its last words are the reason.
         refused = 'Another NekoServer setup is running. Let it finish, then run  sudo bash install.sh  again.'
@@ -387,8 +384,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertIsNone(problem(installer.WAITING, stamped + FINISHED))
 
     def test_a_new_step_that_failed_puts_the_release_you_had_back(self):
-        """The check looks only at the steps done before the upgrade, so a step new in the
-        release that failed was never seen: the upgrade was called installed and checked."""
+        """A failed step that is new in the release puts the previous release back, although
+        the check after the upgrade looks only at the steps done before it."""
         import installer
 
         answers = iter([(installer.STEP_FAILED, 'FAILED shows: the image could not be pulled'), (0,)])
@@ -406,10 +403,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
 
     def test_the_old_release_guard_lets_the_way_back_run_its_setup(self):
-        """The review of 0.47.9: an upgrade that wrote its unit files and then failed left
-        the services pointing at the newer runtime, so the previous release's folder looked
-        older than the server and install.sh's guard stopped its setup; the way back never
-        ran and the record stayed open with everything waiting."""
+        """An upgrade that wrote its unit files and then failed leaves the services pointing at
+        the newer runtime. install.sh's old-release guard must still let the way back run the
+        previous release's setup, or the record stays open with everything waiting."""
         import io
 
         import capabilities
@@ -461,11 +457,10 @@ class UpgradeTests(unittest.TestCase):
         )
 
     def test_a_0479_folder_put_back_passes_its_own_old_guard(self):
-        """The review of 0.47.10: the way back runs the previous release's install.sh, so
-        the guard that runs is that release's. 0.47.9's (a verbatim copy here) knows nothing
-        of the upgrade's record: with a service pointing at the newer runtime it stopped
-        the way back. Now the newer runtime is hidden from it while the old setup runs, the
-        services keep finding their program, and the copy has its own name back after."""
+        """The way back runs the previous release's install.sh, so the guard that runs is that
+        release's. The 0.47.9 guard (a verbatim copy here) knows nothing of the upgrade's
+        record, so the newer runtime is hidden from it while the old setup runs; the services
+        keep finding their program, and the copy gets its own name back after."""
         import importlib.util
 
         spec = importlib.util.spec_from_file_location(
@@ -563,9 +558,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('zypper update --no-recommends', calls.read_text())
 
     def test_a_download_or_check_cut_off_part_way_never_leaves_the_record_behind(self):
-        # The audit of 0.45.6: a short archive (EOFError) or a connection closed early
-        # (IncompleteRead) ended the upgrade with a traceback and left its record, which
-        # kept app updates and the monthly check waiting until the next restart.
+        # A short archive (EOFError) or a connection closed early (IncompleteRead) ends the
+        # upgrade cleanly and removes its record; a record left behind would keep app updates
+        # and the monthly check waiting until the next restart.
         import http.client
 
         for error in (
@@ -587,8 +582,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
 
     def test_a_download_that_does_not_fit_on_the_ssd_says_so(self):
-        # Deep check 601, the update run for real on a nearly full SSD: the dashboard's
-        # upgrade row said "[Errno 28] No space left on device", which names no drive.
+        # A nearly full SSD: the message names the drive and what to do, never "[Errno 28]".
         import errno
 
         full = OSError(errno.ENOSPC, 'No space left on device')
@@ -617,9 +611,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
 
     def test_a_python_without_extraction_filters_unpacks_and_refuses_the_same(self):
-        # Deep check 273: Python 3.11.0 to 3.11.3 (Debian 12 has 3.11.2) has no tarfile
-        # filters; the upgrade from the dashboard stopped there with "AttributeError: module
-        # 'tarfile' has no attribute 'FilterError'". Such a Python, stood in for here.
+        # Python 3.11.0 to 3.11.3 (Debian 12 has 3.11.2) has no tarfile extraction filters.
+        # Such a Python is stood in for here: the upgrade must still unpack and refuse the same.
         plain = tarfile.TarFile.extractall
 
         def without_filter(bundle, path='.', members=None, *, numeric_owner=False, **more):
@@ -657,9 +650,8 @@ class UpgradeTests(unittest.TestCase):
                     self.assertEqual(list(self.dir.rglob('outside')), [])
 
     def test_a_cut_off_or_damaged_download_is_said_in_plain_words(self):
-        # Deep check 181/183, a stand-in server closing the connection half-way: the
-        # dashboard showed tarfile's "file could not be opened successfully: - method gz:
-        # ReadError(...)" list, or "IncompleteRead(21699 bytes read)".
+        # A download cut half-way, an HTML page or nothing at all: one plain sentence, never
+        # tarfile's ReadError list or "IncompleteRead(...)".
         import http.client
 
         whole = release(NEWER)
@@ -694,8 +686,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.ran, [])
 
     def test_the_check_finds_a_step_that_stopped_working(self):
-        # The status is the one the installer writes (0.43.0 looked for "complete", which
-        # it never writes, so no lost step could ever be found).
+        # The status looked for must be the one the installer writes, or no lost step is found.
         self.assertEqual(upgrade.DONE, 'success')
         self.assertIn("complete_status = 'success' if args.apply", (ROOT / 'installer.py').read_text())
         before = upgrade.steps_done({'data_mount': str(self.data)})
@@ -753,10 +744,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.services_behind('1.2.2', units), ['nekoserver-dashboard.service'])
 
     def test_the_upgrade_folder_is_tidied_when_the_way_back_removed_the_settings(self):
-        """Seen on the VM: upgrade.py resume, run from the newer release's copy on the SSD,
-        put the previous release back, whose setup removed that copy and its settings file
-        with it; the tidy after it could no longer read the settings, and the download and
-        the build folder stayed in installer/upgrades."""
+        """upgrade.py resume runs from the newer release's copy on the SSD, and the previous
+        release's setup may remove that copy and its settings file. The tidy after it must
+        still clear the download and the build folder from installer/upgrades."""
         work = self.data / upgrade.UPGRADES
         leftover = work / NEWER / 'NekoServer-All' / 'nekoserver'
         leftover.mkdir(parents=True)
@@ -814,8 +804,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(len(logs), 1)  # setup was not run
 
     def test_a_way_back_cut_off_is_finished_not_closed_on_the_newer_release(self):
-        # The way back had removed the newer release's services when the power went: the
-        # newer release passed its check at the next start and the record was closed on it.
+        # A way back cut off (a power cut) may already have removed the newer release's
+        # services: the next start finishes it rather than closing the record on the newer release.
         older = self.data / 'installer/releases/v0.1.0'
         older.mkdir()
         (older / 'install.sh').write_text('#!/bin/bash\n')
@@ -825,8 +815,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
 
     def test_the_way_back_gives_the_older_setup_its_own_settings_file(self):
-        # The resume service runs from the newer release with that release's settings
-        # file; the older setup was handed it.
+        # The resume service runs from the newer release with that release's settings file;
+        # the older setup gets the one in its own folder.
         (self.previous / self.settings.name).write_text(self.settings.read_text())
         upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
         given = []
@@ -837,7 +827,7 @@ class UpgradeTests(unittest.TestCase):
 
         self.assertEqual(upgrade.resume(self.settings, self.said.append, setup, self.journal), 1)
         self.assertEqual(given, [self.previous / self.settings.name])
-        # A release folder with no settings file of that name: the file given, as before.
+        # A release folder with no settings file of that name: the file given.
         self.assertEqual(upgrade.settings_of(self.dir / 'elsewhere', self.settings), self.settings)
 
     def test_a_way_back_that_ended_without_passing_says_so_in_its_record(self):
@@ -847,9 +837,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.read(self.journal)['phase'], 'back_failed')
 
     def test_a_release_installed_by_hand_over_a_failed_upgrade_is_not_put_back(self):
-        """Seen on the rig: an upgrade from 0.46.2 failed and could not go back, 0.46.3 was
-        then set up by hand, and at the next start its own resume service put 0.46.2 back
-        over it. A server that runs the release the upgrade was for, whole, is done."""
+        """After a failed upgrade, the person may set up the newer release by hand. A server
+        that runs the release the upgrade was for, whole, is done: the resume service must not
+        put the older release back over it."""
         older = self.data / 'installer/releases/v0.1.0'
         older.mkdir()
         upgrade.record('back_failed', self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
@@ -857,7 +847,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual((self.ran, self.verified), ([], [('v' + VERSION, ['storage'])]))
         self.assertFalse(self.journal.exists())
         self.assertIn(f'this server runs {VERSION} and passed its check', self.said[-1])
-        # Not whole (the check fails): the release it had is put back, as before.
+        # Not whole (the check fails): the release it had is put back.
         upgrade.record('installing', self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
         self.back_problem = 'the dashboard does not answer'
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
@@ -865,10 +855,10 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_failed_upgrade_whose_way_back_was_cut_off_is_put_back_at_the_next_start(self):
         """The upgrade's setup failed on a step new in its release, and the way back was cut
-        off (a power cut) before the older setup rewrote the resume service, so the next
-        start ran the resume from the new release's copy. The check looks only at the steps
-        done before the upgrade: it passed, and the record was closed on the release that
-        failed ("passed its check"). Now the release the server had is put back."""
+        off (a power cut) before the older setup rewrote the resume service, so the next start
+        runs the resume from the new release's copy. Its check sees only the steps done before
+        the upgrade and would pass, so the record must not be closed: the release the server
+        had is put back."""
         older = self.data / 'installer/releases/v0.1.0'
         older.mkdir()
         (older / 'install.sh').write_text('#!/bin/bash\n')
@@ -922,14 +912,11 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual([p.name for p in copy.parent.iterdir()], [copy.name])  # no link, no hidden copy left
 
     def test_a_copy_hidden_by_a_cut_off_way_back_gets_its_name_back_when_the_record_is_closed(self):
-        """The review of 0.48.0: the way back hides this release's runtime copy while the
-        older setup runs (newer_runtimes_hidden), and only its own end gave the name back.
-        Cut off before the older setup marked a step running (a power cut, systemctl stop),
-        the next start found the server whole and closed the record (settled), so the link
-        stayed at the copy's name for good: the guard could not see this release, and every
-        later setup of it refused the link ("Refusing symlink path"). Since 2.0.0-rc.1 a
-        way back cut off is finished (it may have removed the newer release's services), and
-        the copy gets its name back when it ends."""
+        """The way back hides this release's runtime copy while the older setup runs
+        (newer_runtimes_hidden). Cut off before the older setup marked a step running (a power
+        cut, systemctl stop), the way back is finished at the next start, and the copy gets its
+        name back when it ends; a link left at the copy's name would make every later setup of
+        this release refuse it ("Refusing symlink path")."""
         copy = self.hidden_by_a_cut_off_way_back(linked=True)
         (copy.parent.parent / 'releases/v0.1.0/install.sh').write_text('#!/bin/bash\n')
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
@@ -945,8 +932,8 @@ class UpgradeTests(unittest.TestCase):
         self.assert_own_name_back(copy)
 
     def test_setup_run_by_hand_closes_the_record_of_an_upgrade_that_did_not_finish(self):
-        """Seen on the rig: the record stayed after the setup the upgrade itself asked for,
-        so app updates and the monthly check waited until the next start, or for ever."""
+        """A setup run that settles the upgrade closes its record, so app updates and the
+        monthly check do not wait until the next start, or for ever."""
         config = json.loads(self.settings.read_text())
         upgrade.record('going_back', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
         # The upgrade's own setup run (it holds the operation lock): never.
@@ -976,8 +963,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.ran[-1][0], 'v' + VERSION)
 
     def test_going_back_from_an_older_upgraders_record_removes_the_new_dashboard_socket(self):
-        """Seen on the rig: 0.46.2's record has no list of units, so 0.46.3's dashboard
-        socket stayed when 0.46.2 was put back, and held its port against its dashboard."""
+        """An older record has no list of units: going back must still remove the newer
+        dashboard socket, or it holds the port against the older dashboard."""
         older = self.data / 'installer/releases/v0.46.2'
         older.mkdir()
         for name in ('nekoserver-dashboard.service', 'nekoserver-dashboard.socket'):
@@ -1011,8 +998,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(seen['argv'][2:], ['--profile', 'full', '--apply'])
         self.assertIs(seen['stdin'], upgrade.subprocess.DEVNULL)
         self.assertEqual(seen['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
-        # It waits for the backups' lock like a Drives job: a nightly job giving way took it
-        # for a moment, and a setup that did not wait failed a step (second review).
+        # It waits for the backups' lock like a Drives job: a nightly job giving way holds it
+        # for a moment, and a setup that did not wait would fail a step.
         self.assertEqual(seen['env']['NEKOSERVER_LOCK_WAIT'], str(upgrade.SETUP_LOCK_WAIT))
         self.assertEqual(seen['env']['SUDO_USER'], 'neko')
         self.assertEqual((project / 'my-config.json').read_text(), self.settings.read_text())
@@ -1029,8 +1016,8 @@ class UpgradeTests(unittest.TestCase):
 
 
 class UpgradeReportTests(unittest.TestCase):
-    """0.45.8: the dashboard's "last upgrade" line read reports/jobs/upgrade.json, which
-    nothing wrote, so every upgrade (and every failed one) showed as "unknown"."""
+    """The report the dashboard's "last upgrade" line reads (reports/jobs/upgrade.json): every
+    upgrade, failed or not, writes it, so the line never shows "unknown"."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -1081,8 +1068,8 @@ class UpgradeReportTests(unittest.TestCase):
 
     def test_a_second_start_refused_leaves_the_running_upgrade_s_report_alone(self):
         # The update night upgrading to one release, the Upgrade button pressed for another:
-        # the second start is refused by the lock, and its report wrote "fail" over the
-        # running one's (the dashboard called a working upgrade failed).
+        # the second start is refused by the lock and must not write "fail" over the running
+        # one's report.
         running = self.report(0, 'started')  # stands for the report of the one at work
         self.journal.write_text(json.dumps({'format': upgrade.FORMAT, 'to': NEWER}))
         other = 'nekoserver-upgrade@v999.0.0'
@@ -1093,10 +1080,8 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text()), running)
 
     def test_the_service_fails_only_when_the_upgrade_needs_you(self):
-        """Seen on the rig (0.47.5): an upgrade cut off and put back at the next start ended
-        its service with 1. The service stayed failed, and the dashboard showed "Its
-        service could not run (exit-code, exit 1)", urgent, in place of the report's
-        "This server runs 0.48.2 again"."""
+        """An upgrade put back at the next start ends its service well: a failed service would
+        show as urgent on the dashboard in place of the report's "This server runs ... again"."""
         for code in (0, 1, 2):  # upgraded, put back, refused: the report says which
             self.assertEqual(upgrade.service_code(code, self.journal), 0)
         self.journal.write_text('{}')  # the record is still there: it needs you
@@ -1104,10 +1089,9 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertIn('return service_code(reported(', (ROOT / 'upgrade.py').read_text())
 
     def test_an_upgrade_cut_off_while_it_downloaded_is_not_reported_as_passed(self):
-        """Deep check 316, under systemd: a record left at "downloading" (a restart during
-        the download), then nekoserver-upgrade-resume at the next start. The report said
-        "pass" with a new last success, and the dashboard showed the upgrade as done while
-        the server still ran the release it had."""
+        """A record left at "downloading" (a restart during the download), then
+        nekoserver-upgrade-resume at the next start: the report must not say "pass" or give a
+        new last success while the server still runs the release it had."""
         earlier = self.report(0, 'NekoServer is installed and checked')
         upgrade.record('downloading', self.journal, to=NEWER)
         row = upgrade.reported(
@@ -1146,10 +1130,10 @@ class UpgradeReportTests(unittest.TestCase):
 
 
 class SetupByHandDuringAnUpgrade(unittest.TestCase):
-    """install.sh run by hand while an upgrade is at work or cut off stops before it
-    touches anything (plan 94: it went on to the system update and took the setup lock
-    the upgrade's own run then could not get, so neither the new release nor the way
-    back could be set up). The upgrade's own runs pass NEKOSERVER_KEEP_SYSTEM."""
+    """install.sh run by hand while an upgrade is at work or cut off stops before it touches
+    anything: otherwise it would take the setup lock the upgrade's own run needs, and neither
+    the new release nor the way back could be set up. The upgrade's own runs pass
+    NEKOSERVER_KEEP_SYSTEM."""
 
     FACTS = json.loads((ROOT / 'runtime/src/shared.json').read_text())
     SHARED = FACTS['recovery']['upgrade']
@@ -1185,9 +1169,8 @@ class SetupByHandDuringAnUpgrade(unittest.TestCase):
 
     def test_a_setup_by_hand_goes_on_when_the_upgrade_left_the_server_to_you(self):
         """A way back that did not pass says "Run  sudo bash install.sh  in <release>", and
-        settle_after_setup closes the record after it. install.sh stopped that run and sent
-        the person to the resume service, which tried the same way back again: the record
-        could never go (deep check 354). Nothing holds the lock then."""
+        settle_after_setup closes the record after it. Nothing holds the lock then, so that run
+        goes on; stopping it would leave the record there for good."""
         with tempfile.TemporaryDirectory() as folder:
             journal, lock = Path(folder) / 'upgrade.json', Path(folder) / 'operation.lock'
             journal.write_text('{"format": "neko-upgrade-v1", "phase": "going_back", "problem": "x"}')

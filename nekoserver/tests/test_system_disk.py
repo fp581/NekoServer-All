@@ -1,4 +1,4 @@
-"""0.50.0, the wizard (P02): the disk Linux runs from may hold the apps, the media and
+"""The disk Linux runs from may hold the apps, the media and
 backups, or both (a PC with one drive). The role is then a folder of that disk, mounted at
 the role's usual place by a bind mount; its record keeps the folder as findmnt shows it
 ("subvolume"), which every drive check, here and in the runtime, already compares.

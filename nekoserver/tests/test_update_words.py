@@ -1,6 +1,6 @@
-"""Gate run D (an update from 0.48.2): setup said a first install's words on a server set
-up already: "Nothing is installed yet", "Apps to install", "a PIN you choose", "about an
-hour", and the welcome's list of what a first install does."""
+"""On a server set up already, setup does not say a first install's words: "Nothing is
+installed yet", "Apps to install", "a PIN you choose", "about an hour", and the welcome's
+list of what a first install does."""
 
 import sys
 import unittest
@@ -45,7 +45,7 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertNotIn('Have ready', said)
 
     def test_a_first_install_has_no_settings_yet_and_gets_the_full_welcome(self):
-        # The fresh install of the gate's J01 run stopped here: the settings were None.
+        # A fresh install has no settings yet (None): the welcome must not stop on that.
         import wizard
 
         with mock.patch.object(neko_common, 'server_exists', return_value=False) as exists:
@@ -65,7 +65,8 @@ class SourcesSaidTests(unittest.TestCase):
         self.assertFalse([line for line in asked if 'download sources' in line])
 
     def test_a_first_install_says_the_backup_password_is_asked(self):
-        """The 0.52.2 docs round (T4b-08): the monthly-backup step stops for it after the approval."""
+        """The monthly-backup step stops for the backup password after the approval, and the
+        welcome says so."""
         line = 'Choose a password to encrypt your saved app logins. Enter it twice'
         self.assertIn(line, sections(False)['Setup stops to ask you'])
         self.assertNotIn(line, sections(True)['Setup stops to ask you'])
@@ -76,10 +77,10 @@ if __name__ == '__main__':
 
 
 class SecondRunWindowWordsTests(unittest.TestCase):
-    """1.0-rc T3-2: run again on an installed server ("Change apps or settings"), the setup
-    window still said "Nothing is installed yet" beside Continue and "Nothing has been
-    installed yet" under "Review your changes" (the terminal said "Nothing changes until
-    you approve"). The words come with the review now, as the title does."""
+    """Run again on an installed server ("Change apps or settings"), the setup window says
+    what the terminal says ("Nothing changes until you approve"), not "Nothing is installed
+    yet" or "Nothing has been installed yet": the words come with the review, as the title
+    does."""
 
     def review(self, exists):
         import threading

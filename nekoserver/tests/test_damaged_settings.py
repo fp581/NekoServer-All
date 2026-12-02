@@ -1,6 +1,6 @@
 """A settings file cut short (a full disk, a power cut while it was saved) is said in
 plain words that name the file, by every command that reads it: never a Python
-traceback, never a hang (deep check 226)."""
+traceback, never a hang."""
 
 import json
 import subprocess
@@ -57,8 +57,9 @@ class CutSettingsTests(unittest.TestCase):
                         self.assertIn('is not valid JSON', said)
 
     def test_a_setting_of_the_wrong_kind_is_named(self):
-        """Deep check 227: "media": null or "data_mount": [] ended media-connect.py,
-        onboard.py and source-wizard.py with a traceback (AttributeError, TypeError)."""
+        """A setting of the wrong kind ("media": null, "data_mount": []) is named, never a
+        traceback (AttributeError, TypeError) from media-connect.py, onboard.py or
+        source-wizard.py."""
         template = json.loads((ROOT / 'config.json').read_text())
         with tempfile.TemporaryDirectory() as tmp:
             settings = Path(tmp) / 'my-config.json'

@@ -1,6 +1,6 @@
 """install_state.read_object reads only a .json file, by its real path: a settings file
 named on the command line (--config) can never make it read another kind of file, or
-read through a link (SonarCloud on PR 84: path traversal)."""
+read through a link (path traversal)."""
 
 import json
 import os

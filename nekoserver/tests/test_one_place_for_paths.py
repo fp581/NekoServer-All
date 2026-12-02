@@ -2,11 +2,9 @@
 shared.json "locations", and every path to them is built from it (neko_common.files_root,
 music_library, cloud_files; the runtime's saved_path and shared_folder).
 
-0.46.0 let setup put each on the SSD or the media drive, but three parts (the library
-check, Lidarr's music folder and the music import) kept building "SSD + library/music"
-themselves, so with music on the media drive connecting the apps never finished (seen on
-a fresh Debian VM after 0.47.6). This test fails when a path to those folders is written
-by hand again."""
+Setup may put each on the SSD or the media drive, so a path built by hand (such as
+"SSD + library/music") misses them when they are on the media drive, and connecting the
+apps never finishes. This test fails when a path to those folders is written by hand."""
 
 import re
 import unittest

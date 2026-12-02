@@ -1,4 +1,4 @@
-"""Backup cards (0.52.0), the setup side: the switch on setup's first page, what it tells
+"""Backup cards, the setup side: the switch on setup's first page, what it tells
 the runtime's jobs and the dashboard, and that a server set up before is left exactly as
 it was until the switch is turned on."""
 
@@ -31,8 +31,8 @@ HDD_UUID = '1a2b3c4d-0002-4000-8000-00000000bbbb'
 
 
 def settings_0513():
-    """A settings file as 0.51.3 left it: the shipped one with drives chosen, Immich and
-    Nextcloud on, and no word about backup cards."""
+    """A settings file from before backup cards: the shipped one with drives chosen, Immich
+    and Nextcloud on, and no word about backup cards."""
     cfg = json.loads((ROOT / 'config.json').read_text())
     cfg['storage'] = {
         'data_ssd': {'uuid': SSD_UUID, 'fstype': 'ext4'},
@@ -73,7 +73,7 @@ class SwitchTests(unittest.TestCase):
 
 
 class UpgradeTests(unittest.TestCase):
-    """Settings from 0.51.3: nothing NekoServer writes for its jobs or the dashboard
+    """Settings from before backup cards: nothing NekoServer writes for its jobs or the dashboard
     changes until the switch is turned on."""
 
     def written(self, cfg):
@@ -123,7 +123,7 @@ class ScheduleTests(unittest.TestCase):
             'ExecStart=/rt/nekoserver-runtime cards --config /etc/nekoserver-backups/storage.json',
             units['nekoserver-cards.service'],
         )
-        # A settings file from before 0.48.0 (each job its own time): after this PC's settings.
+        # An older settings file where each job has its own time: after this PC's settings.
         old = switched_on(settings_0513())
         del old['backup_times']
         old['host_backup']['time'] = '23:30'
@@ -145,7 +145,7 @@ class ScheduleTests(unittest.TestCase):
 
         template = json.loads((ROOT / 'config.json').read_text())
         old = settings_0513()
-        old['profiles']['full'].remove('backup_cards')  # the profile as 0.51.3 saved it
+        old['profiles']['full'].remove('backup_cards')  # the profile as saved before backup cards
         old['profile_steps_known'] = {'full': list(old['profiles']['full'])}
         lines, _ = merge_profiles(old, template)
         self.assertTrue(any('backup_cards' in line for line in lines), lines)
@@ -549,8 +549,8 @@ class CardTasksInBrowserTests(unittest.TestCase):
         self.assertEqual(seen['lines'][-1], [out, True, False])
 
     def test_a_look_that_fails_mid_check_is_tried_again(self):
-        # T5's review of ca346e3: one failed look (Wi-Fi gone for a moment) stopped the
-        # page looking, and "Checking card 2: 1 of 4 files…" stayed with every button off.
+        # One failed look (Wi-Fi gone for a moment) must not stop the page looking and leave
+        # "Checking card 2: 1 of 4 files…" with every button off.
         StandInControl.drives, StandInControl.fail_look = [OUR_CARD], 2
         StandInControl.after_start = [*self.RUNNING_CHECK, a_task('check', False, 4, 4, True, self.CHECKED)]
         seen = self.run_task(look='neko', width=1280, start='Check this card', go='Check card 2')
@@ -565,8 +565,8 @@ class CardTasksInBrowserTests(unittest.TestCase):
         self.assertEqual((seen['asked'], seen['lines']), ([], []))
 
     def test_a_card_taken_out_before_the_press_is_gone_from_the_list_after(self):
-        # Seen end to end on loop cards: the refusal said "look for cards again" while the
-        # page still offered the card that had been taken out.
+        # The refusal says "look for cards again", so the page no longer offers the card that
+        # was taken out.
         StandInControl.drives, StandInControl.gone = [OUR_CARD], True
         why = "This is not a card of this server's set, or it was taken out: look for cards again."
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
@@ -648,9 +648,9 @@ class RecoveryMenuTests(unittest.TestCase):
         self.assertIn(f'Done: the files are in {target}.', text)
 
     def test_the_restored_files_are_handed_to_the_desktop_user(self):
-        """Review of 0.52: the tool runs as root into a folder only root may open, and the
-        card restore never gave it to your account as a photo restore does, so "Done" was
-        said over files the desktop user could not open."""
+        """The tool runs as root into a folder only root may open, so the card restore gives
+        it to your account as a photo restore does; otherwise "Done" is said over files the
+        desktop user cannot open."""
         target = self.tmp / 'restored'
         said, given = [], []
         answers = iter(['', 'yes'])

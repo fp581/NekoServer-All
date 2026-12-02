@@ -1,6 +1,5 @@
 """install.sh looks for a newer NekoServer release than its folder holds, and offers to
-get it (release_folder.py): a folder never brought up to date found no update to offer
-(the user, updating from 1.1.0 to 1.2.0)."""
+get it (release_folder.py), so a folder never brought up to date still finds the update."""
 
 import io
 import json

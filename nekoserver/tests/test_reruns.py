@@ -1,4 +1,4 @@
-"""v0.23.0: re-runs do not repeat finished steps, optional extras can be skipped,
+"""Re-runs do not repeat finished steps, optional extras can be skipped,
 and recovery never shares the USB drive with a running backup."""
 
 import fcntl
@@ -211,8 +211,8 @@ class CapacityRerunTests(unittest.TestCase):
             self.assertNotIn(capacity.MEASURING, ctx.logs)  # nothing there to add up: nothing said
 
     def test_adding_up_a_big_library_is_said_before_it_starts(self):
-        """1.1.0, a real server: setup said nothing for minutes while it added up the photos
-        on a slow hard disk, and looked stuck."""
+        """Adding up a big photo library on a slow hard disk can take minutes: setup says so
+        before it starts, so it does not look stuck."""
         with tempfile.TemporaryDirectory() as folder:
             media = Path(folder) / 'media'
             ctx = Ctx({'data_mount': folder, 'media_mount': str(media)})

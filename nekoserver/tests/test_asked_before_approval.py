@@ -1,4 +1,4 @@
-"""1.1.0: after the review is approved, setup runs without stopping for what could be
+"""After the review is approved, setup runs without stopping for what could be
 asked before the approval or can wait until the server is usable. The backup password
 and the drive space question are asked before the approval, a PIN left empty there is
 an answer, and the playback test is left to the finishing page. Each step during the
@@ -49,7 +49,7 @@ def typed(*answers):
 
 
 class BackupPasswordAheadTests(unittest.TestCase):
-    """Item 1: the backup password on the accounts page, before the approval."""
+    """The backup password on the accounts page, before the approval."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -149,7 +149,7 @@ class BackupPasswordAheadTests(unittest.TestCase):
 
 
 class BackupKeyStepTests(unittest.TestCase):
-    """Item 1, during the run: the monthly backups step makes the key with the answer given
+    """During the run: the monthly backups step makes the key with the answer given
     ahead and asks nothing; with none it asks, as before."""
 
     def setUp(self):
@@ -202,7 +202,7 @@ class BackupKeyStepTests(unittest.TestCase):
 
 
 class PinLeftEmptyTests(unittest.TestCase):
-    """Item 2: no PIN, chosen on the accounts page, is an answer the run does not ask again."""
+    """No PIN, chosen on the accounts page, is an answer the run does not ask again."""
 
     def setUp(self):
         self.addCleanup(account_store.AHEAD.clear)
@@ -274,7 +274,7 @@ FREE = {'ssd-1': 60 * GIB, 'hdd-1': 2000 * GIB}
 
 
 class DriveSpaceAheadTests(unittest.TestCase):
-    """Item 3: the drive space question on the storage page, from the drives chosen there."""
+    """The drive space question on the storage page, from the drives chosen there."""
 
     def setUp(self):
         self.addCleanup(capacity.ACCEPTED.clear)
@@ -425,7 +425,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
 
 
 class PlaybackLaterTests(unittest.TestCase):
-    """Item 4: the playback test is never asked during the run; the finishing page has it."""
+    """The playback test is never asked during the run; the finishing page has it."""
 
     def test_it_is_not_asked_and_the_finishing_page_offers_it(self):
         import finish_states
@@ -449,8 +449,8 @@ class PlaybackLaterTests(unittest.TestCase):
         )
 
     def test_a_rerun_is_not_asked_whether_to_ask_it_again(self):
-        """Only the playback test kept from before (a server without Prowlarr): "Change any
-        of these answers?" was asked for it alone."""
+        """With only the playback test kept from before (a server without Prowlarr),
+        "Change any of these answers?" is not asked for it alone."""
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'config').mkdir()
             (Path(folder) / 'config/onboarding-answers.json').write_text(json.dumps({'playback': 'skipped'}))

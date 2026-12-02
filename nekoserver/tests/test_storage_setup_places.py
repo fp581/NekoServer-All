@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard: setup run again accepts what the Drives page did.
+"""Setup run again accepts what the Drives page on the dashboard did.
 
 - "locations": {"backups": "d3"} is a valid setting (never "ssd"), and setup mounts the
   backups' folders there at their usual places on the media drive (bind lines with

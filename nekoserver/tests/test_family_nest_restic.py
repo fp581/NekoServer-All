@@ -1,7 +1,7 @@
-"""Family Nest needs restic 0.17.0 or newer (0.16.0 until 2.0.0's restores left SELinux
-labels alone: --exclude-xattr). Debian 12 has 0.14.0, so on a beta.2 VM
-setup said "ready" and the dashboard refused every slot with "restic 0.14.0 is too old".
-Setup now installs restic's official release instead, checked against its checksum."""
+"""Family Nest needs restic 0.17.0 or newer (its restores leave SELinux labels alone with
+--exclude-xattr). A distribution's older restic (Debian 12 has 0.14.0) would let setup say
+"ready" while the dashboard refuses every slot, so setup installs restic's official release
+instead, checked against its checksum."""
 
 import bz2
 import hashlib

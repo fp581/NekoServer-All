@@ -130,11 +130,10 @@ class FolderMountTests(unittest.TestCase):
 
 
 class DrivesFolderTests(unittest.TestCase):
-    """T1-15 (1.0.1): /mnt/nekoserver-drives, the folder of the Extra drives' mount points,
-    was made 0700 by setup run inside a Drives job (the unit's UMask=0077), so neither the
-    apps' account nor Samba, NFS or the person's login could reach a folder on an Extra drive.
-    NekoServer's own folder, like /mnt: setup keeps it root's, 0755, and says so when it
-    opens a closed one."""
+    """/mnt/nekoserver-drives, the folder of the Extra drives' mount points, is root's and
+    0755 like /mnt, even when setup runs inside a Drives job (the unit's UMask=0077): a 0700
+    folder would shut out the apps' account, Samba, NFS and the person's login. Setup says
+    so when it opens a closed one."""
 
     # The folder it is in, /mnt, gives the mode and owner; here /usr, root's 0755 on
     # every Linux (SonarCloud S2612: no mode written in the code).
@@ -213,8 +212,8 @@ class SubvolumeCheckTests(unittest.TestCase):
     """Setup's drive check is the runtime's (check-drives, backup.rs): the UUID, filesystem
     and Btrfs subvolume of each drive, the NAS disk's WWN and a copy left connected are
     checked there once, and tested there (startup.rs: LVM snapshots, Btrfs pools, RAID
-    members; backup.rs: the subvolume). Setup only asks (the review of 0.47.0: its own copy
-    of those rules already disagreed with the runtime's)."""
+    members; backup.rs: the subvolume). Setup only asks, so there is no second copy of those
+    rules to disagree with the runtime's."""
 
     CONFIG = SUBVOLUME_CONFIG
 
@@ -361,8 +360,8 @@ POOL_MOUNT = {'TARGET': '/srv/nekoserver', 'SOURCE': '/dev/sdb', 'UUID,FSTYPE,SO
 
 class PoolMountTests(unittest.TestCase):
     """A Btrfs pool over two drives: findmnt names the member with the lowest device ID
-    as the mount's source, while /dev/disk/by-uuid may point at the other one. Setup
-    compared those two paths and refused the right pool; it now reads the UUID."""
+    as the mount's source, while /dev/disk/by-uuid may point at the other one. Setup reads
+    the UUID rather than comparing those two paths, which would refuse the right pool."""
 
     def findmnt(self, answers):
         return mock.patch.object(storage, 'findmnt', side_effect=lambda column, target, *a, **k: answers.get(column))

@@ -1,6 +1,5 @@
 """No module defines one top-level name twice: a merge that brings in two functions of one
-name keeps only the later, and the earlier one's callers then run the wrong one (the Media
-folders' Extra-drive check and T1-18's drive-away refusal were both `drive_there`)."""
+name keeps only the later, and the earlier one's callers then run the wrong one."""
 
 import ast
 import unittest

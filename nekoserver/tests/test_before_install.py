@@ -1,6 +1,5 @@
-"""0.50.0: what setup's review page knows before the long install starts (the wizard
-specification's P07; its check T08: an unsupported layout or too little room stops
-before many packages are installed).
+"""What setup's review page knows before the long install starts: an unsupported layout
+or too little room stops setup before many packages are installed.
 
 before_install.check(config, look) only looks. Every case here stands in for this PC
 (its drives, its memory, the download places) with a fake `look`.
@@ -257,8 +256,8 @@ class CheckTests(unittest.TestCase):
         )
 
     def test_only_the_name_lookup_down_does_not_blame_the_cable(self):
-        """Deep check 295: with DNS down (a route out, no name looked up) it said "Check the
-        network cable or Wi-Fi". The real Look, with the system's lookup and routes stood in for."""
+        """With DNS down (a route out, no name looked up) it does not say "Check the network
+        cable or Wi-Fi". The real Look, with the system's lookup and routes stood in for."""
         import socket
 
         look = before_install.Look()
@@ -296,7 +295,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.check(memory=0)['warnings'], [])  # not readable: nothing is made up
 
     def test_less_memory_than_the_apps_need_idle_does_not_say_go_on(self):
-        """Deep check 294: 1 GB said "You can go on", though the apps use about 2 GB idle."""
+        """1 GB is not "You can go on": the apps use about 2 GB idle."""
         said = self.check(memory=1.0)['warnings'][0]
         self.assertIn(
             'This PC has 1.0 GB of memory the apps may use, less than they need even when idle.', said['problem']
@@ -306,7 +305,7 @@ class CheckTests(unittest.TestCase):
         self.assertIn('keep being stopped', capabilities.memory_note(1.0))
 
     def test_a_container_memory_limit_counts_not_the_hosts_memory(self):
-        """Deep check 294: MemTotal in a container is the host's; its limit is what the apps get."""
+        """MemTotal in a container is the host's; its limit is what the apps get."""
         with tempfile.TemporaryDirectory() as root:
             (Path(root) / 'proc').mkdir()
             (Path(root) / 'proc/meminfo').write_text('MemTotal:       67108864 kB\nMemFree: 1 kB\n')

@@ -1,4 +1,4 @@
-"""What source_import's split-out steps must keep doing (0.52.2 mutation test, T6).
+"""What source_import's smaller steps must keep doing.
 
 Each test pins one thing a person sees: the refusal of a settings file that is not JSON,
 and the progress shown while files are copied (with a file that has a second name)."""

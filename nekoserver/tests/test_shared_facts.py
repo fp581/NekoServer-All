@@ -73,8 +73,8 @@ class RecoveryRecords(unittest.TestCase):
     ]
 
     def test_no_journal_or_lock_is_written_out_twice(self):
-        """The operation lock (an upgrade, a drive move) was written out in neko_common.py
-        and in control.rs until the review of 0.51.0."""
+        """Each journal and lock (the operation lock of an upgrade or a drive move, say) is
+        named only in shared.json, never written out in the Python or the Rust code."""
         sources = {path: path.read_text() for path in ROOT.rglob('*.py') if not {'tests', 'lab'} & set(path.parts)}
         sources.update({ROOT / 'runtime/src' / name: rust_code(text) for name, text in RUST.items()})
         for path, text in sources.items():
@@ -94,10 +94,9 @@ class RecoveryRecords(unittest.TestCase):
 
 
 class RecoveryMenuChoices(unittest.TestCase):
-    """Seen in 0.51.2: 0.50.0 renamed two choices of the recovery menu, and the runtime's
-    messages, the dashboard's alerts and its help kept naming the old ones ("Repair
-    damaged backup copies", "Check a drive that turned read-only"), which a beginner at
-    the menu could not find (and "Repair a drive", which can lose files, is next to it)."""
+    """Every recovery menu choice the runtime's messages, the dashboard's alerts and its help
+    name exists in the menu under that name: a beginner who cannot find it may pick another
+    (and "Repair a drive", which can lose files, is in the same menu)."""
 
     # A choice named in quotes (straight, curly, or as the page's code writes them).
     QUOTED = re.compile(r'(?:\\"|"|“)([A-Z][^"”\\{}]{6,80}?)(?:\\"|"|”)')
@@ -141,7 +140,7 @@ class ShellCopies(unittest.TestCase):
 
 class OneColourSet(unittest.TestCase):
     def test_the_app_portal_uses_the_dashboards_colours(self):
-        """The review of 0.47.1: the gateway's app portal kept the colours of before 0.47.0."""
+        """The gateway's app portal uses the dashboard's own colours, not a copy of them."""
         import gateway_tools
 
         cfg = json.loads((ROOT / 'config.json').read_text())

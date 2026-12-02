@@ -195,9 +195,8 @@ class ProwlarrSourcesTests(unittest.TestCase):
 
 class RefreshTests(unittest.TestCase):
     """After the indexers step: streaming set up with the saved login, as the step that
-    connects Jellyfin sets it up. The user: after an upgrade from the dashboard the plugin
-    had its key and Jellyfin's search still found nothing to play (its search libraries
-    were never made: that step only reported, without a terminal)."""
+    connects Jellyfin sets it up, also without a terminal (an upgrade from the dashboard):
+    otherwise the search libraries are never made and Jellyfin's search finds nothing."""
 
     def test_new_sources_and_the_search_libraries_reach_jellyfin_and_a_failure_is_only_said(self):
         with tempfile.TemporaryDirectory() as d:
@@ -222,8 +221,8 @@ class RefreshTests(unittest.TestCase):
 
 
 class DashboardKeyTests(unittest.TestCase):
-    """The user: the upgrade never asked for the TMDB key (setup asks only at a terminal).
-    The dashboard asks for it when the plugin has none, and gives it to the plugin."""
+    """Setup asks for the TMDB key only at a terminal, so an upgrade does not: the dashboard
+    asks for it when the plugin has none, and gives it to the plugin."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

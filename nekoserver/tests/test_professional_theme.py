@@ -121,8 +121,8 @@ class ProfessionalLookTests(unittest.TestCase):
             self.assertRegex(LOOK, in_a_list + '|' + on_its_own)
 
     def test_it_is_only_for_the_professional_look(self):
-        """Every rule of professional.css starts with the look's own name, so Moonlit Neko
-        is exactly as it was."""
+        """Every rule of professional.css starts with the look's own name, so it never changes
+        Moonlit Neko."""
         rules = re.sub(r'/\*.*?\*/', '', LOOK, flags=re.S)
         for head in re.findall(r'(?:^|})\s*([^{}@]+?)\s*{', rules):
             for selector in selectors(head):
@@ -135,7 +135,7 @@ class ProfessionalLookTests(unittest.TestCase):
 
 
 class FirstLookTests(unittest.TestCase):
-    """1.1.0: Professional is the look a browser starts with; the cat is a choice."""
+    """Professional is the look a browser starts with; the cat is a choice."""
 
     def test_a_browser_that_never_chose_gets_professional_from_the_first_paint(self):
         app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')

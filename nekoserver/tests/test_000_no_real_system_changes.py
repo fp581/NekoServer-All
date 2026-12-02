@@ -1,11 +1,10 @@
 """No test changes the machine it runs on.
 
-Seen on a real server in 1.1.0's own test nights: a run of this suite as the desktop's
-person reached the real `systemctl` 74 times (daemon-reload, reset-failed, `disable --now`
-of a NekoServer timer, a start of the dashboard's collector) through code under test that
-a test had not patched. Without root each one asks the desktop for the person's password
+Code under test that a test forgot to patch can reach the real `systemctl`
+(daemon-reload, reset-failed, `disable --now` of a NekoServer timer, a start of the
+dashboard's collector). Without root each call asks the desktop for the person's password
 (a dialog per call, on their screen); with the password typed, or as root, a test would
-have switched a real timer off.
+switch a real timer off.
 
 This module is the first one the suite loads (its name sorts first). From then on a
 `systemctl` that would change something is not run. Nothing is asked and nothing changed:

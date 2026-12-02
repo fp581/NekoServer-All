@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard: the one erase (plans/1.0.1-contract.md §5), with the disk
+"""Storage from the dashboard: the one erase, with the disk
 tools faked and the disks plain files under a by-id folder of their own: no test opens a disk.
 
 Before each write the disk is found again by its by-id name, its serial and size are read
@@ -261,7 +261,7 @@ class MirrorLayoutTests(Erase):
         )
 
     def test_a_running_members_array_shown_first_is_not_taken_for_the_member(self):
-        """util-linux 2.42 (job D's loop test): asked of an md member, lsblk lists the array
+        """util-linux 2.42: asked of an md member, lsblk lists the array
         it holds first, then the member. The layout is the member's, never the array's."""
         part2 = self.plug('loop7p2', f'{BY_ID}-part2')
         self.shown = [
@@ -272,7 +272,7 @@ class MirrorLayoutTests(Erase):
         self.assertIn((('sfdisk', '--dump', '/dev/sdb'), None), self.events)
 
     def test_a_member_lsblk_shows_no_row_of_is_refused_before_anything_is_written(self):
-        """T5 on 6bf4df7: a `like` spelled otherwise than lsblk's PATH, with only the array's
+        """A `like` spelled otherwise than lsblk's PATH, with only the array's
         row to read, would lay the new disk out whole again: refused, nothing written."""
         self.shown = [{'path': '/dev/md127', 'type': 'raid1', 'pkname': 'sdb2', 'partn': None}]
         with self.assertRaises(storage_jobs.Refused) as refused:

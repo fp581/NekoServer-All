@@ -1,4 +1,4 @@
-"""0.50.0, item 13: the words of every question setup, the recovery menu and the uninstaller
+"""The words of every question setup, the recovery menu and the uninstaller
 ask are held by a golden file (tests/golden/questions.txt), so a change to a question
 shows in review. They are read from the source: every text handed to something that asks
 (input, getpass, yes_no, a step's `question=`, the helpers that ask in the terminal and

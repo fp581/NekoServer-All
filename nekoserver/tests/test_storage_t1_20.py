@@ -1,9 +1,8 @@
-"""T1-20 (1.0.1 drill 5): after d4 was dropped from the settings with its mount left, a new
-disk was named d4 and its setup failed "Wrong filesystem already mounted at
-/mnt/nekoserver-drives/d4" at every start, and every job was refused (E47) for good. A new
-drive's name is free of a mount folder, an fstab line and the record; a finish that can
-not succeed is shown with "Try again" and "Give it up", and giving up an added drive takes
-it out of the settings."""
+"""A new drive's name is free of a mount folder, an fstab line and the record: a drive
+dropped from the settings with its mount left must not lend its name (d4) to a new disk,
+or setup fails "Wrong filesystem already mounted at /mnt/nekoserver-drives/d4" at every
+start and every job is refused for good. A finish that cannot succeed is shown with "Try
+again" and "Give it up", and giving up an added drive takes it out of the settings."""
 
 import json
 import sys
@@ -29,10 +28,10 @@ class NameTests(Jobs):
         return storage_jobs.next_drive(self.config, fstab=self.fstab, record=self.record)
 
     def test_a_job_made_by_another_job_writes_the_servers_own_record(self):
-        """1.1.0, on a real server: a job given up (or finished after a cut) is made by
-        another job, which handed it the server's state folder. That counted as "a test's
-        own folder", so the record was written beside the journal and the real one kept the
-        drive given up: the next setup put it back and stopped at "Drive UUID … not found"."""
+        """A job made by another job (a give-up, or a finish after a cut) is handed the
+        server's state folder, which is not "a test's own folder": it writes the real record,
+        or the record keeps the drive given up and the next setup stops at "Drive UUID …
+        not found"."""
         request = {'id': '0123456789abcdef', 'job': 'look'}
         first = storage_jobs.Job(request, {}, [])
         self.assertIsNone(first.record)  # None: the record on the OS disk (neko_common.PLACES_RECORD)
@@ -114,9 +113,9 @@ class StuckAddTests(Jobs):
 
 
 class MirrorTests(Jobs):
-    """T2's job D (57eb40c): mirror_add.Context asks away(folder) of the mirror's mount
-    folder before the erase, the add and a cut-off finish; storage_jobs wires the drive
-    check (T1-18) into it."""
+    """The mirror job: mirror_add.Context asks away(folder) of the mirror's mount folder
+    before the erase, the add and a cut-off finish; storage_jobs wires the drive check
+    into it."""
 
     def test_the_mirror_job_is_given_the_drive_check(self):
         import mirror_add
@@ -168,8 +167,8 @@ def mirror_journal(root, array):
 
 
 class MirrorGiveUpTests(Jobs):
-    """T5, review of T2's 6940d3f: a cut-off rebuild whose pool never comes back has only
-    "Give it up"; it is taken (cut_places has no drive for it) and says where to go on."""
+    """A cut-off rebuild whose pool never comes back has only "Give it up"; it is taken
+    (cut_places has no drive for it) and says where to go on."""
 
     def test_a_btrfs_rebuild_given_up_points_to_the_recovery_page(self):
         mirror_journal(self.root, 'btrfs-0123abcd-4567')

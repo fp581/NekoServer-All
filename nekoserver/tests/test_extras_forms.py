@@ -1,10 +1,10 @@
-"""0.50.0, the wizard (P06): alerts and the outage warning are a form each, followed by a
+"""The wizard's extras page: alerts and the outage warning are a form each, followed by a
 test that is really sent. No "did you set it up?" gate comes first, and nothing is called
 set up on the strength of an address that was saved: the alert server, or the monitor,
 has to take the test; whether a message arrived on a phone is the person's own word.
 
 The sending itself is the helper's (tests/test_outside_tests.py); here: the forms and
-what each result leads to (T28, T29)."""
+what each result leads to."""
 
 import secrets
 import sys
@@ -104,7 +104,7 @@ class AlertTestTests(unittest.TestCase):
         self.assertIn('Phone alerts test: The alert server accepted the test message.', logs)
         self.assertIn('Phone alerts test: you saw it arrive on your phone', logs)
         # Not seen: said, with what to look at, and the step waits for the person (the
-        # server takes a topic name with a typo in it just the same: 0.51.2 user check).
+        # server takes a topic name with a typo in it just the same).
         result, logs, _ = self.outcome('accepted', seen=False)
         self.assertEqual(result, {'status': 'needs_setup', 'reason': notifications.NOT_ARRIVED})
         self.assertIn('Phone alerts test: ' + notifications.NOT_ARRIVED, logs)

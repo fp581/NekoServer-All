@@ -1,4 +1,4 @@
-"""The apps' own rules (deep checks 461-475): account setup against small stand-ins of
+"""The apps' own rules: account setup against small stand-ins of
 the apps on this PC that behave as each app's documentation and source say, reached
 through setup's real HTTP client. Each case is a setting a person may change in the app
 itself, or an app busy after an update."""
@@ -119,9 +119,9 @@ class MediaManagerSignInChoice(unittest.TestCase):
                 self.signs_in(required, password='wrong')
 
     def test_radarr_7s_disabled_for_localhost_still_asks_and_counts(self):
-        """Deep check 535: Radarr 7.0 (on :latest since 14 November 2026) has a third
-        choice, "Disabled for Localhost" (Sonarr 5 has it too). Picked there, setup said on
-        every run that the saved login did not work, and the weekly update lost its check."""
+        """Radarr 7 (and Sonarr 5) has a third choice, "Disabled for Localhost". Picked
+        there, the saved login must still be found working, or setup says on every run that
+        it does not work and the weekly update loses its check."""
         self.signs_in('disabledForLocalhost', app='radarr')
         with self.assertRaises(RuntimeError):
             self.signs_in('disabledForLocalhost', password='wrong', app='radarr')

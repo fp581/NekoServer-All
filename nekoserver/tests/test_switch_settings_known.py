@@ -1,6 +1,6 @@
-"""2.0.0-beta.1: switching Family Nest on saved its answer under "family_nest", which the
-template (config.json) does not show, and every setup after that warned that "family_nest"
-was "not a setting NekoServer knows". It is known now; a mistyped one is still caught."""
+"""Switches saved in the settings but not shown in the template (config.json), such as
+"family_nest", are known settings: setup never warns they are "not a setting NekoServer
+knows". A mistyped one is still caught."""
 
 import json
 import sys

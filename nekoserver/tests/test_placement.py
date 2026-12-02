@@ -1,7 +1,7 @@
-"""0.50.0, free drive placement, step 1: the one table of what lives on which drive
-(placement.py). A server set up before 0.50.0 gets its table worked out from the layout it
-has, with no question and no change on disk (the coordinator's rule G6); the table of the
-settings file is checked before it is trusted."""
+"""Free drive placement: the one table of what lives on which drive (placement.py). A
+server set up before there was such a table gets it worked out from the layout it has,
+with no question and no change on disk; the table of the settings file is checked before
+it is trusted."""
 
 import importlib.util
 import sys
@@ -35,7 +35,7 @@ def configuration(name):
 
 
 class DerivedTests(unittest.TestCase):
-    """What every server before 0.50.0 has, written down as the table."""
+    """The fixed layout of a server set up before the table, written down as the table."""
 
     def test_the_shipped_layout_is_everything_on_the_ssd_but_films_cloud_files_and_backups(self):
         config = configuration('defaults')
@@ -176,7 +176,7 @@ class SavedTableTests(unittest.TestCase):
 
 
 class DataOnAnyDriveTests(unittest.TestCase):
-    """Step 2: a row's data may be on any drive listed under "storage", by an explicit
+    """A row's data may be on any drive listed under "storage", by an explicit
     folder that setup hands to every job (not by a mount inside another drive's folder),
     and the films and shows have a place like the photos and the music."""
 
@@ -223,8 +223,8 @@ class DataOnAnyDriveTests(unittest.TestCase):
             neko_common.drive_folder(config, '../x')
 
     def test_a_drive_with_a_name_no_drive_can_have_is_said_so(self):
-        """Deep check plan 196: storage."d-1" was a drive in use for setup (the runtime
-        ignores such a name), and then drive_folder said it "is not a drive under storage"."""
+        """A drive name the runtime ignores (storage."d-1") is refused up front, not used
+        by setup and then called "not a drive under storage" by drive_folder."""
         import config_checks
 
         config = self.placed(music='d-1')

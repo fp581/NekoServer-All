@@ -1,6 +1,5 @@
-"""The 1.0.0 wording round (the user: "Another fix to the wording of the installation
-please"): every setup screen says the same behaviour in the same words, in the terminal and
-in the setup window. Each test fails on the words before this round."""
+"""Setup's wording: every setup screen says the same behaviour in the same words, in the
+terminal and in the setup window."""
 
 import sys
 import unittest

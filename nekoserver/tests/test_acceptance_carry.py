@@ -29,12 +29,10 @@ def config(root):
 
 
 def setUpModule():
-    """Seen on the rig: a full inspection asked the real Docker, systemd and Tailscale
-    (some 70 calls per module). On a server whose Docker could not start each call waited
-    out its time limit and the suite took over half an hour; on a running server the
-    results read its live state, and the media check's own service was started on it.
-    Every command answers as on a PC without them; a test that needs an answer patches
-    it itself."""
+    """No test asks the real Docker, systemd or Tailscale: on a server whose Docker cannot
+    start each call waits out its time limit, and on a running server the results would read
+    its live state and start the media check's own service. Every command answers as on a
+    PC without them; a test that needs an answer patches it itself."""
     absent = subprocess.CompletedProcess([], 1, '', 'not on this test machine')
     for patcher in (
         mock.patch.object(status_checks, 'run', return_value=(None, '')),
@@ -84,9 +82,9 @@ class CarryTests(unittest.TestCase):
                     if check['id'] == 'app_restore':
                         check.update(status='pass', evidence='user_reported', confirmed_at=time.time())
                 latest.write_text(json.dumps(first))
-                # The real checks, but a wait that never ends (the 0.48.2 mutation pass
-                # turned inspect's `break` into `continue`) fails at once instead of
-                # hanging the suite; nothing here is starting, so nothing is waited for.
+                # The real checks, but a wait that never ends (inspect's `break` turned into
+                # `continue`, say) fails at once instead of hanging the suite; nothing here is
+                # starting, so nothing is waited for.
                 real_inspect, looks = acceptance.inspect, []
 
                 def look(config, mode):
@@ -104,8 +102,8 @@ class CarryTests(unittest.TestCase):
             self.assertEqual(after['app_restore'], 'pass')
 
     def test_photo_jobs_are_asked_for_only_with_immich(self):
-        """0.45.8: with Immich switched off its archive and database jobs are off too, yet
-        the check asked for both, so it could never pass."""
+        """With Immich switched off its archive and database jobs are off too, so the check
+        does not ask for them; otherwise it could never pass."""
         rows = [
             {'id': job, 'name': job, 'status': 'disabled', 'last_success': None,
              'timer': {'installed': False, 'active': False}}
@@ -132,8 +130,8 @@ class CarryTests(unittest.TestCase):
 class ProfileTests(unittest.TestCase):
     def test_the_dashboard_is_told_every_profile_a_run_may_name(self):
         """How a run reads on the dashboard (stale, failed, pending) is tested in the
-        collector (collect.rs acceptance_tests). The profiles are setup's: the review of
-        0.47.1 found the collector's own list without "accounts"."""
+        collector (collect.rs acceptance_tests). The profiles are setup's, so the collector
+        cannot keep a list of its own that misses one (such as "accounts")."""
         from modules import dashboard
 
         cfg = json.loads((ROOT / 'config.json').read_text())

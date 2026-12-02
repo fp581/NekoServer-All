@@ -1,6 +1,6 @@
-"""0.50.0, item 13 redone: every question has its own words for the setup window (a title, a
-hint, buttons that say what they do) and the terminal asks the same question in the same
-words, with one line on how to answer (questions.py)."""
+"""Every question has its own words for the setup window (a title, a hint, buttons that say what
+they do) and the terminal asks the same question in the same words, with one line on how to
+answer (questions.py)."""
 
 import sys
 import unittest

@@ -1,6 +1,5 @@
-"""The status rows of the "connect your phone" page (wizard specification P08; checks
-T19, T22, T23, T24): each is pass, fail or unknown from what Tailscale itself says, and
-unknown is never shown as pass. Tailscale is a fake here: its answers are made up below,
+"""The status rows of the "connect your phone" page: each is pass, fail or unknown from what
+Tailscale itself says, and unknown is never shown as pass. Tailscale is a fake here: its answers are made up below,
 no tailnet is joined and no certificate is asked for.
 """
 
@@ -238,7 +237,7 @@ class PhoneRowTests(Base):
             self.assertEqual(phone_status.phone_in_tailnet(status_of(status))['status'], 'unknown')
 
     def test_it_never_claims_the_phone_opened_an_app_or_was_on_mobile_data(self):
-        """T24."""
+        """Tailscale cannot see what the phone opened or which network it used: no row claims it."""
         for found in (self.row({'k': phone()}), self.row({'k': phone(online=False)}), self.row({})):
             self.assertIn('does not show that the phone opened an app', found['shows'])
             self.assertIn('cannot see whether a phone is on Wi-Fi or on mobile data', found['shows'])
@@ -265,7 +264,7 @@ class AppRowTests(Base):
             self.assertTrue(phone_status.route_may_open(one))
 
     def test_a_route_stays_off_with_the_reason_while_the_login_is_not_verified(self):
-        """T19: unknown and failed are both not safe."""
+        """An unknown login is as unsafe as a failed one: the route stays off either way."""
         self.logins['immich'] = {'state': 'failed'}
         failed = self.rows(routes={PORT['jellyfin']})['immich']
         self.assertEqual((failed['status'], failed['login'], failed['route']), ('fail', 'fail', 'off'))
@@ -334,7 +333,7 @@ class KeptRowsTests(Base):
         self.assertEqual(len(self.tailscale.asked), 1)  # not signed in: the routes are not even asked for
 
     def test_the_rows_are_kept_and_shown_again_without_a_new_connection(self):
-        """T23: the page opened again after a skip or a restart."""
+        """The page opened again after a skip or a restart shows the kept rows."""
         self.run_check(now=1000.0)
         self.assertEqual(len(self.probed), 2)
         kept = phone_status.remembered(self.config, addresses())
@@ -405,7 +404,7 @@ class ObservationTests(Base):
         fine = check(tailscale(peers={'k': phone()}))
         self.assertNotIn('observation', [one['id'] for one in fine['rows']])
         self.assertEqual(fine['observation']['status'], 'observed')
-        # Every machine check failing later does not take the person's word back (T23) ...
+        # Every machine check failing later does not take the person's word back ...
         self.assertEqual(check(tailscale('Stopped'))['observation']['status'], 'observed')
         # (with no Tailscale name at all there are no addresses to hold it against)
         self.assertEqual(check(tailscale('NeedsLogin', DNSName=''))['observation']['status'], 'not_tested')

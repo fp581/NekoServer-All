@@ -175,7 +175,7 @@ class FavouriteShowsTests(unittest.TestCase):
     def test_episodes_are_asked_for_only_once_sonarr_has_finished_adding_the_show(self):
         """Sonarr lists a new show's episodes, scans its folder, and only then sets which
         it watches from the add options ("future": aired ones off). Watched before that,
-        they would be switched off again (seen with the real Sonarr 4.0.20, lab/real_apps.py)."""
+        they would be switched off again (the real Sonarr does this, lab/real_apps.py)."""
         self.apps.favourites['u1'] = [show('Severance', SEVERANCE)]
         self.apps.lookup[SEVERANCE] = 'Severance'
         self.run_job()
@@ -363,8 +363,8 @@ class ScheduleTests(unittest.TestCase):
             self.onboarding.follow_favourite_shows(self.ctx, run=lambda cmd, **_: self.ran.append(' '.join(cmd)))
 
     def test_every_setup_run_and_upgrade_writes_this_releases_job_even_when_connecting_fails(self):
-        """An upgrade's setup whose connection check did not pass left the job running the
-        previous release's copy of itself."""
+        """Every setup run writes this release's job, even when the connection check does not
+        pass, so an upgrade never leaves the previous release's copy running."""
         ctx = self.ctx
         ctx.apply = True
         real = self.onboarding.follow_favourite_shows

@@ -163,19 +163,19 @@ class WizardFlowTests(unittest.TestCase):
     def test_saying_no_changes_nothing(self):
         execute = mock.Mock()
         out = []
-        # A PC with no server yet (this test ran on a real server and was told "Nothing was changed").
+        # A PC with no server yet, even when the tests run on a real server.
         with mock.patch.object(wizard.neko_common, 'server_exists', return_value=False):
             code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
         execute.assert_not_called()
         said = next(line for line in out if 'No apps were set up' in line)
-        # Only Arch updates the whole system before setup (said on Ubuntu, where it never ran).
+        # Only Arch updates the whole system before setup, so other systems never say it was.
         self.assertNotIn('The system update and', said)
         self.assertIn('on Arch the whole system was updated first', said)
 
     def test_saying_no_on_a_server_that_has_its_apps_says_nothing_was_changed(self):
-        # 1.1.0, a first install in a VM: "no" at the review of a running server was told
-        # "No apps were set up. Only the packages NekoServer needs were installed".
+        # "no" on a server that already runs its apps changes nothing, and setup says so
+        # rather than speaking as if this were a first install.
         out = []
         with mock.patch.object(wizard.neko_common, 'server_exists', return_value=True):
             wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
@@ -263,8 +263,8 @@ class WizardFlowTests(unittest.TestCase):
         return json.loads((self.root / 'my-config.json').read_text())['storage']['data_ssd']['uuid']
 
     def test_the_fixed_folder_finds_the_settings_left_in_a_versioned_one(self):
-        # Since 0.38.0 the folder is simply `nekoserver`; a first update from a release
-        # before that leaves my-config.json in the old versioned folder beside it.
+        # The release folder is simply `nekoserver`; an update from an older release
+        # leaves my-config.json in the old versioned folder beside it.
         root = self.root.parent / 'nekoserver'
         root.mkdir()
         shutil.copy(ROOT / 'config.json', root / 'config.json')
@@ -307,7 +307,7 @@ class WizardFlowTests(unittest.TestCase):
         self.saved(self.root.parent / 'nekoserver-v0.29.0/my-config.json', 'older')
         self.saved(self.root / 'ssd/installer/releases/v0.30.0/config.json', 'ssd')
         asked, out = self.setup_until_ready('')
-        # 0.50.0: said first, with the one choice that applies; Enter alone takes it.
+        # Said first, with the one choice that applies; Enter alone takes it.
         self.assertIn('=== NekoServer was found on this PC. What would you like to do? ===', out)
         self.assertTrue(
             any('An earlier copy of NekoServer (0.30.0) on this PC still has your settings' in line for line in out)
@@ -338,8 +338,8 @@ class WizardFlowTests(unittest.TestCase):
         self.assertFalse([line for line in out if 'Start fresh' in line or 'drives and passwords again' in line])
 
     def test_stopping_at_that_page_keeps_them_for_the_next_run(self):
-        # Ctrl+C counted as "no" once: a new settings file was made, and since it then
-        # existed, no later run offered the earlier settings again.
+        # Ctrl+C here is not a "no": no new settings file is made, so the next run
+        # still offers the earlier settings.
         self.saved(self.root.parent / 'nekoserver-v0.30.0/my-config.json', 'kept')
 
         def stopped(question=''):
@@ -399,9 +399,8 @@ class FirstCheckupTests(unittest.TestCase):
 
         return run, calls
 
-    # More looks or sleeps than this means first_checkup.inspect's wait never ends (the
-    # 0.48.2 mutation pass turned its `break` into `continue`): the test then fails at
-    # once with a clear message instead of hanging the suite.
+    # More looks or sleeps than this means first_checkup.inspect's wait never ends: the
+    # test then fails at once with a clear message instead of hanging the suite.
     MOST_LOOKS = 20
 
     def looks(self, *reports):
@@ -449,7 +448,7 @@ class FirstCheckupTests(unittest.TestCase):
         self.assertIn('Needs a look: Drive space', text)
 
     def test_a_check_that_waits_for_something_to_be_set_up_is_not_a_fault(self):
-        # 1.1.0, a real run: 80 passed, six "still to set up", and the server read "needs attention".
+        # Checks still waiting for something to be set up do not make the server "need attention".
         run, _ = self.systemctl(set())  # no backup is switched on here: the checks alone decide
         out = []
         waits = ['Check after a real reboot' + first_checkup.STILL]
@@ -496,9 +495,9 @@ class FirstCheckupTests(unittest.TestCase):
         return [starting, starting, *then]
 
     def test_a_container_the_backups_restarted_is_waited_for(self):
-        """Seen on the 0.48.1 gate: the Immich database backup restarted Immich's containers
-        and the checkup two seconds later called them failed, so the finishing screen and
-        the dashboard said "Immich needs a look" for nothing."""
+        """The Immich database backup restarts Immich's containers just before the checkup:
+        the checkup waits for them instead of calling them failed, so nobody is told
+        "Immich needs a look" for nothing."""
         passed = {
             'automatic': [
                 {'id': 'a', 'name': 'Drives', 'status': 'pass'},
@@ -570,8 +569,8 @@ class FirstCheckupTests(unittest.TestCase):
         self.assertTrue(wizard.finishing_screen(config, states, None, lambda s: None, checkup=True))
 
     def test_with_every_step_done_the_checkups_findings_are_what_comes_next(self):
-        """0.47.10: with all 30 steps done and only the first checkup finding something,
-        the screen said 'Fix the first item under "What needs you"', a list it did not show."""
+        """With every step done and only the first checkup finding something, the screen
+        points at the checkup's findings, not at a "What needs you" list it does not show."""
         out = []
         config = {'data_mount': self.tmp.name}
         with mock.patch('config_checks.expected_steps', return_value=['storage', 'docker']):
@@ -622,9 +621,8 @@ class FinishingScreenTests(unittest.TestCase):
         self.assertNotIn('8787', text)
 
     def test_nothing_is_pointed_at_that_setup_has_not_made_yet(self):
-        """Seen on a new PC (a Debian VM) whose drives were not formatted: setup stopped at
-        the drives, yet its last screen gave the dashboard's address and the command for the
-        passwords, neither of which existed."""
+        """When setup stops early (here at the drives), its last screen gives neither the
+        dashboard's address nor the command for the passwords, since neither exists yet."""
         out = []
         stopped = {'storage': {'status': 'failed'}, 'account_credentials': {}, 'dashboard': {}}
         wizard.finishing_screen(self.config, stopped, None, out.append, ran=list(stopped))
@@ -795,8 +793,8 @@ class CapacityTests(unittest.TestCase):
             self.assertEqual(capacity.pending_bytes(usb, pairs, mirror=('upload',)), 40)
 
     def test_the_current_copy_of_a_name_with_a_space_at_its_start_is_checked_too(self):
-        # Deep check 476: its note was trimmed, so the estimate trusted the damaged copy
-        # the weekly mirror writes again.
+        # The note of a name with a leading space is read untrimmed, so the estimate
+        # counts the damaged copy the weekly mirror writes again.
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             archive, usb = root / 'hdd/photos/archive', root / 'usb'
@@ -830,8 +828,8 @@ class CapacityTests(unittest.TestCase):
         self.assertEqual(self.assess(500, 4000, usb=1000, photos=200), ([], []))
 
     def test_space_is_never_rounded_up_and_a_new_drive_is_not_called_small(self):
-        # The second audit: 19.6 GiB free stopped setup as "has only 20 GB free ... needs at
-        # least 20 GB"; a new 500 GB HDD was always warned about as smaller than 500 GB.
+        # Free space is rounded down, never up (19.6 GiB is not "20 GB" enough), and a
+        # new 500 GB HDD is not warned about as smaller than 500 GB.
         from modules import capacity
 
         self.assertEqual(capacity.gib(int(19.6 * capacity.GIB)), '19.6 GB')
@@ -931,8 +929,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual([p.name for p, _ in runs], ['200-1'])
 
     def test_password_lists_named_in_seconds_or_microseconds_are_in_time_order(self):
-        """The 0.46.0 review: setup's lists (named in seconds) sorted before every monthly
-        list (microseconds), and showed as made in 1970."""
+        """Setup's lists are named in seconds and the monthly ones in microseconds: both
+        sort by their real time and never show as made in 1970."""
         for name in ('1700000000000000-42', '1800000000-0'):
             self.write(f'hdd/backups/monthly/{name}/manifest.json')
         runs = recovery_wizard.monthly_snapshots(self.media / 'backups/monthly')
@@ -948,7 +946,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(chosen, self.root / 'fresh')
         self.assertTrue(any('already exists' in line for line in out))
         self.assertIsNone(recovery_wizard.new_folder(existing, answers(''), out.append))
-        # R01: the folder is shown in full with the free space there; nothing is made by choosing it.
+        # The folder is shown in full with the free space there; nothing is made by choosing it.
         self.assertIn(f'  {self.root / "fresh"}  (free space on that drive: ', '\n'.join(out))
         self.assertFalse((self.root / 'fresh').exists())
         # "Type another folder", then Enter alone, goes back; so does 0.
@@ -970,18 +968,17 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual((restored / 'library/b.heic').read_bytes(), b'photo2')
         self.assertEqual((self.root / 'ssd/photos/immich-library/upload/live.jpg').read_bytes(), b'live')
         self.assertTrue(any('2 files copied' in line for line in out))
-        # The rebuild command names the library Immich really uses (the 0.46.0 review, H08).
+        # The rebuild command names the library Immich really uses.
         rebuild = f'sudo cp -a {restored}/upload {restored}/library {self.root}/ssd/photos/immich-library/'
         self.assertIn(rebuild, '\n'.join(out))
-        # Then setup, which makes Immich's other folders again (T1-R6: Immich stayed down).
+        # Then setup, which makes Immich's other folders again; without them Immich stays down.
         self.assertIn('Then run  sudo bash install.sh  again', '\n'.join(out))
         # Other accounts never get in (the restore itself is given to the person's own).
         self.assertEqual((self.media / 'restored').stat().st_mode & 0o007, 0)
 
     def test_photos_come_from_the_hdd_while_the_weekly_copy_holds_the_usb_drive(self):
-        """Deep check 682, on loop drives: with the weekly copy at work (it holds the USB
-        drive, for hours on a big first copy), the photo restore stopped with "the weekly
-        backup is using the USB drive right now", although the HDD's archive needs none."""
+        """The weekly copy can hold the USB drive for hours; a photo restore from the HDD's
+        archive does not need that drive, so it goes ahead."""
         self.write('hdd/photos/archive/library/b.heic', b'photo2')
         busy = RuntimeError('the weekly backup is using the USB drive right now')
         with mock.patch.object(recovery_wizard.Usb, '__enter__', side_effect=busy):
@@ -992,8 +989,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('The USB drive is not looked at: the weekly backup is using the USB drive', out[0])
 
     def test_the_rebuild_command_follows_photos_on_the_media_drive(self):
-        """The 0.46.0 review, H08: RECOVERY.md sent the photos to the SSD's library even when
-        setup had put Immich's library on the media drive."""
+        """When setup put Immich's library on the media drive, the rebuild command sends the
+        photos there, not to the SSD's library."""
         self.write('hdd/photos/archive/upload/u1/a.jpg', b'photo')
         self.config['locations'] = {'photos': 'media'}
         with (
@@ -1081,10 +1078,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertNotIn('upload the', text)
 
     def test_the_encryption_check_reads_a_file_whose_path_is_longer_than_linux_opens(self):
-        # Deep check plan 337: a restore writes through open folders, so a file deep in
-        # long folder names comes back even when its whole path is over 4096 bytes. The
-        # check after it looked each file up by that path and stopped the menu with a
-        # traceback (File name too long) once the restore had finished.
+        # A restore writes through open folders, so a file deep in long folder names
+        # comes back even when its whole path is over 4096 bytes. The check after it
+        # must read it the same way, not by that path (File name too long).
         folder = self.root / 'restored'
         folder.mkdir()
         fd = os.open(folder, os.O_RDONLY)
@@ -1112,7 +1108,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.write(files + 'notes', b'only one')
         self.write(files + 'IMG_1.HEIC.neko-20261005T000000Z.xmp', b'sidecar edit')
         self.write(files + 'IMG_1.HEIC.xmp', b'sidecar')
-        # What the backup records (since 0.28.7) about whose versions these are.
+        # What the backup records about whose versions these are.
         self.write(
             files + '.neko-names.json',
             json.dumps(
@@ -1195,8 +1191,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual((restored / 'report.neko-20261022T120000Z.txt').read_bytes(), b'a file of its own')
 
     def test_a_name_that_starts_with_a_space_keeps_its_note(self):
-        """Review of 0.51.2 (P2): the current-version note was trimmed, so for " song.mp3"
-        it named no saved copy and an edit undone since (A -> B -> A) restored B."""
+        """The current-version note of " song.mp3" is read untrimmed, so an edit undone
+        since (A -> B -> A) restores A, not B."""
         files = 'usb/nextcloud/alice/files/'
         self.write(files + ' song.mp3', b'first take')
         self.write(files + ' song.neko-20261022T130000Z.mp3', b'second take')
@@ -1232,7 +1228,7 @@ class RecoveryWizardTests(unittest.TestCase):
         latest, every = sorted((self.media / 'restored').iterdir())
         self.assertEqual((latest / 'files/a.txt').read_bytes(), b'AAAA')
         self.assertEqual((latest / 'files/b.txt').read_bytes(), b'two')
-        # Versions from before 0.28.7 that no note or record ties to their file come back
+        # Versions from older backups that no note or record ties to their file come back
         # as files of their own: an extra file, never a lost one.
         self.assertEqual(
             sorted(p.name for p in (latest / 'files').iterdir()),
@@ -1272,8 +1268,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('Checksums matched for 1 file; 1 file had no recorded checksum yet', '\n'.join(out))
 
     def test_the_files_with_no_checksum_are_it_for_one_and_them_for_more(self):
-        """The summary said "2 files had no recorded checksum yet (the backup that copied it
-        ..., or it was backed up ...)"."""
+        """The summary says "it" of one file with no recorded checksum and "them" of more."""
         checked = recovery_wizard.Checked(None)
         checked.unverified = 1
         self.assertIn('copied it did not finish, or it was backed up', checked.summary())
@@ -1302,7 +1297,7 @@ class RecoveryWizardTests(unittest.TestCase):
         out = '\n'.join(self.restore_cloud('1', '1', '1', 'no'))
         self.assertIn('Nothing was restored. For the missing files: choose "Fix damaged backup copies"', out)
         self.assertFalse((self.media / 'restored').exists())
-        # It is part of the one review (R02), never a question of its own ("everything else").
+        # It is part of the one review, never a question of its own ("everything else").
         self.assertIn('  Missing:      1 file backed up and checked before is not on this backup any more', out)
         self.assertNotIn('everything else', out)
         # "yes": the rest comes back and the missing one is listed.
@@ -1446,9 +1441,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual((self.root / archive / 'upload/a.jpg').read_bytes(), b'good a')
         self.assertEqual(left['usb_photos']['missing'], [])
 
-    # Owner review of 0.40.2, finding 1: with the HDD unplugged, "Repair damaged backup
-    # copies" wrote the HDD's copies into its empty folder on the system disk, said
-    # "repaired the HDD copy" and cleared the warning.
+    # With the HDD unplugged, "Repair damaged backup copies" must not write the HDD's
+    # copies into its empty folder on the system disk and call them repaired.
     HDD = MappingProxyType({'uuid': 'hdd-uuid', 'fstype': 'ext4'})  # read-only: shared by every test
 
     def hdd_copies_missing(self, *names, hdd=None):
@@ -1569,8 +1563,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('the HDD copy was NOT repaired: "archive" in the HDD is on another drive', '\n'.join(out))
         self.assertEqual(left['archive']['missing'], keys)
 
-    # Owner review of 0.40.2, finding 2: a copy a restore found missing never reached
-    # the repair option ("The last checksum checks found nothing to repair").
+    # A copy a restore finds missing is offered by the repair option.
     def test_a_copy_missing_at_a_restore_is_offered_by_the_repair(self):
         import hashlib
 
@@ -1597,9 +1590,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(left['archive']['missing'], [])
 
     def test_photos_the_exfat_usb_drive_cannot_hold_are_not_missing_copies(self):
-        """Deep check plan 191: the weekly copy leaves off an exFAT USB drive the photos whose
-        names it can't store (backup.rs mirror_on), but its checksum list names them, so a
-        restore from the drive called them missing and listed them for the repair."""
+        """The weekly copy leaves off an exFAT USB drive the photos whose names it can't
+        store (backup.rs mirror_on), though its checksum list names them: a restore from
+        that drive does not call them missing nor list them for the repair."""
         self.write('hdd/photos/archive/library/u1/IMG_0001.JPG', b'one')
         self.write('usb/library/u1/IMG_0001.JPG', b'one')
         names = {'library/u1/IMG_0001.JPG': b'one', 'library/u1/img_0001.jpg': b'two', 'library/u1/colon:a.jpg': b'3'}
@@ -1732,7 +1725,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('--preserve-owners', calls[0])
         self.assertIn('choose another night for those', said)
         self.assertIn('sudo cp -a', said)
-        # IT-16: what the sourceN folders are, and where that is written down.
+        # What the sourceN folders are, and where that is written down.
         self.assertIn('named source0, source1 and so on', said)
         self.assertIn('restore-report.json says which original folder each one is', said)
 
@@ -1897,7 +1890,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.write('usb/nextcloud/alice/files/a.txt', b'kept s?fe')
 
     def test_damage_a_restore_finds_is_what_the_repair_option_then_works_on(self):
-        # UP-08: the restore said "try the repair option", and repair found nothing.
+        # When the restore says "try the repair option", the repair finds that damage.
         self.damaged_on_the_usb()
         (self.root / 'ssd/reports').mkdir()
         with mock.patch.object(recovery_wizard, 'ssd_ready', return_value=True):
@@ -1913,7 +1906,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('alice/files/a.txt', '\n'.join(repaired))
 
     def test_a_damaged_copy_is_kept_as_it_is_beside_the_restore(self):
-        # UP-09: a copy with a few bad bytes may still open in part; it is kept, apart.
+        # A copy with a few bad bytes may still open in part; it is kept, apart.
         self.damaged_on_the_usb()
         out = '\n'.join(self.restore_cloud('1', '1', '1', 'yes'))
         restored = next((self.media / 'restored').iterdir())
@@ -1922,8 +1915,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn(f'kept as they are in {restored / "damaged-as-is"}', out)
 
     def test_a_copy_accepted_as_lost_is_named_not_asked_about_at_every_restore(self):
-        # UP-09: after "accept that this saved copy is lost", a restore "as of" a backup
-        # that listed it asked a scary question every time, as if it were new damage.
+        # After "accept that this saved copy is lost", a restore "as of" a backup that
+        # listed it names it, and does not ask about it again as if it were new damage.
         tree = self.unrepairable_cloud_copy()
         self.write('usb/nextcloud/alice/files/b.txt', b'b')
         self.repair(self.root / 'usb', '2', '2')
@@ -1958,7 +1951,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(recovery_wizard.listed(cloud), [])
 
     def test_restored_files_belong_to_the_person_who_restores_them(self):
-        # UP-02: they were root's only, so "upload them in the browser" could not work.
+        # Root-owned files could not be uploaded in the browser, as the restore suggests.
         if os.geteuid() == 0 and chown_refused(self.root, 4321, 4322):
             self.skipTest('this system refuses to give files to the IDs 4321:4322 (no such IDs in its namespace)')
         self.write('hdd/photos/archive/upload/u1/a.jpg', b'photo')
@@ -1986,10 +1979,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertLess(said.index('belong to'), said.index('click "Upload"'))
 
     def test_restored_files_are_not_given_to_an_account_that_is_gone(self):
-        """Plan 153: the settings' media account (4242 here) no longer on this PC, the
-        menu run without sudo (from the setup window, as root): the files were given to
-        the number 4242 and said to be "yours, to open from your desktop", which no account
-        could; the chown it offered ("4242:") is refused by chown itself."""
+        """The settings' media account (4242 here) is no longer on this PC and the menu runs
+        as root from the setup window: the files are not given to the bare number 4242,
+        which no account could open, nor is a chown offered that chown itself refuses."""
         gone = next(n for n in range(4242, 60000) if not has_account(n))
         target = self.root / 'restored-photos'
         (target / 'upload').mkdir(parents=True)
@@ -2023,7 +2015,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(lines[1], f'  sudo mv "{target}" "/home/"')
 
     def test_restore_texts_say_what_happened(self):
-        # UP-10, UP-12: wording that did not fit what happened.
+        # The wording fits what happened.
         self.write('usb/nextcloud/alice/files/a.txt', b'a')
         self.write(
             'usb/nextcloud/.neko-inventory/20261101T030000Z.json.gz',
@@ -2049,12 +2041,12 @@ class RecoveryWizardTests(unittest.TestCase):
         ):
             recovery_wizard.run(then_stopped('2', '1', 'yes', '1'), stopped.append)
         # Only looked around (both drives away, then a menu left by Ctrl+D): nothing was
-        # restored or repaired, so it is not said to stay (deep check plan 200).
+        # restored or repaired, so it is not said to stay.
         self.assertEqual(stopped[-1], '\nStopped. Nothing was changed.')
 
     def test_a_restore_made_again_at_once_gets_a_folder_of_its_own(self):
-        # UP-13: the suggested folder was named to the minute, so a second restore within
-        # that minute was refused ("That folder already exists").
+        # The suggested folder is named to the second, so a second restore a minute later
+        # is not refused with "That folder already exists".
         self.assertRegex(recovery_wizard.stamp(), r'^\d{8}-\d{6}$')
         first = self.media / 'restored/photos-20261026-0945'
         first.mkdir(parents=True)
@@ -2087,10 +2079,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(restored[0], (usb / 'passwords/100-1', self.root / 'out'))
 
     def test_a_sealed_password_lists_password_is_asked_where_the_window_sees_it(self):
-        """Plan 147: the menu run with the setup window opened backup_secrets.py as a program
-        of its own, whose getpass went to the terminal only: the window, where the person
-        had answered every question so far, waited with none. It is asked in the menu's
-        own process now, through getpass.getpass (which the window watches)."""
+        """With the setup window open, the password is asked in the menu's own process
+        through getpass.getpass, which the window watches; a separate program's getpass
+        would ask only in the terminal and leave the window waiting."""
         self.write('hdd/backups/monthly/1700000000000000-4/manifest.json', b'{"format":"neko-maintenance-v1"}')
         self.write('hdd/backups/monthly/1700000000000000-4/secrets.tar.cms', b'sealed')
         target = self.root / 'passwords'
@@ -2116,8 +2107,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('Done. Open it with', '\n'.join(out))
 
     def test_the_lists_setup_makes_on_the_hdd_are_offered_newest_first(self):
-        """The 0.46.1 audit: the menu looked only at the monthly snapshots, so setup's newer
-        list (and the only one before the first monthly snapshot) was never offered."""
+        """The menu offers setup's own lists as well as the monthly snapshots: setup's may
+        be newer, or the only one before the first monthly snapshot."""
         self.write('hdd/backups/monthly/1700000000000000-4/manifest.json', b'{"format":"neko-maintenance-v1"}')
         self.write('hdd/backups/monthly/1700000000000000-4/secrets.tar.cms', b'older')
         self.write('hdd/backups/password-lists/1800000000000000-0/manifest.json', b'{"format":"neko-maintenance-v1"}')
@@ -2127,7 +2118,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('(made by setup)', runs[0][1])
 
     def test_a_newer_list_on_the_usb_drive_is_offered_first(self):
-        """The review of 0.46.1: with any list on the HDD, the USB drive was not looked at."""
+        """The USB drive is looked at even when the HDD has a list."""
         self.write('hdd/backups/monthly/1700000000000000-4/manifest.json', b'{"format":"neko-maintenance-v1"}')
         self.write('hdd/backups/monthly/1700000000000000-4/secrets.tar.cms', b'older')
         self.write('usb/passwords/1750000000000000-0/manifest.json', b'{"format":"neko-maintenance-v1"}')
@@ -2143,8 +2134,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(restored[0][0], self.root / 'usb/passwords/1750000000000000-0')
 
     def test_a_busy_usb_drive_never_hides_the_hdds_lists(self):
-        """The audit of 0.46.2: the weekly copy holding the USB drive stopped the restore of a
-        list that is on the HDD."""
+        """The weekly copy holding the USB drive does not stop the restore of a list that is
+        on the HDD."""
         self.write('hdd/backups/monthly/1700000000000000-4/manifest.json', b'{"format":"neko-maintenance-v1"}')
         self.write('hdd/backups/monthly/1700000000000000-4/secrets.tar.cms', b'sealed')
         restored, out = [], []
@@ -2172,7 +2163,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs['timeout'], 30)
 
     def test_a_backup_drive_already_mounted_is_checked_to_be_the_nas_disk_setup_chose(self):
-        """The review of 0.46.3: a drive mounted there already skipped the WWN check."""
+        """A drive mounted there already still goes through the WWN check."""
         config = {
             **self.config,
             'photos': {'external_backup_uuid': 'usb-11111', 'external_backup_network': {'wwn': '0xgood'}},
@@ -2187,8 +2178,8 @@ class RecoveryWizardTests(unittest.TestCase):
                 usb.open()
 
     def test_another_drive_mounted_at_the_usb_drives_folder_is_not_read(self):
-        """Deep check plan 288: with the UUID check of a drive mounted there already taken
-        out, every test still passed: a restore would read another drive's files."""
+        """A drive mounted there already is checked by UUID: otherwise a restore would read
+        another drive's files."""
         config = {**self.config, 'photos': {'external_backup_uuid': 'usb-11111'}}
         with (
             mock.patch.object(recovery_wizard.subprocess, 'run', return_value=mock.Mock(returncode=0)),
@@ -2197,7 +2188,7 @@ class RecoveryWizardTests(unittest.TestCase):
             self.assertIsNone(recovery_wizard.Usb(config).open())
 
     def test_the_usb_drive_is_not_opened_while_the_weekly_copy_holds_it(self):
-        """Deep check plan 288: with the lock taken out, every test still passed."""
+        """The weekly copy's lock keeps the restore off the USB drive while it works."""
         import fcntl
 
         config = {**self.config, 'photos': {'external_backup_uuid': 'usb-11111'}}
@@ -2210,8 +2201,8 @@ class RecoveryWizardTests(unittest.TestCase):
                         pass
 
     def test_the_wwn_check_looks_at_the_mounted_device_not_the_uuids_link(self):
-        """The review of 0.47.0: with two LUNs of one filesystem UUID, the by-uuid link names
-        only one of them, so a copy mounted by hand passed when the link named the right disk."""
+        """With two LUNs of one filesystem UUID the by-uuid link names only one of them, so
+        the WWN check reads the device actually mounted, not the link."""
         config = {
             **self.config,
             'photos': {'external_backup_uuid': 'usb-11111', 'external_backup_network': {'wwn': '0xgood'}},
@@ -2229,9 +2220,9 @@ class RecoveryWizardTests(unittest.TestCase):
                 usb.open()
 
     def test_a_mistyped_backup_password_is_said_as_such_not_as_a_missing_list(self):
-        """Deep check 688, on loop drives: the wrong password's error was caught as the USB
-        drive's, so the menu said "The USB drive is not looked at: Wrong password ..." and
-        then "No password list on the HDD, nor on the USB drive" of the list just opened."""
+        """A wrong password is said as a wrong password, not mistaken for a USB drive that
+        could not be read and then reported as "No password list on the HDD, nor on the
+        USB drive"."""
         usb = self.root / 'usb'
         self.write('usb/passwords/100-1/manifest.json', b'{"format":"neko-maintenance-v1"}')
         self.write('usb/passwords/100-1/secrets.tar.cms', b'sealed')
@@ -2274,9 +2265,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn('run the restore again', str(caught.exception))
 
     def test_a_drive_that_fills_up_is_said_the_same_for_the_newest_versions_and_leaves_no_cut_off_file(self):
-        """Seen restoring photos onto a small drive that filled up: the recommended choice
-        (only the newest version of each file) said "[Errno 28] No space left on device",
-        and the file being written when it filled stayed there, cut off, under its own name."""
+        """A restore onto a drive that fills up says so in plain words for every choice
+        (including the recommended "newest version of each file"), not "[Errno 28]", and
+        leaves no cut-off file under its own name."""
         import errno
 
         self.write('src/a.txt', b'a' * 600)
@@ -2308,8 +2299,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(left[0].read_bytes(), (self.root / 'src' / left[0].name).read_bytes())
 
     def test_a_new_folder_typed_with_its_home_or_quotes_is_taken(self):
-        """Deep check 481: "~/restored" and a quoted path were "Please type a full path
-        starting with /" (the menu runs as root, through sudo)."""
+        """A folder typed as "~/restored" (the home of the person behind sudo) or in quotes is
+        taken, not refused as "not a full path"."""
         import pwd
 
         home = pwd.getpwnam('nobody').pw_dir.rstrip('/')
@@ -2320,7 +2311,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(got, Path('/media/ana/USB/restored'))
 
     def test_one_file_with_several_versions_is_said_as_one(self):
-        """Deep check 485: "1 files had more than one version; you get the newest of each"."""
+        """One file with several versions is said in the singular, never "1 files"."""
         self.write('src/report.txt', b'first')
         self.write('src/report.neko-20261022T120000Z.txt', b'second')
         self.write('src/.report.txt.neko-latest', b'report.neko-20261022T120000Z.txt')
@@ -2369,9 +2360,8 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual((target / 'secrets/accounts/APP-CREDENTIALS.txt').read_bytes(), b'jellyfin: admin / pw')
         self.assertFalse((target / 'appdata').exists())  # only the password list
 
-        # Review of 0.51.3: the archive was checked, then unpacked by name, so one replaced
-        # in between (another job writing to the HDD) was unpacked unchecked, with "Done".
-        # Here it is replaced as soon as its checksum has been read.
+        # The archive unpacked must be the one checked, not one another job replaced in
+        # between. Here it is replaced as soon as its checksum has been read.
         changed = good.replace(b'admin / pw', b'admin / XX')
         swapped = []
 
@@ -2419,9 +2409,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertFalse((target / '.unpacking').exists())
 
     def test_a_snapshot_without_a_backup_key_gives_back_the_apps_password_files_too(self):
-        """Review of 0.51.3: the menu promises the list "and the apps' own password files",
-        and the Nextcloud guide sends you there for the old config.php, but from a snapshot
-        made without a backup key only secrets/accounts was taken out of data.tar."""
+        """The menu promises the list "and the apps' own password files" (the Nextcloud
+        guide sends you there for the old config.php): a snapshot made without a backup
+        key gives back those files too, not only secrets/accounts."""
         import hashlib
         import tarfile
 
@@ -2482,9 +2472,9 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertTrue((target / 'secrets/accounts/APP-CREDENTIALS.txt').is_file())
         self.assertNotIn('password files are there too', '\n'.join(out))
 
-        # Review of 0.52: on a PC in German, tar says the missing .env is "Nicht im Archiv
-        # gefunden", which was not read as "not there": the list was refused as damaged. A
-        # stand-in tar speaks German unless told LC_ALL=C (this PC has no German tar).
+        # On a PC in German, tar says a missing .env is "Nicht im Archiv gefunden": that must
+        # still read as "not there", not as a damaged list. A stand-in tar speaks German
+        # unless told LC_ALL=C (this PC has no German tar).
         tools = self.root / 'german-tar'
         tools.mkdir()
         (tools / 'tar').write_text(
@@ -2521,10 +2511,9 @@ class RecoveryWizardTests(unittest.TestCase):
             self.assertTrue(any('Pressing Enter alone never approves anything' in line for line in out))
 
     def test_a_fresh_download_without_settings_says_so_not_that_a_drive_is_away(self):
-        """Plan 148, run for real on a release folder from git with nothing set up: the menu
-        took the release's own config.json (no drive in it) and said of the HDD plugged in
-        "The HDD is not mounted at /mnt/nekoserver-media ... Connect it (or restart the PC)",
-        then "No photo backup found"."""
+        """A release folder from git with nothing set up: the menu says there are no
+        settings yet, rather than reading the release's own config.json and calling a
+        plugged-in HDD not mounted."""
         import wizard
 
         release = self.root / 'nekoserver'
@@ -2545,10 +2534,9 @@ class RecoveryWizardTests(unittest.TestCase):
 
 
 class RestoreDestinationTests(unittest.TestCase):
-    """The owner's review of 0.41.4: the restore folder checked once, then each file written
-    by its path again, so a destination unmounted or replaced mid-restore got the rest of
-    the files (the empty folder on the system disk, or the other drive), and the restore
-    still said they were all restored and verified."""
+    """A restore destination unmounted or replaced mid-restore gets none of the remaining
+    files (they would land on the system disk or another drive), and the restore does not
+    claim they were all restored and verified."""
 
     def setUp(self):
         roomy_drive(self)

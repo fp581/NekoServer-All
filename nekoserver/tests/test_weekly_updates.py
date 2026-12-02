@@ -1,4 +1,4 @@
-"""0.42.0: app updates leave the monthly run. A daily check finds new versions, the weekly
+"""App updates are not part of the monthly run. A daily check finds new versions, the weekly
 update night installs each app's version once it has settled (one app at a time, a
 snapshot of it first, checks after, undone on failure), "Update now" on the dashboard
 goes through the same steps, and the monthly run is a check of every backup copy."""
@@ -211,14 +211,13 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(proved.call_args.kwargs, {'quarantined': True})
 
     def test_a_nextcloud_account_name_with_a_space_is_checked_too(self):
-        # The audit of 0.45.6: the command filter refused "Mary Smith", so the update's
-        # login check could not run for that administrator.
+        # The command filter takes a name with a space ("Mary Smith"), or the update's login
+        # check cannot run for that administrator.
         import re
 
         for word in ('Mary Smith', "o'brien", '--', 'twofactorauth:state'):
             self.assertTrue(re.fullmatch(account_setup.ARGUMENT, word), word)
-        # 0.45.8: names Nextcloud and setup accept but the filter refused (the first
-        # character); every name the account check accepts passes it.
+        # Every name the account check accepts (whatever its first character) passes it.
         import account_store
 
         for word in ('.alice', '_admin', '@home', "'tis", 'a.b'):

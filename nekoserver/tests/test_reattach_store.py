@@ -108,10 +108,8 @@ class ReattachDefaultStoreTests(unittest.TestCase):
             self.preview()
 
     def test_settings_of_another_server_are_refused_with_what_differs_and_what_to_use(self):
-        """Plan 149, run for real on two ext4 images with another server's settings: the
-        refusals said only "Recovery checkpoint storage differs", "Recovery media UID/GID
-        differs; no automatic ownership changes" and "Preserved installer storage
-        configuration differs", naming neither what differs nor which settings to use."""
+        """A store reattached with another server's settings: each refusal names what differs
+        and which settings to use, not only "Recovery checkpoint storage differs"."""
         kept = '/bundle/config.json'
         other = {**self.config, 'storage': {'data_ssd': {'uuid': 'bbbb-2222'}}}
         with self.assertRaises(RuntimeError) as drives:

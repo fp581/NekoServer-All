@@ -31,7 +31,7 @@ class TailscaleHelpTests(unittest.TestCase):
         words = help_['words']
         self.assertIn("Let Amy reach this server (Tailscale)", words)
         self.assertIn('Share this server with Amy', words)
-        # The name the Machines list shows, not the full address (seen on the VMs).
+        # The name the Machines list shows, not the full address.
         self.assertIn('find nest-box,', words)
         self.assertNotIn('ts.net', words)
         self.assertIn('amy@example.org', words)

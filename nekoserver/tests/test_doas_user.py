@@ -1,6 +1,6 @@
-"""Deep check 298: a tool started with doas (doas python3 migrate.py) read SUDO_USER
-alone, which doas does not set, so it took the server for nobody's or the "neko" account.
-install.sh took DOAS_USER over; now every tool does (neko_common.adopt_doas_user)."""
+"""A tool started with doas (doas python3 migrate.py) reads DOAS_USER as well as SUDO_USER,
+which doas does not set; otherwise it takes the server for nobody's or the "neko" account.
+install.sh and every tool do so (neko_common.adopt_doas_user)."""
 
 import os
 import pwd
