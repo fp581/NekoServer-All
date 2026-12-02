@@ -197,3 +197,11 @@ A check on GitHub (the "Release channel" job) marks each new release as its tag 
 - Storage and the NAS: [STORAGE.md](nekoserver/STORAGE.md) · Recovery: [RECOVERY.md](nekoserver/RECOVERY.md)
 - How support for another Linux family is added: [PORTING.md](nekoserver/PORTING.md)
 - Every change is tested automatically. The tests simulate the hardware, so try a full round on your own PC (play a video, upload a photo, restore a file) before trusting it with your only copy of anything.
+
+## Licence
+
+NekoServer is free software under the **GNU General Public License, version 3** ([LICENSE](LICENSE)). Copyright © 2026 fp581 and NekoServer's contributors.
+
+In plain words: you may use it, study it, change it and share it, also for money. When you share it, changed or not, you give the people who receive it the source code and the same freedoms, under the same licence. Nobody may turn it into a closed product. It comes with no warranty.
+
+What NekoServer bundles from others keeps its own licence: the Rust libraries of the background program ([THIRD-PARTY-NOTICES.md](nekoserver/runtime/THIRD-PARTY-NOTICES.md): MIT, Apache-2.0, BSD and public domain) and the dashboard's Atkinson Hyperlegible font ([SIL Open Font License](nekoserver/dashboard/ATKINSON-LICENSE.txt)). The apps NekoServer sets up (Jellyfin, Immich, Nextcloud and the others) are downloaded from their own projects, under their own licences.
