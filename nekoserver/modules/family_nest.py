@@ -277,13 +277,18 @@ def planned(host, client):
 
 
 def start_service(ctx, address, manifest, auth):
-    """The backup service (rest-server) on this server's Tailscale address only."""
+    """The backup service (rest-server), in the network of the nest's own Tailscale
+    machine, and on this server's Tailscale address for slots paired before."""
     template = (Path(__file__).resolve().parents[1] / 'compose' / 'family-nest.yaml').read_text(encoding='utf-8')
+    # Who the nest machine is in Tailscale: kept, so it stays the same machine.
+    machine = auth.parent / 'tailscale'
+    ensure_directory(machine, 0o700)
     values = {
         'NEST_BIND': address,
         'NEST_PORT': str(NEST['port']),
         'NEST_MOUNTS': NEST['mounts'],
         'NEST_AUTH': str(auth),
+        'NEST_TAILSCALE': str(machine),
     }
     atomic_write(manifest, render(template, values), 0o600)
     auth_file = auth / '.htpasswd'

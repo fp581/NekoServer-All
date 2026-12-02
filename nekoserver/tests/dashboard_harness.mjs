@@ -107,7 +107,8 @@ const DETAILED = new Set([
   'nestReach',
   'nestShare',
   'nestLast',
-  'nestVisible'
+  'nestVisible',
+  'nestMachine'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -129,7 +130,8 @@ const ASK_PAGE = [
   'nestReachHelp',
   'nestShareHelp',
   'nestLastBackup',
-  'nestVisibleHelp'
+  'nestVisibleHelp',
+  'nestMachineCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -341,6 +343,7 @@ function keptPage() {
       parentElement: null,
       children: [],
       clicked: null,
+      dataset: {}, // keyed() names a control here
       append(...added) {
         for (const given of added) {
           // A string is a text node (longText puts one between its parts).
@@ -691,6 +694,12 @@ SPECIAL.nestLast = ({ host, slot }) => {
 SPECIAL.nestVisible = nest => {
   keptPage();
   return shown(app.nestVisibleHelp(nest));
+};
+
+// The nest machine's card: the host part of the page's state.
+SPECIAL.nestMachine = host => {
+  keptPage();
+  return helpShown(app.nestMachineCard(host));
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

@@ -61,6 +61,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_kit_drives" => kit_drives(cfg),
         "nest_kit_save" => kit_save(&place, cfg, request),
         "nest_kit_text" => kit_text(&place),
+        "nest_machine_sign_in" => machine_sign_in(&place),
         _ => return refuse("Request not supported"),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
@@ -140,12 +141,35 @@ fn job_at_work(job: &str) -> bool {
     matches!(said.trim(), "active" | "activating" | "reloading")
 }
 
+/// "Sign the nest in to Tailscale": the nest machine asks Tailscale for a sign-in link,
+/// which the page then shows (machine::status). Nothing to do once it is signed in.
+fn machine_sign_in(place: &Place) -> Result<Value> {
+    if !place.host_enabled() {
+        return Err(Error::new("This server does not keep family backups"));
+    }
+    if super::machine::status()["state"] != "on" {
+        super::machine::ask_sign_in(place.settings["host"]["host_name"].as_str().unwrap_or(""))?;
+    }
+    Ok(state(place))
+}
+
+/// The address a slot's family member reaches: the nest machine's for a slot invited
+/// there (its access rule names it), else this server's own.
+fn slot_address(slot: &Value, server: &str, machine: &Value) -> String {
+    match machine["address"].as_str() {
+        Some(nest) if slot["own_machine"] == true && machine["state"] == "on" => nest.to_string(),
+        _ => server.to_string(),
+    }
+}
+
 /// Everything the page shows.
 pub fn state(place: &Place) -> Value {
     let host = place.host_enabled().then(|| {
         let address = place.settings["host"]["address"].as_str().unwrap_or("");
         let port = super::port();
         let maintenance = read(&place.host_file("maintenance.json"));
+        // Asked once: it is a `docker exec`.
+        let machine = super::machine::status();
         let slots: Vec<Value> = host::slots(place)
             .into_iter()
             .map(|slot| {
@@ -158,7 +182,8 @@ pub fn state(place: &Place) -> Value {
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
                     "invite_waiting": host::invite_file(place, &id).exists(),
-                    "policy": host::policy(slot["login"].as_str().unwrap_or(""), address, port),
+                    "own_machine": slot["own_machine"] == true,
+                    "policy": host::policy(slot["login"].as_str().unwrap_or(""), &slot_address(&slot, address, &machine), port),
                 })
             })
             .collect();
@@ -173,6 +198,9 @@ pub fn state(place: &Place) -> Value {
             .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
             "late_after": host::LATE_AFTER,
+            // The nest's own Tailscale machine: shared with a family member, it lets them
+            // reach the backup service only (docs/AFTER-2.0.md idea 1).
+            "machine": machine,
             "room_gb": room_gb,
             "address_changed": read(&place.host_file("address.json"))["now"],
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],

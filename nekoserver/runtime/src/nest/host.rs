@@ -192,6 +192,22 @@ pub fn room(path: &Path) -> Result<(u64, u64)> {
     ))
 }
 
+/// Where family members reach the backup service, for a new invite: the nest's own
+/// Tailscale machine once it is signed in (sharing it lets them reach the backup service
+/// only), else this server's own address as before. (address, Tailscale name, whether
+/// it is the nest's own machine.)
+pub fn reached_at(place: &Place) -> (String, String, bool) {
+    reached_from(&super::machine::status(), &place.settings["host"])
+}
+
+fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    match (machine["state"].as_str(), machine["address"].as_str()) {
+        (Some("on"), Some(address)) => (address.to_string(), text(&machine["host_name"]), true),
+        _ => (text(&host["address"]), text(&host["host_name"]), false),
+    }
+}
+
 /// A slot's use, for the page: used, size, share, and whether it is nearly full (95%).
 pub fn usage(place: &Place, slot: &str) -> Value {
     let mount = mount_of(place, slot);
@@ -534,9 +550,10 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
     htpasswd.push(slot.to_string());
     tool(&htpasswd, &format!("{password}\n"), 120)?;
     start_service(place)?;
+    let (address, host_name, own_machine) = reached_at(place);
     let invite = Invite {
-        address: host["address"].as_str().unwrap_or("").to_string(),
-        host_name: host["host_name"].as_str().unwrap_or("").to_string(),
+        address,
+        host_name,
         port: u16::try_from(host["port"].as_u64().unwrap_or(super::port() as u64))
             .unwrap_or(super::port()),
         user: slot.to_string(),
@@ -554,6 +571,8 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
         let entry = json!({
             "id": slot, "name": request.name, "quota_gb": request.quota_gb, "login": request.login,
             "created": super::now(),
+            // Invited at the nest's own Tailscale machine: sharing that machine is enough.
+            "own_machine": own_machine,
             "retention": {"daily": DEFAULT_RETENTION.0, "weekly": DEFAULT_RETENTION.1, "monthly": DEFAULT_RETENTION.2},
         });
         match all["slots"].as_array_mut() {
@@ -1080,5 +1099,30 @@ mod tests {
         assert!(!late(written, written + LATE_AFTER - 1));
         assert!(late(written, written + LATE_AFTER));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_invite_names_the_nest_machine_once_it_is_signed_in() {
+        let host = json!({"address": "100.122.164.7", "host_name": "nekotest.tail4772a4.ts.net"});
+        let on = json!({"state": "on", "address": "100.110.79.102", "host_name": "nekotest-nest-1.tail4772a4.ts.net"});
+        assert_eq!(
+            reached_from(&on, &host),
+            (
+                "100.110.79.102".into(),
+                "nekotest-nest-1.tail4772a4.ts.net".into(),
+                true
+            )
+        );
+        // Not signed in yet (or no container): this server's own address, as before.
+        for machine in [json!({"state": "sign_in"}), json!({"state": "off"})] {
+            assert_eq!(
+                reached_from(&machine, &host),
+                (
+                    "100.122.164.7".into(),
+                    "nekotest.tail4772a4.ts.net".into(),
+                    false
+                )
+            );
+        }
     }
 }

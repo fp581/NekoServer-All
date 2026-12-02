@@ -1015,6 +1015,7 @@ fn control(
             "nest-kit-drives" => "nest_kit_drives",
             "nest-kit-save" => "nest_kit_save",
             "nest-kit-text" => "nest_kit_text",
+            "nest-machine-sign-in" => "nest_machine_sign_in",
             _ => return Err("E40"),
         },
         _ => return Err("E42"),

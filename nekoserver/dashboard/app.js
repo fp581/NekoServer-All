@@ -3623,6 +3623,61 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
+/* The nest's own Tailscale machine (2.1, docs/AFTER-2.0.md idea 1): signed in once by the
+   owner, it is what family members are given. Shared with them, it lets them reach the
+   backup service and nothing else of this server, with no access rule. */
+function nestMachineCard(h) {
+  const m = object(h.machine);
+  const card = el('article', 'card');
+  const on = m.state === 'on';
+  card.append(cardHeading('The nest on Tailscale', badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
+  if (on) {
+    card.append(
+      el(
+        'p',
+        '',
+        'Family members reach this nest at ' +
+          text(m.name, 'its own Tailscale machine') +
+          (m.address ? ' (' + text(m.address) + ')' : '') +
+          ', a Tailscale machine of its own that runs only the backup service. New invites name it; share it with each family member (their slot says how).'
+      )
+    );
+    return card;
+  }
+  if (m.state === 'off' || m.state === 'starting') {
+    card.append(
+      el(
+        'p',
+        '',
+        m.state === 'off'
+          ? 'The nest’s Tailscale machine is not running: run setup again (sudo bash install.sh) to start it.'
+          : 'The nest’s Tailscale machine is starting. Look again in a minute.'
+      )
+    );
+    return card;
+  }
+  card.append(
+    el(
+      'p',
+      '',
+      'Give the nest a Tailscale machine of its own, once. Family members are then given that machine, which runs only the backup service: nothing else of this server is shared, and no access rule is needed.'
+    )
+  );
+  if (m.link) {
+    card.append(
+      hint('Open the link, sign in with the Tailscale account this server uses, and press Connect.'),
+      outsideLink('Sign the nest in to Tailscale', text(m.link))
+    );
+  } else {
+    card.append(
+      keyed(
+        button('Sign the nest in to Tailscale', () => void nestAsk('nest-machine-sign-in'), 'button small'),
+        'nest-machine-sign-in'
+      )
+    );
+  }
+  return card;
+}
 /* Tailscale's admin console, where the nest's owner shares this server and adds the rule. */
 const TAILSCALE_MACHINES = 'https://login.tailscale.com/admin/machines';
 const TAILSCALE_ACCESS = 'https://login.tailscale.com/admin/acls/file';
@@ -3630,6 +3685,47 @@ const TAILSCALE_ACCESS = 'https://login.tailscale.com/admin/acls/file';
    address "nekotest.tail4772a4.ts.net". */
 function machineName(name) {
   return text(name).split('.')[0];
+}
+/* A slot invited at the nest's own machine: one step, share that machine. With a strict
+   Tailscale policy (only your own devices by default), one rule is still needed: it is
+   folded away below, with its Copy button. */
+function nestMachineShareHelp(slot, machine) {
+  const who = text(slot.name, 'the family member');
+  const name = text(machine.name, 'the nest machine');
+  const box = el('details');
+  box.open = !(Number(object(slot.usage).used) > 64e6);
+  const rule = el('details');
+  rule.append(
+    el('summary', '', 'Only if your Tailscale policy is strict'),
+    hint(
+      'A new Tailscale account lets everyone shared with reach the machines shared with them, so this needs nothing. If you changed your policy so shared-in people reach only what a rule allows, add this rule in Access controls:'
+    ),
+    commandBox(text(slot.policy)),
+    outsideLink('Open Access controls', TAILSCALE_ACCESS)
+  );
+  box.append(
+    el('summary', '', 'Let ' + who + ' reach this nest (Tailscale)'),
+    el(
+      'p',
+      '',
+      'Share ' +
+        name +
+        ' with ' +
+        who +
+        '. In Machines, find ' +
+        name +
+        ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
+        (text(slot.login) || who + '\u2019s Tailscale login (their email)') +
+        '. ' +
+        sentenceStart(who) +
+        ' must accept it in their own Tailscale account. ' +
+        name +
+        ' runs only the backup service, so nothing else of this server is shared.'
+    ),
+    outsideLink('Open Machines', TAILSCALE_MACHINES),
+    rule
+  );
+  return box;
 }
 /* A name at the start of a sentence: "the family member" becomes "The family member". */
 function sentenceStart(words) {
@@ -3646,6 +3742,10 @@ function outsideLink(label, address) {
    share (their Tailscale login, and that they must accept it) and the access rule (with
    its Copy button). Open until backups have come in, then folded away. */
 function nestReachHelp(h, slot) {
+  const machine = object(h.machine);
+  if (slot.own_machine === true && machine.state === 'on') {
+    return nestMachineShareHelp(slot, machine);
+  }
   const who = text(slot.name, 'the family member');
   const login = text(slot.login);
   const box = el('details');
@@ -3825,6 +3925,7 @@ function renderNest() {
   if (h) {
     nodes.push(
       el('h3', '', 'Family backups kept here'),
+      nestMachineCard(h),
       nestNewSlotCard(h),
       ...list(h.slots).map(slot => nestSlotCard(h, slot)),
       nestHostCard(h)

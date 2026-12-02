@@ -136,3 +136,42 @@ class WhatTheNestSeesTests(unittest.TestCase):
         self.assertIn('Their server keeps a key only to remove your old backups; using it would take', flat)
         [words] = page(('nestVisible', {}))
         self.assertIn('Their server keeps a key only to remove your old backups; using it would take', words)
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class NestMachineTests(unittest.TestCase):
+    """The nest as its own Tailscale machine (docs/AFTER-2.0.md idea 1): signed in once
+    from its card, then a slot invited there needs one step, sharing that machine."""
+
+    ON = {'state': 'on', 'name': 'nekotest-nest-1', 'address': '100.110.79.102'}
+
+    def test_a_nest_not_signed_in_offers_the_sign_in_and_then_tailscale_s_link(self):
+        asked, linked = page(
+            ('nestMachine', {'machine': {'state': 'sign_in'}}),
+            ('nestMachine', {'machine': {'state': 'sign_in', 'link': 'https://login.tailscale.com/a/abc'}}),
+        )
+        self.assertIn('Sign the nest in to Tailscale', asked['words'])
+        self.assertEqual(asked['links'], [])
+        self.assertEqual(linked['links'], ['https://login.tailscale.com/a/abc'])
+        self.assertIn('press Connect', linked['words'])
+
+    def test_a_signed_in_nest_names_the_machine_tailscale_gave_it(self):
+        [card] = page(('nestMachine', {'machine': self.ON}))
+        self.assertIn('nekotest-nest-1 (100.110.79.102)', card['words'])
+        self.assertIn('runs only the backup service', card['words'])
+
+    def test_a_slot_invited_at_the_nest_machine_needs_one_step(self):
+        slot = {'name': 'Amy', 'login': 'amy@example.org', 'policy': RULE, 'own_machine': True, 'usage': {}}
+        [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
+        words = help_['words']
+        self.assertIn('Share nekotest-nest-1 with Amy', words)
+        self.assertIn('Amy must accept it', words)
+        self.assertIn('nothing else of this server is shared', words)
+        self.assertNotIn('2. ', words)  # no second step
+        self.assertIn('Only if your Tailscale policy is strict', words)
+
+    def test_a_slot_invited_before_keeps_the_two_steps(self):
+        slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
+        [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
+        self.assertIn('1. Share this server with Amy', help_['words'])
+        self.assertIn('2. Let only Amy reach the backup service', help_['words'])
