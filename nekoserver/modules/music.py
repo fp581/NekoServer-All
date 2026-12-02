@@ -48,7 +48,7 @@ def run(ctx):
             raise RuntimeError('Music listener setup failed; credentials/configuration preserved')
         result = music_client.check(ctx.config)
     atomic_json(Path(ctx.config['data_mount']) / 'reports/music-setup.json', result)
-    # Lidarr only while it is set up (sweep J05: it was said with Lidarr taken out).
+    # Lidarr is named only while it is set up.
     lidarr = '; Lidarr imports into the same folder' if 'lidarr' in media_services(ctx.config) else ''
     ctx.log(
         f'Music uses {music_library(ctx.config)} read-only{lidarr}. Music gateway: the HTTPS address setup printed for Music (port 8446 unless another program had it; the phone setup page lists it). Phone/desktop client login and real playback remain acceptance steps.'
@@ -69,8 +69,8 @@ OWN_FOLDER = 'Your own music folder is not in Navidrome yet: {why}. Run setup ag
 def own_folder(ctx):
     """Navidrome's library for the music folder the person already had, used where it is:
     made here, by the step that runs whenever Navidrome is set up. Returns why it is not
-    there yet, or None. (Review of 0.51.2: it was made where Jellyfin's libraries are, so
-    a server with Movies and shows switched off never got it.)"""
+    there yet, or None. Made here, not with Jellyfin's libraries, so a server with Movies
+    and shows switched off gets it too."""
     rows = existing_page.music_libraries(ctx.config, True)
     for row in rows:
         ctx.log('Music: your own music folder in Navidrome: ' + row['status'])

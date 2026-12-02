@@ -1,7 +1,7 @@
-"""What lives on which drive: the one table every part of NekoServer reads (0.50.0).
+"""What lives on which drive: the one table every part of NekoServer reads.
 
 The person chooses, row by row, the drive something is installed on and the drive its
-data is on (the design is in the plans folder, 0.50.0-placement-design.md):
+data is on:
 
     NekoServer itself and everything else   installed on
     Photos (Immich)                         installed on, its photos on
@@ -162,7 +162,7 @@ def derived_drives(config):
         record = storage.get(key)
         if isinstance(record, dict) and record.get('uuid'):
             drives[name] = {k: record[k] for k in ('uuid', 'fstype', 'network', 'subvolume', 'folder') if record.get(k)}
-    # Every other drive listed under "storage" (0.50.0), by the name it has there.
+    # Every other drive listed under "storage", by the name it has there.
     for name, record in extra_drives(config).items():
         drives[name] = {k: record[k] for k in ('uuid', 'fstype', 'network', 'subvolume', 'folder') if record.get(k)}
     photos = config.get('photos', {})

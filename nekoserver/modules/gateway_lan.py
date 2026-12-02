@@ -43,7 +43,7 @@ def move_units(data, settings=None):
 
 
 def follow_moves(ctx, run=subprocess.run):
-    """The job switched on (1.1.0): a home-network address that changes is followed without
+    """The job switched on: a home-network address that changes is followed without
     anyone running setup."""
     data = safe_path(ctx.config['data_mount'])
     units = move_units(data, getattr(ctx, 'original_config_path', None))

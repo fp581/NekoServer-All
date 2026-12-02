@@ -31,8 +31,7 @@ DOCKER_DOWN = (
 
 def docker_running(run=subprocess.run):
     """Docker answers: the apps this step connects run in it. Asked first, so a Docker
-    that is down is said as that, with its fix, instead of each app as "unavailable"
-    (seen on the 0.50.0 gate with Docker stopped)."""
+    that is down is said as that, with its fix, instead of each app as "unavailable"."""
     try:
         done = run(
             ['docker', 'info', '--format', '{{.ServerVersion}}'],
@@ -73,13 +72,12 @@ def connecting(ctx, settings, cmd):
 
 def connected_without_you(ctx, settings, cmd):
     """Nobody at a terminal, and connecting the apps was never finished: an upgrade from
-    the dashboard or on the update night, of a server whose earlier release left it (1.0.0
-    could not add the sites behind Cloudflare). The connecting program runs as at a
-    terminal, with the download sources' answer kept or the recommended ones, and asks
-    nothing: what only a person can give (the TMDB key, a site's login) waits for the
-    dashboard or the next run at a terminal, and never holds the step up. Before 1.2.3
-    this said to run setup at a terminal, and the upgrade was not finished until then.
-    Returns its exit code."""
+    the dashboard or on the update night, of a server an earlier release left that way
+    (one that could not add the sites behind Cloudflare, say). The connecting program
+    runs as at a terminal, with the download sources' answer kept or the recommended ones,
+    and asks nothing: what only a person can give (the TMDB key, a site's login) waits for
+    the dashboard or the next run at a terminal, and never holds the step or the upgrade
+    up. Returns its exit code."""
     cmd = connecting(ctx, settings, cmd)
     if settings.get('configure_indexers', True) and 'prowlarr' in media_services(ctx.config):
         cmd += ['--indexers', '--no-picker']
@@ -95,11 +93,11 @@ def connected_with_you(ctx, settings, cmd):
     cmd = connecting(ctx, settings, cmd)
     services = media_services(ctx.config)
     # Media a person already has is asked on setup's storage page (existing_page.py),
-    # used where it is or copied: the connecting step no longer asks for "sources".
+    # used where it is or copied: the connecting step does not ask for "sources".
     optional = []
     if settings.get('configure_indexers', True) and 'prowlarr' in services:
         optional.append('indexers')
-    # The playback test is not one of them any more: it is never asked during the run
+    # The playback test is not one of them: it is never asked during the run
     # (witness_playback), so it is no reason to ask "ask them again?".
     ctx.optional_kept = guided_setup.optional_kept(ctx, optional)
     # The download sources step runs either way: with last time's answer kept it asks
@@ -155,20 +153,19 @@ def run(ctx):
         result = subprocess.run([*cmd, '--report-only'], check=False).returncode
         if not result and not connected_before(ctx):
             # The check without a terminal sees the apps answer, not the connections
-            # between them: an unfinished step is never passed on it alone (seen on a VM
-            # upgraded from 0.47.6: this step passed, with Lidarr's music folder still
-            # missing). The connections are made here instead (1.2.3).
+            # between them: an unfinished step is never passed on it alone (Lidarr's music
+            # folder can still be missing). The connections are made here instead.
             result = connected_without_you(ctx, settings, cmd)
         sources_without_a_terminal(ctx, settings, release / 'media-connect.py', config)
         # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:
-        # they are set up without a terminal too (1.0.1; an upgrade or a run from the
-        # weekly update never did, and a server set up before them never got them).
+        # they are set up without a terminal too, so an upgrade or a run from the weekly
+        # update gives them to a server set up before they existed.
         extras_said(ctx, extras_without_a_terminal(ctx, settings))
     remove_stale(ctx, release, config)
     if result:
         # Something to fix, said with its reason: a row of the finishing page, never a
-        # question here (the user: nothing is asked after the one approval that does not
-        # need the running server). What is left is finished in the apps; the step's
+        # question here: nothing is asked after the one approval that does not need the
+        # running server. What is left is finished in the apps; the step's
         # Retry, or setup run again, checks it.
         why = first_problem(ctx.config)
         ctx.log('Media deployed; connecting the apps is not finished: ' + why)
@@ -266,8 +263,8 @@ def remove_stale(ctx, release, config):
     would show errors about it for good. Only connections setup made are removed (by
     their name and where they point); never a problem for this step, only said.
     An app whose group was switched off (Music, say) is stopped the same way while it
-    stays in the list, so it counts as taken out: Prowlarr kept its link to the stopped
-    Lidarr and warned about it for good (deep check 750)."""
+    stays in the list, so it counts as taken out: otherwise Prowlarr would keep its link
+    to the stopped Lidarr and warn about it for good."""
     services = media_services(ctx.config)
     compose = Path(ctx.config['data_mount']) / 'compose'
     removed = [a for a in CONNECTED if a not in services and (compose / a / 'compose.yaml').is_file()]
@@ -291,9 +288,8 @@ def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run
     answer was kept: Byparr set up as Prowlarr's proxy, a site Cloudflare turned away tried
     once more through it, the recommended sources Prowlarr lacks left for the dashboard's
     question, and Jellyfin's streaming given the list. An upgrade started from the
-    dashboard, or on the update night, runs setup without a terminal; it never ran there,
-    so a server upgraded to 1.2 that way had Byparr running and Prowlarr never using it
-    (the user, upgraded from 1.0.0)."""
+    dashboard, or on the update night, runs setup without a terminal, so this runs there
+    too: otherwise Byparr would run with Prowlarr never using it."""
     if not settings.get('configure_indexers', True) or 'prowlarr' not in media_services(ctx.config):
         return
     from recovery_tools import lock
@@ -309,8 +305,8 @@ def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run
 
 
 # Extras that never hold setup up (media_readiness.REPORTED_ONLY), and what each is to the
-# person: one that is not on is said with its reason (1.0.1: it was a line of a report
-# nobody was shown, so "search in Jellyfin finds nothing new" came with no word of why).
+# person: one that is not on is said with its reason, so "search in Jellyfin finds
+# nothing new" never comes without a word of why.
 EXTRAS = {
     'jellyfin:search_and_request': 'Searching in Jellyfin for films and shows you do not have',
     'jellyfin:streamyfin': 'Searching in Streamyfin (the phone app) for films and shows you do not have',
@@ -417,9 +413,9 @@ PLAYBACK_LATER = (
 
 def witness_playback(ctx):
     """A real playback test is evidence only a person can give, and it never blocks
-    setup, so it is not asked during the run (1.1.0: "play something in Jellyfin" stopped
-    the run, whose server was not usable yet): it is noted as not tried yet, as a skip
-    was, and the finishing page offers it to try ("Try it") once the server is usable."""
+    setup, so it is not asked during the run (the server is not usable yet then): it is
+    noted as not tried yet, as a skip is, and the finishing page offers it to try ("Try it")
+    once the server is usable."""
     if playback_record(ctx.config).exists():
         return
     if 'jellyfin' not in media_services(ctx.config):

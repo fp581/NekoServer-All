@@ -63,7 +63,7 @@ MANIFEST = 'compose.yaml'
 # The models setup offers, smallest first: (model, its download in GB, the memory it needs
 # while it answers in GiB, what its answers are like). The memory is the model's own
 # memory (the container's anon memory, the weights and the 8192-token context, with the
-# model loaded) measured for 0.49.0, 2.2, 3.7 and 6.7 GiB, with 20 % to spare and rounded
+# model loaded) measured at 2.2, 3.7 and 6.7 GiB, with 20 % to spare and rounded
 # up; it is also the model's hard memory limit, so a model that needs more than that is
 # stopped instead of the server running out. The small one is the 4-bit build of the 2b
 # (the plain 2b tag is an 8-bit build that needs 2.9 GiB).
@@ -81,15 +81,15 @@ UNKNOWN_MODEL_GB = 7
 NAMED_MODEL_GIB = 1
 # Memory: the assistant gets only what is free with every other app running, less a
 # reserve for them to grow into (Immich's face recognition, a video being converted, a
-# backup): at least RESERVE_GIB, or RESERVE_SHARE of the memory when that is more. (The
-# 0.49.0 trial: limits worked out from the total memory alone added up to more than was
-# free, and a 6 GB server stalled under memory pressure while the model loaded.)
+# backup): at least RESERVE_GIB, or RESERVE_SHARE of the memory when that is more. Limits
+# worked out from the total memory alone can add up to more than is free, and a 6 GB
+# server then stalls under memory pressure while the model loads.
 RESERVE_GIB = 2
 RESERVE_SHARE = 0.2
 # An app set up for the first time in this run has just started, at its peak (Immich most
-# of all): the Hyper-V check K7 measured 4.6 GB free on an 8 GB PC, and 5.4 GB a minute
-# later. Then, when the model does not fit at first, the free memory is measured again
-# every SETTLE_EVERY seconds, for up to SETTLE_SECONDS, and the most seen counts. A later
+# of all): an 8 GB PC can have 4.6 GB free then, and 5.4 GB a minute later. Then, when
+# the model does not fit at first, the free memory is measured again every SETTLE_EVERY
+# seconds, for up to SETTLE_SECONDS, and the most seen counts. A later
 # run, with the apps running for days, measures once and waits for nothing.
 SETTLE_SECONDS = 180
 SETTLE_EVERY = 15
@@ -363,9 +363,9 @@ def settled_memory(need, own, log, read=None, sleep=None, clock=None):
 
 
 def room_said(total, room, running=True):
-    """The free memory, the reserve and what that leaves, in numbers (gate run B: "0.0 GB
-    free with your apps running" on a server that had 1.6 GB free and kept 2 GB of it for
-    the apps read as if the memory were measured wrongly)."""
+    """The free memory, the reserve and what that leaves, in numbers: "0.0 GB free with
+    your apps running" alone, on a server with 1.6 GB free and 2 GB kept for the apps,
+    reads as if the memory were measured wrongly."""
     kept = reserve_gib(total)
     with_apps = ' with your apps running' if running else ''
     return (
@@ -393,8 +393,8 @@ def check_space(config, model, size, usage=shutil.disk_usage):
     """The SSD has room for what is still to download (Ollama's image, the chosen model),
     with room left for everything else. What is on the SSD already is not counted again:
     the image once the assistant is set up, the model once it is downloaded. Another
-    model than the one there is a new download (the review of 0.49.0: a 6.6 GB model
-    passed with 11 GB free, because the assistant was set up with a smaller one)."""
+    model than the one there is a new download, so a bigger model is not let through
+    because a smaller one is already on the SSD."""
     free = usage(config['data_mount']).free / 1000**3
     parts = []
     if not (folders(config)[0] / MANIFEST).is_file():

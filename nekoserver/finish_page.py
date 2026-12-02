@@ -1,4 +1,4 @@
-"""The finishing page of the setup window (0.50.0, the wizard: page P09).
+"""The finishing page of the setup window.
 
 The terminal ends with a summary in lines. The window shows the same facts as a page: a
 heading that says the run's one outcome (wizard.judge, as the terminal's headline does), a
@@ -126,7 +126,7 @@ def later_shown(config):
             f'To run setup again later, in the NekoServer folder ({wizard.ROOT}) type: sudo bash install.sh. '
             'It keeps everything that is done and goes on with what is left.'
         ),
-        # Show login first: the command is for when this window is closed (1.1.0 review).
+        # Show login first: the command is for when this window is closed.
         'To see a password: press Show login on this page. Once this window is closed, type this in a '
         'terminal on this PC, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
     ]

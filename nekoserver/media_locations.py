@@ -125,7 +125,7 @@ HALF_SAVED = (
     'The settings could not be saved ({why}), and {paths} could not be put back as it was: it has the new '
     'choice. Run setup again to make the folders match it.'
 )
-# "A folder on this Extra drive" (1.0.1, part C): <drive>/media/<kind>, made by NekoServer.
+# "A folder on this Extra drive": <drive>/media/<kind>, made by NekoServer.
 MADE_IN = 'media'
 NOT_EXTRA = '{drive} is not an Extra drive of this server. Reload the page and try again.'
 DRIVE_AWAY = (
@@ -134,7 +134,7 @@ DRIVE_AWAY = (
 )
 NOT_MADE = '{path} is not a folder NekoServer can make (a file or a link is in its place). Nothing was changed.'
 MADE = 'A folder for your {words} on Extra drive {drive} is ready: {path}.'
-# T3-101-3: one there already with files in it is the person's, connected as theirs.
+# One there already with files in it is the person's, connected as theirs.
 THEIRS = (
     '{path} was on the drive already, with files in it, so it is connected as a folder of yours: NekoServer never '
     'counts it as its own.'
@@ -200,7 +200,7 @@ def checked_make(raw, asked):
         raise Refusal('Should the music backup copy it too? Reload the page and try again.')
     if 'backup' in raw and asked['kind'] == 'music':
         asked['backup'] = raw['backup']
-    # "Add as extra room" (1.1.0): the folder takes new downloads once the place they go
+    # "Add as extra room": the folder takes new downloads once the place they go
     # to now is full, not before.
     if 'when_full' in raw and type(raw['when_full']) is not bool:
         raise Refusal('How should the drive be used? Reload the page and try again.')
@@ -414,9 +414,9 @@ def answering(path):
     """Refusal when `path` is on a share that does not answer within LOOK_SECONDS. setup's
     checks look at the folder in this process, and on a share that stopped answering
     such a look waits for as long as it is away. This run has no time limit (a copy takes
-    hours) and holds the lock the backups wait for: one look that never ends stopped the
-    nightly backups and every later change until the PC was restarted (seen with a
-    share that stopped answering: the page said "Working on it" for good)."""
+    hours) and holds the lock the backups wait for: one look that never ends would stop
+    the nightly backups and every later change until the PC restarts, with the page
+    saying "Working on it" for good."""
     if on_a_share(path) and answered_within(['test', '-d', path + '/.'], LOOK_SECONDS) is None:
         raise Refusal(AWAY)
 
@@ -424,8 +424,8 @@ def answering(path):
 def overlapping(config, kind, real):
     """Refusal when `real` is, holds, or lies in a folder connected already (of any kind):
     each would be bound into the library on its own, and Jellyfin, Navidrome and the
-    others list every file under both (deep check 836: a drive added, then the films
-    folder on it, showed every film twice)."""
+    others would list every file under both (a drive added, then the films folder on it,
+    would show every film twice)."""
     for entry in existing_media.extras(config):
         other, named = entry['path'], {'path': real, 'other': entry['path'], 'words': WORDS[kind]}
         named['other_words'] = WORDS[entry['holds']]
@@ -454,9 +454,9 @@ CLOSED = ', but that folder is read-only now, so {app} cannot save it there unti
 
 def kept_by_the_app(config, kind, old, out):
     """Said when new downloads of `kind` go elsewhere than `old` (where the apps saw the
-    place before): the page said "New shows are saved in ... now", and Sonarr went on
-    saving each new episode of a show it had into that show's old folder (deep checks
-    831-832: onto the full HDD, or failing in a folder made read-only)."""
+    place before). "New shows are saved in ... now" is not the whole story: Sonarr (and
+    Radarr, Lidarr) keep saving into a show's old folder for the shows they have already,
+    which may be a full drive or a folder made read-only. This says so."""
     new = existing_media.new_files_folder(config, kind)
     if new == old or ARR[kind] not in media_services(config):
         return
@@ -476,8 +476,8 @@ AWAY_FOLDER = (
 
 
 def folder_drive_there(config, path):
-    """Refusal when the folder is on one of NekoServer's drives that is away (T1-18): an
-    empty mount folder in its place was taken for the drive."""
+    """Refusal when the folder is on one of NekoServer's drives that is away, so an empty
+    mount folder in its place is never taken for the drive."""
     from neko_common import PLACE_NAMES, drive_away, place_holding
 
     place = place_holding(config, path)
@@ -504,14 +504,14 @@ def folder_that_can_be_added(config, kind, asked):
 
 
 def are(kind):
-    """ "Your music is", "your films are" (T4-101-3)."""
+    """ "Your music is", "your films are"."""
     return 'is' if kind == 'music' else 'are'
 
 
 def made_and_backed_up(entry, found, asked, made, out):
     """The entry of a folder made on an Extra drive names it (`made`), and music asked
     about the backup has the answer: as setup does, only music on a NAS (or in a folder
-    made on an Extra drive, part C) is asked; yes unless the answer was no."""
+    made on an Extra drive) is asked; yes unless the answer was no."""
     if made:
         entry['made'] = made
     if entry['holds'] == 'music' and (made or existing_page.on_network_share(found)):
@@ -689,9 +689,8 @@ def make(config, asked, out):
         out['message'] = MADE.format(words=words, drive=drive, path=path)
         if any(e['new_files'] and e['path'] == str(path) for e in entries_of(config, kind).values()):
             out['message'] += f' New {words} {are(kind)} saved there from now on.'
-    # "Add as extra room" holds for a folder that had files in it too: until 1.1.0's
-    # review it was connected as theirs and the choice was dropped, so the drive was
-    # never switched to once the other one was full, and nothing said so.
+    # "Add as extra room" holds for a folder that had files in it too. Dropping the choice
+    # there would leave the drive never switched to once the other one is full, silently.
     if asked.get('when_full'):
         mark(config, kind, str(path), True)
         out['message'] += EXTRA_ROOM.format(words=words, now=new_files_place(config, kind))
@@ -849,8 +848,8 @@ def manifests(config):
 
 
 ROOT_FOLDERS = 'root folders'  # the step that gives Sonarr, Radarr and Lidarr their folders
-# A step after the settings were saved that did not finish (the owner's decision 5 on PR
-# 89: nothing is undone): (what was not done, what to do), said with why on the page.
+# A step after the settings were saved that did not finish (nothing is undone):
+# (what was not done, what to do), said with why on the page.
 STEP_FAILED = {
     'mount': (
         'Your folders were not connected to the library',
@@ -907,10 +906,10 @@ ANSWER_WAIT = 180
 
 def answering_again(out, apps, wait=None):
     """The apps of `apps` that this change restarted (restart_apps), waited for until they
-    answer: the step that calls this talks to them next (1.1.0, seen on a real server:
-    Jellyfin was asked for its libraries while it was still starting, and the change ended
-    "Partly done: Jellyfin's library was not updated", though nothing was wrong). One
-    that still does not answer is left to the step itself, which says so."""
+    answer: the step that calls this talks to them next, and asking Jellyfin for its
+    libraries while it is still starting would end the change as "Partly done" though
+    nothing is wrong. One that still does not answer is left to the step itself, which
+    says so."""
     restarted = [app for app in apps if app in (out.get('restarted') or [])]
     if not restarted:
         return
@@ -924,8 +923,7 @@ def answering_again(out, apps, wait=None):
 
 # A page that answers only once the app itself has started. Jellyfin's own first page
 # answers at once while Jellyfin is still starting behind it (and its API says 503), so
-# it is asked for what its API gives (seen on a real server: 503 nine seconds after the
-# restart, with the first page already there).
+# it is asked for what its API gives.
 STARTED = {'jellyfin': '/System/Info/Public'}
 
 
@@ -1009,9 +1007,9 @@ def seerr(config, out):
 def jobs(config, out):
     """The scheduled jobs that keep their own copy of the drives and the person's folders
     (native_runtime.storage_config): each one installed brought up to date, as a setup
-    run leaves them. Without it a change here counted only from the next setup run: the
-    music backup did not copy a music folder it was told to back up, and the apps were
-    not stopped while a new folder's share was away."""
+    run leaves them. Without it a change here would count only from the next setup run:
+    the music backup would not copy a music folder it was told to back up, and the apps
+    would not be stopped while a new folder's share is away."""
     import native_runtime
     from modules import app_backup, dashboard, host_backup, media_monitor, server_os
     from neko_common import refresh_settings
@@ -1027,10 +1025,10 @@ def jobs(config, out):
     app_backup.refresh(config, log)
     host_backup.refresh(config, log)
     # The hourly check of the apps compares their download folders with its own copy:
-    # the old one reported a folder changed here as wrong until setup ran (review of 0.52).
+    # left old, it would report a folder changed here as wrong until setup ran.
     media_monitor.refresh(config, log)
     # The dashboard's own copy: a folder made on an Extra drive makes that drive one it
-    # watches (1.1.0; it was written by setup alone).
+    # watches.
     # Each on its own: one that can not be done never keeps the next from being done; the
     # first trouble is still said (the step shows as not finished).
     trouble = []
@@ -1059,11 +1057,9 @@ def timer_on(unit, run=subprocess.run):
 def music_schedule(config, log, on=timer_on, setup_step=None):
     """The nightly music copy switched on, or off, when the settings say otherwise than
     systemd has it: setup's own step for it (modules/music_backup.py), as a setup run
-    takes it. 1.1.0, seen on a real server whose music backup was off (its music is on
-    the backups' drive): a folder for music made on an Extra drive, "Yes, back it up"
-    answered, and the page said "copied each night with the music backup" while no copy
-    was scheduled until setup happened to run again. Nothing is done when it is as the
-    settings say already."""
+    takes it. A music folder answered "Yes, back it up" on a server whose music backup
+    was off needs the timer now: the page already says it is "copied each night with the
+    music backup". Nothing is done when it is as the settings say already."""
     from neko_common import music_backed_up
 
     if music_backed_up(config) == on(MUSIC_TIMER):
@@ -1232,8 +1228,8 @@ class Settings:
 
     def save(self):
         """Both copies, or neither: a copy saved before the other failed is put back as it
-        was (review of 0.52: setup's copy kept the change the page said was not made, and
-        the next setup run made it)."""
+        was. Otherwise setup's copy would keep a change the page said was not made, and
+        the next setup run would make it."""
         copies = [p for p in (self.context.original_config_path, self.path) if p is not None]
         before = {path: path.read_bytes() if path.is_file() else None for path in copies}
         try:
@@ -1266,11 +1262,10 @@ def put_back(before):
 
 def leaving(config, asked):
     """The settings the drives are checked with before a change. For "Take away": as they
-    will be without that folder, so the drive it is on need not be there. Until 1.1.0 a
-    folder on an Extra drive that died could not be taken away ("Drive check failed:
-    … nothing is mounted there"), and so the drive could never be given up either: the
-    way out was shut by the very thing it was the way out of (found by taking a drive out
-    of a real server). Every other drive is checked as always."""
+    will be without that folder, so the drive it is on need not be there. A folder on an
+    Extra drive that died must still be possible to take away: otherwise the drive check
+    would refuse it, and the dead drive could never be given up. Every other drive is
+    checked as always."""
     if asked.get('change') != 'remove' or asked.get('slot') not in entries_of(config, asked.get('kind')):
         return config
     return {**config, **existing_media.without_choice(config, asked['kind'], asked['slot'])}
@@ -1321,8 +1316,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
 
     `quiet`: a change nobody pressed for (the extra-room timer, overflow). Its refusal
     (a backup at work, setup running) is only logged, and nothing is written before the
-    change is under way: the page shows the last answer, and it was the person's answer
-    that was replaced by "Try again once it has finished", for a change they never asked
+    change is under way: the page shows the last answer, and the person's own answer must
+    not be replaced by "Try again once it has finished" for a change they never asked
     for, every ten minutes of a backup night."""
     # Every file this run touches is beside the request: its path (from the command
     # line) is taken only as the real path of a .json file, and the folder from it.

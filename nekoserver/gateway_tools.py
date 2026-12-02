@@ -162,8 +162,8 @@ def command(args, timeout=30, env=None):
     except subprocess.TimeoutExpired:
         raise RuntimeError(f'Gateway command took over {timeout} seconds ({what})') from None
     if p.returncode:
-        # The command's own last error line says what to fix (no values are in it); not
-        # tailscale's "try `tailscale serve --help`" under it, which hid the reason (T1-R16).
+        # The command's own last error line says what to fix (no values are in it), not
+        # tailscale's "try `tailscale serve --help`" under it, which would hide the reason.
         lines = [line.strip() for line in p.stderr.splitlines() if line.strip()]
         last = next((line for line in reversed(lines) if not line.startswith('try `')), None)
         last = last or (lines[-1] if lines else 'no reason given')
@@ -193,7 +193,7 @@ NO_APP_SAID = (
 
 def no_apps(config):
     """The gateway list is the default one and none of its apps is set up (every group
-    off, gate runs B7 and J10): the address steps have nothing to do, and are done."""
+    off): the address steps have nothing to do, and are done."""
     apps = config.get('gateway', {}).get('services', list(APPS))
     return list(apps) == list(DEFAULT_SERVICES) and not any(installed(config, a) for a in apps)
 
@@ -287,9 +287,8 @@ def configure(ctx, kind):
             # left to check by hand.
             ctx.log('App logins: verified by the accounts step for ' + ', '.join(apps) + '; no manual check needed')
         else:
-            # Not verified is not safe: nobody's word stands in for the check (0.50.0; a
-            # person used to confirm it, in one place by typing a word). The addresses
-            # stay off, and the reason says which apps and what to do.
+            # Not verified is not safe: nobody's word stands in for the check. The
+            # addresses stay off, and the reason says which apps and what to do.
             ctx.log(unverified_said(cfg, apps))
             return False
         opts['confirmed_services'] = list(apps)
@@ -385,9 +384,9 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
     # A snap's Docker takes over Docker's socket: every container would look missing.
     if host.snap_docker():
         raise RuntimeError(host.SNAP_DOCKER)
-    # Docker started the apps a moment ago (a drive came back, a step before this one):
-    # a container's health check says "starting" for a minute or two, and the step
-    # failed on it at once. Such containers are waited for; anything else wrong is said.
+    # Docker may have started the apps a moment ago (a drive came back, a step before this
+    # one): a container's health check says "starting" for a minute or two. Such
+    # containers are waited for, not failed at once; anything else wrong is said.
     deadline = clock() + STARTING_WAIT
     while True:
         failed = unverified_containers(config, apps)
@@ -433,7 +432,7 @@ def portal(config, host):
     )
     logo = (ROOT / 'dashboard/logo.svg').read_text()
     # The dashboard's own colours (dashboard/theme.css, written once), following the
-    # device's light or dark setting: this page kept the colours of before 0.47.0.
+    # device's light or dark setting, so this page matches the dashboard.
     theme = (ROOT / 'dashboard/theme.css').read_text()
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NekoServer · Your apps</title><style>'
@@ -497,10 +496,10 @@ def unit(config, code, state):
     return (
         '[Unit]\nDescription=NekoServer LAN HTTPS gateway\nWants=network-online.target\nAfter=network-online.target\n'
         # A refusal of the start check (ExecStartPre) is a failure Restart= retries, and
-        # RestartPreventExitStatus= looks only at the main process: every 10 s it stayed
-        # under systemd's own limit (5 in 10 s) and retried for ever. Six tries, then it
-        # shows as failed on the dashboard (Starts by itself). Drive return, the NAS check
-        # and setup start it again.
+        # RestartPreventExitStatus= looks only at the main process: retrying every 10 s
+        # stays under systemd's own limit (5 in 10 s) and would go on for ever. So: six
+        # tries, then it shows as failed on the dashboard (Starts by itself). Drive return,
+        # the NAS check and setup start it again.
         f'StartLimitIntervalSec={window}s\nStartLimitBurst={GATEWAY_TRIES}\nRequiresMountsFor='
         + data
         + ' '
@@ -539,7 +538,7 @@ def own_by_name(path):
 def preflight(payloads, ledger, copy=LAN_RECORD):
     """Every gateway file already on this PC is as setup would write it, or one setup wrote
     before (its record says so). A file that differs with no record is an earlier install's
-    (Linux reinstalled, the SSD replaced by a release before 0.41.0) or changed by hand:
+    (Linux reinstalled, the SSD replaced by an older release) or changed by hand:
     one under NekoServer's own name is set aside and rewritten (the list returned, for
     the log); a file of someone else's is never overwritten."""
     previous = managed(ledger, copy).get('sha256', {})
@@ -565,8 +564,8 @@ def preflight(payloads, ledger, copy=LAN_RECORD):
 
 
 # Where the copy of a unit file is kept: never beside it. A copy in systemd's folder
-# names an old release, and the upgrade's check of 0.46.0 to 0.46.2 counts it as a service
-# that does not run the new one, so every upgrade from those failed (seen on the rig).
+# names an old release, and the upgrade check of releases 0.46.0 to 0.46.2 counts it as a
+# service that does not run the new one, so every upgrade from those releases would fail.
 KEPT_UNITS = Path('/etc/nekoserver-backups/units-before')
 
 
@@ -706,8 +705,9 @@ def start_lan_gateway():
     # waiting for an old home-network address (minutes) and time out; restart replaces it.
     command(['systemctl', 'enable', GATEWAY_LAN_UNIT])
     try:
-        # Waiting at boot for a home address that changed, it failed over and over and used
-        # up its start limit; systemd then refused this restart for 30 minutes (T1-R18).
+        # Waiting at boot for a home address that changed, it may have failed over and
+        # over and used up its start limit; systemd would then refuse this restart for 30
+        # minutes, so the failed state is cleared first.
         command(['systemctl', 'reset-failed', GATEWAY_LAN_UNIT])
         command(['systemctl', 'restart', GATEWAY_LAN_UNIT])
     except RuntimeError:
@@ -881,7 +881,7 @@ def https_ready():
 # connection to it, which can take a minute: setup tries for up to CERT_WAIT seconds, each
 # connection for up to CERT_TRY, CERT_PAUSE apart. Routes in place and HTTPS switched on
 # for the tailnet are not enough: without the certificate every address hangs at the TLS
-# handshake and the phone shows a blank page (0.48.2 release gate, Let's Encrypt's limit).
+# handshake and the phone shows a blank page (Let's Encrypt's weekly limit can cause this).
 CERT_WAIT = 90
 CERT_TRY = 15
 CERT_PAUSE = 5
@@ -1064,7 +1064,7 @@ def here(state, ports, host):
     """The part of a Serve state on these ports under this server's current name. Routes
     set under its old name stay in Tailscale's state after a rename, and tailscale serve
     can neither change nor remove them any more (it looks under the current name only);
-    nothing reaches them, as the old name is no longer this server's (T1-R16)."""
+    nothing reaches them, as the old name is no longer this server's."""
     part = only(state, ports)
     return {'TCP': part['TCP'], 'Web': {k: v for k, v in part['Web'].items() if k.rpartition(':')[0] == host}}
 
@@ -1116,8 +1116,8 @@ def _apply_tailnet(config):
     # NekoServer's routes are recognised by port and handler, so a renamed server, a
     # dashboard on another port or a route of your own on another port changes nothing.
     # A route exactly as NekoServer sets it now (the same port, to the same app on this
-    # PC) is its own too: its journal is on the app SSD, and a replaced SSD lost it (gate
-    # run C10). Taking such a route over changes nothing in it.
+    # PC) is its own too: its journal is on the app SSD, which a replaced SSD loses.
+    # Taking such a route over changes nothing in it.
     mine = ours(state, owned) | ours(state, target)
     theirs = set(state['TCP']) - mine
     needed = sorted(theirs & set(target['TCP']))
@@ -1258,8 +1258,8 @@ def configure_cloud_origin(config, host, port):
         command(base + [OCC_SET, 'trusted_domains', str(free), '--value=' + host])
     # Both gateways tell Nextcloud the client used https (X-Forwarded-Proto, from a
     # trusted proxy), so it builds https links for them and plain ones on this PC itself
-    # (http://127.0.0.1:8088). A forced protocol, set by releases before 0.39.4, sent
-    # this PC's own browser to https on that port, which fails: it is removed.
+    # (http://127.0.0.1:8088). A forced protocol (set by older releases) would send this
+    # PC's own browser to https on that port, which fails: it is removed.
     if get('overwriteprotocol') == 'https':
         command(base + [OCC_DELETE, 'overwriteprotocol'])
     previous = get('overwritehost')
@@ -1269,9 +1269,9 @@ def configure_cloud_origin(config, host, port):
     # while it is still one of its gateway addresses (whatever that gateway's port).
     cli = get('overwrite.cli.url')
     known = urlsplit(cli).hostname if isinstance(cli, str) and cli.startswith(HTTPS) else None
-    # An earlier home address of this server (1.1.0, seen on a real server moved to another
-    # home: the old address stays a trusted host, so the links of background jobs went on
-    # naming it for good): the home gateway's new address takes its place.
+    # An earlier home address of this server (it moved to another home network): the old
+    # address stays a trusted host, so without this the links of background jobs would
+    # name it for good. The home gateway's new address takes its place.
     moved = home_address(known) and home_address(host) and known != host
     if known not in [*values, host] or known in ('localhost', '127.0.0.1') or moved:
         command(base + [OCC_SET, 'overwrite.cli.url', '--value=https://' + host + ':' + str(port)])
@@ -1324,8 +1324,7 @@ def occ_value(base, key):
     nothing printed. Anything else (a timeout, another exit code even with nothing said,
     such as 137 for a killed process, an error occ explains, output that is not JSON, such
     as a PHP warning before it) raises: a setting that could not be read is never taken
-    for an empty one (the audits of 0.46.2 and 0.46.3: the trusted domains' first entry
-    was then overwritten)."""
+    for an empty one, which would overwrite the trusted domains' first entry."""
     try:
         return json.loads(command(base + [OCC_GET, key, '--output=json'], timeout=60))
     except CommandFailed as exc:
@@ -1377,8 +1376,8 @@ def cloud_proxies(compose):
     """The addresses that relay the gateway's connections to Nextcloud (Docker's network
     gateway): Docker's default range, plus a gateway outside it (192.168.x.1 once Docker has
     used up its 172 networks) by itself. With only the one gateway trusted, Nextcloud's
-    network made again with another number (taken down and up) no longer trusted the hop
-    and made http links behind the https gateways, which broke signing in."""
+    network made again with another number (taken down and up) would no longer trust the
+    hop and would make http links behind the https gateways, which breaks signing in."""
     ids = command(compose + ['ps', '-q', 'nextcloud']).split()
     if len(ids) != 1:
         raise RuntimeError('Nextcloud container not found')

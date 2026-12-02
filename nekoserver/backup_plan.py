@@ -1,12 +1,12 @@
 """What is backed up, where to, when and how much of it is kept: the facts behind the
-"Protect your data" page of setup (0.50.0), as plain functions that ask nothing and change
+"Protect your data" page of setup, as plain functions that ask nothing and change
 nothing on a drive.
 
     table(config)                    the rows the page shows
     count_field(config, group)       the "keep the latest [3]" field of a backup
     review(config, group, new, held) what changing a count would do, in words
     set_count(config, group, count)  the person's approved count, written to the settings
-    note_earlier(config)             counts from before 0.50.0 marked as such, never changed
+    note_earlier(config)             counts from older releases marked as such, never changed
 
 Two backups are counted by the 1-to-7 rule: the nightly app backups ("app_backup") and the
 nightly settings backups ("host_backup"). Each has its own count; a count is a number of
@@ -35,7 +35,7 @@ COUNTED = {
     'app_backup': (app_backup.APP_BACKUPS, 'backups/media-applications'),
     'host_backup': (host_backup.SETTINGS_BACKUPS, 'backups/host-user'),
 }
-# Set in the settings once the counts of a server from before 0.50.0 were looked at with
+# Set in the settings once the counts of a server from an older release were looked at with
 # the person (or there was nothing to look at): from then on a count outside 1 to 7 that
 # is not marked as the earlier one is a mistake, and refused.
 REVIEWED = 'backup_counts_reviewed'
@@ -57,7 +57,7 @@ def count(config, group):
 
 
 def note_earlier(config):
-    """On a server set up before 0.50.0, not yet reviewed: a count outside 1 to 7 is marked
+    """On a server set up by an older release, not yet reviewed: a count outside 1 to 7 is marked
     as the earlier setting, so it goes on working as it did. The count itself is never
     changed here. True when a mark was added."""
     if config.get(REVIEWED) is True:
@@ -128,8 +128,8 @@ def kept_words(keep, what, group=None):
 def rule(group):
     """When an older backup of this kind is removed, in one sentence: said under its count
     on the backups page, before its question in the terminal, and when a count changes.
-    The exception is part of it (the review of 0.51.2: "a backup that fails removes
-    nothing" was said of app backups that had made room first)."""
+    The exception is part of it, so "a backup that fails removes nothing" is never said
+    of app backups that made room first."""
     exception = f', with one exception: {ROOM_EXCEPTION}' if group in MAKES_ROOM else ''
     return 'An older one is removed only after a new backup has succeeded' + exception + '.'
 
@@ -154,8 +154,8 @@ def review(config, group, new=DEFAULT, held=None):
         effect = f'the {held - new} oldest {"is" if held - new == 1 else "are"} removed'
     else:
         return said + f' With {new}, none of them is removed, as there are not more than {new}.'
-    # Only the kind that makes room has the exception: the settings backups were told of
-    # one too, though theirs fails on a full HDD and removes nothing.
+    # Only the kind that makes room has the exception: a settings backup fails on a full
+    # HDD and removes nothing.
     exception = f', with one exception: {ROOM_EXCEPTION}' if group in MAKES_ROOM else ''
     return (
         said + f' If you change it to {new}, {effect}, but only after the next backup that succeeds. Nothing is '
@@ -199,7 +199,7 @@ def same_drive(config, row, choice, drive):
     """Whether what a backup protects is on the very drive the backup goes to (by the
     drives' names in the placement table): such a backup is no help when that drive fails.
     With one drive for both the app SSD and the media HDD (a drive of its own, or the disk
-    Linux runs from), "ssd" and "media" are that one drive: the page said nothing there."""
+    Linux runs from), "ssd" and "media" are that one drive, so that case is caught too."""
     if row not in placement.rows(config):
         return False
     where = placement.drive_of(config, row, choice)
@@ -300,8 +300,7 @@ def table(config, held=None):
 
 def offline_row(config, times, row):
     """The offline copy's row: weekly only with a drive and something to take (photo_backup:
-    Immich or Nextcloud); a drive chosen without them gets no timer, so no copy is promised
-    (gate run C7)."""
+    Immich or Nextcloud); a drive chosen without them gets no timer, so no copy is promised."""
     offline = placement.drive_of(config, placement.OFFLINE, placement.DATA)
     cloud = placement.CLOUD in placement.rows(config)
     copied = ['your photos and videos'] * media_group(config, 'photos') + ['your Nextcloud files'] * cloud
@@ -318,7 +317,7 @@ def offline_row(config, times, row):
 
 
 def music_row(config, times, drive, row):
-    """The nightly music copy's row (G7: with the person's own folder on a share when asked)."""
+    """The nightly music copy's row (with the person's own folder on a share when asked)."""
     import existing_media
 
     # Each folder of the person's the copy takes too: on a NAS, or made on an Extra drive.
@@ -341,7 +340,7 @@ def music_row(config, times, drive, row):
 
 # What the offline copy keeps. Its row names the password lists too, and those are counted
 # (the weekly copy keeps the newest ones, as it does of the database copies beside the
-# photos): "nothing is ever removed" was said of all of it (deep check 418).
+# photos), so "nothing is ever removed" is not said of all of it.
 USB_KEEPS = SHARED['usb_keeps']
 OFFLINE_KEPT = (
     'every photo and file, in every version (none is ever removed); of the password lists the newest '
@@ -360,8 +359,8 @@ MUSIC_NOT_COPIED = (
 
 def not_copied(config):
     """[(key, what, why)]: what this server keeps that no backup copies, said on the page
-    beside the backups (gate run C7: the films, shows and music were in no job and in no
-    list). The person's own folders are listed by existing_media.not_backed_up."""
+    beside the backups, so the films, shows and music are never in no job and in no list
+    either. The person's own folders are listed by existing_media.not_backed_up."""
     import existing_media
 
     found = []

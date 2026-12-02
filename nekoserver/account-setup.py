@@ -37,14 +37,14 @@ SHOW_WARNING = (
 # Moves to the top, clears the screen and, in most terminals, the lines scrolled out of view too.
 CLEAR_SCREEN = '\033[H\033[2J\033[3J'
 # A word on Navidrome's two logins, whose names alone do not say which one is yours.
-# A server set up before 0.50.0: the phones play music with the listener.
+# An older server: the phones play music with the listener.
 SHOW_HINT = {
     'navidrome_listener': 'Phones and computers set up so far use this one: it is the account for playing '
     'music (not an administrator). Playlists and favourites belong to the login that made them.',
     'navidrome': 'The administrator, for managing Navidrome. Phones set up so far play music with the other '
     'Navidrome login, the listener.',
 }
-# A server whose Navidrome logins were made by 0.50.0 or later: the administrator is yours.
+# A server whose Navidrome logins were made by the App passwords step: the administrator is yours.
 SHOW_HINT_ADMINISTRATOR = {
     'navidrome': 'Your Navidrome login, on your phone and computer too.',
     'navidrome_listener': "NekoServer's own login for checking the music library (not an administrator). "
@@ -114,7 +114,7 @@ def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
     if entry['state'] != 'verified':
         output('  (Setup has not confirmed this login yet: it may not work until setup has finished.)')
     output('  Username: ' + entry['username'])
-    # Far apart, for a phone's camera to copy one without the other (1.0.1).
+    # Far apart, for a phone's camera to copy one without the other.
     output('\n' * 4)
     output('  Password: ' + entry['password'])
     code = qr(entry['password'])

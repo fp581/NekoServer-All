@@ -41,8 +41,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest='action', required=True, metavar='COMMAND')
     for name, what in COMMANDS.items():
         cmd = sub.add_parser(name, help=what, description=what)
-        # Also after the command ("check --config my.json"), the order people type it in:
-        # there it was not read, and the default's error said to name a file with --config.
+        # --config is also read after the command ("check --config my.json"), the order
+        # people often type it in.
         cmd.add_argument('--config', type=checked_settings, default=argparse.SUPPRESS, help=neko_common.SETTINGS_HELP)
         if name not in ('check', 'resume'):
             cmd.add_argument(
@@ -81,9 +81,9 @@ def main(argv=None):
         print('Recovery stopped: ' + problem, file=sys.stderr)
         print(AFTER_FAILURE, file=sys.stderr)
         return 2
-    # A closed terminal or a dropped SSH connection stops the command as Ctrl+C does: a
-    # snapshot stops Immich for hours and starts it again in a finally block, which the
-    # signal alone skipped (Immich then stayed off until the next restart of the PC).
+    # A closed terminal or a dropped SSH connection stops the command as Ctrl+C does. A
+    # snapshot stops Immich for hours and starts it again in a finally block; a bare
+    # signal would skip that block and leave Immich off until the PC restarts.
     try:
         with neko_common.stopping_on_hangup():
             result = run(a, config)
@@ -109,7 +109,7 @@ def read_settings(path):
     """(the settings, None), or (None, what is wrong with the file, named)."""
     try:
         config = neko_common.read_settings(path)
-        neko_common.take_places(config, [path])  # the Drives page's places (T1-17)
+        neko_common.take_places(config, [path])  # the places chosen on the Drives page
         return config, None
     except RuntimeError as exc:
         return None, f'{exc}.'

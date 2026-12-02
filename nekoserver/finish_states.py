@@ -352,10 +352,9 @@ def step_items(facts):
             pending.append(item)
         elif state == 'blocked' and waits_for_the_person_before(facts, step):
             # It waits for a step that waits for the person, and runs by itself once that one
-            # is done: nothing failed here. (One blocked with no such step before it is still
-            # a fault: nothing says what it waits for.) Called failed, a server whose
-            # Tailscale sign-in was left for later read "Setup needs attention" (1.1.0, a
-            # first install in a VM).
+            # is done: nothing failed here, so a Tailscale sign-in left for later does not make
+            # the page say "Setup needs attention". (One blocked with no such step before it is
+            # still a fault: nothing says what it waits for.)
             pending.append({'id': STEP_ID + step, **optional, **row(WAITING, 'step_waits_for_another')})
         elif state in BROKEN_STEP:
             item = {'id': STEP_ID + step, **optional, **row(FAILED, 'step_did_not_finish', do='retry_step', step=step)}

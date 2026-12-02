@@ -55,7 +55,7 @@ MUSIC_SIGN_IN_BEFORE = (
 )
 
 # Where each phone app is, in the phone's own store: the setup window and the phone page
-# show a QR code of it, one for an iPhone and one for an Android phone (1.0.1).
+# show a QR code of it, one for an iPhone and one for an Android phone.
 APP_STORE = 'https://apps.apple.com/app/'
 GOOGLE_PLAY = 'https://play.google.com/store/apps/details?id='
 TAILSCALE_STORES = {
@@ -64,7 +64,7 @@ TAILSCALE_STORES = {
 }
 
 APPS = {
-    # Streamyfin is the app for watching (1.0.1): it plays what Jellyfin has, and its own
+    # Streamyfin is the app for watching: it plays what Jellyfin has, and its own
     # search finds films and shows the server does not have yet and asks Seerr for them
     # (streamyfin_plugin gives every phone Seerr's address). Jellyfin's own phone app
     # still works with the same address and login.

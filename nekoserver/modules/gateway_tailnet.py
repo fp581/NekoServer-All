@@ -183,8 +183,8 @@ def phone_ids(links):
 
 def steps_done_before(config, links):
     """The phone steps confirmed in an earlier run that was left part-way (the window's
-    switches), for these same addresses: they are not asked for again (the setup review,
-    S5: leaving one app for later made every confirmed step come round again)."""
+    switches), for these same addresses: they are not asked for again, so leaving one app
+    for later does not make every confirmed step come round again."""
     try:
         old = json.loads(report_path(config).read_text())
     except (OSError, ValueError):
@@ -229,7 +229,7 @@ def keep_confirmed(config, earlier):
 
 
 def answering(result):
-    """Routes in place are not enough (S03): without Tailscale's certificate every
+    """Routes in place are not enough: without Tailscale's certificate every
     address hangs at the TLS handshake, so the step waits for setup instead."""
     if result.get('status') == 'configured':
         problem = gateway_tools.https_problem(result.get('links') or {})

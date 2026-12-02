@@ -238,8 +238,8 @@ def account_names(accounts):
     """The account names in occ user:list's answer ({name: display name}), or None when it
     is not such a list. PHP writes an array whose keys are exactly 0, 1, 2... as a JSON
     list, so accounts named only "0", "1"... come as a list of their display names: their
-    names are the positions then (such an answer was read as no list of accounts, and
-    their folders were never made)."""
+    names are the positions then (read any other way, such an answer would look like no
+    list of accounts, and their folders would never be made)."""
     if isinstance(accounts, list):
         return [str(position) for position in range(len(accounts))]
     if isinstance(accounts, dict):
@@ -326,8 +326,8 @@ def account_folders_missing(base, files, log, run=subprocess.run):
     """The same for each account Nextcloud's database lists as signed in before whose
     `files` folder is not on the drive at all: its database copy put back on a server
     whose HDD is new (RECOVERY.md, "Nextcloud's database"), where the files folder was
-    never empty, so nothing was given back, and every upload of a restored account was
-    refused (1.0 round T1-R3). A folder that is there is never touched. An account that
+    never empty, so nothing was given back, and without its folder every upload of a
+    restored account is refused. A folder that is there is never touched. An account that
     never signed in is left alone: Nextcloud makes its folder, with its welcome files, at
     the first sign-in. This runs on every setup run (an unattended upgrade too), so a
     failure is said and setup goes on, never stopped or rolled back for it. The number
@@ -408,7 +408,7 @@ def after_drives_move(config, recorded, log):
     """Nextcloud's files moved from the Drives page (storage_jobs.moved_here): the drive
     they left, in the settings it was installed with, taken for the one the settings name
     now, so setup run again for that move brings its definition up to date instead of
-    refusing (T1-9). Any other change is still refused."""
+    refusing. Any other change is still refused."""
     import storage_jobs
 
     moved = storage_jobs.moved_here(config, 'cloud')
@@ -419,8 +419,8 @@ def after_drives_move(config, recorded, log):
 
 
 def settings_of(owned):
-    """The settings an installed definition was made from: recorded since 0.29.0, read
-    back from the definition itself for earlier installs."""
+    """The settings an installed definition was made from: their record (managed.json),
+    or, for an older install that has none, read back from the definition itself."""
     if isinstance(owned.get('settings'), dict):
         return owned['settings']
     app = owned.get('model', {}).get('services', {}).get('nextcloud', {})
@@ -496,8 +496,8 @@ def model(config, image):
             'depends_on': {'database': {'condition': 'service_healthy'}, 'redis': {'condition': 'service_started'}},
         },
         # The Apache image declares SIGWINCH as its stop signal (Apache's graceful stop),
-        # which crond ignores: stopping the apps for a backup killed it after 60 s (exit
-        # 137) and the monthly update refused to go on. crond gets SIGTERM, through an
+        # which crond ignores: stopping the apps for a backup would kill it after 60 s (exit
+        # 137) and the monthly update would refuse to go on. crond gets SIGTERM, through an
         # init process so that it is not PID 1 (which would ignore it too).
         'cron': {
             'image': image,
@@ -529,7 +529,7 @@ def command(args):
 # the image's own first start. It runs only when that first start gave up.
 # Each value is joined to its option (--admin-pass=…): occ reads a separate value that
 # starts with "-" as an option of its own, so a password "-…" (1 made-up one in 64, or
-# one typed) left Nextcloud uninstalled on every setup run (T1-R12). The image's own
+# one typed) would leave Nextcloud uninstalled on every setup run. The image's own
 # first start passes them apart and fails on such a password; this install then runs.
 INSTALL = (
     'php occ maintenance:install -n --admin-user="$NEXTCLOUD_ADMIN_USER" --admin-pass="$NEXTCLOUD_ADMIN_PASSWORD" '
@@ -656,8 +656,8 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
     ctx.log(TURNED_OFF.format(folder=folder))
 
 
-# What switching Nextcloud off keeps and what stops (deep check 246: the person was told
-# neither where the files are now nor that the weekly USB copy stops taking them).
+# What switching Nextcloud off keeps and what stops: the person is told where the files
+# are now and that the weekly USB copy stops taking them.
 TURNED_OFF = (
     'Nextcloud: turned off. Its containers are stopped. Kept: your files (in {folder}), its database, '
     'and the copies already on the USB drive (the recovery menu still restores them). The weekly USB copy no '

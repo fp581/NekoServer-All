@@ -18,7 +18,7 @@ folder, mounted where Linux mounts a card (under /media, /run/media or /mnt); a 
 anywhere else is refused, links included. Read the card as root, or as the user who owns
 its files.
 
-The card's format is "archive format 1" (NekoServer's plans/0.51.0-archive-format-v1.md).
+The card's format is NekoBackup "archive format 1".
 Everything on the card is treated as untrusted: every metadata file is read with its size
 and nesting limits and every field checked, the same way NekoServer's engine reads it; a
 path is never joined as text, folders are opened one by one without following links.
@@ -332,8 +332,8 @@ def open_dir(name, dir_fd=None):
 
 def read_at_most(stream, limit):
     """Up to limit + 1 bytes of an open file, a CHUNK at a time: one read(limit + 1) sets
-    that much memory aside first, and with a 1 GB limit it failed with MemoryError on a
-    computer with little memory, however small the file (deep check 275)."""
+    that much memory aside first, and with a 1 GB limit fails with MemoryError on a
+    computer with little memory, however small the file."""
     parts, size = [], 0
     while size <= limit:
         chunk = stream.read(min(CHUNK, limit + 1 - size))
@@ -532,8 +532,8 @@ def check_copy(card, rec):
 def holds_text(path, text):
     """Whether `path` holds `text`, as plain text (no pattern), with accented letters
     compared as letters: "é" typed on Linux is one character, the same "é" in a name from
-    a Mac or a phone is two (e and an accent), and the search found nothing. Upper and
-    lower case are alike too: "beach" finds "2021/Beach Trip" (deep check 488)."""
+    a Mac or a phone is two (e and an accent), and both must match. Upper and lower case
+    are alike too: "beach" finds "2021/Beach Trip"."""
 
     def plain(words):
         return unicodedata.normalize('NFC', words).casefold()
@@ -573,7 +573,7 @@ def safe_ext(name):
 class Listing:
     """The names of each destination folder, folded for upper and lower case: listed once
     per restore and kept up to date as the restore adds names. Listing a folder again for
-    every file made a restore of a folder with many thousand photos take hours."""
+    every file would make a restore of many thousand photos take hours."""
 
     def __init__(self):
         self.folded = {}
@@ -670,28 +670,27 @@ def write_checked(src, rec, dir_fd, temp):
 def from_the_drive(fd):
     """The next reads of `fd` come from the drive, not from Linux's copy in memory: the
     file written out, then its cached pages dropped. Read back without this, a USB stick
-    that does not keep what it is given (a fake-capacity one) passed the second check."""
+    that does not keep what it is given (a fake-capacity one) would pass the second check."""
     os.fsync(fd)
     try:
         os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     except (AttributeError, OSError):
-        pass  # a system without it: the check reads what Linux has, as before
+        pass  # a system without it: the check reads what Linux has in memory
 
 
 @contextlib.contextmanager
 def folder_held(dir_fd):
     """This folder to this restore alone while it places one file. Two restores into one
-    folder at once removed each other's half-written file (its name is the record's) and
-    said "No such file or directory", or "is there already" for the file the other placed.
-    The second now waits for the first's file, then finds it there as "same file". The
-    lock goes with the process, so one that was killed never leaves it held."""
+    folder at once would remove each other's half-written file (its name is the record's).
+    The second waits for the first's file, then finds it there as "same file". The lock
+    goes with the process, so one that was killed never leaves it held."""
     try:
         import fcntl
 
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
         held = True
     except (ImportError, OSError):
-        held = False  # a system or folder without locks: one restore at a time, as before
+        held = False  # a system or folder without locks: unlocked (safe with one restore at a time)
     try:
         yield
     finally:
@@ -701,7 +700,7 @@ def folder_held(dir_fd):
 
 def remove_leftover(dir_fd, temp):
     """Remove `temp` when an earlier restore left it: one stopped hard (killed, a power
-    cut) while writing this file cannot remove it, and the next run then failed the file
+    cut) while writing this file cannot remove it, and this run would then fail the file
     with "File exists". The name is this tool's own and never holds a verified file."""
     try:
         os.unlink(temp, dir_fd=dir_fd)
@@ -713,8 +712,8 @@ def copy_verified(card, rec, dir_fd, temp):
     """The archived file copied into `temp` (new, in the destination folder) while it is
     hashed; then the written file read back and hashed. Raises Invalid on any mismatch,
     after removing `temp`: no unverified output is left."""
-    # Said as verify says it: the card's copy missing, or damaged; the system's words ("No
-    # such file or directory", "Too many levels of symbolic links") sounded like the
+    # Said as verify says it: the card's copy missing, or damaged. The system's words ("No
+    # such file or directory", "Too many levels of symbolic links") would sound like the
     # destination's fault.
     try:
         src = card.open_payload(rec)
@@ -816,8 +815,8 @@ class Progress:
 
     The file is one line of JSON for its header, then one line for each file restored,
     added and flushed to the disk as it is restored; the last line of a version counts.
-    Rewriting the whole file for every file made a large restore take hours. A file of
-    an earlier tool (one JSON object) is read, and written again in this form."""
+    (Rewriting the whole file for every file would make a large restore take hours.) A
+    file of an earlier tool (one JSON object) is read, and written again in this form."""
 
     def __init__(self, path):
         self.path = path
@@ -833,8 +832,8 @@ class Progress:
             if len(data) > PROGRESS_LIMIT:
                 raise Unusable('the progress file %s is too large' % path)
             # A file whose last line was cut off (a stop or a power cut while it was
-            # written) is written again without it: lines added after it would have joined
-            # it, and the file was then refused on the next run.
+            # written) is written again without it: lines added after it would join it,
+            # and the file would then be refused on the next run.
             if self._read(data) and data.endswith(b'\n'):
                 self._open('a')
                 return
@@ -884,9 +883,8 @@ class Progress:
         if mode == 'a':
             self.out = open(self.path, 'a', encoding='utf-8')  # noqa: SIM115 (closed by close())
             return
-        # A new file of a name nobody else has, made only if it is not there (review of
-        # 0.51.2: the fixed name "<progress file>.new" was opened for writing whatever it
-        # was, so a file or link of that name was overwritten).
+        # A new file of a name nobody else has, made only if it is not there: a fixed
+        # name could be a file or link someone put there, and would be overwritten.
         temp = '%s.%s.new' % (self.path, os.urandom(4).hex())
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -918,16 +916,15 @@ class Progress:
         entry = self._entry(rec['version_id'])
         if entry is None:
             return False
-        # Done before only when the file is still there with the record's own bytes (review
-        # of 0.51.2: its size alone was looked at, so a file damaged since, at the same
-        # size, was reported as restored and never copied again).
+        # Done before only when the file is still there with the record's own bytes: its
+        # size alone would miss a file damaged since at the same size.
         return holds(dest_fd, entry['path'], rec['checksum'])
 
     def at_original(self, dest_fd, rec):
         """(version ID, entry) of another version of rec's file restored under its own name
         by an earlier run (from another card, say), or None. Of several, the one whose file
-        is there now: an entry whose file was deleted and restored again since (review of
-        0.52) would otherwise hide the version that is there, and keep out a newer one."""
+        is there now: an entry whose file was deleted and restored again since would
+        otherwise hide the version that is there, and keep out a newer one."""
         found = []
         for version_id in sorted(self.at.get((rec['source_id'], rec['original_relative_path']), ())):
             entry = self._entry(version_id)
@@ -1121,9 +1118,8 @@ def one_version(card, rec, dest_fd, choices, chosen):
     if earlier is not None and entry_age(earlier[1]) is not None:
         earlier_version, earlier_entry = earlier
         there = holds(dest_fd, earlier_entry['path'], earlier_entry.get('sha256'))
-        # A newer version restored before counts only while it is still there (review of
-        # 0.51.2: with it deleted or damaged since, this older copy, the best one at hand,
-        # was left on the card as "a newer version is restored").
+        # A newer version restored before counts only while it is still there: with it
+        # deleted or damaged since, this older copy is the best one at hand and is restored.
         if entry_age(earlier_entry) > age(rec) and there:
             return older(card, rec, dest_fd, choices, earlier_entry['path'])
         # An older version this restore put there itself, unchanged since: replaced.

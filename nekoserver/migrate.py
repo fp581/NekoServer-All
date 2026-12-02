@@ -105,7 +105,7 @@ def load_settings(settings):
     from neko_common import take_places
 
     config = read_settings(settings)
-    take_places(config, [settings])  # the Drives page's places (T1-17)
+    take_places(config, [settings])  # the Drives page's places
     return settings_path(settings), config
 
 
@@ -176,8 +176,8 @@ def on_nas(rows, disks):
 def setup_would_refuse(inventory, uuid):
     """Why setup's drive step would refuse the filesystem `uuid` after the move (a loop
     device, a filesystem it can't use, an encrypted drive Linux doesn't unlock at start),
-    or None (the 0.46.1 audit: such a move switched, then setup refused, and it could go
-    neither on nor back)."""
+    or None. Checked first: a move that switched and then had setup refuse the drive
+    could go neither on nor back."""
     from modules import storage
 
     offered = {device['uuid']: device for device in storage.discover_filesystems(inventory)}
@@ -302,9 +302,9 @@ def copy(source, target, final=False, out=print, again=False, skip=()):
     from the new drive what was deleted on the old one meanwhile. `again`: the new drive
     holds an earlier attempt's copy, whose files are compared by checksum, not by size
     and time: a file the comparison found different (a bad cable, say) keeps its size and
-    time, so it was never copied again and every later attempt stopped on it (seen in
-    0.51.1). `skip`: names at the top of `source` that are another kind's folders (a Drives
-    job, T1-20): neither copied nor deleted at `target`."""
+    time, so it would never be copied again and every later attempt would stop on it.
+    `skip`: names at the top of `source` that are another kind's folders (a Drives job):
+    neither copied nor deleted at `target`."""
     argv = [
         *RSYNC,
         *(['--delete'] if final else []),
@@ -419,8 +419,8 @@ UP_OR_AT_WORK = 'active,' + AT_WORK
 TIMER = '.timer'
 # How long a job at work is waited for once the timers are stopped: the dashboard's
 # collector, the phone alerts and the heartbeat run every minute for a few seconds (the
-# collector at most 180), so one of them was often at work just then and a move ended
-# after its hours of copying with "is at work (a backup or another job)". A backup at
+# collector at most 180), so one of them is often at work just then; without the wait a
+# move could end, after hours of copying, with "is at work (a backup or another job)". A backup at
 # work takes longer than this and still stops the move.
 SHORT_JOBS_WAIT = 200
 
@@ -479,8 +479,8 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
     note(timers)
     for unit in timers:
         run(['systemctl', 'stop', unit], 600, check=False)
-    # A timer still active would start a backup during the quiet copy and the switch
-    # (the review of 0.47.9: a stop that failed was passed over).
+    # A timer still active would start a backup during the quiet copy and the switch,
+    # so a stop that fails is never passed over.
     ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u.endswith(TIMER)]
     if ticking:
         raise RuntimeError('These did not stop: ' + ', '.join(ticking))
@@ -604,8 +604,8 @@ def system_folder(drive, record):
 
 def mounts_record(line, drive, record):
     """The fstab line mounts the drive `record`: its UUID=... line, or for a role kept on
-    the disk Linux runs from, setup's own bind line of its folder (deep check 815: a PC
-    with one drive, an HDD bought a week later, and the move refused the bind line)."""
+    the disk Linux runs from, setup's own bind line of its folder (a PC that had one
+    drive and was given a second one later)."""
     folder = system_folder(drive, record)
     if folder:
         return line.split()[:1] == [folder] and line.split()[2:4] == ['none', 'bind']
@@ -626,9 +626,9 @@ def fstab_problem(mountpoint, drive, record, fstab=FSTAB):
     """Why the switch could not rewrite /etc/fstab for the drive `record` at `mountpoint`
     (it needs exactly one line mounting that folder, naming the drive as UUID=..., or
     setup's bind line of its folder on the disk Linux runs from), or None. Checked before
-    anything is done: found only at the switch, the old drive was already unmounted and
-    the apps stopped, and resume stopped at the same place (seen in 0.51.1 with a
-    /dev/disk/by-uuid/ line)."""
+    anything is done: found only at the switch, the old drive would already be unmounted
+    and the apps stopped, and resume would stop at the same place (with a
+    /dev/disk/by-uuid/ line, say)."""
     try:
         lines = fstab.read_text().splitlines()
         found = mount_lines(lines, mountpoint)
@@ -718,9 +718,8 @@ def move(settings, drive, new_uuid, out=print, journal=JOURNAL, staging=STAGING,
 
 def other_subvolume(old, mounted, label):
     """Why the drive is mounted with another Btrfs subvolume than the settings name, or None.
-    A subvolume the settings name must be the one mounted (the review of 0.47.2: the
-    mounted one was taken instead, so another tree could be copied); settings that name
-    none take the mounted one."""
+    A subvolume the settings name must be the one mounted (taking the mounted one instead
+    could copy another tree); settings that name none take the mounted one."""
     named = (old.get('subvolume') or '').rstrip('/')
     if not named or named == mounted.rstrip('/'):
         return None
@@ -821,7 +820,7 @@ def copy_to_new(journal, drive, old, new, places, out):
     record(journal, phase='verifying')
     out('Comparing every file on both drives by checksum (this reads both drives once more)...')
     # Mounted again first, so the comparison reads the new drive, not Linux's memory of
-    # what was just copied onto it: a new drive that kept other bytes passed before.
+    # what was just copied onto it: a new drive that kept other bytes would otherwise pass.
     run(['umount', str(staging)], 300)
     mount_staging(new['uuid'], new['fstype'], staging)
     same_drives(mountpoint, old, staging, new)
@@ -842,9 +841,9 @@ FOLDER = re.compile(r'(/[A-Za-z0-9@._-]+)+')
 def drive_not_back(saved):
     """Why the drive in place before the move (the record's "old") is not mounted at its
     folder again, after mounting it from /etc/fstab (which still names it) when nothing
-    is: a move cut off in its switch, just after it unmounted that drive, left the folder
-    an empty one on the system disk, and the apps started on it wrote there (seen in
-    0.51.1: resume said "the apps run as before" with the drive unmounted). None when it
+    is: a move cut off in its switch, just after it unmounted that drive, leaves the
+    folder an empty one on the system disk, and the apps started on it would write there.
+    None when it
     is in place, or the record names no folder (nothing to check)."""
     folder, old = saved.get('mount'), saved.get('old') or {}
     if not folder or not old.get('uuid'):
@@ -875,7 +874,7 @@ def stopped_safely(exc, label, journal, staging, out=print):
     its record says: also when stopping failed part-way) is started again. The record goes
     only once all of it runs again; otherwise it stays, with what is left. Only the move's
     own new drive is unmounted: a folder that was in use already (the move refused it)
-    keeps what someone else mounted there (the review of 0.47.2)."""
+    keeps what someone else mounted there."""
     saved = read(journal) or {}
     ours = (saved.get('new') or {}).get('uuid')
     there = mounted_identity(staging)
@@ -1143,8 +1142,8 @@ def ran_again_on_old(saved, fstab):
     stopped = [u for u in saved.get('stopped') or [] if isinstance(u, str) and UNIT.fullmatch(u)]
     if active(stopped):
         return True
-    # What can't be known counts as "ran again" (the 0.46.0 review): a record without the
-    # boot and the time (one written before 0.45.8), this boot's ID unreadable, or systemd
+    # What can't be known counts as "ran again": a record without the boot and the time
+    # (written by an older release), this boot's ID unreadable, or systemd
     # not saying when a service last started. Starting over only copies again; switching
     # to a copy that is out of date would lose what was saved since.
     boot, since, now = saved.get('boot'), saved.get('since'), this_boot()
@@ -1159,7 +1158,7 @@ def resume_held(settings, out, journal, staging, fstab):
     if saved is None:
         if Path(journal).exists():
             # A record that can't be read is not "nothing to do": it still keeps upgrades
-            # and setup waiting (the review of 0.47.2: resume said it was done).
+            # and setup waiting, so resume must not say it is done.
             out(
                 f'The drive move record {journal} can not be read. Nothing was changed. Look at it and at the drives '
                 '(sudo findmnt), then remove the record once the drive is where it should be'
@@ -1191,7 +1190,7 @@ def resume_held(settings, out, journal, staging, fstab):
         path, config = load_settings(settings)
         return switch(path, config, saved['drive'], journal, staging, fstab, out)
     # "restart_failed": a move stopped before its switch, whose apps did not all start
-    # again; 0.45.7 also wrote it after a switch, so the drive mounted tells them apart.
+    # again. An older release also wrote it after a switch, so the drive mounted tells them apart.
     switched = phase in ('started_partly', 'checking_server') or (
         phase == 'restart_failed'
         and (mounted_identity(saved.get('mount', '')) or ('',))[0] == (saved.get('new') or {}).get('uuid')
@@ -1254,7 +1253,7 @@ def main():
         if not (args.drive and args.to):
             parser.error('move needs --drive and --to (the UUID list shows)')
         if not UUID.fullmatch(args.to):
-            # Said apart: "needs --drive and --to" was all a mistyped UUID got.
+            # Said apart, so a mistyped UUID is named as such rather than "needs --drive and --to".
             parser.error(f'--to {args.to} is not a filesystem UUID: copy one from  sudo python3 migrate.py list')
         return move(args.config, args.drive, args.to)
     if args.action == 'back':

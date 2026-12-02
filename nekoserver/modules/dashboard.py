@@ -67,7 +67,7 @@ DESKTOP_ENTRY = Path('/usr/share/applications/nekoserver-dashboard.desktop')
 MANAGED = 'X-NekoServer-Managed=true'
 SERVICE = 'nekoserver-dashboard.service'
 # Its port, opened by systemd at the start of the computer and handed to it, so no other
-# program can take the port first (serve.rs listener; the audit of 0.46.2).
+# program can take the port first (serve.rs listener).
 SOCKET = 'nekoserver-dashboard.socket'
 EXEC_START = 'ExecStart='
 SERVICE_UNIT = SYSTEMD_UNITS / SERVICE
@@ -126,7 +126,7 @@ SPARE_PORTS = range(8788, 8800)
 
 def port_free(port):
     """No program listens on the port. Connections closed a moment ago (TIME_WAIT: the
-    page's, when the dashboard was stopped just before) do not make it look taken (T1-10)."""
+    page's, when the dashboard was stopped just before) do not make it look taken."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -160,8 +160,8 @@ def unit_active(unit):
 
 def running_port():
     """The port the dashboard already holds itself: its socket's while the socket is on
-    (systemd keeps the port then even while the service is down, so a repair took it for
-    another program's, the review of 0.46.3), otherwise its running service's."""
+    (systemd keeps the port then even while the service is down, and a repair must not
+    take it for another program's), otherwise its running service's."""
     if unit_active(SOCKET):
         try:
             held = socket_port((SYSTEMD_UNITS / SOCKET).read_text())
@@ -276,7 +276,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
     only root may open (mode 0600): systemd holds that socket and, on the first
     connection, starts its socket proxy inside OpenRGB's private network
     (JoinsNamespaceOf=, as systemd-socket-proxyd's manual shows), which passes the bytes
-    on to 127.0.0.1:6742 there. The control service no longer shares a namespace with
+    on to 127.0.0.1:6742 there. The control service does not share a namespace with
     OpenRGB, so it shares no /tmp with it either; OpenRGB shares /tmp with the proxy
     only, which never uses it."""
     binary = str(code / "nekoserver-runtime")
@@ -372,7 +372,7 @@ MEDIA_OVERFLOW_TIMER = SHARED['media_folders']['overflow_timer']
 
 
 def media_overflow_units(data, settings=None):
-    """Extra room (1.1.0): every ten minutes, a kind whose drive for new downloads is full
+    """Extra room: every ten minutes, a kind whose drive for new downloads is full
     is switched to the folder made as its extra room on another drive
     (media_locations.overflow; nothing is done while no drive is full)."""
     program, config, also = media_folders_command(data, settings)
@@ -387,7 +387,7 @@ def media_overflow_units(data, settings=None):
     }
 
 
-# The dashboard's Drives page (1.0.1, storage_jobs.py): its jobs run as root in this
+# The dashboard's Drives page (storage_jobs.py): its jobs run as root in this
 # one-off service, which the control service starts; a job a power cut stopped is undone
 # or finished by the second as the computer starts, before Docker.
 
@@ -421,7 +421,7 @@ def storage_units(data, settings=None):
 
 
 def cards_paths(data):
-    """With backup cards on (0.52.0), the Backup cards page enrols a card through this
+    """With backup cards on, the Backup cards page enrols a card through this
     service: the set's folder on the SSD, and the folders a card is mounted under (a
     desktop mounts one under /run/media or /media, a person under /mnt), each only if
     it is there. Without the switch the unit stays as it was."""
@@ -430,7 +430,7 @@ def cards_paths(data):
 
 
 def nest_paths(data, cards):
-    """With Family Nest on (2.0.0), the Family Nest page writes its requests and settings
+    """With Family Nest on, the Family Nest page writes its requests and settings
     in the nest folder on the SSD, and saves the Recovery Kit onto a USB key (mounted
     where backup cards are, which list those folders already when they are on)."""
     folder = Path(data) / SHARED['nest']['folder']
@@ -511,7 +511,7 @@ def units(data, code, config, port, interval, public=None, control=False):
         + serve
         + ' --assets '
         + str(code / 'dashboard')
-        # Each person's theme (1.1.0, the Themes page; preferences.rs): the one folder this
+        # Each person's theme (the Themes page; preferences.rs): the one folder this
         # service may write in, systemd's own for it (under DynamicUser it is in
         # /var/lib/private, and the name in /var/lib is a link to it). Before --port: the
         # line ends with the port and the phone's address, which setup reads back.
@@ -689,8 +689,8 @@ COLLECTOR_SETTINGS = Path('/etc/nekoserver-dashboard/config.json')
 
 
 def placed_on_other_drives(cfg):
-    """What the collector is told of a drive beyond the two that something is placed on
-    (0.50.0): which kinds of files and which apps are on it, so the drive has a card of
+    """What the collector is told of a drive beyond the two that something is placed on:
+    which kinds of files and which apps are on it, so the drive has a card of
     its own. Nothing on a server with no such drive, which keeps the file it had."""
     from neko_common import drives_in_use
 
@@ -710,7 +710,7 @@ def collector_settings(cfg, smart, interval=60):
     clean = {k: cfg[k] for k in ('data_mount', 'media_mount', 'external_backup_mount', 'storage')}
     clean.update(placed_on_other_drives(cfg))
     # Where each kind of files is, with two drives too: the Drives page shows it from here
-    # (storage.rs data_kinds; T1-1). A server with no places of its own keeps the file it had.
+    # (storage.rs data_kinds). A server with no places of its own keeps the file it had.
     places = {k: v for k, v in (cfg.get('locations') or {}).items() if isinstance(v, str)}
     if places:
         clean['locations'] = places
@@ -763,7 +763,7 @@ def collector_settings(cfg, smart, interval=60):
     clean['assistant'] = {'wanted': assistant.get('wanted') is True if isinstance(assistant, dict) else False}
     clean['acceptance_scope'] = scope_digest(cfg)
     # The zone the schedules were written in, and whether it is this PC's own ("auto"): the
-    # page says so when this PC's zone was changed since (deep check 216).
+    # page says so when this PC's zone was changed since.
     clean['timezone'] = {'zone': host_timezone(cfg), 'follows_this_pc': chosen_timezone(cfg) is None}
     # The profiles an acceptance run may name (config.json), for the collector to check.
     clean['acceptance_profiles'] = sorted(
@@ -1009,9 +1009,9 @@ def check_openrgb_private(log):
 def start_control(started, log):
     """Stop the control service and lighting together, then start them in order:
     OpenRGB (it creates its private network), the socket that leads to it, then the
-    control service. Restarting them one at a time could leave a namespace an older
-    release set up in use (OpenRGB on the computer's own network, or the control
-    service in OpenRGB's), until the computer restarts. Stopping the control service
+    control service. Restarting them one at a time could leave an old namespace in use
+    (OpenRGB on the computer's own network, or the control service in OpenRGB's) until
+    the computer restarts. Stopping the control service
     waits for an app restart it is in the middle of."""
     systemctl('stop', *[u for u in (CONTROL, *LIGHTING_UNITS) if u in started], timeout=CONTROL_WAIT)
     for unit in (OPENRGB, PROXY_SOCKET, CONTROL):

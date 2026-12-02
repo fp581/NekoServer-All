@@ -5,8 +5,8 @@
 A server is updated by running  sudo bash install.sh  in its NekoServer-All folder, and
 setup offers "Review this update" when the folder holds a newer release than the server
 runs. A folder that was never brought up to date (git pull) still holds the release it
-was downloaded as, so setup found nothing to update and only offered to change settings
-(the user, updating from 1.1.0 to 1.2.0). This looks first: when GitHub has a newer
+was downloaded as, so setup would find nothing to update and only offer to change
+settings. This looks first: when GitHub has a newer
 release than the folder on the server's channel, it says so and, for a folder made with
 git clone, offers to get it (git pull, as the folder's owner). install.sh then starts
 again with the new files.

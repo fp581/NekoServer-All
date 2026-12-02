@@ -44,13 +44,13 @@ def retention(keep):
     return f'{kept}. One exception: {ROOM_EXCEPTION}.'
 
 
-# How many nightly backups are kept (0.50.0): 3 on a new server, a whole number from 1 to
+# How many nightly backups are kept: 3 on a new server, a whole number from 1 to
 # 7. One count for the app backups ("app_backup") and one for the settings backups
 # ("host_backup"); nothing else is counted by them.
 KEEP = 'keep_snapshots'
 KEEP_DEFAULT, KEEP_LEAST, KEEP_MOST = 3, 1, 7
-# Beside a count from before 0.50.0 that is outside 1 to 7 (up to 3650 then, and 0 kept
-# every backup): setup notes that it is the earlier setting (installer.py,
+# Beside a count from an older release that is outside 1 to 7 (up to 3650 was allowed,
+# and 0 kept every backup): setup notes that it is the earlier setting (installer.py,
 # review_backup_counts). It goes on working exactly as it did, and nothing is removed for
 # the new limit, until the person changes it.
 KEEP_EARLIER = 'keep_snapshots_earlier'
@@ -93,7 +93,7 @@ def guard_config(config):
     compares the installed file against this same function, so the two cannot drift."""
     options = native_runtime.storage_config(config)
     options['media'] = {'services': media_services(config)}
-    # 1.0.0 (C-01): Nextcloud's database, settings and program files each night too.
+    # Nextcloud's database, settings and program files are backed up each night too.
     options['nextcloud'] = nextcloud_enabled(config)
     options['app_backup'] = runtime_count(config, 'app_backup', APP_BACKUPS)
     return options
@@ -148,7 +148,7 @@ def run(context):
         raise RuntimeError('Root required')
     config = context.config
     if not media_services(config) and not nextcloud_enabled(config):
-        # None of its apps on this server (the media apps, and Nextcloud since 1.0.0): its
+        # None of its apps on this server (the media apps, and Nextcloud): its
         # schedule is retired (the snapshots already on the HDD stay). The restart-after-an-
         # interrupted-snapshot service stays: with nothing interrupted it does nothing.
         from modules._schedules import retire

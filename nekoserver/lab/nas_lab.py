@@ -169,8 +169,8 @@ class Lab:
         (self.share / 'cmd' / f'{name}.sh').write_text(script + '\n')
         done = self.share / 'out' / f'{name}.done'
         deadline = time.time() + wait
-        # Its exit code in it, not only there: an image built before this agent wrote the
-        # file empty first, and a run read that as a failure (seen in the lab on 0.46.3).
+        # Wait for its exit code in the file, not only for the file: an image built with an
+        # older agent writes the file empty first, which would read as a failure.
         while not (done.exists() and done.read_text().strip()):
             if time.time() > deadline:
                 if check:

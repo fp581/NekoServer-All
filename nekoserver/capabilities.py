@@ -72,7 +72,7 @@ def firewall_hint(firewalls):
 def memory_gib(root='/'):
     """The memory the apps may use, in GiB (0 when it can't be read): the PC's total, or
     less when this system is a container with a memory limit. /proc/meminfo shows the
-    host's memory there, so a 1 GB container read as 64 GB (deep check 294)."""
+    host's memory there, so a 1 GB container would read as 64 GB."""
     total = 0
     for line in _read(root, '/proc/meminfo').splitlines():
         if line.startswith('MemTotal:'):
@@ -313,8 +313,7 @@ def upgrade_runs_setup_from(root, journal=None):
     back. The old-release guard must not stop that setup: an upgrade that wrote its unit
     files and then failed leaves the services pointing at the newer runtime, so the
     previous release's folder looks older than the server, and the way back would never
-    run (the review of 0.47.9). A person's own setup run from another folder is still
-    stopped."""
+    run. A person's own setup run from another folder is still stopped."""
     from neko_common import RECOVERY
 
     journal = Path(journal or RECOVERY['upgrade'][0])
@@ -334,8 +333,7 @@ def newer_installed(root=None, version=None, units=None, journal=None):
     """The NekoServer release this server already runs when it is newer than this folder's,
     else None. An upgrade from the dashboard puts the new release on the SSD and sets it up
     from there; the folder you downloaded still holds the old one, so running setup from it
-    again would set the old release up over the new one (seen on a VM upgraded from 0.47.6
-    to 0.47.8). The release running is the newest runtime copy on the SSD
+    again would set the old release up over the new one. The release running is the newest runtime copy on the SSD
     (installer/runtime/v<release>) that an installed service still points at. Not while the
     upgrade tool itself runs this folder's setup (upgrade_runs_setup_from)."""
     import native_runtime

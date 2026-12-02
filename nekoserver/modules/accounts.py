@@ -39,8 +39,8 @@ def run(ctx):
 
 def where_saved(config):
     """Where the logins are, and how to see one: said wherever the account step ends. The
-    file is the administrator's alone, so naming it without the command that shows a
-    login left a beginner with a path they could not open (the setup review, S4)."""
+    file is the administrator's alone, so it is always named with the command that shows a
+    login: a beginner cannot open the path alone."""
     command = guided_setup.login_command(config, '').rstrip()
     return [
         'The logins are saved on the app SSD, in a file only the administrator can read.',

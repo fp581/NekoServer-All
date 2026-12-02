@@ -1,6 +1,6 @@
 """Guided recovery: `sudo bash install.sh --recover`.
 
-A menu over the existing restore tools, in three sections (0.50.0):
+A menu over the existing restore tools, in three sections:
 
 1. "What would you like to restore?": which backup, which date or version, which files
    and where they go. Asking only: nothing is written.
@@ -121,15 +121,15 @@ DRIVE_MENU = [
 
 
 def menu(config):
-    """Section 1's list as this server has it: only what it has (gate run C10: "Nextcloud
-    files" on a server without Nextcloud). With the media apps left out ("Install the
+    """Section 1's list as this server has it: only what it has (no "Nextcloud files" on a
+    server without Nextcloud). With the media apps left out ("Install the
     media apps too?" answered no), the two items that only hold their backups (Immich's
     photo archive, the nightly app snapshots) are offered only while such a backup is
     there to restore: a server that had the apps keeps everything it had, its backups
     too. Nextcloud switched off is offered only when it was set up before (as
     modules/nextcloud.py runs it: on unless "enabled" is false)."""
     media = Path(config['media_mount'])
-    # Whether the apps an item restores are part of this server (the groups of 0.50.0).
+    # Whether the apps an item restores are part of this server (its app groups).
     on = {
         'photos': media_group(config, 'photos'),
         'apps': media_group(config, 'movies') or media_group(config, 'music'),
@@ -153,7 +153,7 @@ def menu(config):
             return True
         if key == 'cloud':
             # Switched off after it was set up: its copies on the USB drive stay, and so
-            # does the way to get them back (deep check 246).
+            # does the way to get them back.
             return nextcloud_set_up(config)
         return key in held and has_entries(held[key])
 
@@ -227,7 +227,7 @@ def choose(title, options, prompt=input, output=print, leave='Back'):
     for number, (_, label) in enumerate(options, 1):
         output(f'  {number}. {label}')
     output(f'  0. {leave}')
-    # Enter alone takes the "(recommended)" one, as everywhere in setup (gate run B1).
+    # Enter alone takes the "(recommended)" one, as everywhere in setup.
     best = next((n for n, (_, label) in enumerate(options, 1) if '(recommended)' in label), None)
     asked = f'Choose a number (Enter for {best}): ' if best else 'Choose a number: '
     while True:
@@ -273,9 +273,9 @@ def steam_left_out(run):
 
 
 def run_time(stamp):
-    """A monthly snapshot's (or password list's) time in microseconds. Setup named its
-    password lists in seconds before 0.46.1: read as microseconds, so the newest list is
-    the newest whatever made it (as the runtime's backup.rs snapshot_stamp)."""
+    """A monthly snapshot's (or password list's) time in microseconds. Older password lists
+    are named in seconds: they are read as microseconds too, so the newest list is the
+    newest whatever made it (as the runtime's backup.rs snapshot_stamp)."""
     stamp = int(stamp)
     return stamp * 1_000_000 if stamp < 10**12 else stamp
 
@@ -706,8 +706,7 @@ def copy_new(sources, destination, checked=None, files=None):
 def copy_each(checked, destination, files):
     """Copy each (saved copy, path in the restore, checksum or None) into the begun
     restore; returns how many. A drive that fills up meanwhile is said as out_of_room,
-    whichever versions were chosen (only "every version" said it; the newest-version and
-    as-of restores, the recommended ones, said "[Errno 28] No space left on device")."""
+    whichever versions were chosen, never as a bare "[Errno 28] No space left on device"."""
     for done, (path, target, expected) in enumerate(files):
         try:
             checked.copy(path, destination / target, expected)
@@ -745,13 +744,12 @@ def own_name(match):
 
 class Versions:
     """What a backup folder establishes about its dated copies. A dated name is a version
-    of another file only when the backup said so: since 0.28.7 it records which file each
-    version belongs to, and the note naming a file's current copy (since 0.24.3) names
-    one of its versions. Anything else, a name that merely looks dated
-    (report.neko-20250101T120000Z.txt saved in its own right) or an older version from
-    before the record began, is restored as a file of its own: two files are never
-    merged into one on a guess, so nothing is lost (at worst an older version comes back
-    as an extra file)."""
+    of another file only when the backup said so: it records which file each version
+    belongs to, and the note naming a file's current copy names one of its versions.
+    Anything else, a name that merely looks dated (report.neko-20250101T120000Z.txt saved
+    in its own right) or an older version from a backup without that record, is restored
+    as a file of its own: two files are never merged into one on a guess, so nothing is
+    lost (at worst an older version comes back as an extra file)."""
 
     def __init__(self, folder):
         self.folder = Path(folder)
@@ -800,11 +798,11 @@ def readable(stamp):
 
 def noted_latest(folder, original):
     """The saved copy the weekly backup last saw as current (from its note), or None.
-    Backups made before 0.24.3 have no notes; then the newest date wins."""
+    Old backups have no notes; then the newest date wins."""
     try:
         # The note holds the name exactly as the runtime wrote it (backup.rs mark_latest, no
-        # newline): taken as it is, so a name that starts or ends with a space stays itself
-        # (review of 0.51.2: trimmed, it named another version, or none).
+        # newline): taken as it is, not trimmed, so a name that starts or ends with a space
+        # stays itself and names the right version.
         name = (folder / latest_note(original)).read_text(encoding='utf-8')
     except (OSError, UnicodeDecodeError):
         return None
@@ -864,10 +862,10 @@ def copy_latest(sources, destination, output=print, checked=None, chosen=None):
     return len(chosen)
 
 
-# Since 0.39.6 each weekly copy that finishes writes which files you had then (their
-# path in the backup and the saved copy holding each one's content then), as
-# .neko-inventory/<UTC time>.json.gz at the backup's root (runtime inventory.rs). Since
-# 0.39.7 (format v2) each entry also has that content's SHA-256: a saved copy can be
+# Each weekly copy that finishes writes which files you had then (their path in the
+# backup and the saved copy holding each one's content then), as
+# .neko-inventory/<UTC time>.json.gz at the backup's root (runtime inventory.rs). In
+# format v2 each entry also has that content's SHA-256 (v1 has none): a saved copy can be
 # moved later (into neko-replaced, when a file became a folder) and a new file can take
 # its old name, so the checksum, not the name, says which content the list meant.
 INVENTORY_DIR = '.neko-inventory'
@@ -894,8 +892,8 @@ STAMP = re.compile(r'^\d{8}T\d{6}Z$')
 def list_gap(root, listed):
     """The date of the newest backup run when the newest list does not cover it (that
     run was cut off part-way, or its list could not be written: its note still says
-    "pending"), else None. A backup from before
-    0.40.1 has no note: its newest list is taken as its newest run, as before."""
+    "pending"), else None. An old backup with no note: its newest list is taken as its
+    newest run."""
     note = Path(root) / INVENTORY_DIR / LAST_RUN
     try:
         value = json.loads(note.read_text()) if note.is_file() and not note.is_symlink() else None
@@ -982,7 +980,7 @@ def replaced_since(key, sums):
 
 
 class Located:
-    """Where the content a list names is now. With its checksum (lists since 0.39.7): the
+    """Where the content a list names is now. With its checksum (v2 lists): the
     saved copy beside the file when it still holds that content, else any saved copy the
     checksum list records with that checksum (a copy moved into neko-replaced, say). Never
     a copy whose content differs, even under the same name."""
@@ -1085,8 +1083,8 @@ def stale_list_options(listed, newest_run, output):
 
 def damaged_list_options(listed, output):
     """The choices when the newest backup's list is damaged (a power cut or a failing
-    drive while it was written): said as damaged, not as an empty backup (review of
-    0.51.2), with everything ever kept first, as it has that backup's files."""
+    drive while it was written): said as damaged, not as an empty backup, with everything
+    ever kept first, as it has that backup's files."""
     output(
         f'\nThe list of files of the newest backup ({listed[0][1]}) is damaged and cannot be read '
         '(a power cut or a drive error while it was written). Your files from that backup are still '
@@ -1375,7 +1373,7 @@ def review(rows, prompt, output):
 # The review's last lines for a restore that stops no app.
 APPS_KEEP_RUNNING = ('Apps', 'none is stopped. They keep running while this is restored.')
 # A USB copy opens with the password of the server that made it: on a rebuilt server that is
-# the old one, not the one its new setup chose (T1-R8).
+# the old one, not the one its new setup chose.
 USB_COPY_PASSWORD = (
     'it asks for the backup password of the server that made this backup (chosen in its setup; '
     'on a rebuilt server, the old password, not a new one chosen since)'
@@ -1528,7 +1526,7 @@ class Usb:
         """On a NAS: `device` (the one about to be mounted, or the one mounted) is on the NAS
         disk setup chose (its WWN), never a restored or copied LUN with the same filesystem
         UUID. The device itself is looked at, not the UUID's link: with two LUNs of one
-        UUID, that link names only one of them (the review of 0.47.0)."""
+        UUID, that link names only one of them."""
         if self.wwn and nas_disk_of(device) != self.wwn:
             raise RuntimeError(
                 'the USB backup drive has its UUID but is on another NAS disk than setup chose (a restored or '
@@ -1587,7 +1585,7 @@ class Usb:
         if len(found) != 3 or found[0].lower() != self.uuid.lower():
             return None
         # Mounted already (by the weekly copy, by hand): the device mounted there is checked
-        # all the same (the review of 0.46.3: a copied LUN mounted there was taken as it was).
+        # all the same, as a copied LUN may be the one mounted.
         self.same_nas_disk(found[2].partition('[')[0])
         if not private_mount_options(found[1], self.fstype):
             raise RuntimeError(
@@ -1630,15 +1628,14 @@ def incomplete_mark(target):
 @contextlib.contextmanager
 def part_way(target, output):
     """Around a restore's writing: stopped there (Ctrl+C, a closed terminal), the folder it
-    was writing is named as incomplete. The menu said only "what was already restored
-    stays as it is", and a folder with some of the files read as a finished restore.
-    Killed or cut off by a power cut, nothing can be said then: the mark written first
-    stays, and the next menu run names the folder (T1-R15)."""
+    was writing is named as incomplete, so a folder with only some of the files never
+    reads as a finished restore. Killed or cut off by a power cut, nothing can be said
+    then: the mark written first stays, and the next menu run names the folder."""
     mark = incomplete_mark(target)
     try:
         mark.write_text(PART_WAY.format(target=target).strip() + '\n')
     except OSError:
-        pass  # no mark, as before: the restore itself is not stopped for it
+        pass  # no mark: the restore itself is not stopped for it
     finished = False
     try:
         yield
@@ -1674,11 +1671,9 @@ def name_incomplete(config, output):
 def usb_if_free(config, output):
     """The USB drive (as Usb opens it), or None, said, when it can't be opened now: the
     weekly copy holds it, or it is refused. For a restore that has the HDD's backup too,
-    which then goes on with that (the audit of 0.46.2, for the password lists; deep check
-    682 for the photos: on a Sunday the weekly copy can hold the drive for hours, and the
-    photo restore stopped although the HDD's archive needs no USB drive). Only opening the
-    drive is caught: the restore's own failure (a mistyped backup password, deep check 688)
-    was taken for the drive's, said as "The USB drive is not looked at: Wrong password"."""
+    which then goes on with that: the weekly copy can hold the drive for hours, and the
+    HDD's backup needs no USB drive. Only opening the drive is caught: the restore's own
+    failure (a mistyped backup password, say) is never taken for the drive's."""
     with contextlib.ExitStack() as held:
         try:
             usb = held.enter_context(Usb(config))
@@ -1866,8 +1861,8 @@ def account(uid):
 
 def no_such_account(uid, target):
     """The lines for files whose account is gone (the settings' media account was removed,
-    or this PC was set up again with other accounts): they stay root's. Given to the
-    account number, they were said to be "yours" but no account could open them."""
+    or this PC was set up again with other accounts): they stay root's, as no account
+    could open them under that number."""
     return [
         f'This PC has no account number {uid} any more (the account the settings name for your files), so the '
         'restored files stay root\'s for now. To give them to your own account, run this with the name you log '
@@ -2065,10 +2060,9 @@ APP_PASSWORD_FILES = ('compose/*/.env', 'appdata/nextcloud/html/config/config.ph
 
 def in_english():
     """The environment for a program whose messages are read here (tar's "Not found in
-    archive"): its messages in English whatever language the PC is set to. On a PC in
-    German, tar said "Nicht im Archiv gefunden" and a password list without an app's .env
-    was refused as damaged (review of 0.52). LANGUAGE is dropped: it can override the
-    language of the messages even under LC_ALL."""
+    archive"): its messages in English whatever language the PC is set to, or a password
+    list without an app's .env would be refused as damaged. LANGUAGE is dropped: it can
+    override the language of the messages even under LC_ALL."""
     found = {key: value for key, value in os.environ.items() if key != 'LANGUAGE'}
     found['LC_ALL'] = 'C'
     return found
@@ -2090,10 +2084,9 @@ def take_out_checked(run, name, members, target, optional=()):
     """Take `members` (and those of `optional` that are there; tar patterns) out of a
     monthly snapshot's `<name>.tar` into `target` (a new, empty folder), using only bytes
     that match the checksum recorded when the snapshot was made.
-    The archive is opened once and the same bytes are both checked and unpacked: checked
-    first and unpacked by name afterwards, a file replaced in between (another job writing
-    to the HDD, a drive failing) was unpacked unchecked and the menu said "Done" over
-    changed passwords. Unpacked into a hidden folder first and moved into place only when
+    The archive is opened once and the same bytes are both checked and unpacked, so a file
+    replaced in between (another job writing to the HDD, a drive failing) is never
+    unpacked unchecked. Unpacked into a hidden folder first and moved into place only when
     the checksum matched. Returns why nothing was taken out, or None."""
     expected = recorded_checksum(run, name)
     if expected is None:
@@ -2177,8 +2170,8 @@ def usb_password_lists(usb):
 
 def restore_passwords(config, prompt, output):
     """Every password list there is, newest first: the HDD's (the monthly snapshots' and
-    setup's) and the USB drive's copies, when it is plugged in (the review of 0.46.1: with
-    any list on the HDD, a newer one on the USB drive was never offered)."""
+    setup's) and the USB drive's copies, when it is plugged in: a newer list on the USB
+    drive is offered even when the HDD has lists too."""
     hdd = password_snapshots(config)
     with usb_if_free(config, output) as usb:
         runs = newest_first(hdd + usb_password_lists(usb))
@@ -2230,8 +2223,8 @@ def restore_password_list(config, runs, prompt, output):
         return
     import backup_secrets
 
-    # Asked here, not by backup_secrets.py run as a program of its own: its password
-    # question went to the terminal only, and the setup window waited with no question.
+    # Asked here, not by backup_secrets.py run as a program of its own, so the password
+    # question reaches the setup window too, not only the terminal.
     with part_way(target, output):
         backup_secrets.asked_restore(run, target, out=output)
     say(output, *password_list_done(target))
@@ -2240,9 +2233,8 @@ def restore_password_list(config, runs, prompt, output):
 def password_list_done(target):
     """What a finished password list restore says: where the list is, and the apps' own
     password files that came with it (each app's .env, Nextcloud's config.php), as the
-    menu promised. Said the same for an encrypted and an unencrypted snapshot; a snapshot
-    without a backup key took only the list out, so the Nextcloud guide's way to the old
-    config.php led nowhere (review of 0.51.3)."""
+    menu promised. Said the same for an encrypted and an unencrypted snapshot, so the
+    Nextcloud guide's way to the old config.php always leads somewhere."""
     lines = [f'\nDone. Open it with:  sudo cat {target}/secrets/accounts/APP-CREDENTIALS.txt']
     envs = sorted(Path(target).glob('compose/*/.env'))
     config_php = Path(target) / 'appdata/nextcloud/html/config/config.php'
@@ -2268,7 +2260,7 @@ def usb_app_settings(usb):
 
 def restore_nightly(config, kind, prompt, output):
     """A night's backup of the app settings (or of Steam and Samba), into a new folder.
-    The app settings are on the USB drive too (1.0.0): with the HDD lost, the weekly
+    The app settings are on the USB drive too: with the HDD lost, the weekly
     copy's is listed with the HDD's, newest first."""
     if kind != 'apps':
         return restore_night(config, kind, prompt, output, None)
@@ -2398,9 +2390,7 @@ def music_tool():
 
 def restore_music(config, prompt, output):
     """The music library as one night's music backup had it, into a new folder, made the
-    media account's (Navidrome and Lidarr run as it), with the line that copies it back.
-    Deep check 675: the menu said music is never backed up, on servers whose nightly music
-    backup ran, and no guide said how to get it back."""
+    media account's (Navidrome and Lidarr run as it), with the line that copies it back."""
     runs = music_snapshots(config)
     if not runs:
         output('No nightly music backup found on the HDD.')
@@ -3105,8 +3095,8 @@ def takes_writes(folder, wait=WRITE_WAIT):
     stops the check with a message instead of freezing the menu."""
     import threading
 
-    # A daemon thread: quitting the menu never waits for a write still stuck (a pool's
-    # threads are waited for at exit, the audit of 0.46.2).
+    # A daemon thread: quitting the menu never waits for a write still stuck (a thread
+    # pool's threads would be waited for at exit).
     answered, answer = threading.Event(), {}
 
     def write():
@@ -3170,7 +3160,7 @@ def setup_lock_is_ours(lock=None):
     """True when this very process holds setup's lock. install.sh takes the lock before it
     starts the recovery menu (installer.py --recover inherits the open file), so the menu
     holds it for as long as it is open: a try of the lock from inside the menu fails, and
-    the read-only check reported "Setup is running" with no setup anywhere (0.47.10)."""
+    must not be read as "Setup is running"."""
     if lock is None:
         lock = SHARED['setup_lock']
     try:
@@ -3189,8 +3179,8 @@ def setup_lock_is_ours(lock=None):
 
 def repair_blocked(config, run=subprocess.run):
     """Why a drive can't be checked now, or None: a drive move, an upgrade, an unfinished
-    app update, setup, or a backup or job at work (the 0.46.0 review, H07: the repair
-    stopped the apps and unmounted a drive under them). The backups' lock is on the SSD,
+    app update, setup, or a backup or job at work: a repair stops the apps and unmounts
+    the drive, which must not happen under any of them. The backups' lock is on the SSD,
     so it is only tried here, never held: holding it would keep the SSD from unmounting."""
     import upgrade
 
@@ -3376,8 +3366,8 @@ def named_drive(name, folder, record, found):
             'choose this again.'
         )
     if found[2] != uuid:
-        # The review of 0.46.1: with another drive mounted there (or settings out of date),
-        # one filesystem was unmounted and another, the saved UUID's, checked.
+        # Another drive mounted there (or settings out of date): unmounting one filesystem
+        # and checking another, the saved UUID's, must never happen.
         raise RuntimeError(
             f'{folder} holds another drive than the settings name (UUID {found[2] or "unknown"}, '
             f'not {uuid}). Nothing was changed; run  sudo bash install.sh  so setup sees which drive it is.'
@@ -3465,8 +3455,8 @@ FSCK_TIMED_OUT = (
 def fsck(argv, program, state, run):
     """e2fsck run on the unmounted drive, its output kept. Its input is closed: its words
     are not shown while it runs, so a question it asked (an unusual e2fsck, a drive
-    mounted meanwhile) waited unseen for an answer typed at the terminal, for hours. Given
-    up after FSCK_HOURS, said in words (it was Python's "Command [...] timed out")."""
+    mounted meanwhile) would wait unseen for hours. Given up after FSCK_HOURS, said in
+    words, not as Python's "Command [...] timed out"."""
     try:
         return run(
             argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=FSCK_HOURS * 3600, check=False
@@ -3500,7 +3490,7 @@ def repaired(device, output, run):
     fsck_run = fsck(['e2fsck', '-f', '-p', device], 'repair', state, run)
     output((fsck_run.stdout or '').strip()[-1500:])
     # 0: clean, 1: repaired, 2: repaired, restart advised. Anything else, also a negative
-    # code (e2fsck killed part-way, the review of 0.46.1), is not a finished repair.
+    # code (e2fsck killed part-way), is not a finished repair.
     code = fsck_run.returncode
     if code not in (0, 1, 2):
         raise RuntimeError(repair_failed(code, device))
@@ -3510,8 +3500,8 @@ def repaired(device, output, run):
 def repair_failed(code, device):
     """What a repair that did not finish means, by e2fsck's exit code: 4 is damage it
     leaves for a person to approve; 8 and up is e2fsck unable to work on the drive at all
-    (a damaged start of the filesystem, a device that does not answer). Both were said as
-    "found problems it does not fix without asking"."""
+    (a damaged start of the filesystem, a device that does not answer). The two are said
+    apart."""
     after = 'Then run  sudo bash install.sh  to connect the drive again and start the apps.'
     if code < 0 or 4 <= code < 8:
         what = (
@@ -3548,8 +3538,8 @@ def mounted_again(folder, run, writes):
 
 def nas_main_drive(config):
     """True when the SSD or the HDD is on a NAS (the NAS check starts the apps then). Only the
-    backup drive there: the apps are started here (the audit of 0.46.2: the NAS check has
-    no drive to look at then, and its hold was never lifted)."""
+    backup drive there: the apps are started here, as the NAS check has no drive to look
+    at then and would never lift its hold."""
     return any(isinstance(r, dict) and r.get('network') for r in (config or {}).get('storage', {}).values())
 
 
@@ -3681,7 +3671,7 @@ def settings(config_path=None, output=None):
     for path in candidates:
         if path.is_file():
             config = json.loads(path.read_text())
-            # The Drives page's places (T1-17); the release's own example stays as it is.
+            # The Drives page's places; the release's own example stays as it is.
             take_places(config, [] if path == ROOT / 'config.json' else [path], out=output or print)
             return config
     raise RuntimeError('Settings file not found: ' + ', '.join(str(p) for p in candidates))
@@ -3722,21 +3712,21 @@ def run(prompt=input, output=print, config_path=None):
     stop_on_sigterm()
     config = settings(config_path, output)
     if not names_drives(config):
-        # A fresh download: the release's own settings, which name no drive. The menu
-        # then said "The HDD is not mounted ... Connect it", of a drive plugged in.
+        # A fresh download: the release's own settings, which name no drive. Said so, not
+        # as "The HDD is not mounted" of a drive that is plugged in.
         output(NO_SETTINGS)
         return 2
     if prompt is not builtins.input:
         return menu_loop(config, prompt, output)  # asked by a test, or another program: no window
     import setup_gui
 
-    # With a desktop, the setup window shows the menu too and either place answers
-    # (0.50.0); without one, or with a broken one, the terminal alone, as before.
+    # With a desktop, the setup window shows the menu too and either place answers;
+    # without one, or with a broken one, the terminal alone.
     with setup_gui.session('NekoServer recovery', config, output):
         return menu_loop(config, prompt, output)
 
 
-# ---- from backup cards (0.52.0): the restore tool every card carries ----------------------
+# ---- from backup cards: the restore tool every card carries ------------------------------
 # The release's own copy of the tool: the same program as NekoBackup/tools/neko-restore.py
 # on the card. The one on the card is never run here as root: anyone who held the card
 # could have changed it.
@@ -3829,7 +3819,7 @@ def restore_from_cards(config, prompt, output, mounts='/proc/self/mounts'):
         status, _ = card_tool(card, *args, capture=False)
     # Photos and documents are for you to open from your own account, as after a photo or
     # Nextcloud restore: the tool runs as root and the restore folder is root's only, so
-    # "Done" was said over files the desktop user could not open (review of 0.52).
+    # without this the desktop user could not open them.
     given = handed_over(config, target)
     if status == 0:
         say(
@@ -3881,7 +3871,7 @@ NO_MEDIA_BACKUP = (
     'deleted by mistake: search for it again in Radarr or Sonarr (if you use them), or copy it',
     'again from where you got it. Jellyfin\'s own settings (what you watched) are under "App settings".',
 )
-# The same where the nightly music backup ran: music is in the list (deep check 675).
+# The same where the nightly music backup ran: music is in the list.
 NO_FILM_BACKUP = (
     'Films and shows are not backed up, so they are not in this list. A film or show deleted by',
     'mistake: search for it again in Radarr or Sonarr (if you use them), or copy it again from where',
@@ -3892,8 +3882,8 @@ NO_FILM_BACKUP = (
 
 # Immich and Nextcloud keep what was deleted in their own trash for 30 days (their
 # defaults; NekoServer does not change them). It is the quicker way back, and the only one
-# for a photo or file newer than the last weekly backup, which no backup holds yet: the
-# guide and this menu sent the person straight to the backups (deep check 501).
+# for a photo or file newer than the last weekly backup, which no backup holds yet. So it
+# is named before the backups.
 TRASH_FIRST = (
     'Deleted a photo or a file in the last 30 days? Look in the app\'s own trash first: in Immich,',
     '"Trash" in the menu; in Nextcloud, "Deleted files" in Files. Restoring it there puts it back',
@@ -3969,8 +3959,8 @@ def menu_loop(config, prompt, output):
     name_incomplete(config, output)
     sections = {'restore': restore_section, 'drive': drive_section}
     # Something may have changed only once a question was answered yes: after only
-    # looking around, "what was already restored or repaired stays" named work never
-    # done (deep check plan 200).
+    # looking around, "what was already restored or repaired stays" would name work never
+    # done.
     before = APPROVALS[0]
     try:
         while True:

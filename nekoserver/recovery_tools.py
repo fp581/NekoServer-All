@@ -218,7 +218,7 @@ def guarded(context, step):
 
 def how_patient(limit):
     """(patient, limit) for a run that did not say: a run at a terminal waits; so does the
-    setup a Drives job runs again, for the seconds it gives (neko_common.LOCK_WAIT, T1-22)."""
+    setup a Drives job runs again, for the seconds it gives (neko_common.LOCK_WAIT)."""
     try:
         given = int(os.environ.get(neko_common.LOCK_WAIT, ''))
     except ValueError:
@@ -229,8 +229,8 @@ def how_patient(limit):
 
 
 # Said by every program that takes the lock (setup, account-setup.py, the recovery menu,
-# reattach), so it names no one command: "run install.sh again" sent the person who had
-# run account-setup.py or the recovery menu to the wrong one.
+# reattach), so it names no one command: "run install.sh again" would be wrong for the
+# person who ran account-setup.py or the recovery menu.
 BUSY = (
     'A NekoServer backup or monthly update is running right now (the Backups page of the dashboard shows '
     'which one). Wait for it to finish (usually under an hour), then run the same command again.'
@@ -339,8 +339,8 @@ def verify_bundle(bundle, config):
 def differing(saved, config, keys):
     """The settings among `keys` whose values differ between `saved` and `config`, named
     for a person ("storage" is the drives), or ''. Said in the refusals that compare the
-    settings with what the SSD keeps: "Preserved installer storage configuration differs"
-    said neither what nor what to do, as with the drives of another server."""
+    settings with what the SSD keeps, so the person learns what differs (the drives of
+    another server, say), not only that something does."""
     words = {'storage': 'the drives (storage)', 'data_mount': 'data_mount', 'media_mount': 'media_mount'}
     return ', '.join(words.get(key, key) for key in keys if saved.get(key) != config.get(key))
 
@@ -609,8 +609,8 @@ def validate_model(model, upload, database, ask=None):
     """The Immich Compose file a snapshot covers and a restore test rebuilds, with its photos
     at `upload` and its database at `database`: checked by the runtime (check-compose
     --upload --database, maintenance.rs snapshot_ok), with the update's own rules, so a file
-    the update installs is never one a snapshot refuses. The rules live once, there; this
-    kept a copy of its own, which already disagreed (the review of 0.47.0)."""
+    the update installs is never one a snapshot refuses. The rules live once, in the
+    runtime: a second copy here would drift from them."""
     import tempfile
 
     import native_runtime
@@ -763,8 +763,7 @@ def restart_owed(config, base=None, sleep=time.sleep):
     A recorded service still running when this begins may have an earlier stop on its way
     (Docker goes on stopping a container after `docker compose stop` timed out or was cut
     off): it is waited out (STOP_SETTLE), started again and checked once more before the
-    record goes, or that stop left Immich off with nothing to start it (the review of
-    0.47.2)."""
+    record goes, so that stop cannot leave Immich off with nothing to start it."""
     if not SNAPSHOT_RESUME.exists():
         return []
     try:
@@ -814,8 +813,8 @@ RESUME_WAIT = 3 * 3600  # as the runtime's own resumes wait for the lock
 def resume(config):
     """Restart Immich after a manual snapshot that was cut off (boot hook / recover.py resume).
     It waits for the lock, also with no one at the keyboard: at boot a nightly backup that
-    caught up often holds it, and giving up at once left Immich stopped until the next
-    restart (the review of 0.47.0)."""
+    caught up often holds it, and giving up at once would leave Immich stopped until the
+    next restart."""
     require_root()
     with lock(config, patient=True, limit=RESUME_WAIT):
         mounts(config)
@@ -873,8 +872,8 @@ def snapshot(config, destination, apply=False, config_path=None):
         }
     require_root()
     with lock(config):
-        # One cut off earlier: Immich runs again before anything else, once the drives are
-        # the ones setup chose (the review of 0.47.2: it was started before they were checked).
+        # One cut off earlier: Immich runs again before anything else, but only once the
+        # drives are checked to be the ones setup chose.
         mounts(config)
         restart_owed(config)
         # Everything recorded is read (and the drives re-checked) only now, under the lock.
@@ -1012,8 +1011,8 @@ def clear_left_bridge(port, run=None):
     """An earlier restore test's network on this port, left by a test that failed or was
     stopped (its containers stopped, not removed), removed with those stopped containers:
     Docker refuses a second network with the same bridge name, so the next test on the port
-    failed at its start (the audit of 0.46.2). A test still running is left alone (the port
-    check said so before). Returns the projects cleared."""
+    would fail at its start. A test still running is left alone (the port check said so
+    before). Returns the projects cleared."""
     run = run or command
     cleared = []
     for network in run(DOCKER + ['network', 'ls', '--filter', 'name=neko-restore-', '-q']).split():
@@ -1086,9 +1085,9 @@ def isolate_host(bridge, run=None):
                 f'this PC and the network could not be added ({exc}). Docker must manage the firewall with iptables '
                 '(its DOCKER-USER chain).'
             ) from None
-    # 0.45.5's rule for this network dropped the traffic between the test's own apps too.
-    # It stays in the firewall until the PC restarts: removed once the right ones are in
-    # place (so the network is never left open meanwhile), each copy of it.
+    # An older rule for this network (within_passes=False) also dropped the traffic between
+    # the test's own apps. It stays in the firewall until the PC restarts, so each copy of
+    # it is removed here, once the right ones are in place (the network is never left open).
     for _ in range(20):
         try:
             run(['iptables', '-D', *firewall_rule('DOCKER-USER', bridge, within_passes=False)])
@@ -1273,8 +1272,7 @@ def staged_sql(lines):
     """The lines of a database dump for the restore rehearsal: pg_dump's own statement that
     empties the search path is swapped for one that keeps "public", and nothing else is
     touched. Only that statement as a whole line of the dump's own SQL is swapped, never the
-    same text inside the saved rows (review of 0.51.2: it was replaced anywhere in the
-    dump, so an album description holding it was changed in the rehearsal's copy)."""
+    same text inside the saved rows (an album description may hold it)."""
     in_rows = False  # between "COPY ... FROM stdin;" and "\.": the rows of a table
     for line in lines:
         bare = line.rstrip(b'\r\n')
@@ -1373,7 +1371,7 @@ def restore_test(config, snapshot_path, workspace, port=2284, apply=False, confi
     with lock(config):
         # Under the lock: a second test started at the same time waits here, so it never
         # takes the first one's new network and containers (made, not yet started) for ones
-        # a stopped test left (the review of 0.46.3).
+        # a stopped test left.
         clear_left_bridge(port)
         project = new_test_project()
         workspace.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

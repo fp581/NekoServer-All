@@ -133,7 +133,7 @@ def group_status(steps, asking=None):
         if step['id'] == asking and word in ('running', 'waiting'):
             word = NEEDS_YOU
         # An optional step that failed is not "completed": the terminal lists it under
-        # "Needs a look", and the window said its group was done. It needs a look, not
+        # "Needs a look", so the window must not call its group done. It needs a look, not
         # the whole setup's attention (it never counts as a failed group).
         if word == 'failed' and step.get('optional'):
             word = NEEDS_YOU

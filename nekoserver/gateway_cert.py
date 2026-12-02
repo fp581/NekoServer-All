@@ -74,6 +74,6 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as exc:
-        # The reason itself, not one sentence for every failure: that hid "the destination
-        # must be a new .crt file" and a settings file missing a line (deep check plan 283).
+        # Say the real reason, not one sentence for every failure: a generic message would
+        # hide "the destination must be a new .crt file" or a settings file missing a line.
         raise SystemExit(f'Certificate export failed: {reason(exc)}. No private key is exported.') from None

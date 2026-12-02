@@ -71,7 +71,7 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
     """The acceptance checks that run by themselves: (passed, the names of the others).
     A container the checkup's own backups restarted a moment ago is waited for while its
     health check runs, so it is not reported as a problem. (Checks still to set up fail
-    with another detail and never hold the wait up; they are reported as before.)"""
+    with another detail and never hold the wait up; they are reported as usual.)"""
     import acceptance
 
     deadline = clock() + STARTING_WAIT
@@ -118,8 +118,8 @@ def run(config, output=print, run=subprocess.run, checks=inspect):
     """Returns True when every backup ran and no check found something wrong. A check
     that waits for something still to be set up (the first real restart, a USB drive for
     the offline copy, a restore tried by the person) is listed apart and is not a fault:
-    counted as one, it made every new server end "Setup needs attention" (1.1.0, seen in a
-    real run: 80 checks passed, six waited, and nothing was wrong)."""
+    counted as one, every new server would end "Setup needs attention" though nothing is
+    wrong."""
     output('\nFirst checkup and backup')
     output('Everything is set up, so the first backups run now instead of tonight, and the')
     output('whole server is checked once. This takes a few minutes to an hour, depending on')

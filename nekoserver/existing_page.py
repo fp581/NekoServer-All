@@ -1,10 +1,9 @@
-"""Media you already have (0.50.0, the wizard: page P03).
+"""Media you already have: the setup page that asks about films, shows and music already on hand.
 
-The user's own case: "I gave it a remote ZFS folder and it could not access it once the
-app was launched. it could only access it's own folders". A folder of films, shows or
-music on this PC, on another drive or on a share that is mounted here, is used where it
-is: setup checks it as the apps' account, mounts it into the apps at every start, and
-makes a library for it in Jellyfin or Navidrome. Nothing in the folder is changed.
+A folder of films, shows or music on this PC, on another drive or on a share that is
+mounted here, is used where it is: setup checks it as the apps' account, mounts it into
+the apps at every start, and makes a library for it in Jellyfin or Navidrome, so the apps
+can reach it and not only their own folders. Nothing in the folder is changed.
 
 For each kind the person says, on the page:
   - the folder;
@@ -31,9 +30,9 @@ KINDS = (
     ('music', 'music', 'music'),
 )
 ASKED = 'existing_media_asked'  # true in the settings once the question was answered
-# The kinds (movies, tv, music) the question was answered for. One flag for all of them
-# (review of 0.51.2) also covered a kind whose folders were all refused ("Run setup again
-# to give one" then never asked), and a kind switched on later was never asked about.
+# The kinds (movies, tv, music) the question was answered for, one by one: a single flag
+# for all of them would also cover a kind whose folders were all refused, or one switched
+# on later, and neither would ever be asked about again.
 ANSWERED = 'existing_media_answered'
 # The folders to copy into the library, in the settings until they are copied:
 # [{"holds": "movies", "path": "/mnt/tank/films"}].
@@ -104,8 +103,8 @@ FIRST, SECOND = '1', '2'
 def picked(key, asking, **values):
     """The number chosen on a question of two choices: FIRST for Enter alone or Ctrl+D (the
     question says Enter takes the first), FIRST or SECOND as typed, and anything else asked
-    again. A word or a number not offered was taken as the first choice ("no" to "Back this
-    up too?" backed it up)."""
+    again. A word or a number not offered is never taken as the first choice ("no" to "Back
+    this up too?" must not back it up)."""
     prompt, output = asking
     while True:
         answer = typed(key, prompt, **values) or FIRST
@@ -172,7 +171,7 @@ def with_new_files(config, kind, words, found, asking):
 def on_network_share(found):
     """The folder is on a NAS's shared folder (NFS or SMB), not on a drive of this PC.
     Only then is the share named back ("nas:/tank"; a drive's "/dev/sdb1" says nothing
-    to a person) and the music backup question asked, which is about a share (G7)."""
+    to a person) and the music backup question asked, which is about a share."""
     return found.get('fstype') in existing_media.NETWORK and bool(found.get('share'))
 
 
@@ -232,7 +231,7 @@ def one_folder(config, kind, words, found, asking):
         entries = entries[:1]
         output(existing_media.full_words(kind) + f' New {words} are saved in the NekoServer library.')
     if kind == 'music' and on_network_share(found):
-        # On a network share (G7, the user's decision): asked once whether the music
+        # On a network share: asked once whether the music
         # backup copies it too; yes unless "No". Films and shows have no NekoServer backup
         # job, so they are not asked about and stay listed as not backed up.
         backed_up = picked('existing_backup', asking, what=words) == FIRST
@@ -247,8 +246,8 @@ def one_folder(config, kind, words, found, asking):
 
 def answered_kinds(config):
     """The kinds the question was answered for, and whether the settings were brought up
-    to date for it: settings from before the list (only the one flag) count every kind
-    this server plays now as answered, as they were then."""
+    to date for it: older settings (only the one flag, no list) count every kind this
+    server plays now as answered."""
     saved = config.get(ANSWERED)
     if isinstance(saved, list):
         return {kind for kind in saved if isinstance(kind, str)}, False
@@ -321,9 +320,8 @@ def mount(ctx):
         # A folder connected, disconnected or switched between read-only and not: an app
         # already running sees none of that the way the PC does (stopped_apps_see_it).
         # A remount that leaves a folder as it is (every folder is remounted on each run)
-        # changes nothing an app sees: counted, it restarted every media app, Jellyfin
-        # in the middle of a film, for a change to something else (seen on the
-        # dashboard's Media folders page: music copied in restarted them all).
+        # changes nothing an app sees, so it is not counted: it would restart every media app
+        # (Jellyfin in the middle of a film) for a change to something else.
         if argv[0] == 'umount' or (argv[0] == 'mount' and not remount_as_it_is(argv)):
             changed.append(argv)
         return existing_media.must_run(argv, timeout)
@@ -373,8 +371,8 @@ def copied_one(ctx, config, folder):
         return False
     if row.get('status') not in COPIED:
         # The import said why it stopped (no room, the drive away, a file that could
-        # not be read) without raising: the folder was taken off the list all the
-        # same, so a run after fixing it never copied it (review of 0.51.3).
+        # not be read) without raising: the folder stays on the list, so a run after
+        # fixing it copies it.
         why = row.get('reason') or 'the copy did not finish'
         ctx.log(f'Your own folder {path} was not copied: {why}. Setup tries again at its next run.')
         return False

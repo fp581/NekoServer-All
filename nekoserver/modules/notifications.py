@@ -455,8 +455,8 @@ REFUSED = ('wrong_token', 'not_allowed', 'wrong_address', 'redirected', 'not_sen
 
 
 def not_delivered(context, address, token):
-    """Alerts stopped reaching the phone (deep check 250: the dashboard said "setup can
-    change them", and setup kept the address and token without a word). A test now: when
+    """Alerts stopped reaching the phone (the dashboard says "setup can change them", so
+    setup must not keep the address and token without a word). A test now: when
     the alert server refuses the saved address or token, both are asked again; otherwise
     the test is the usual one, with "did it arrive?"."""
     result = send_test(address, token)

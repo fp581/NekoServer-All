@@ -21,7 +21,7 @@ from neko_common import (
 )
 from neko_common import MAINTENANCE_JOURNAL, RECOVERY, maintenance_running, whole_number
 
-# No photo_backup: since v0.21.1 the monthly snapshot stays on the HDD, so a missing
+# No photo_backup: the monthly snapshot stays on the HDD, so a missing
 # or unconfigured USB drive must not block monthly updates.
 DEPENDENCIES = ['docker', 'recovery', 'photos', 'nextcloud']
 DESCRIPTION = (
@@ -88,7 +88,7 @@ def options(config):
 def guard_settings(config):
     """What the monthly update's own settings file holds: the settings with the monthly
     time resolved (options) and the folders setup decided (`paths`): the update reads them
-    and never works them out again (the review of 0.47.0: this file had none)."""
+    and never works them out again."""
     return {**config, 'maintenance': options(config), 'paths': native_runtime.saved_paths(config)}
 
 

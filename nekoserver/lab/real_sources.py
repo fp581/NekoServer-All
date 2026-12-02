@@ -191,9 +191,8 @@ def prowlarr_call(key, path, method='GET', payload=None, seconds=180):
 
 def turned_away(key, entry):
     """Why Prowlarr's test of the source fails without Byparr's tag, or None when it
-    passes. prowlarr_call raises Failed for a refusal (never HTTPError, which this waited
-    for), so a site Cloudflare did turn away stopped the whole check instead of being
-    counted (CI, 2026-11-30: "Unable to access apibay.org, blocked by CloudFlare")."""
+    passes. prowlarr_call raises Failed for a refusal (never HTTPError), which is caught
+    here so a site Cloudflare turns away is counted instead of stopping the whole check."""
     try:
         prowlarr_call(key, '/api/v1/indexer/test', 'POST', {**entry, 'tags': []})
         return None
@@ -204,8 +203,9 @@ def turned_away(key, entry):
 def upgrade_test(root, key):
     section('An upgrade from 1.1.0: sites added by hand, no Byparr; then the update\'s step')
     # Prowlarr as 1.1.0 left it: what the sources step made is taken out, with Byparr's
-    # proxy and setup's records (an unused tag is left: 1.1.0 made none, and setup reuses it), and three sites are added by hand (saved as
-    # Prowlarr's own Add Indexer does when its test fails: forceSave).
+    # proxy and setup's records (an unused tag is left: 1.1.0 made none, and setup reuses
+    # it), and three sites are added by hand (saved as Prowlarr's own Add Indexer does
+    # when its test fails: forceSave).
     for row in json.loads(prowlarr_get(key, '/api/v1/indexer')):
         prowlarr_call(key, f'/api/v1/indexer/{row["id"]}', 'DELETE')
     for row in json.loads(prowlarr_get(key, '/api/v1/indexerproxy')):
@@ -242,15 +242,15 @@ def upgrade_test(root, key):
     refusals = {name: turned_away(key, configured[name]) for name in by_hand}
     # Only Cloudflare's refusal is Byparr's to answer, by the step's own rule. A site that is
     # down or unreachable from here ("Unable to connect to indexer", The Pirate Bay's
-    # apibay.org from GitHub's runner on 2026-11-30) is left as it is, and only said.
+    # apibay.org from GitHub's runner, say) is left as it is, and only said.
     blocked = [name for name, why in refusals.items() if why and connect.blocked_by_cloudflare(why)]
     down = [name for name, why in refusals.items() if why and name not in blocked]
     print('   turned away by Cloudflare without Byparr here:', blocked or 'none')
     print('   not reachable from here for another reason (not checked):', down or 'none')
     untagged = [name for name in blocked if tag not in configured[name].get('tags', [])]
     if untagged:
-        # Some sites challenge only now and then: The Pirate Bay answered the step's test,
-        # then Cloudflare turned the check's away a minute later (CI, 2026-11-30). The
+        # Some sites challenge only now and then: one can answer the step's test, then have
+        # Cloudflare turn the check's away a minute later. The
         # step looks again at a source Prowlarr marks as failing, on the next update night
         # (unblock_existing); its look at one source is done here once.
         print('   Cloudflare turned these away only after the step looked; the next run looks again:', untagged)
