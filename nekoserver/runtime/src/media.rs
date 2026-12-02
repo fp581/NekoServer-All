@@ -69,11 +69,28 @@ fn success(code: Option<u16>) -> Result<()> {
         _ => Err(Error::new("API returned non-success status")),
     }
 }
+/// Not a real header: Jellyfin's sign-in with a password (/Users/AuthenticateByName)
+/// takes the client's MediaBrowser header without a token. The family library signs in as
+/// the administrator so that Jellyfin knows who shares its playlist (an API key is no user).
+pub(crate) const JELLYFIN_SIGN_IN: &str = "Jellyfin-Sign-In";
+/// Jellyfin's MediaBrowser header, with the session's token once there is one.
+fn media_browser(token: Option<&str>) -> String {
+    let token = token
+        .map(|t| format!(", Token=\"{t}\""))
+        .unwrap_or_default();
+    format!(
+        "Authorization: MediaBrowser Client=\"NekoServer\", Device=\"Runtime\", DeviceId=\"nekoserver-runtime\", Version=\"{}\"{token}\r\n",
+        crate::VERSION
+    )
+}
 /// The request's credential headers: the API key as the app wants it, checked first.
 fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
     let Some((header, key)) = auth else {
         return Ok(String::new());
     };
+    if header == JELLYFIN_SIGN_IN {
+        return Ok(media_browser(None));
+    }
     if !["X-Api-Key", "X-Emby-Token", "X-ND-Authorization"].contains(&header)
         || key.is_empty()
         || !key.bytes().all(|b| b.is_ascii_graphic())
@@ -90,20 +107,23 @@ fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
     if header == "X-Emby-Token" {
         // Jellyfin 12 no longer reads a key from X-Emby-Token alone (401); it wants
         // it in the MediaBrowser Authorization header. Older Jellyfin takes either.
-        headers.push_str(&format!(
-            "Authorization: MediaBrowser Client=\"NekoServer\", Device=\"Runtime\", DeviceId=\"nekoserver-runtime\", Version=\"{}\", Token=\"{key}\"\r\n",
-            crate::VERSION
-        ));
+        headers.push_str(&media_browser(Some(key)));
     }
     Ok(headers)
 }
-/// The whole answer, read within 5 seconds of `start`: (its bytes, where its headers end).
-fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Option<usize>)> {
+/// How long a request may take, whole answer read: the checks ask small questions.
+pub(crate) const QUICK: Duration = Duration::from_secs(5);
+/// The whole answer, read within `wait` of `start`: (its bytes, where its headers end).
+fn read_answer(
+    stream: &mut TcpStream,
+    start: Instant,
+    wait: Duration,
+) -> Result<(Vec<u8>, Option<usize>)> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 8192];
     let mut header_end = None;
     loop {
-        let left = Duration::from_secs(5)
+        let left = wait
             .checked_sub(start.elapsed())
             .ok_or_else(|| Error::new("API deadline"))?;
         stream.set_read_timeout(Some(left))?;
@@ -127,16 +147,18 @@ fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Optio
     }
 }
 fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
-    call(app, "GET", endpoint, auth, None)
+    call(app, "GET", endpoint, auth, None, QUICK)
 }
 /// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
-/// when one is given; its JSON answer, or null for an answer with nothing in it.
+/// when one is given, answered within `wait`; its JSON answer, or null for an answer with
+/// nothing in it.
 pub(crate) fn call(
     app: &str,
     method: &str,
     endpoint: &str,
     auth: Option<(&str, &str)>,
     body: Option<&Value>,
+    wait: Duration,
 ) -> Result<Value> {
     if !endpoint.starts_with('/') || endpoint.starts_with("//") || endpoint.contains(['\r', '\n']) {
         return Err(Error::new("Invalid local endpoint"));
@@ -161,7 +183,7 @@ pub(crate) fn call(
     request.push_str("\r\n");
     request.push_str(&sent);
     stream.write_all(request.as_bytes())?;
-    let (bytes, header_end) = read_answer(&mut stream, start)?;
+    let (bytes, header_end) = read_answer(&mut stream, start, wait)?;
     let end = header_end.ok_or_else(|| Error::new("Incomplete HTTP response"))?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut response = httparse::Response::new(&mut headers);
@@ -1331,6 +1353,13 @@ mod split_tests {
             "{jellyfin}"
         );
         assert!(jellyfin.ends_with("Token=\"abc123\"\r\n"), "{jellyfin}");
+        // Jellyfin's sign-in: the client's header, without a token.
+        let sign_in = auth_headers(Some((JELLYFIN_SIGN_IN, "x"))).unwrap();
+        assert!(
+            sign_in.starts_with("Authorization: MediaBrowser Client="),
+            "{sign_in}"
+        );
+        assert!(!sign_in.contains("Token"), "{sign_in}");
         assert_eq!(
             auth_headers(Some(("X-ND-Authorization", "abc123"))).unwrap(),
             "X-ND-Authorization: Bearer abc123\r\n"
@@ -1375,7 +1404,7 @@ mod split_tests {
             stream.write_all(&answer[20..]).unwrap();
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let (bytes, header_end) = read_answer(&mut stream, Instant::now()).unwrap();
+        let (bytes, header_end) = read_answer(&mut stream, Instant::now(), QUICK).unwrap();
         app.join().unwrap();
         assert_eq!(bytes, answer.to_vec());
         assert_eq!(header_end, Some(answer.len() - "{\"Id\":\"x\"}".len()));
@@ -1390,7 +1419,7 @@ mod split_tests {
             let _ = stream.write_all(&answer);
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let read = read_answer(&mut stream, Instant::now());
+        let read = read_answer(&mut stream, Instant::now(), QUICK);
         drop(stream);
         app.join().unwrap();
         read

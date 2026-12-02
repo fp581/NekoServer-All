@@ -974,6 +974,9 @@ fn note_address(place: &Place) {
 
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
+    // The family library's machine lives beside the nest's (docs/AFTER-2.0.md idea 6):
+    // kept passing through its apps, also on a nest without slots yet.
+    super::library::keep(place);
     if slots(place).is_empty() {
         return Ok(());
     }

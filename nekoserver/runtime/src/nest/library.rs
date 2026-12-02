@@ -5,7 +5,7 @@
 //! compose/family-library.yaml), passes through only the ports setup listed for it
 //! (Jellyfin, Navidrome, and Seerr for requests). The owner shares that machine with a
 //! family member in Tailscale; this file makes the family member their own logins in
-//! those apps, limited to the libraries the owner chose, and with a limit on streams.
+//! those apps, limited to the libraries the owner chose, and with limits.
 //!
 //! Only what the owner chooses is shared, never everything by default. In Jellyfin each
 //! family member is given one of three ways (`WAYS`): everything in the chosen libraries;
@@ -15,21 +15,31 @@
 //! a series reaches its seasons and episodes (Jellyfin passes it down, and reads tags
 //! inherited from parents). Navidrome shares whole libraries only.
 //!
+//! Jellyfin applies a family member's quality cap only to someone outside the home, and
+//! every private address counts as home by default, the library machine's too. So
+//! Jellyfin's home networks are written out (the private ones, as before) with the
+//! library machine's own address taken out, and remote connections allowed: then the
+//! library machine, and nothing else, is outside (`network_with`).
+//!
 //! It runs in the control service (behind the PIN), which reaches the apps on this
 //! server's own address (127.0.0.1) only, as the dashboard's other app controls do.
 //! A family member's password is made here and shown once on the page: it is kept only
 //! as the apps keep it (hashed by Jellyfin, encrypted by Navidrome), never in our files.
+//! What NekoServer keeps of each member (members.json) always says what is really in
+//! the apps: it is written on every way out of a change, also when one step failed.
 
 use super::machine::{Pass, LIBRARY};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
-use crate::media::{call, NOT_THERE};
+use crate::media::{call, JELLYFIN_SIGN_IN, NOT_THERE};
 use serde_json::{json, Value};
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The most family members one library has: each one's streams use the owner's upload.
 const MOST_MEMBERS: usize = 20;
-/// The most streams the page lets one family member run at once.
+/// The most devices the page lets one family member have signed in at once.
 const MOST_STREAMS: u64 = 5;
 /// The highest quality cap the page takes, in Mbps (0: no cap).
 const MOST_MBPS: u64 = 200;
@@ -46,6 +56,23 @@ const WEEK: u64 = 7;
 const MOST_SHOWN: usize = 200;
 /// The most titles one family member has marked (picked, or hidden).
 const MOST_MARKED: usize = 3000;
+/// How long a question to an app may take: a large library's list is slow.
+const ASKING: Duration = Duration::from_secs(30);
+/// How long a change in an app may take: a tag put on a long series is put on each of
+/// its episodes.
+const CHANGING: Duration = Duration::from_secs(120);
+/// How long a page's change waits for another one to the family members to finish.
+const LOCK_WAIT: Duration = Duration::from_secs(60);
+/// The apps' Docker network (compose/*.yaml), where Jellyfin sees the library machine.
+const MEDIA_NETWORK: &str = "nekoserver-media";
+/// The networks Jellyfin counts as home when it is told none: every private one and the
+/// server itself. Written out, so the library machine's address can be taken out.
+const HOME: [&str; 4] = [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "127.0.0.0/8",
+];
 /// The films and shows a family member sees, in Jellyfin: "picked" (only the titles the
 /// owner picks), "except" (everything in the chosen libraries but the titles unticked),
 /// "all" (everything in the chosen libraries, also what is added later).
@@ -61,93 +88,178 @@ pub fn tag_of(way: &str, member: &str) -> Option<String> {
     }
 }
 
-/// The family members, as kept on the app SSD (root only): who they are and what their
-/// logins are allowed. Never their password.
-fn members_file(place: &Place) -> PathBuf {
-    place.folder.join("library").join("members.json")
+/// The library's own folder on the app SSD (root only).
+fn folder(place: &Place) -> PathBuf {
+    place.folder.join("library")
 }
 
-/// The apps of this library and how to reach them, for one request of the page.
+/// The family members: who they are, their ids in each app, and the titles marked for
+/// them. Never their password.
+fn members_file(place: &Place) -> PathBuf {
+    folder(place).join("members.json")
+}
+
+/// The family members as kept, and the whole file (it also holds the playlist's id).
+fn members_of(place: &Place) -> (Value, Vec<Value>) {
+    let all = read(&members_file(place));
+    let members = all["members"].as_array().cloned().unwrap_or_default();
+    (all, members)
+}
+
+/// Keep `members` in the file, then give `done`: a change that failed half-way is kept as
+/// far as it went, so the list matches the apps.
+fn kept<T>(place: &Place, mut all: Value, members: Vec<Value>, done: Result<T>) -> Result<T> {
+    all["members"] = json!(members);
+    write(&members_file(place), &all)?;
+    done
+}
+
+/// One change to the family members at a time: the control service answers each page in
+/// a thread of its own, and two changes at once would each write the list they read.
+fn one_at_a_time(place: &Place) -> Result<std::fs::File> {
+    common::lock_wait(&folder(place).join("members.lock"), LOCK_WAIT)
+}
+
+/// The apps of this library and how to reach them, for one request of the page. Each
+/// sign-in is made once per request: Navidrome refuses a sixth one within 20 seconds.
 struct Apps {
-    /// The app SSD (NekoServer's keys for the apps are on it).
+    /// The app SSD (NekoServer's keys and logins for the apps are on it).
     data: PathBuf,
     passes: Vec<Pass>,
+    navidrome: OnceCell<String>,
+    /// The Jellyfin administrator setup made: (their id, a session of theirs).
+    admin: OnceCell<(String, String)>,
 }
 
 impl Apps {
-    fn open(place: &Place, library: &Value) -> Result<Apps> {
-        if !place.host_enabled() {
-            return Err(Error::new(
-                "This server does not keep family backups, so it has no family library",
-            ));
-        }
+    /// The library's apps. `set_up`: the request needs the library set up here (adding,
+    /// changing, picking). Listing and removing work without it, so family members stay
+    /// listed, and can be removed, after the library was switched off.
+    fn open(place: &Place, library: &Value, set_up: bool) -> Result<Apps> {
         let passes = Pass::list(&library["passes"]);
-        if passes.is_empty() {
-            return Err(Error::new("The family library is not set up: it needs Jellyfin or Navidrome. Run setup again (sudo bash install.sh) once one of them is set up"));
+        if set_up && (!place.host_enabled() || passes.is_empty()) {
+            return Err(Error::new("The family library is not set up: it needs Family Nest keeping family backups, and Jellyfin or Navidrome. Run setup again (sudo bash install.sh) once they are"));
         }
         let data = place
             .folder
             .parent()
             .unwrap_or(Path::new("/"))
             .to_path_buf();
-        common::directory(&place.folder.join("library"), 0o700)?;
-        Ok(Apps { data, passes })
+        common::directory(&folder(place), 0o700)?;
+        Ok(Apps {
+            data,
+            passes,
+            navidrome: OnceCell::new(),
+            admin: OnceCell::new(),
+        })
     }
 
     fn has(&self, app: &str) -> bool {
         self.passes.iter().any(|p| p.app == app)
     }
 
+    /// The logins setup keeps (secrets/accounts), for the administrators' sign-ins.
+    fn saved_login(&self, app: &str) -> Value {
+        let saved = common::json(
+            &self.data.join("secrets/accounts/credentials.json"),
+            128_000,
+        );
+        json!({"username": saved["apps"][app]["username"], "password": saved["apps"][app]["password"]})
+    }
+
+    /// One request to `app`: a question within ASKING, a change within CHANGING.
+    fn ask(
+        &self,
+        app: &str,
+        method: &str,
+        path: &str,
+        auth: Option<(&str, &str)>,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let wait = if method == "GET" { ASKING } else { CHANGING };
+        let word = match app {
+            "jellyfin" => "Jellyfin",
+            "navidrome" => "Navidrome",
+            _ => "Seerr",
+        };
+        call(app, method, path, auth, body, wait).map_err(|e| plain(word, e))
+    }
+
+    /// Jellyfin with setup's own key for it (secrets/jellyfin-readiness.key): an API key,
+    /// which may do everything an administrator may, except act as one of the users.
     fn jellyfin(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-        // Setup's own key for Jellyfin (secrets/jellyfin-readiness.key): an API key, so no
-        // administrator password is used or kept here.
         let key = crate::media::jellyfin_key(&self.data, &Value::Null, "").ok_or_else(|| {
             Error::new(
                 "NekoServer has no key for Jellyfin yet: run setup again (sudo bash install.sh)",
             )
         })?;
-        call("jellyfin", method, path, Some(("X-Emby-Token", &key)), body)
-            .map_err(|e| plain("Jellyfin", e))
+        self.ask("jellyfin", method, path, Some(("X-Emby-Token", &key)), body)
     }
 
-    /// A Navidrome session as its administrator, whose login setup keeps.
-    fn navidrome_token(&self) -> Result<String> {
-        let saved = common::json(
-            &self.data.join("secrets/accounts/credentials.json"),
-            128_000,
-        );
-        let admin = &saved["apps"]["navidrome"];
-        let asked = json!({"username": admin["username"], "password": admin["password"]});
-        let answer = call("navidrome", "POST", "/auth/login", None, Some(&asked))
-            .map_err(|e| plain("Navidrome", e))?;
-        answer["token"]
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| Error::new("Navidrome did not let NekoServer sign in"))
+    /// The Jellyfin administrator's id and a session of theirs: a playlist is shared by its
+    /// owner, so Family picks is made and shared as them.
+    fn admin(&self) -> Result<&(String, String)> {
+        if let Some(admin) = self.admin.get() {
+            return Ok(admin);
+        }
+        let login = self.saved_login("jellyfin");
+        let answer = self.ask(
+            "jellyfin",
+            "POST",
+            "/Users/AuthenticateByName",
+            Some((JELLYFIN_SIGN_IN, "-")),
+            Some(&json!({"Username": login["username"], "Pw": login["password"]})),
+        )?;
+        let (Some(id), Some(token), true) = (
+            answer["User"]["Id"].as_str(),
+            answer["AccessToken"].as_str(),
+            answer["User"]["Policy"]["IsAdministrator"] == true,
+        ) else {
+            return Err(Error::new(
+                "Jellyfin did not let NekoServer sign in as its administrator",
+            ));
+        };
+        Ok(self
+            .admin
+            .get_or_init(|| (id.to_string(), token.to_string())))
     }
 
-    fn navidrome(
-        &self,
-        token: &str,
-        method: &str,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value> {
-        call(
+    /// Jellyfin as its administrator (admin).
+    fn as_admin(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let (_, token) = self.admin()?;
+        self.ask(
+            "jellyfin",
+            method,
+            path,
+            Some(("X-Emby-Token", token)),
+            body,
+        )
+    }
+
+    /// Navidrome as its administrator, whose login setup keeps.
+    fn navidrome(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let token = match self.navidrome.get() {
+            Some(token) => token,
+            None => {
+                let login = self.saved_login("navidrome");
+                let answer = self.ask("navidrome", "POST", "/auth/login", None, Some(&login))?;
+                let token = answer["token"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("Navidrome did not let NekoServer sign in"))?;
+                self.navidrome.get_or_init(|| token.to_string())
+            }
+        };
+        self.ask(
             "navidrome",
             method,
             path,
             Some(("X-ND-Authorization", token)),
             body,
         )
-        .map_err(|e| plain("Navidrome", e))
     }
 
-    /// Seerr's API key, when Seerr is one of the library's apps and set up.
+    /// Seerr's API key, when Seerr is set up here (its own settings file).
     fn seerr_key(&self) -> Option<String> {
-        if !self.has("seerr") {
-            return None;
-        }
         let saved = common::json(&self.data.join("appdata/seerr/settings.json"), 2_000_000);
         saved["main"]["apiKey"]
             .as_str()
@@ -156,14 +268,13 @@ impl Apps {
     }
 
     fn seerr(&self, key: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-        call(
+        self.ask(
             "seerr",
             method,
             &format!("/api/v1{path}"),
             Some(("X-Api-Key", key)),
             body,
         )
-        .map_err(|e| plain("Seerr", e))
     }
 
     /// The libraries the owner may choose from: {"jellyfin": [{id, name}], "navidrome": [...]}.
@@ -179,8 +290,7 @@ impl Apps {
                 .collect();
         }
         if self.has("navidrome") {
-            let token = self.navidrome_token()?;
-            let libraries = self.navidrome(&token, "GET", "/api/library", None)?;
+            let libraries = self.navidrome("GET", "/api/library", None)?;
             found["navidrome"] = libraries
                 .as_array()
                 .into_iter()
@@ -191,55 +301,135 @@ impl Apps {
         Ok(found)
     }
 
-    /// The Jellyfin administrator who owns the Family picks playlist: the login setup
-    /// made, or else the first administrator.
-    fn jellyfin_admin(&self) -> Result<String> {
-        let saved = common::json(
-            &self.data.join("secrets/accounts/credentials.json"),
-            128_000,
-        );
-        let name = saved["apps"]["jellyfin"]["username"].as_str().unwrap_or("");
-        let users = self.jellyfin("GET", "/Users", None)?;
-        let admins: Vec<&Value> = users
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|u| u["Policy"]["IsAdministrator"] == true)
-            .collect();
-        admins
-            .iter()
-            .find(|u| u["Name"] == name)
-            .or(admins.first())
-            .and_then(|u| u["Id"].as_str())
-            .map(str::to_string)
-            .ok_or_else(|| Error::new("Jellyfin has no administrator"))
-    }
-
-    /// Put `tag` on Jellyfin's item `id`, or take it off. Jellyfin changes an item only
-    /// as a whole, so the item is read as it is and sent back with only its tags changed
-    /// (a series passes the change on to its seasons and episodes).
-    fn tag_item(&self, admin: &str, id: &str, tag: &str, on: bool) -> Result<()> {
-        let mut item = self.jellyfin("GET", &format!("/Items/{id}?userId={admin}"), None)?;
-        let mut tags: Vec<String> = item["Tags"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-        if tags.iter().any(|t| t == tag) == on {
+    /// Put `tag` on Jellyfin's item `id`, or take it off, and read it back: only a change
+    /// Jellyfin kept counts. Jellyfin changes an item only as a whole, so it is read as it
+    /// is and sent back with only its tags changed (a series passes the change on to its
+    /// seasons and episodes). Its tags are locked too, so a metadata refresh never drops
+    /// the share.
+    fn tag_item(&self, id: &str, tag: &str, on: bool) -> Result<()> {
+        let (admin, _) = self.admin()?;
+        let path = format!("/Items/{id}?userId={admin}");
+        let mut item = self.jellyfin("GET", &path, None)?;
+        if has_tag(&item, tag) == on {
             return Ok(());
         }
-        tags.retain(|t| t != tag);
-        if on {
-            tags.push(tag.to_string());
+        item["Tags"] = json!(with_tag(&item["Tags"], tag, on));
+        item["LockedFields"] = json!(with_tag(&item["LockedFields"], "Tags", true));
+        self.jellyfin("POST", &format!("/Items/{id}"), Some(&item))?;
+        if has_tag(&self.jellyfin("GET", &path, None)?, tag) != on {
+            return Err(Error::new(&format!(
+                "Jellyfin did not keep the change to {}",
+                item["Name"].as_str().unwrap_or("a title")
+            )));
         }
-        item["Tags"] = json!(tags);
-        self.jellyfin("POST", &format!("/Items/{id}"), Some(&item))
-            .map(|_| ())
+        Ok(())
+    }
+
+    /// The library machine counted as outside the home by Jellyfin, so the family's
+    /// quality caps hold (see the top of this file). Changed only when it differs; the
+    /// address it took out last is kept, to put it back when the machine's changes.
+    fn jellyfin_network(&self, place: &Place) -> Result<()> {
+        let address =
+            machine_address().ok_or_else(|| Error::new("the library machine is not running"))?;
+        let file = folder(place).join("jellyfin-network.json");
+        let before = read(&file)["outside"].as_str().map(str::to_string);
+        let current = self.jellyfin("GET", "/System/Configuration/network", None)?;
+        if let Some(changed) = network_with(&current, &address, before.as_deref()) {
+            self.jellyfin("POST", "/System/Configuration/network", Some(&changed))?;
+        }
+        write(&file, &json!({"outside": address}))
     }
 }
 
+/// Whether Jellyfin's `item` carries `tag`.
+fn has_tag(item: &Value, tag: &str) -> bool {
+    item["Tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|t| t == tag))
+}
+
+/// A list of words (`list`, as Jellyfin gave it) with `word` in it, or not.
+fn with_tag(list: &Value, word: &str, on: bool) -> Vec<String> {
+    let mut words: Vec<String> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|w| *w != word)
+        .map(str::to_string)
+        .collect();
+    if on {
+        words.push(word.to_string());
+    }
+    words
+}
+
+/// The library machine's address on the apps' network: what Jellyfin sees it come from.
+/// It may change when the machine starts again, so it is looked at each time.
+fn machine_address() -> Option<String> {
+    let (code, said) = common::probe(
+        &[
+            "docker",
+            "inspect",
+            "--format",
+            "{{json .NetworkSettings.Networks}}",
+            LIBRARY.container,
+        ],
+        20,
+    );
+    let networks: Value = serde_json::from_str(said.trim())
+        .ok()
+        .filter(|_| code == 0)?;
+    networks[MEDIA_NETWORK]["IPAddress"]
+        .as_str()
+        .filter(|a| a.parse::<std::net::Ipv4Addr>().is_ok())
+        .map(str::to_string)
+}
+
+/// Jellyfin's network settings (`current`) with the library machine at `address` counted
+/// as outside the home, or None when they say so already. The home networks are the owner's
+/// own when they wrote some, else every private one (Jellyfin's own choice when none is
+/// written); the address taken out `before` is put back. Remote connections are allowed:
+/// with the library machine taken out, it is the only thing outside (the apps are reached
+/// only through this server), and Jellyfin refuses everything outside otherwise.
+pub fn network_with(current: &Value, address: &str, before: Option<&str>) -> Option<Value> {
+    let outside = format!("!{address}/32");
+    let earlier = before.map(|b| format!("!{b}/32"));
+    let mut subnets: Vec<String> = current["LocalNetworkSubnets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| Some(s.to_string()) != earlier && *s != outside)
+        .map(str::to_string)
+        .collect();
+    if subnets.iter().all(|s| s.starts_with('!')) {
+        subnets.extend(HOME.iter().map(|s| s.to_string()));
+    }
+    subnets.push(outside);
+    let mut changed = current.clone();
+    changed["LocalNetworkSubnets"] = json!(subnets);
+    changed["EnableRemoteAccess"] = json!(true);
+    (changed != *current).then_some(changed)
+}
+
+/// Every 10 minutes, in the nest's host job: the library machine kept passing through its
+/// apps, and counted as outside the home by Jellyfin. After a restart the machine may
+/// come back with another address, and the family's quality caps must not wait for the
+/// owner to open the page. What fails is said on the page when it is opened.
+pub fn keep(place: &Place) {
+    let library = common::json(Path::new(super::fact("library_settings")), 64_000);
+    let Ok(apps) = Apps::open(place, &library, true) else {
+        return;
+    };
+    if LIBRARY.status()["state"] != "on" {
+        return;
+    }
+    let _ = LIBRARY.serve(&apps.passes);
+    if apps.has("jellyfin") {
+        let _ = apps.jellyfin_network(place);
+    }
+}
 /// An app's error in words for the page; "not there" is kept as it is, since removing a
 /// login that is gone already is no error.
 fn plain(app: &str, e: Error) -> Error {
@@ -352,7 +542,12 @@ impl Chosen {
             email,
             libraries,
             way: way.to_string(),
-            streams: number("streams", 1, MOST_STREAMS, "how many streams at once")?,
+            streams: number(
+                "streams",
+                1,
+                MOST_STREAMS,
+                "how many devices signed in at once",
+            )?,
             quality_mbps: number("quality_mbps", 0, MOST_MBPS, "a quality cap")?,
             // Seerr reads 0 as "no limit", so the least is one a week.
             movies_week: number("movies_week", 1, MOST_REQUESTS, "films a week")?,
@@ -387,7 +582,7 @@ impl Chosen {
 /// A family member's Jellyfin policy: the user's own (`current`, as Jellyfin gave it,
 /// so the fields Jellyfin needs back are kept) with only the chosen libraries, seen in
 /// the chosen way (their tag required, or blocked, or neither), at most `streams` devices
-/// playing at once, the quality cap (`mbps`, 0 none), and nothing that changes the
+/// signed in at once, the quality cap (`mbps`, 0 none), and nothing that changes the
 /// owner's server or copies films away.
 pub fn family_policy(current: &Value, member: &str, chosen: &Chosen) -> Value {
     let (folders, streams, mbps) = (chosen.ids("jellyfin"), chosen.streams, chosen.quality_mbps);
@@ -410,7 +605,11 @@ pub fn family_policy(current: &Value, member: &str, chosen: &Chosen) -> Value {
         ("EnabledFolders", json!(folders)),
         ("AllowedTags", json!(allowed)),
         ("BlockedTags", json!(blocked)),
+        // Channels (plugins' online videos) are not the owner's library: none.
+        ("EnableAllChannels", json!(false)),
+        ("EnabledChannels", json!([])),
         ("EnableRemoteAccess", json!(true)),
+        // Jellyfin counts devices signed in, not films playing.
         ("MaxActiveSessions", json!(streams)),
         ("RemoteClientBitrateLimit", json!(mbps * 1_000_000)),
         // Streaming, not copying: no downloads, and nothing deleted or changed.
@@ -435,46 +634,76 @@ pub fn family_policy(current: &Value, member: &str, chosen: &Chosen) -> Value {
     policy
 }
 
-/// The request limits a family member has in Seerr: so many films and seasons a week.
-pub fn seerr_limits(name: &str, movies: u64, seasons: u64) -> Value {
-    json!({"username": name, "movieQuotaLimit": movies, "movieQuotaDays": WEEK,
-        "tvQuotaLimit": seasons, "tvQuotaDays": WEEK})
+/// A family member's Seerr settings (`current`, as Seerr gave them, so their own choices
+/// are kept) with the request limits: so many films and seasons a week.
+pub fn seerr_limits(current: &Value, name: &str, movies: u64, seasons: u64) -> Value {
+    let mut settings = match current {
+        Value::Object(_) => current.clone(),
+        _ => json!({}),
+    };
+    if settings["username"].as_str().unwrap_or("").is_empty() {
+        settings["username"] = json!(name);
+    }
+    settings["movieQuotaLimit"] = json!(movies);
+    settings["movieQuotaDays"] = json!(WEEK);
+    settings["tvQuotaLimit"] = json!(seasons);
+    settings["tvQuotaDays"] = json!(WEEK);
+    settings
 }
 
-/// Everything the "Share your library" card shows. The library machine is also kept
-/// passing through exactly its apps' ports here (only what differs is changed).
+/// Save a member's Seerr request limits, keeping the rest of their Seerr settings.
+fn save_seerr_limits(apps: &Apps, key: &str, id: u64, name: &str, chosen: &Chosen) -> Result<()> {
+    let path = format!("/user/{id}/settings/main");
+    let current = apps.seerr(key, "GET", &path, None)?;
+    let settings = seerr_limits(&current, name, chosen.movies_week, chosen.seasons_week);
+    apps.seerr(key, "POST", &path, Some(&settings)).map(|_| ())
+}
+
+/// Everything the "Share your library" cards show. The library machine is also kept
+/// passing through exactly its apps' ports here, and counted as outside the home by
+/// Jellyfin (only what differs is changed).
 pub fn state(place: &Place, library: &Value) -> Result<Value> {
-    let apps = match Apps::open(place, library) {
-        Ok(apps) => apps,
-        // Not set up (no Jellyfin nor Navidrome): the page shows no card.
-        Err(_) if place.host_enabled() => return Ok(json!({"ok": true, "library": null})),
-        Err(e) => return Err(e),
-    };
-    let machine = LIBRARY.status();
+    let apps = Apps::open(place, library, false)?;
+    let (_, members) = members_of(place);
     let mut problems = vec![];
-    if machine["state"] == "on" {
-        if let Err(e) = LIBRARY.serve(&apps.passes) {
-            problems.push(e.to_string());
+    let (mut machine, mut capped, mut choices) = (json!({"state": "off"}), false, json!({}));
+    if apps.passes.is_empty() || !place.host_enabled() {
+        if members.is_empty() {
+            return Ok(json!({"ok": true, "library": null}));
         }
+        problems.push("The family library is switched off on this server: it needs Family Nest keeping family backups, and Jellyfin or Navidrome. The family members below still have their logins in the apps until you remove them.".to_string());
+    } else {
+        machine = LIBRARY.status();
+        if machine["state"] == "on" {
+            if let Err(e) = LIBRARY.serve(&apps.passes) {
+                problems.push(e.to_string());
+            }
+            if apps.has("jellyfin") {
+                match apps.jellyfin_network(place) {
+                    Ok(()) => capped = true,
+                    Err(e) => problems.push(format!("The quality caps are not in force: {e}")),
+                }
+            }
+        }
+        choices = apps.choices().unwrap_or_else(|e| {
+            problems.push(e.to_string());
+            json!({})
+        });
     }
-    let choices = apps.choices().unwrap_or_else(|e| {
-        problems.push(e.to_string());
-        json!({})
-    });
-    let all = read(&members_file(place));
     Ok(json!({"ok": true, "library": {
         "machine": machine,
         "apps": apps.passes.iter().map(|p| json!({"app": p.app, "port": p.port})).collect::<Vec<_>>(),
-        "seerr": apps.seerr_key().is_some() && apps.has("jellyfin"),
+        "seerr": apps.has("seerr") && apps.has("jellyfin") && apps.seerr_key().is_some(),
+        "quality_cap": capped,
         "choices": choices,
-        "members": all["members"].as_array().cloned().unwrap_or_default(),
+        "members": members,
         "problems": problems,
     }}))
 }
 
 /// "Sign the library in to Tailscale": as the nest's (page::machine_sign_in).
 pub fn sign_in(place: &Place, library: &Value) -> Result<Value> {
-    Apps::open(place, library)?;
+    Apps::open(place, library, true)?;
     if LIBRARY.status()["state"] != "on" {
         LIBRARY.ask_sign_in(place.settings["host"]["host_name"].as_str().unwrap_or(""))?;
     }
@@ -485,6 +714,7 @@ pub fn sign_in(place: &Place, library: &Value) -> Result<Value> {
 /// fails, so a half-made member is never left in the apps.
 #[derive(Default)]
 struct Made {
+    login: String,
     jellyfin: Option<String>,
     navidrome: Option<String>,
 }
@@ -492,11 +722,10 @@ struct Made {
 /// "Add a family member": their logins made, the libraries and limits set, and their
 /// password returned to be shown once.
 pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
-    let apps = Apps::open(place, library)?;
+    let apps = Apps::open(place, library, true)?;
     let chosen = Chosen::from_request(request, &apps.choices()?, true)?;
-    let file = members_file(place);
-    let mut all = read(&file);
-    let members = all["members"].as_array().cloned().unwrap_or_default();
+    let _one = one_at_a_time(place)?;
+    let (mut all, mut members) = members_of(place);
     if members.len() >= MOST_MEMBERS {
         return Err(Error::new(&format!(
             "The library has {MOST_MEMBERS} family members already, the most it can"
@@ -511,20 +740,29 @@ pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     }
     let id = format!("m-{}", crate::control::random_hex(4)?);
     let password = password_from(&crate::control::random_hex(8)?);
-    let mut made = Made::default();
-    if let Err(e) = make_logins(&apps, &chosen, &id, &login, &password, &mut made) {
-        undo(&apps, &made);
-        return Err(e);
+    let mut made = Made {
+        login: login.clone(),
+        ..Made::default()
+    };
+    if let Err(e) = make_logins(&apps, &chosen, &id, &password, &mut made) {
+        let left = undo(&apps, &made);
+        return Err(Error::new(
+            &[e.to_string()]
+                .into_iter()
+                .chain(left)
+                .collect::<Vec<_>>()
+                .join(". "),
+        ));
     }
     let mut member = json!({"id": id, "name": chosen.name, "email": chosen.email, "login": login,
         "jellyfin": made.jellyfin, "navidrome": made.navidrome, "seerr": null,
-        "marked": [], "added": super::now()});
+        "marked": [], "stale": [], "added": super::now()});
     chosen.record(&mut member);
     // Requests and Family picks are extras: when one does not work, the member still
     // streams, and the page says what is missing.
     let mut notes = vec![];
     if let Some(jellyfin) = made.jellyfin.as_deref() {
-        if let Some(key) = apps.seerr_key() {
+        if let (true, Some(key)) = (apps.has("seerr"), apps.seerr_key()) {
             match seerr_member(&apps, &key, jellyfin, &chosen) {
                 Ok(seerr) => member["seerr"] = json!(seerr),
                 Err(e) => notes.push(format!("Requests in Seerr are not set up for them: {e}")),
@@ -535,10 +773,8 @@ pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
             Err(e) => notes.push(format!("The {PICKS} playlist is not shared with them: {e}")),
         }
     }
-    let mut members = members;
     members.push(member);
-    all["members"] = json!(members);
-    write(&file, &all)?;
+    kept(place, all, members, Ok(()))?;
     let message = match chosen.way.as_str() {
         "picked" => format!(
             "{} is added. They see no films or shows until you pick some on their card.",
@@ -557,22 +793,24 @@ fn make_logins(
     apps: &Apps,
     chosen: &Chosen,
     member: &str,
-    login: &str,
     password: &str,
     made: &mut Made,
 ) -> Result<()> {
+    let login = made.login.clone();
     if !chosen.ids("jellyfin").is_empty() {
         let users = apps.jellyfin("GET", "/Users", None)?;
         let taken = users.as_array().into_iter().flatten().any(|u| {
             u["Name"]
                 .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(login))
+                .is_some_and(|n| n.eq_ignore_ascii_case(&login))
         });
         if taken {
             return Err(Error::new(&format!(
                 "Jellyfin has a login named {login} already: choose another name"
             )));
         }
+        // Jellyfin makes a new login able to see every library; its policy follows at
+        // once, and if it can't be set the login is removed (undo).
         let user = apps.jellyfin(
             "POST",
             "/Users/New",
@@ -587,13 +825,12 @@ fn make_logins(
     }
     let music = chosen.ids("navidrome");
     if !music.is_empty() {
-        let token = apps.navidrome_token()?;
-        let users = apps.navidrome(&token, "GET", "/api/user", None)?;
+        let users = apps.navidrome("GET", "/api/user", None)?;
         if users
             .as_array()
             .into_iter()
             .flatten()
-            .any(|u| u["userName"] == login)
+            .any(|u| u["userName"] == login.as_str())
         {
             return Err(Error::new(&format!(
                 "Navidrome has a login named {login} already: choose another name"
@@ -601,25 +838,24 @@ fn make_logins(
         }
         let asked =
             json!({"userName": login, "name": chosen.name, "password": password, "isAdmin": false});
-        let user = apps.navidrome(&token, "POST", "/api/user", Some(&asked))?;
+        let user = apps.navidrome("POST", "/api/user", Some(&asked))?;
         let id = id_text(&user["id"]);
         if id.is_empty() || id == "null" {
             return Err(Error::new("Navidrome did not make the login"));
         }
         made.navidrome = Some(id.clone());
-        navidrome_libraries(apps, &token, &id, &music)?;
+        navidrome_libraries(apps, &id, &music)?;
     }
     Ok(())
 }
 
 /// The music libraries a Navidrome login may play (it sees only those).
-fn navidrome_libraries(apps: &Apps, token: &str, id: &str, music: &[String]) -> Result<()> {
+fn navidrome_libraries(apps: &Apps, id: &str, music: &[String]) -> Result<()> {
     let ids: Vec<Value> = music
         .iter()
         .map(|m| m.parse::<u64>().map(Value::from).unwrap_or(json!(m)))
         .collect();
     apps.navidrome(
-        token,
         "PUT",
         &format!("/api/user/{id}/library"),
         Some(&json!({"libraryIds": ids})),
@@ -627,118 +863,159 @@ fn navidrome_libraries(apps: &Apps, token: &str, id: &str, music: &[String]) -> 
     .map(|_| ())
 }
 
-/// Remove what `made` lists; what is gone already is fine.
-fn undo(apps: &Apps, made: &Made) {
+/// Remove what `made` lists. What could not be removed is said plainly, with the login's
+/// name: a Jellyfin login left with Jellyfin's own policy could see every library, so it
+/// is at least switched off then.
+fn undo(apps: &Apps, made: &Made) -> Vec<String> {
+    let mut left = vec![];
+    let login = &made.login;
     if let Some(id) = &made.navidrome {
-        if let Ok(token) = apps.navidrome_token() {
-            let _ = apps.navidrome(&token, "DELETE", &format!("/api/user/{id}"), None);
+        if let Err(e) = gone(apps.navidrome("DELETE", &format!("/api/user/{id}"), None)) {
+            left.push(format!("The Navidrome login {login} that was being made could not be removed ({e}): remove it in Navidrome, under Settings, Users"));
         }
     }
     if let Some(id) = &made.jellyfin {
-        let _ = apps.jellyfin("DELETE", &format!("/Users/{id}"), None);
+        if let Err(e) = gone(apps.jellyfin("DELETE", &format!("/Users/{id}"), None)) {
+            let off = apps
+                .jellyfin("GET", &format!("/Users/{id}"), None)
+                .and_then(|user| {
+                    let mut policy = user["Policy"].clone();
+                    policy["IsDisabled"] = json!(true);
+                    apps.jellyfin("POST", &format!("/Users/{id}/Policy"), Some(&policy))
+                });
+            left.push(format!(
+                "The Jellyfin login {login} that was being made could not be removed ({e}){}: remove it in Jellyfin, under Dashboard, Users",
+                if off.is_ok() { "; it is switched off" } else { ", and it may see all your libraries" }
+            ));
+        }
+    }
+    left
+}
+
+/// A removal's answer, with "it was not there" counted as done.
+fn gone(done: Result<Value>) -> Result<()> {
+    match done {
+        Err(e) if e.to_string() != NOT_THERE => Err(e),
+        _ => Ok(()),
     }
 }
 
 /// The family member in Seerr, signing in with their Jellyfin login: allowed to ask for
 /// films and shows only, so the owner approves each request, within the week's limits.
-/// Their Seerr id.
+/// Their Seerr id. When a step fails, the Seerr user made for them is removed again.
 fn seerr_member(apps: &Apps, key: &str, jellyfin: &str, chosen: &Chosen) -> Result<u64> {
     let imported = apps.seerr(
         key,
         "POST",
         "/user/import-from-jellyfin",
         Some(&json!({"jellyfinUserIds": [jellyfin]})),
-    )?;
-    let id = imported
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|u| u["jellyfinUserId"] == jellyfin)
-        .and_then(|u| u["id"].as_u64())
-        .ok_or_else(|| Error::new("Seerr did not take their Jellyfin login"))?;
-    let made = apps
+    );
+    let ours = |users: &Value| {
+        users
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|u| u["jellyfinUserId"] == jellyfin)
+            .and_then(|u| u["id"].as_u64())
+    };
+    // Not in Seerr's answer (it may list only what it changed): looked for among its users.
+    let id = match imported.as_ref().ok().and_then(ours) {
+        Some(id) => id,
+        None => match apps
+            .seerr(key, "GET", "/user?take=1000", None)
+            .ok()
+            .and_then(|all| ours(&all["results"]))
+        {
+            Some(id) => id,
+            None => {
+                imported?;
+                return Err(Error::new("Seerr did not take their Jellyfin login"));
+            }
+        },
+    };
+    let set = apps
         .seerr(
             key,
             "POST",
             &format!("/user/{id}/settings/permissions"),
             Some(&json!({"permissions": SEERR_REQUEST})),
         )
-        .and_then(|_| {
-            apps.seerr(
-                key,
-                "POST",
-                &format!("/user/{id}/settings/main"),
-                Some(&seerr_limits(
-                    &chosen.name,
-                    chosen.movies_week,
-                    chosen.seasons_week,
-                )),
-            )
+        .and_then(|_| save_seerr_limits(apps, key, id, &chosen.name, chosen));
+    if let Err(e) = set {
+        // With Seerr's default rights it is not what the owner chose: taken out again.
+        return Err(match gone(apps.seerr(key, "DELETE", &format!("/user/{id}"), None)) {
+            Ok(()) => e,
+            Err(left) => Error::new(&format!("{e}; and their Seerr user could not be removed ({left}): remove it in Seerr, under Users")),
         });
-    if let Err(e) = made {
-        // Imported with Seerr's default rights is not what the owner chose: taken out.
-        let _ = apps.seerr(key, "DELETE", &format!("/user/{id}"), None);
-        return Err(e);
     }
     Ok(id)
 }
 
-/// The Family picks playlist shared with `member` (able to add to it): made the first
-/// time, owned by the server's administrator, and made again for everyone (`others`)
-/// when the owner deleted it. A member who sees only picked titles needs their tag on the
-/// playlist too, or it is hidden from them.
+/// The Family picks playlist shared with `member` (able to add to it), as its owner, the
+/// Jellyfin administrator. Made the first time, and made again for everyone (`others`)
+/// only when Jellyfin says it is not there any more: any other failure changes nothing.
+/// A member who sees only picked titles needs their tag on the playlist too, or it is
+/// hidden from them.
 fn share_picks(apps: &Apps, all: &mut Value, others: &[Value], member: &Value) -> Result<()> {
     let jellyfin = member["jellyfin"].as_str().unwrap_or("");
-    let admin = apps.jellyfin_admin()?;
-    let mut shared = false;
-    if let Some(playlist) = all["picks"].as_str() {
-        match apps.jellyfin(
-            "POST",
-            &format!("/Playlists/{playlist}/Users/{jellyfin}"),
-            Some(&json!({"CanEdit": true})),
-        ) {
-            Err(e) if e.to_string() == NOT_THERE => {}
-            other => {
-                other?;
-                shared = true;
+    let admin = apps.admin()?.0.clone();
+    let there = match all["picks"].as_str() {
+        Some(playlist) => {
+            match apps.jellyfin("GET", &format!("/Items/{playlist}?userId={admin}"), None) {
+                Ok(_) => Some(playlist.to_string()),
+                Err(e) if e.to_string() == NOT_THERE => None,
+                Err(e) => return Err(e),
+            }
+        }
+        None => None,
+    };
+    match there {
+        Some(playlist) => {
+            apps.as_admin(
+                "POST",
+                &format!("/Playlists/{playlist}/Users/{jellyfin}"),
+                Some(&json!({"CanEdit": true})),
+            )?;
+        }
+        None => {
+            let users: Vec<Value> = others
+                .iter()
+                .chain([member])
+                .filter_map(|m| m["jellyfin"].as_str())
+                .map(|id| json!({"UserId": id, "CanEdit": true}))
+                .collect();
+            let made = apps.as_admin(
+                "POST",
+                "/Playlists",
+                Some(
+                    &json!({"Name": PICKS, "UserId": admin, "MediaType": "Video",
+                    "IsPublic": false, "Users": users}),
+                ),
+            )?;
+            let id = made["Id"]
+                .as_str()
+                .ok_or_else(|| Error::new("Jellyfin did not make the playlist"))?;
+            all["picks"] = json!(id);
+            for other in others.iter().filter(|m| m["way"] == "picked") {
+                picks_tagged(apps, all, other, true)?;
             }
         }
     }
-    if !shared {
-        let users: Vec<Value> = others
-            .iter()
-            .chain([member])
-            .filter_map(|m| m["jellyfin"].as_str())
-            .map(|id| json!({"UserId": id, "CanEdit": true}))
-            .collect();
-        let made = apps.jellyfin(
-            "POST",
-            "/Playlists",
-            Some(
-                &json!({"Name": PICKS, "UserId": admin, "MediaType": "Video",
-                "IsPublic": false, "Users": users}),
-            ),
-        )?;
-        all["picks"] = made["Id"].clone();
-        for other in others.iter().filter(|m| m["way"] == "picked") {
-            picks_tagged(apps, all, &admin, other, true)?;
-        }
-    }
     if member["way"] == "picked" {
-        picks_tagged(apps, all, &admin, member, true)?;
+        picks_tagged(apps, all, member, true)?;
     }
     Ok(())
 }
 
 /// The Family picks playlist with `member`'s "picked" tag on it, or off it.
-fn picks_tagged(apps: &Apps, all: &Value, admin: &str, member: &Value, on: bool) -> Result<()> {
+fn picks_tagged(apps: &Apps, all: &Value, member: &Value, on: bool) -> Result<()> {
     let (Some(playlist), Some(tag)) = (
         all["picks"].as_str(),
         tag_of("picked", member["id"].as_str().unwrap_or("")),
     ) else {
         return Ok(());
     };
-    apps.tag_item(admin, playlist, &tag, on)
+    apps.tag_item(playlist, &tag, on)
 }
 
 /// The member the request names, and where it is in the list.
@@ -750,42 +1027,68 @@ fn member_of(members: &[Value], request: &Value) -> Result<usize> {
         .ok_or_else(|| Error::new("No such family member"))
 }
 
-/// The titles marked for `member` in their way, taken off again (their tag removed), so
-/// nothing of theirs is left on the owner's films.
-fn unmark_all(apps: &Apps, admin: &str, member: &mut Value) -> Result<()> {
-    let tag = tag_of(
-        member["way"].as_str().unwrap_or(""),
-        member["id"].as_str().unwrap_or(""),
-    );
-    let mut left: Vec<Value> = member["marked"].as_array().cloned().unwrap_or_default();
-    if let Some(tag) = tag {
-        while let Some(item) = left.last() {
-            match apps.tag_item(admin, item.as_str().unwrap_or(""), &tag, false) {
-                Err(e) if e.to_string() != NOT_THERE => {
-                    member["marked"] = json!(left);
-                    return Err(e);
-                }
-                _ => {
-                    left.pop();
-                }
+/// Take `tag` off each of `items`; the ones that could not be changed are given back.
+fn untagged(apps: &Apps, tag: &str, items: Vec<String>) -> (Vec<String>, Option<Error>) {
+    let mut left = items;
+    while let Some(item) = left.last() {
+        match apps.tag_item(item, tag, false) {
+            Err(e) if e.to_string() != NOT_THERE => return (left, Some(e)),
+            _ => {
+                left.pop();
             }
         }
     }
-    member["marked"] = json!([]);
-    Ok(())
+    (left, None)
+}
+
+fn words_of(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The tags of a member's earlier ways still on some titles ({tag, items}): taken off
+/// when they can be, and kept in the record until then, so switching back to an earlier
+/// way never brings back titles hidden (or shared) long ago without the card saying so.
+fn clean_stale(apps: &Apps, member: &mut Value) -> Option<Error> {
+    let mut kept = vec![];
+    let mut failed = None;
+    for entry in member["stale"].as_array().cloned().unwrap_or_default() {
+        let tag = entry["tag"].as_str().unwrap_or("").to_string();
+        let items = words_of(&entry["items"]);
+        let (left, error) = match failed {
+            None => untagged(apps, &tag, items),
+            Some(_) => (items, None),
+        };
+        failed = failed.or(error);
+        if !left.is_empty() {
+            kept.push(json!({"tag": tag, "items": left}));
+        }
+    }
+    member["stale"] = json!(kept);
+    failed
 }
 
 /// A family member's libraries, way and limits changed, in each app they have a login in.
-/// A new way starts with nothing marked: the old way's marks meant something else.
+/// Their new Jellyfin policy is set first, then the old way's tags are taken off: the
+/// other way round, a member who had titles hidden saw them while the tags went.
 pub fn change(place: &Place, library: &Value, request: &Value) -> Result<Value> {
-    let apps = Apps::open(place, library)?;
+    let apps = Apps::open(place, library, true)?;
     let chosen = Chosen::from_request(request, &apps.choices()?, false)?;
-    let file = members_file(place);
-    let mut all = read(&file);
-    let mut members = all["members"].as_array().cloned().unwrap_or_default();
+    let _one = one_at_a_time(place)?;
+    let (all, mut members) = members_of(place);
     let at = member_of(&members, request)?;
-    let member = &mut members[at];
+    let done = change_member(&apps, &chosen, &all, &mut members[at]);
+    kept(place, all, members, done)?;
+    Ok(json!({"ok": true, "message": "Saved."}))
+}
+
+fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) -> Result<()> {
     let name = member["name"].as_str().unwrap_or("").to_string();
+    let id = member["id"].as_str().unwrap_or("").to_string();
     for (app, word) in [("jellyfin", "Jellyfin"), ("navidrome", "Navidrome")] {
         if !chosen.ids(app).is_empty() && member[app].is_null() {
             return Err(Error::new(&format!(
@@ -793,53 +1096,275 @@ pub fn change(place: &Place, library: &Value, request: &Value) -> Result<Value> 
             )));
         }
     }
-    if let Some(id) = member["jellyfin"].as_str().map(str::to_string) {
-        if member["way"] != chosen.way.as_str() {
-            let admin = apps.jellyfin_admin()?;
-            let done = unmark_all(&apps, &admin, member).and_then(|_| {
-                // Family picks carries the tag of each member who sees only picked titles.
-                let was_picked = member["way"] == "picked";
-                member["way"] = json!(chosen.way);
-                match (was_picked, chosen.way == "picked") {
-                    (false, true) => picks_tagged(&apps, &all, &admin, member, true),
-                    (true, false) => picks_tagged(&apps, &all, &admin, member, false),
-                    _ => Ok(()),
+    let before = member["libraries"].clone();
+    if let Some(jellyfin) = member["jellyfin"].as_str().map(str::to_string) {
+        let user = apps.jellyfin("GET", &format!("/Users/{jellyfin}"), None)?;
+        let policy = family_policy(&user["Policy"], &id, chosen);
+        apps.jellyfin("POST", &format!("/Users/{jellyfin}/Policy"), Some(&policy))?;
+        let was = member["way"].as_str().unwrap_or("").to_string();
+        chosen.record(member);
+        if was != chosen.way {
+            new_way(apps, all, member, &was)?;
+        }
+    } else {
+        chosen.record(member);
+    }
+    if let Some(navidrome) = member["navidrome"].as_str().map(str::to_string) {
+        if let Err(e) = navidrome_libraries(apps, &navidrome, &chosen.ids("navidrome")) {
+            // Jellyfin's part is changed, Navidrome's is as it was: the record says so.
+            let mut libraries: Vec<Value> = words_or_rows(&member["libraries"])
+                .into_iter()
+                .filter(|l| l["app"] != "navidrome")
+                .collect();
+            libraries.extend(
+                words_or_rows(&before)
+                    .into_iter()
+                    .filter(|l| l["app"] == "navidrome"),
+            );
+            member["libraries"] = json!(libraries);
+            return Err(Error::new(&format!(
+                "Jellyfin is changed, but {name}'s music libraries are not: {e}"
+            )));
+        }
+    }
+    if let (Some(seerr), Some(key)) = (member["seerr"].as_u64(), apps.seerr_key()) {
+        save_seerr_limits(apps, &key, seerr, &name, chosen)?;
+    }
+    match clean_stale(apps, member) {
+        Some(e) => Err(Error::new(&format!(
+            "Saved, but some titles still carry {name}'s earlier mark ({e}); it is taken off at the next change"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn words_or_rows(v: &Value) -> Vec<Value> {
+    v.as_array().cloned().unwrap_or_default()
+}
+
+/// A member's way of seeing films and shows has changed (from `was`), their new policy in
+/// place already: the old way's marks become stale (taken off by clean_stale), and the
+/// new way starts with the titles that still carry its tag from long ago. Family picks
+/// carries the "picked" tag of each member who sees only picked titles.
+fn new_way(apps: &Apps, all: &Value, member: &mut Value, was: &str) -> Result<()> {
+    let id = member["id"].as_str().unwrap_or("").to_string();
+    let playlist = all["picks"].as_str().map(str::to_string);
+    let mut stale = member["stale"].as_array().cloned().unwrap_or_default();
+    if let Some(old) = tag_of(was, &id) {
+        let mut items = words_of(&member["marked"]);
+        if was == "picked" {
+            items.extend(playlist.clone());
+        }
+        stale.push(json!({"tag": old, "items": items}));
+    }
+    let way = member["way"].as_str().unwrap_or("").to_string();
+    let new = tag_of(&way, &id).unwrap_or_default();
+    let (again, stale): (Vec<Value>, Vec<Value>) =
+        stale.into_iter().partition(|s| s["tag"] == new.as_str());
+    let marked: Vec<String> = again
+        .iter()
+        .flat_map(|s| words_of(&s["items"]))
+        .filter(|item| Some(item) != playlist.as_ref())
+        .collect();
+    member["marked"] = json!(marked);
+    member["stale"] = json!(stale);
+    if way == "picked" {
+        picks_tagged(apps, all, member, true)?;
+    }
+    Ok(())
+}
+
+/// The films and shows of a member's libraries that match the owner's filter, each with
+/// whether it is marked for them (picked, or hidden), and the genres and ratings there are
+/// to filter by.
+pub fn find(place: &Place, library: &Value, request: &Value) -> Result<Value> {
+    let apps = Apps::open(place, library, true)?;
+    let filter = Filter::from_request(request)?;
+    let (_, members) = members_of(place);
+    let member = &members[member_of(&members, request)?];
+    let tag = tag_of(
+        member["way"].as_str().unwrap_or(""),
+        member["id"].as_str().unwrap_or(""),
+    )
+    .ok_or_else(|| {
+        Error::new("They see everything in their libraries: there is nothing to pick")
+    })?;
+    let admin = apps.admin()?.0.clone();
+    let (mut items, mut genres, mut ratings) = (vec![], vec![], vec![]);
+    for library in member["libraries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l["app"] == "jellyfin")
+    {
+        let parent = library["id"].as_str().unwrap_or("");
+        let found = apps.jellyfin("GET", &filter.query(parent), None)?;
+        for item in found["Items"].as_array().into_iter().flatten() {
+            items.push(
+                json!({"id": item["Id"], "name": item["Name"], "year": item["ProductionYear"],
+                "kind": item["Type"], "library": library["name"], "marked": has_tag(item, &tag)}),
+            );
+        }
+        let filters = apps.jellyfin(
+            "GET",
+            &format!(
+                "/Items/Filters?userId={admin}&ParentId={}&IncludeItemTypes=Movie,Series",
+                crate::media::encoded(parent)
+            ),
+            None,
+        )?;
+        genres.extend(filters["Genres"].as_array().cloned().unwrap_or_default());
+        ratings.extend(
+            filters["OfficialRatings"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    items.truncate(MOST_SHOWN);
+    for list in [&mut genres, &mut ratings] {
+        list.sort_by_key(|v| v.as_str().unwrap_or("").to_string());
+        list.dedup();
+    }
+    Ok(json!({"ok": true, "member": member["id"], "items": items,
+        "genres": genres, "ratings": ratings, "most": MOST_SHOWN}))
+}
+
+/// Titles marked for a family member, or unmarked: picked for them (their tag shares
+/// it), or unticked (their tag hides it), as their way is. One title, or all shown. Each
+/// counts as marked only once Jellyfin has kept the change.
+pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
+    let apps = Apps::open(place, library, true)?;
+    let on = request["mark"]
+        .as_bool()
+        .ok_or_else(|| Error::new("Mark or unmark?"))?;
+    let items: Vec<String> = request["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+        })
+        .map(str::to_string)
+        .collect();
+    if items.is_empty() || items.len() > MOST_SHOWN {
+        return Err(Error::new(&format!("Choose from 1 to {MOST_SHOWN} titles")));
+    }
+    let _one = one_at_a_time(place)?;
+    let (all, mut members) = members_of(place);
+    let at = member_of(&members, request)?;
+    let member = &mut members[at];
+    let tag = tag_of(
+        member["way"].as_str().unwrap_or(""),
+        member["id"].as_str().unwrap_or(""),
+    )
+    .ok_or_else(|| {
+        Error::new("They see everything in their libraries: there is nothing to pick")
+    })?;
+    let mut marked = words_of(&member["marked"]);
+    if on && marked.len() + items.len() > MOST_MARKED {
+        return Err(Error::new(&format!("At most {MOST_MARKED} titles can be marked for one family member. For more, give them the whole library")));
+    }
+    let mut failed = None;
+    for item in &items {
+        match apps.tag_item(item, &tag, on) {
+            Err(e) if e.to_string() != NOT_THERE => {
+                failed = Some(e);
+                break;
+            }
+            _ => {
+                marked.retain(|m| m != item);
+                if on {
+                    marked.push(item.clone());
                 }
-            });
-            if let Err(e) = done {
-                all["members"] = json!(members);
-                write(&file, &all)?;
-                return Err(e);
             }
         }
-        let user = apps.jellyfin("GET", &format!("/Users/{id}"), None)?;
-        let policy = family_policy(
-            &user["Policy"],
-            member["id"].as_str().unwrap_or(""),
-            &chosen,
-        );
-        apps.jellyfin("POST", &format!("/Users/{id}/Policy"), Some(&policy))?;
     }
-    if let Some(id) = member["navidrome"].as_str() {
-        let token = apps.navidrome_token()?;
-        navidrome_libraries(&apps, &token, id, &chosen.ids("navidrome"))?;
-    }
-    if let (Some(id), Some(key)) = (member["seerr"].as_u64(), apps.seerr_key()) {
-        apps.seerr(
-            &key,
-            "POST",
-            &format!("/user/{id}/settings/main"),
-            Some(&seerr_limits(
-                &name,
-                chosen.movies_week,
-                chosen.seasons_week,
-            )),
-        )?;
-    }
-    chosen.record(member);
-    all["members"] = json!(members);
-    write(&file, &all)?;
+    member["marked"] = json!(marked);
+    let done = failed.map_or(Ok(()), Err);
+    kept(place, all, members, done)?;
     Ok(json!({"ok": true, "message": "Saved."}))
+}
+
+/// A family member removed. Their Jellyfin login goes first, so they lose access at
+/// once; then the marks on the owner's titles and their share of Family picks, Seerr and
+/// Navidrome. Each step is tried even when one before failed, and the member stays
+/// listed, with what is left, until everything is gone: pressing Remove again finishes it.
+pub fn remove(place: &Place, library: &Value, request: &Value) -> Result<Value> {
+    let apps = Apps::open(place, library, false)?;
+    let _one = one_at_a_time(place)?;
+    let (all, mut members) = members_of(place);
+    let at = member_of(&members, request)?;
+    let left = remove_member(&apps, &all, &mut members[at]);
+    let name = members[at]["name"].as_str().unwrap_or("").to_string();
+    if left.is_empty() {
+        members.remove(at);
+    }
+    let done = match left.is_empty() {
+        true => Ok(()),
+        false => Err(Error::new(&format!(
+            "Not everything of {name} could be removed yet: {}. Press Remove again once that app answers",
+            left.join("; ")
+        ))),
+    };
+    kept(place, all, members, done)?;
+    Ok(
+        json!({"ok": true, "message": format!("{name}'s logins are removed. Stop sharing the library machine with them in Tailscale too.")}),
+    )
+}
+
+/// Remove what `member` has, as far as it goes; what is left, in words.
+fn remove_member(apps: &Apps, all: &Value, member: &mut Value) -> Vec<String> {
+    let mut left = vec![];
+    if let Some(id) = member["jellyfin"].as_str().map(str::to_string) {
+        if let Some(playlist) = all["picks"].as_str() {
+            // Before the login goes: Jellyfin may keep a share of a user it no longer has.
+            let _ = apps.as_admin("DELETE", &format!("/Playlists/{playlist}/Users/{id}"), None);
+        }
+        match gone(apps.jellyfin("DELETE", &format!("/Users/{id}"), None)) {
+            Ok(()) => member["jellyfin"] = Value::Null,
+            Err(e) => left.push(format!("their Jellyfin login ({e})")),
+        }
+    }
+    if member["jellyfin"].is_null() {
+        // Their login is gone, so the marks no longer show anything: taken off now.
+        let mut stale = member["stale"].as_array().cloned().unwrap_or_default();
+        if let Some(tag) = tag_of(
+            member["way"].as_str().unwrap_or(""),
+            member["id"].as_str().unwrap_or(""),
+        ) {
+            let mut items = words_of(&member["marked"]);
+            if member["way"] == "picked" {
+                items.extend(all["picks"].as_str().map(str::to_string));
+            }
+            stale.push(json!({"tag": tag, "items": items}));
+        }
+        member["marked"] = json!([]);
+        member["stale"] = json!(stale);
+        if let Some(e) = clean_stale(apps, member) {
+            left.push(format!("the marks on your titles ({e})"));
+        }
+    }
+    if let Some(id) = member["seerr"].as_u64() {
+        match apps.seerr_key() {
+            // Seerr is not set up here any more: its users went with it.
+            None => member["seerr"] = Value::Null,
+            Some(key) => match gone(apps.seerr(&key, "DELETE", &format!("/user/{id}"), None)) {
+                Ok(()) => member["seerr"] = Value::Null,
+                Err(e) => left.push(format!("their Seerr user ({e})")),
+            },
+        }
+    }
+    if let Some(id) = member["navidrome"].as_str().map(str::to_string) {
+        match gone(apps.navidrome("DELETE", &format!("/api/user/{id}"), None)) {
+            Ok(()) => member["navidrome"] = Value::Null,
+            Err(e) => left.push(format!("their Navidrome login ({e})")),
+        }
+    }
+    left
 }
 
 /// What the owner filters the films and shows by, before picking or unticking them.
@@ -907,189 +1432,6 @@ impl Filter {
     }
 }
 
-/// The films and shows of a member's libraries that match the owner's filter, each with
-/// whether it is marked for them (picked, or hidden), and the genres and ratings there are
-/// to filter by.
-pub fn find(place: &Place, library: &Value, request: &Value) -> Result<Value> {
-    let apps = Apps::open(place, library)?;
-    let filter = Filter::from_request(request)?;
-    let all = read(&members_file(place));
-    let members = all["members"].as_array().cloned().unwrap_or_default();
-    let member = &members[member_of(&members, request)?];
-    let tag = tag_of(
-        member["way"].as_str().unwrap_or(""),
-        member["id"].as_str().unwrap_or(""),
-    )
-    .ok_or_else(|| {
-        Error::new("They see everything in their libraries: there is nothing to pick")
-    })?;
-    let admin = apps.jellyfin_admin()?;
-    let (mut items, mut genres, mut ratings) = (vec![], vec![], vec![]);
-    for library in member["libraries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|l| l["app"] == "jellyfin")
-    {
-        let parent = library["id"].as_str().unwrap_or("");
-        let found = apps.jellyfin("GET", &filter.query(parent), None)?;
-        for item in found["Items"].as_array().into_iter().flatten() {
-            let marked = item["Tags"]
-                .as_array()
-                .is_some_and(|tags| tags.iter().any(|t| t == tag.as_str()));
-            items.push(
-                json!({"id": item["Id"], "name": item["Name"], "year": item["ProductionYear"],
-                "kind": item["Type"], "library": library["name"], "marked": marked}),
-            );
-        }
-        let filters = apps.jellyfin(
-            "GET",
-            &format!(
-                "/Items/Filters?userId={admin}&ParentId={}&IncludeItemTypes=Movie,Series",
-                crate::media::encoded(parent)
-            ),
-            None,
-        )?;
-        genres.extend(filters["Genres"].as_array().cloned().unwrap_or_default());
-        ratings.extend(
-            filters["OfficialRatings"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-        );
-    }
-    items.truncate(MOST_SHOWN);
-    for list in [&mut genres, &mut ratings] {
-        list.sort_by_key(|v| v.as_str().unwrap_or("").to_string());
-        list.dedup();
-    }
-    Ok(json!({"ok": true, "member": member["id"], "items": items,
-        "genres": genres, "ratings": ratings, "most": MOST_SHOWN}))
-}
-
-/// Titles marked for a family member, or unmarked: picked for them (their tag shares
-/// it), or unticked (their tag hides it), as their way is. One title, or all shown.
-pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
-    let apps = Apps::open(place, library)?;
-    let on = request["mark"]
-        .as_bool()
-        .ok_or_else(|| Error::new("Mark or unmark?"))?;
-    let items: Vec<String> = request["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 64
-                && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
-        })
-        .map(str::to_string)
-        .collect();
-    if items.is_empty() || items.len() > MOST_SHOWN {
-        return Err(Error::new(&format!("Choose from 1 to {MOST_SHOWN} titles")));
-    }
-    let file = members_file(place);
-    let mut all = read(&file);
-    let mut members = all["members"].as_array().cloned().unwrap_or_default();
-    let at = member_of(&members, request)?;
-    let member = &mut members[at];
-    let tag = tag_of(
-        member["way"].as_str().unwrap_or(""),
-        member["id"].as_str().unwrap_or(""),
-    )
-    .ok_or_else(|| {
-        Error::new("They see everything in their libraries: there is nothing to pick")
-    })?;
-    let mut marked: Vec<String> = member["marked"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    if on && marked.len() + items.len() > MOST_MARKED {
-        return Err(Error::new(&format!("At most {MOST_MARKED} titles can be marked for one family member. For more, give them the whole library")));
-    }
-    let admin = apps.jellyfin_admin()?;
-    let mut failed = None;
-    for item in &items {
-        match apps.tag_item(&admin, item, &tag, on) {
-            Ok(()) => {}
-            Err(e) if e.to_string() == NOT_THERE => {}
-            Err(e) => {
-                failed = Some(e);
-                break;
-            }
-        }
-        marked.retain(|m| m != item);
-        if on {
-            marked.push(item.clone());
-        }
-    }
-    // What was changed before a failure is kept, so the list stays true.
-    member["marked"] = json!(marked);
-    all["members"] = json!(members);
-    write(&file, &all)?;
-    match failed {
-        Some(e) => Err(e),
-        None => Ok(json!({"ok": true, "message": "Saved."})),
-    }
-}
-
-/// A family member removed: their marks on the owner's titles, their share of Family
-/// picks, and their logins in every app. What was removed before a failure stays removed,
-/// and is noted, so pressing Remove again finishes it.
-pub fn remove(place: &Place, library: &Value, request: &Value) -> Result<Value> {
-    let apps = Apps::open(place, library)?;
-    let file = members_file(place);
-    let mut all = read(&file);
-    let mut members = all["members"].as_array().cloned().unwrap_or_default();
-    let at = member_of(&members, request)?;
-    let gone = |done: Result<Value>| match done {
-        Err(e) if e.to_string() != NOT_THERE => Err(e),
-        _ => Ok(()),
-    };
-    let member = &mut members[at];
-    let removed = (|| -> Result<()> {
-        if let Some(id) = member["jellyfin"].as_str().map(str::to_string) {
-            let admin = apps.jellyfin_admin()?;
-            unmark_all(&apps, &admin, member)?;
-            if let Some(playlist) = all["picks"].as_str() {
-                // Gone with the login too; asked first, so it never lingers in the list.
-                let _ = picks_tagged(&apps, &all, &admin, member, false);
-                let _ = apps.jellyfin("DELETE", &format!("/Playlists/{playlist}/Users/{id}"), None);
-            }
-        }
-        if let Some(id) = member["seerr"].as_u64() {
-            if let Some(key) = apps.seerr_key() {
-                gone(apps.seerr(&key, "DELETE", &format!("/user/{id}"), None))?;
-            }
-            member["seerr"] = Value::Null;
-        }
-        if let Some(id) = member["navidrome"].as_str().map(str::to_string) {
-            let token = apps.navidrome_token()?;
-            gone(apps.navidrome(&token, "DELETE", &format!("/api/user/{id}"), None))?;
-            member["navidrome"] = Value::Null;
-        }
-        if let Some(id) = member["jellyfin"].as_str().map(str::to_string) {
-            gone(apps.jellyfin("DELETE", &format!("/Users/{id}"), None))?;
-            member["jellyfin"] = Value::Null;
-        }
-        Ok(())
-    })();
-    let name = member["name"].as_str().unwrap_or("").to_string();
-    if removed.is_ok() {
-        members.remove(at);
-    }
-    all["members"] = json!(members);
-    write(&file, &all)?;
-    removed?;
-    Ok(
-        json!({"ok": true, "message": format!("{name}'s logins are removed. Stop sharing the library machine with them in Tailscale too.")}),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1136,8 +1478,8 @@ mod tests {
         assert!(refused(json!({"libraries": []})).contains("at least one library"));
         assert!(refused(json!({"libraries": ["jellyfin:zz"]})).contains("not there"));
         assert!(refused(json!({"libraries": ["photos:f1"]})).contains("not there"));
-        assert!(refused(json!({"streams": 0})).contains("streams"));
-        assert!(refused(json!({"streams": 9})).contains("streams"));
+        assert!(refused(json!({"streams": 0})).contains("devices signed in"));
+        assert!(refused(json!({"streams": 9})).contains("devices signed in"));
         // Seerr reads 0 as "no limit": never sent.
         assert!(refused(json!({"movies_week": 0})).contains("films a week"));
         assert!(refused(json!({"name": " "})).contains("name"));
@@ -1248,11 +1590,151 @@ mod tests {
     }
 
     #[test]
-    fn seerr_limits_are_counted_over_a_week() {
+    fn seerr_limits_are_counted_over_a_week_and_keep_their_own_settings() {
+        let theirs = json!({"username": "Amy L", "locale": "he", "movieQuotaLimit": null});
         assert_eq!(
-            seerr_limits("Amy", 5, 3),
-            json!({"username": "Amy", "movieQuotaLimit": 5, "movieQuotaDays": 7,
+            seerr_limits(&theirs, "Amy", 5, 3),
+            json!({"username": "Amy L", "locale": "he", "movieQuotaLimit": 5, "movieQuotaDays": 7,
                 "tvQuotaLimit": 3, "tvQuotaDays": 7})
+        );
+        assert_eq!(seerr_limits(&json!(null), "Amy", 1, 1)["username"], "Amy");
+    }
+
+    #[test]
+    fn no_channels_are_shared() {
+        let chosen = Chosen::from_request(&asked(), &choices(), true).unwrap();
+        let policy = family_policy(&json!({"EnableAllChannels": true}), "m-1", &chosen);
+        assert_eq!(policy["EnableAllChannels"], false);
+        assert_eq!(policy["EnabledChannels"], json!([]));
+    }
+
+    #[test]
+    fn the_library_machine_alone_is_outside_the_home_for_jellyfin() {
+        // Nothing written: Jellyfin's own home networks (every private one) are written
+        // out, the library machine taken out, and remote connections allowed.
+        let changed = network_with(
+            &json!({"EnableRemoteAccess": false, "LocalNetworkSubnets": [],
+            "KnownProxies": []}),
+            "172.18.0.9",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            changed["LocalNetworkSubnets"],
+            json!([
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "127.0.0.0/8",
+                "!172.18.0.9/32"
+            ])
+        );
+        assert_eq!(changed["EnableRemoteAccess"], true);
+        assert_eq!(changed["KnownProxies"], json!([]));
+        // Already so: nothing to change.
+        assert_eq!(
+            network_with(&changed, "172.18.0.9", Some("172.18.0.9")),
+            None
+        );
+        // The machine came back with another address: the old one is put back.
+        let moved = network_with(&changed, "172.18.0.4", Some("172.18.0.9")).unwrap();
+        assert_eq!(
+            moved["LocalNetworkSubnets"],
+            json!([
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "127.0.0.0/8",
+                "!172.18.0.4/32"
+            ])
+        );
+        // The owner's own home networks are kept as they wrote them.
+        let own = network_with(
+            &json!({"LocalNetworkSubnets": ["192.168.1.0/24"]}),
+            "172.18.0.9",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            own["LocalNetworkSubnets"],
+            json!(["192.168.1.0/24", "!172.18.0.9/32"])
+        );
+    }
+
+    #[test]
+    fn a_tag_is_added_once_and_taken_off_alone() {
+        let tags = json!(["Kids", "nekoserver-share-m-1"]);
+        assert_eq!(
+            with_tag(&tags, "nekoserver-share-m-1", true),
+            ["Kids", "nekoserver-share-m-1"]
+        );
+        assert_eq!(with_tag(&tags, "nekoserver-share-m-1", false), ["Kids"]);
+        assert_eq!(with_tag(&json!(null), "Tags", true), ["Tags"]);
+        assert!(has_tag(&json!({"Tags": tags}), "Kids"));
+    }
+
+    /// Apps that do not answer: no app runs during the tests, and NekoServer has no key.
+    fn silent() -> Apps {
+        Apps {
+            data: PathBuf::from("/nonexistent/nekoserver-test"),
+            passes: vec![],
+            navidrome: OnceCell::new(),
+            admin: OnceCell::new(),
+        }
+    }
+
+    fn hiding() -> Value {
+        json!({"id": "m-1", "name": "Amy", "way": "except", "jellyfin": "u1", "navidrome": "7",
+            "seerr": 4, "marked": ["aa", "bb"], "stale": [],
+            "libraries": [{"app": "jellyfin", "id": "f1", "name": "Films"}]})
+    }
+
+    #[test]
+    fn a_removal_cut_short_never_shows_hidden_titles_and_keeps_what_is_left() {
+        let mut member = hiding();
+        let left = remove_member(&silent(), &json!({}), &mut member);
+        // Jellyfin did not answer: their login stays, so the titles stay hidden (marked),
+        // and the record says what is left to remove.
+        assert_eq!(member["jellyfin"], "u1");
+        assert_eq!(member["marked"], json!(["aa", "bb"]));
+        assert_eq!(member["navidrome"], "7");
+        assert!(
+            left.iter().any(|l| l.starts_with("their Jellyfin login")),
+            "{left:?}"
+        );
+        assert!(
+            left.iter().any(|l| l.starts_with("their Navidrome login")),
+            "{left:?}"
+        );
+        // Seerr is not set up here (no key): its users went with it.
+        assert_eq!(member["seerr"], Value::Null);
+    }
+
+    #[test]
+    fn a_change_that_could_not_set_the_policy_changes_nothing() {
+        let mut member = hiding();
+        let mut request = asked();
+        request["way"] = json!("all");
+        let chosen = Chosen::from_request(&request, &choices(), false).unwrap();
+        assert!(change_member(&silent(), &chosen, &json!({}), &mut member).is_err());
+        assert_eq!(member, hiding());
+    }
+
+    #[test]
+    fn a_new_way_keeps_the_old_marks_until_they_are_off_and_takes_back_its_own() {
+        // except -> picked: the hide marks become stale; an earlier "picked" time's share
+        // marks come back as picked.
+        let mut member = hiding();
+        member["stale"] = json!([{"tag": "nekoserver-share-m-1", "items": ["cc", "pl"]}]);
+        member["way"] = json!("picked");
+        // The playlist is tagged as picked, which needs Jellyfin: it fails here, after
+        // the record is already right.
+        let all = json!({"picks": "pl"});
+        assert!(new_way(&silent(), &all, &mut member, "except").is_err());
+        assert_eq!(member["marked"], json!(["cc"]));
+        assert_eq!(
+            member["stale"],
+            json!([{"tag": "nekoserver-hide-m-1", "items": ["aa", "bb"]}])
         );
     }
 }
