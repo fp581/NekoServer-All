@@ -134,6 +134,65 @@ backups to any nest failed, or have not worked for 3 days.
 there stay until its owner removes your slot. The first nest is changed by pairing with
 another invite, as before.
 
+## Share your library
+
+A server that keeps family backups can also share films, shows and music with family, by
+streaming: nothing is copied to them, no disk fills, new films are there at once, and
+taking access back is one click. It needs Jellyfin or Navidrome on your server. What you
+may share depends on where the films came from: share only what you have the right to.
+
+Setup gives the library a Tailscale machine of its own, named like `<your server>-library`,
+that offers only Jellyfin (port 8096), Navidrome (port 4533) and Seerr (port 5055, for
+asking for films), whichever of them you have. Shared with a family member, it lets them
+reach those and nothing else of your server: no SSH, no dashboard, no other app.
+
+On the Family Nest page, under **Share your library**:
+
+1. **Sign the library in to Tailscale**, once (as the nest's machine): open the link, sign
+   in with your server's Tailscale account and press Connect.
+2. **Add a family member**: their name (their login is made from it), their Tailscale
+   login (email), the libraries to share, which films and shows they see, how many
+   streams at once and at what quality, and how many films and seasons they may ask for
+   each week. Press **Add the family member**. Their login and password are shown
+   **once**: send them now or write them down. NekoServer does not keep the password.
+3. Share the library machine with them: in Tailscale's **Machines** page, find
+   `<your server>-library`, open its ⋯ menu, choose **Share…** and send it to their
+   email. They accept it in their own Tailscale account.
+4. In the Jellyfin app they add the server `http://<your server>-library:8096` and sign
+   in. For music, a Subsonic app (Amperfy, Symfonium, Feishin) with
+   `http://<your server>-library:4533` and the same login. To ask for a film:
+   Seerr at `http://<your server>-library:5055` with the Jellyfin login, or Jellyfin's
+   search. You approve every request in Seerr.
+
+Each family member's card says all this in their own names, and what they see:
+
+| Which films and shows | What they see | On their card |
+| --- | --- | --- |
+| Only the ones I pick (the default) | Nothing until you pick titles on their card | "12 titles chosen" |
+| Everything except the ones I untick | The ticked libraries, without the titles you untick | "Films except 3" |
+| Everything | The ticked libraries, also what is added later | "Everything in Films" |
+
+To pick or untick titles, open **Choose their films and shows** (or **Hide films or
+shows from them**) on their card: filter by name, genre, years or rating, press **Show**,
+then tick titles one by one or press **Share all shown** (**Hide all shown**). A whole
+series counts as one title: its seasons and episodes follow it. NekoServer marks the
+titles with a Jellyfin tag of that family member's (`nekoserver-share-…` or
+`nekoserver-hide-…`), which their Jellyfin login requires or hides. Music is shared a
+whole Navidrome library at a time.
+
+Their logins have their own watch history and favourites, cannot download, delete or
+change anything, are hidden from your TVs' sign-in screens, and can play on at most the
+number of devices you chose. Everyone shares a **Family picks** playlist in Jellyfin that
+any of them can add to. In Seerr they may only ask; nothing is downloaded until you
+approve.
+
+**Remove** on their card removes their logins in Jellyfin, Navidrome and Seerr and the
+tags on your titles. Stop sharing the machine with them in Tailscale too.
+
+The limit is your home's upload speed: a stream at 8 Mbps needs 8 Mbps of it. Jellyfin
+lowers the quality to the cap you chose by converting the film as it plays, which takes
+some of the server's power.
+
 ## The Recovery Kit
 
 If Dana's server is ever lost, a new server needs the kit to get the backups back.
