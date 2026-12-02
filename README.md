@@ -186,7 +186,7 @@ An optional AI assistant on the dashboard. It explains what the dashboard shows 
 Each release on GitHub is one of two kinds, and its tag says which:
 
 - **Stable**, tagged `vX.Y.Z` (for example `v1.0.0`, the first stable release).
-- **Beta**, numbered from 2.0.0: `vX.Y.Z-beta.N` (for example `v2.0.0-rc.1`), then release candidates `vX.Y.Z-rc.N`, then the release itself. Each number is used once. (The betas before 2.0.0 were `vX.Y.Z-beta` or `vX.Y.ZBeta`.) A beta is marked **Pre-release** on GitHub, so GitHub's "Latest" release is never a beta. Servers are offered betas after **Join the beta** on the Updates page's NekoServer tab (1.2.4 and later).
+- **Beta**, numbered from 2.0.0: `vX.Y.Z-beta.N` (for example `v2.0.0-rc.2`), then release candidates `vX.Y.Z-rc.N`, then the release itself. Each number is used once. (The betas before 2.0.0 were `vX.Y.Z-beta` or `vX.Y.ZBeta`.) A beta is marked **Pre-release** on GitHub, so GitHub's "Latest" release is never a beta. Servers are offered betas after **Join the beta** on the Updates page's NekoServer tab (1.2.4 and later).
 
 A check on GitHub (the "Release channel" job) marks each new release as its tag says, and fails on a tag that is neither. `git pull` follows the `main` branch, whatever the tags say.
 

@@ -716,7 +716,9 @@ def upgrade_held(
         journal.unlink(missing_ok=True)
         out(f'{download_words(exc, tag, work)}; this server stays on {VERSION}')
         return 1
-    out(f'Setting up {tag} (this takes a while: it builds the background program). The log: {log_file}')
+    # Not "it builds the background program": since 1.2.8 it is mostly the release's
+    # ready-built one, taken in seconds (seen on a real server: 2 minutes 41 in all).
+    out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file)
     if problem is None:

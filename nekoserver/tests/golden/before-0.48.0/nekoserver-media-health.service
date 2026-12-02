@@ -6,4 +6,4 @@ After=docker.service
 Type=oneshot
 SuccessExitStatus=3
 TimeoutStartSec=300
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.1/nekoserver-runtime media-health --config /srv/nekoserver/scripts/config.json --output /srv/nekoserver/reports/media/latest.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.2/nekoserver-runtime media-health --config /srv/nekoserver/scripts/config.json --output /srv/nekoserver/reports/media/latest.json
