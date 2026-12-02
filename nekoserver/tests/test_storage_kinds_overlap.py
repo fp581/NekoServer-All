@@ -1,9 +1,7 @@
-"""T1-20 (4), 1.0.1 drill 4: films and shows own library/downloads, and the music's
-downloads are library/downloads/music, inside it (qBittorrent's music downloads must be on
-the music's drive, for Lidarr). After the music moved back to the media drive, the films'
-move back was refused: "library/downloads is in the way". Each kind now owns its own
-folders only: another kind's folder inside one is never copied, compared, retired or moved
-with it, and never counts as in the way. Every order of moves and moves back ends with
+"""Films and shows own library/downloads, and the music's downloads are library/downloads/music,
+inside it (qBittorrent's music downloads must be on the music's drive, for Lidarr). Each kind
+owns its own folders only: another kind's folder inside one is never copied, compared, retired
+or moved with it, and never counts as in the way. Every order of moves and moves back ends with
 each file where its kind is."""
 
 import json

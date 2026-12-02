@@ -1,8 +1,7 @@
-"""T1-22 (1.0.1): a Drives job and the nightly backups overlapped. An erase ran its setup
-re-run while the 04:15 app backup ran: setup's account_credentials, accounts and
-gateway_tailnet steps were refused ("A NekoServer backup ... is running right now"), the
-backup failed, and the restart that finished the job said "The power went off" with no
-power cut. A job is refused up front while a backup, a restore or the USB copy runs; the
+"""A Drives job and the nightly backups must not overlap: setup's steps inside a job would
+be refused ("A NekoServer backup ... is running right now"), the backup would fail, and the
+job would claim "The power went off" with no power cut. So a job is refused up front while
+a backup, a restore or the USB copy runs; the
 nightly jobs give way to a running job (the runtime's common::nightly_lock_wait); setup
 inside a job waits for the backups' lock instead of being refused; and a job that stopped
 for a reason the journal recorded says that reason, never a power cut."""

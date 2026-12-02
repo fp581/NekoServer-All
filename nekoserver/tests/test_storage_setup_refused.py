@@ -1,9 +1,9 @@
-"""T1-9 and T1-10 (1.0.1 VM drill 4): a move whose setup run refused the new place.
+"""A move whose setup run refuses the new place.
 
-The photos were moved to an Extra drive and the settings switched, then setup refused:
-Immich's .env still named the old folder ("Existing Immich paths differ"). The job ended
-half: the settings and the copy on the new drive, Immich on the old folder, and a journal
-that neither the start of the computer nor a new job could clear. Now:
+When photos are moved to an Extra drive and the settings switched, setup must not refuse
+because Immich's .env still names the old folder ("Existing Immich paths differ"): that
+would leave the job half done (the settings and the copy on the new drive, Immich on the
+old folder) with a journal nothing clears. So:
 
 - setup run again for a move takes the place the move left for the one the settings
   name now, in every app's own record of its folders (Immich's .env, Nextcloud's
@@ -14,8 +14,8 @@ that neither the start of the computer nor a new job could clear. Now:
   apps wrote in the new place is copied back, the settings name the old place again, the
   new copy goes, setup runs again for the old place, and the job ends "failed" with the
   reason and no journal; a power cut in the middle goes on with it at the next start;
-- the dashboard keeps its port: its socket stays up through the move (stopping it
-  stopped the page with it), and a port only closed connections are waiting on is free."""
+- the dashboard keeps its port: its socket stays up through the move (stopping it would
+  stop the page with it), and a port only closed connections are waiting on is free."""
 
 import json
 import os
@@ -417,7 +417,7 @@ class MovedHereTests(unittest.TestCase):
 
 class ImmichComposeCheckTests(MovedHereTests):
     def test_the_runtime_is_told_the_extra_drives_the_settings_place_files_on(self):
-        # T1-11: the films moved to an Extra drive; setup's photos step checks Immich's
+        # The films moved to an Extra drive; setup's photos step checks Immich's
         # Compose file with the runtime, which allows a folder only on a drive it is told of.
         self.config['locations'] = {'movies': 'd3'}
         self.config['storage']['d3']['fstype'] = 'ext4'
@@ -455,8 +455,8 @@ class DashboardPortTests(unittest.TestCase):
 
 
 class FolderModeTests(Jobs):
-    """The storage unit's UMask=0077 (T4's real move on Tumbleweed: films moved to an Extra
-    drive, Sonarr's and Radarr's root folders inaccessible behind a 0700 library/)."""
+    """The storage unit runs with UMask=0077: new parent folders on an Extra drive take the
+    old ones' mode, or Sonarr's and Radarr's root folders would sit behind a 0700 library/."""
 
     def test_the_new_parent_folders_take_the_old_ones_mode_not_the_units_umask(self):
         self.files(self.root / 'media/library/movies', **{'film.mkv': 'x'})

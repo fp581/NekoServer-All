@@ -1,4 +1,4 @@
-"""0.50.0, the wizard (P08): the phone page shows what setup checked itself (this server
+"""The wizard's phone page shows what setup checked itself (this server
 signed in, the private HTTPS addresses, a phone in the account, each app) above the steps.
 A row is passed, not yet, or not known, and not known is never shown as passed. A phone
 seen in the account ticks the "Tailscale on the phone" step without anyone's word; that

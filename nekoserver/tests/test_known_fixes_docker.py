@@ -1,6 +1,5 @@
-"""0.50.0 gate run A: with Docker stopped, the connecting step said each app was
-"unavailable" and blamed Jellyfin's setup. It now says Docker is down first, in words the
-retry page has a fix for."""
+"""With Docker stopped, the connecting step says Docker is down first, in words the retry
+page has a fix for, rather than calling each app "unavailable" and blaming its setup."""
 
 import subprocess
 import sys

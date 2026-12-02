@@ -1,6 +1,6 @@
-"""0.50.0, item 13: several confirmations about one thing are one part with one question
-(the phone at the end of setup was up to eight steps, each ending in the same "Have you
-completed this step successfully?"), and every step's own question says what it asks.
+"""Several confirmations about one thing are one part with one question (not up to eight
+steps for the phone, each ending in the same "Have you completed this step
+successfully?"), and every step's own question says what it asks.
 In the setup window a part is one page with a sliding yes for each step."""
 
 import ast
@@ -84,8 +84,8 @@ class PartTests(unittest.TestCase):
                 )
 
     def test_ctrl_d_at_show_a_login_keeps_the_part_for_the_next_run(self):
-        # Plan 92: the EOFError of "Show a login now?" escaped the part, so the phone
-        # step failed ("Stopped at a question") instead of waiting for the next run.
+        # Ctrl+D (EOFError) at "Show a login now?" stays inside the part: the phone step waits
+        # for the next run instead of failing ("Stopped at a question").
         person = Person([EOFError])
         login = [{'id': 'jellyfin', 'title': 'Jellyfin', 'username': 'neko_1'}]
         with mock.patch.object(guided_setup, 'saved_logins', return_value=login):
@@ -96,10 +96,10 @@ class PartTests(unittest.TestCase):
         )
 
     def test_show_a_login_is_on_the_parts_own_page_and_continue_answers_both(self):
-        """1.0.1: "Show a login now?" was a page of its own in the window, before the part's
-        page, whose steps have Show login buttons already. It is a field of the one page:
-        the window's Continue answers it (with nothing, as Enter alone does) and sends the
-        part's answer and switches along, so the terminal's yes/no is not asked."""
+        """ "Show a login now?" is a field of the part's one page, whose steps have Show login
+        buttons already, not a page of its own: the window's Continue answers it (with
+        nothing, as Enter alone does) and sends the part's answer and switches along, so the
+        terminal's yes/no is not asked."""
         login = [{'id': 'jellyfin', 'title': 'Jellyfin', 'username': 'neko_1'}]
 
         class Window(Person):
@@ -129,8 +129,8 @@ class PartTests(unittest.TestCase):
         self.assertEqual([page['asking'] for page in person.pages], ['show', 'answer'])
 
     def test_no_other_page_is_opened_beside_the_setup_window(self):
-        """1.0.1: a browser page of QR codes and Tailscale's download page opened beside the
-        setup window, which has every code of the part on its own page."""
+        """No browser page of QR codes or Tailscale's download page opens beside the setup
+        window, which has every code of the part on its own page."""
         targets = [('url', 'https://tailscale.com/download')]
         self.addCleanup(setup_progress.window_shown, False)
         with mock.patch.object(guided_setup, 'open_targets') as opened:
@@ -269,7 +269,7 @@ class PhoneTests(unittest.TestCase):
         self.assertEqual(outcome['status'], 'configured')
 
     def test_steps_confirmed_before_one_was_left_do_not_come_round_again(self):
-        """The setup review (S5): skipping a later app made the confirmed steps repeat."""
+        """Skipping a later app does not make the steps already confirmed come round again."""
         seen = []
 
         def part(ctx, title, steps, question, done=(), **more):

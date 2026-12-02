@@ -1,4 +1,4 @@
-"""When the backups run (0.48.0): setup asks three times, daily, weekly and monthly, kept
+"""When the backups run: setup asks three times, daily, weekly and monthly, kept
 as "backup_times" in the settings; every timer is written from them through one helper
 (neko_common.job_times), and a server set up before keeps the times its settings had."""
 
@@ -18,7 +18,7 @@ from modules import app_backup, host_backup, maintenance, music_backup, photo_ba
 from neko_common import job_times, minutes_later  # noqa: E402
 
 BIN = '/usr/local/lib/nekoserver-runtime/v1/nekoserver-runtime'
-KEEP_OR_CHANGE = 'Press Enter to keep these'  # the one question before the times and counts (1.1.0)
+KEEP_OR_CHANGE = 'Press Enter to keep these'  # the one question before the times and counts
 
 
 def changing(prompt):
@@ -102,7 +102,7 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual(neko_common.day_before_if_wrapped('Mon', '00:30', -45), 'Sun')
         self.assertEqual(neko_common.day_before_if_wrapped('Mon', '00:45', -45), 'Mon')
         self.assertEqual(neko_common.day_before_if_wrapped('Sun', '23:30', 45), 'Mon')
-        # Settings from before 0.48.0 name the database copy's own time: its day is the USB copy's.
+        # Older settings name the database copy's own time: its day is the USB copy's.
         before = {'photos': {'backup_weekday': 'Mon', 'backup_time': '00:20', 'database_backup_time': '23:35'}}
         self.assertEqual(job_times(before)['photo_database_weekly_day'], 'Mon')
         self.assertEqual(times['monthly'], '01:00')
@@ -110,10 +110,10 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual(minutes_later('23:59', 1), '00:00')
 
     def test_a_database_copy_the_clock_change_would_skip_goes_earlier(self):
-        """Seen with systemd-analyze on 0.51.2: the weekly Immich database copy, Sunday 02:15
-        before the default 03:00 USB copy, does not exist on the Sunday the clocks go
-        forward in New York and Berlin (02:00 jumps to 03:00). systemd then ran it a week
-        later, and that week's USB copy took the week-old database copy."""
+        """The weekly Immich database copy, Sunday 02:15 before the default 03:00 USB copy,
+        does not exist on the Sunday the clocks go forward in New York and Berlin (02:00
+        jumps to 03:00): systemd would run it a week later, and that week's USB copy would
+        take the week-old database copy. So it goes earlier (systemd-analyze confirms)."""
         import datetime
 
         march = datetime.date(2027, 3, 1)
@@ -135,9 +135,9 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual(neko_common.day_before_if_wrapped('Sun', '00:30', -75), 'Sat')
 
     def test_the_old_default_database_time_moves_past_the_clock_change_a_chosen_one_stays(self):
-        """A server set up before 0.48.0 still has the template's 02:15 for the Immich
-        database copy in its settings: in New York and Berlin it was skipped on the Sunday
-        the clocks go forward, and that week's USB copy took the week-old database copy.
+        """A server set up before backup_times may still have the template's 02:15 for the
+        Immich database copy in its settings: in New York and Berlin it is skipped on the
+        Sunday the clocks go forward, and that week's USB copy takes the week-old one.
         Nobody chose it, so it goes earlier like the copy setup works out; any other time
         written there stays as it is."""
         old = {'photos': {'backup_schedule': 'weekly', 'database_backup_time': '02:15'}}
@@ -151,7 +151,7 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual(job_times({'timezone': 'Europe/Berlin'})['photo_database_weekly'], '01:45')
 
     def test_settings_from_before_keep_each_jobs_own_time(self):
-        """A settings file made before 0.48.0 has no backup_times: each job's own setting
+        """An older settings file has no backup_times: each job's own setting
         (or its old default) stands, so an upgrade changes no schedule."""
         before = {
             'app_backup': {'time': '01:00'},
@@ -274,7 +274,7 @@ class SetupQuestionTests(unittest.TestCase):
 
     def ask(self, ctx, *typed, first='change'):
         """`typed`: the answers to each question. `first`: what is answered to the one
-        question that comes before them since 1.1.0 ("Press Enter to keep these, or type
+        question that comes before them ("Press Enter to keep these, or type
         change"); "change" asks each as before, which is what these tests are about."""
         printed = []
         each = answers(*typed)
@@ -286,8 +286,8 @@ class SetupQuestionTests(unittest.TestCase):
         return printed
 
     def test_one_question_and_enter_keeps_every_time_and_count(self):
-        """1.1.0, a first install: five questions in a row, each answered with Enter. Now
-        one, which says what is offered; Enter keeps it all and nothing else is asked."""
+        """A first install asks one question, which says what is offered, not five in a
+        row; Enter keeps it all and nothing else is asked."""
         ctx = Ctx(self.config())
         asked = []
 
@@ -308,17 +308,18 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertIn('the monthly check on the 1st at 02:30', said)
 
     def test_enter_at_the_one_question_still_says_how_the_backups_run_and_how_to_change_them(self):
-        """1.1.0's review: the quiet output given to the questions after "keep these" was
-        also used for what is said once they are answered, so "Backups run ... To change
-        this later, run sudo bash install.sh again" was never shown."""
+        """After "keep these", the quiet output given to the skipped questions is not used
+        for what is said once they are answered: "Backups run ... To change this later,
+        run sudo bash install.sh again" is still shown."""
         ctx = Ctx(self.config())
         printed = []
         guided_setup.choose_backup_times(ctx, prompt=lambda question='': '', output=printed.append)
         self.assertTrue(any(line.startswith('Backups run ') for line in printed), printed)
 
     def test_a_time_the_clocks_skip_is_never_kept_by_the_one_question(self):
-        """With Enter to keep them all, the warning that a night the clocks go forward skips
-        the weekly copy was not shown: each time is asked instead, the warning with it."""
+        """When a kept time falls in the hour the clocks skip, Enter does not keep them all
+        silently: each time is asked instead, with the warning that the weekly copy would
+        be skipped that night."""
         times = {'daily': '04:15', 'weekly_day': 'Sun', 'weekly': '02:30', 'monthly': '02:30'}
         ctx = Ctx(self.config(timezone='Europe/Berlin', backup_times=times))
         asked, printed = [], []
@@ -393,7 +394,7 @@ class SetupQuestionTests(unittest.TestCase):
         )
 
     def test_a_time_typed_without_its_first_zero_is_taken(self):
-        """Deep check plan 201: "2:30" was refused ("Type a time of day as HH:MM"); it is
+        """A time typed as "2:30" is taken, not refused ("Type a time of day as HH:MM"), and
         kept as 02:30, the form the timers and every check read."""
         ctx = Ctx(self.config())
         printed = self.ask(ctx, '4:05', 'sat', '9:30', '1:45')
@@ -448,7 +449,7 @@ class SetupQuestionTests(unittest.TestCase):
 
         guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertEqual(ctx.config['backup_times'], page)
-        # How many settings backups are kept came with the page too (0.50.0: 1 to 7).
+        # How many settings backups are kept came with the page too (1 to 7).
         self.assertEqual(ctx.config['host_backup']['keep_snapshots'], 5)
         self.assertEqual(sum('(from the setup window)' in line for line in printed), 4)
         self.assertIsNone(setup_progress.page_shown(), 'the page is over once the answers are saved')
@@ -481,8 +482,8 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertIn('Type a time of day as HH:MM before 06:00, for example 02:30.', printed)
 
     def test_a_time_in_other_digits_is_refused(self):
-        """Python's \\d is any Unicode digit: "1٠:3٠" (Arabic-Indic zeros) passed the check and
-        would have been written into the timers' OnCalendar, which systemd cannot read."""
+        """Python's \\d is any Unicode digit: "1٠:3٠" (Arabic-Indic zeros) must not pass the check
+        and reach the timers' OnCalendar, which systemd cannot read."""
         for written in ('1٠:3٠', '1٠:0٥', '0１:3０', '٢٣:٣٠'):
             self.assertFalse(neko_common.valid_time(written), written)
         self.assertTrue(neko_common.valid_time('23:30'))
@@ -586,7 +587,7 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.saved, 0)
 
     def before_0_48(self):
-        """Settings from before 0.48.0: every job with a time of its own."""
+        """Settings from before backup_times: every job with a time of its own."""
         return self.config(
             app_backup={'time': '23:00'},
             host_backup={'time': '02:00'},
@@ -688,7 +689,7 @@ class SetupQuestionTests(unittest.TestCase):
             "from 02:00 to 00:00, Immich's database copy moves from Fri 21:00 to Fri 19:15.",
             printed,
         )
-        # A server set up with 0.48.0 has no times of its own to lose: nothing to say
+        # A server whose settings have backup_times has no times of its own to lose: nothing to say
         # (yes: ask again, after the answer the cases above left on the SSD).
         ctx = Ctx(self.config(backup_times=dict(settings()['backup_times'])))
         printed = self.ask(ctx, 'yes', '22:30', '', '', '')
@@ -696,9 +697,9 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.saved, 1)
 
     def test_a_remembered_answer_that_is_not_what_the_settings_hold_is_asked_again(self):
-        # The settings file was made again from the template (04:15, Sun 03:00, 02:30)
-        # while the SSD still remembered the old answer: the rerun showed the old times,
-        # "no" kept them in words only, and every timer was written at the template's.
+        # The settings file made again from the template (04:15, Sun 03:00, 02:30) while
+        # the SSD still remembers the old answer: the rerun must not show the old times
+        # and keep them in words only while every timer is written at the template's.
         old = 'daily 22:00, weekly Sat 21:00, monthly on the 1st at 01:00'
         template = 'daily 04:15, weekly Sun 03:00, monthly on the 1st at 02:30'
         neko_common.remember_answer(self.dir.name, 'backup_times', old)
@@ -743,7 +744,7 @@ class SetupQuestionTests(unittest.TestCase):
 
     def test_a_monthly_time_no_longer_at_night_is_offered_the_latest_time_that_is(self):
         # maintenance.night_end_hour lowered to 2 since the times were chosen: Enter, Ctrl+D
-        # or the window's Skip kept 02:30 unchecked, and the maintenance step refused it.
+        # or the window's Skip must not keep 02:30 unchecked, or the maintenance step refuses it.
         import setup_progress
 
         self.assertEqual(guided_setup.monthly_offered('02:30', 2), '01:30')
@@ -772,8 +773,8 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.config['backup_times']['monthly'], '01:30')
 
     def test_a_weekday_typed_in_lowercase_reaches_the_page_as_the_day_itself(self):
-        # The page recorded "sat" as typed; the window's day selector knows only Sat and
-        # went blank.
+        # Recorded as typed ("sat"), the window's day selector, which knows only Sat, would
+        # go blank.
         import setup_progress
 
         typed = guided_setup.ask_on_page(
@@ -799,8 +800,8 @@ class SetupQuestionTests(unittest.TestCase):
 
     def test_a_run_that_does_not_write_every_timer_again_keeps_the_times_and_asks_nothing(self):
         # sudo bash install.sh --module host_backup --apply reaches the drives step (nearly
-        # every step needs it): new times were saved, and only host_backup's timer was
-        # written at them, the other jobs left at the old ones.
+        # every step needs it): saving new times there would write only host_backup's timer
+        # at them and leave the other jobs at the old ones.
         installed = {step: {'status': 'success'} for step in ('storage', 'app_backup', 'host_backup', 'maintenance')}
         chosen = {'daily': '22:00', 'weekly_day': 'Sat', 'weekly': '21:00', 'monthly': '01:00'}
         config = self.config(backup_times=chosen)
@@ -868,7 +869,7 @@ if __name__ == '__main__':
 
 
 class OnlyWhatTheServerHasTests(unittest.TestCase):
-    """Gate runs B2 and B4: the page named the music copy with Music off, and asked the
+    """The page names only the jobs the server has: no music copy with Music off, and no
     weekly USB copy's day and time on a server with no USB drive, no Immich and no
     Nextcloud."""
 
@@ -886,7 +887,7 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
         both = {'media_apps': {'movies': True, 'music': True}}
         self.assertIn('the music copy 30 minutes before it', guided_setup.daily_words(both))
         neither = {'media_apps': {'movies': False, 'music': False}}
-        # It runs an hour after the time chosen (job_times), media apps or not (gate run J06).
+        # It runs an hour after the time chosen (job_times), media apps or not.
         self.assertEqual(
             guided_setup.daily_words(neither), "the copy of this PC's own settings an hour after the time you choose"
         )

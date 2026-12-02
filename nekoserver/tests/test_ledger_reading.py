@@ -1,7 +1,6 @@
-"""Deep check 302: the recovery menu read the whole checksum ledger as one JSON tree
-(neko_common.read_ledger): 829 MB and 6.8 s at a million entries. It is read row by
-row now, a piece of the file at a time, as the runtime does (ledger.rs). Its write path
-(record_ledger) copies it row by row too (D10)."""
+"""The checksum ledger is read row by row, a piece of the file at a time, as the runtime does
+(ledger.rs), never as one JSON tree (829 MB and 6.8 s at a million entries). Its write path
+(record_ledger) copies it row by row too."""
 
 import json
 import sys
@@ -67,8 +66,8 @@ class LedgerReadingTests(unittest.TestCase):
 
 
 class LedgerWritingTests(unittest.TestCase):
-    """D10: record_ledger (the recovery menu's write path) still read the whole ledger
-    (json.loads of the file) and wrote it whole; it is copied row by row."""
+    """record_ledger (the recovery menu's write path) copies the ledger row by row, never reading
+    the whole file (json.loads) or writing it whole."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

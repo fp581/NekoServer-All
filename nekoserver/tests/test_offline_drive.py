@@ -1,4 +1,4 @@
-"""The offline backup drive (gate runs B4 and C): a drive too small for it says so, a drive
+"""The offline backup drive: a drive too small for it says so, a drive
 the storage page just chose for files or installs is not offered for it too, no drive is
 asked for a weekly copy that has nothing to take, and "none for now" can be undone
 without editing the settings file."""
@@ -51,9 +51,9 @@ class OfflineDriveTests(unittest.TestCase):
         self.assertNotIn(storage.OFFLINE_WANTED, context.config['photos'])
 
     def test_no_drive_connected_that_could_be_one_is_waited_for_not_a_failure(self):
-        """1.1.0, seen on a real install: with no drive that could be the offline backup the
-        step stopped setup with "did not finish" and "Retry this step now?", though the page
-        before had said no drive connected now can be one."""
+        """With no drive that could be the offline backup the step does not stop setup with
+        "did not finish" and "Retry this step now?": the page before has already said no drive
+        connected now can be one."""
         said = []
         context = types.SimpleNamespace(config={'photos': {}}, log=said.append)
         with (
@@ -140,8 +140,8 @@ if __name__ == '__main__':
 
 
 class DriveWordsTests(unittest.TestCase):
-    """Gate run C: "the drive for your apps, photos and music" with Photos off, and the
-    weekly copy "of your photos and Nextcloud files" with neither."""
+    """A drive is named by what this server keeps on it: no "photos" with Photos off, no
+    "Nextcloud files" with Nextcloud off."""
 
     def test_the_words_name_only_what_this_server_has(self):
         from neko_common import drive_holds
@@ -163,7 +163,7 @@ class DriveWordsTests(unittest.TestCase):
 
 
 class MountedShareTests(unittest.TestCase):
-    """Gate run C1: a network share mounted on this PC was not in the storage page's list."""
+    """A network share mounted on this PC is in the storage page's list."""
 
     def test_a_mounted_share_is_listed_with_why_it_holds_no_apps(self):
         import json as json_

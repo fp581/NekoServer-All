@@ -1,8 +1,7 @@
-"""Gate run B2 (VM2, photos only): the finishing screen's "You can try these" listed the
-TV's picture, sound, controller and Steam, and "Music restore", and it said "Playback
-verification pending", with Movies and Music off and no player installed. The steps that
-are left out finish too, so a finished step was taken for a set-up part. Only the tries for
-what this server has are listed now."""
+"""The finishing screen's "You can try these" lists only the tries for what this server has: steps
+left out finish too, so a finished step is not taken for a part that is set up (a photos-only
+server has no TV picture, sound, controller, Steam or music restore to try, and no playback to
+verify)."""
 
 import json
 import sys

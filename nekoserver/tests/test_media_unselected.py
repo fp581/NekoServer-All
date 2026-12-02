@@ -121,10 +121,10 @@ class MonitorRefreshTests(unittest.TestCase):
 
 
 class LibraryFolderTests(unittest.TestCase):
-    """Seen on the rig (0.47.5): the media drive was replaced, and the apps started before
-    setup ran on it. Docker made the folders it was told to bind (movies, tv, downloads),
-    root's and closed to the apps, and setup then left them as they "existed": Radarr,
-    Sonarr, qBittorrent and Lidarr could write nothing, through every later run."""
+    """A replaced media drive where the apps started before setup ran on it: Docker makes the
+    folders it is told to bind (movies, tv, downloads), root's and closed to the apps. Setup
+    hands such folders to the apps' account rather than leave them as they "exist", or
+    Radarr, Sonarr, qBittorrent and Lidarr could write nothing."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -147,8 +147,8 @@ class LibraryFolderTests(unittest.TestCase):
     def test_a_folder_docker_made_is_handed_to_the_apps(self):
         downloads = self.folder('downloads')
         inside = self.folder('downloads/music')  # the music downloads' mount point, Docker's too
-        # In setup's order: the music downloads' folder first, then the one it is in (the
-        # first fix handed over only the inner one: the outer no longer held "Docker's" only).
+        # In setup's order: the music downloads' folder first, then the one it is in (handed
+        # over too, though once the inner one is the apps' it no longer holds Docker's only).
         self.assertTrue(self.handed_over(inside))
         self.assertTrue(self.handed_over(downloads))
         self.assertEqual(len(self.logged), 2)

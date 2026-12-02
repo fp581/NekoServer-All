@@ -1,9 +1,9 @@
-"""0.50.0, page P09 ("ready / remaining tasks"): finish_states keeps apart, for each
-chosen app, installed / login verified / address answering / tried by a person, and for
-the server backup made / restore tried, each as done, failed, not tested or waiting with
-a reason and a named next action. Wizard checks T26 (an empty library is neither a failure
-nor a passed playback test), T37 (no single "all passed" over what nobody tested) and T38
-(a task put off leaves the server ready and stays in the list)."""
+"""The finishing page ("ready / remaining tasks"): finish_states keeps apart, for each chosen
+app, installed / login verified / address answering / tried by a person, and for the server
+backup made / restore tried, each as done, failed, not tested or waiting with a reason and a
+named next action. An empty library is neither a failure nor a passed playback test; no
+single "all passed" covers what nobody tested; and a task put off leaves the server ready
+and stays in the list."""
 
 import io
 import json
@@ -301,8 +301,8 @@ class CollectTests(unittest.TestCase):
 
     def test_a_yes_in_the_tv_step_counts_as_tried(self):
         """The TV step asks the person to try Steam, the controller, picture and sound and
-        keeps their yes (tv-setup.json). The finishing page listed all four TV tests as
-        "nobody has tried this yet" right after that; a "no" said on the page still wins."""
+        keeps their yes (tv-setup.json): the finishing page counts those tests as tried, and a
+        "no" said on the page still wins."""
         checks = [{'check': 'tv:packages', 'status': 'pass'}, {'check': 'tv:controller', 'status': 'needs_setup'}]
         checks += [
             {'check': 'tv:' + c, 'status': 'user_confirmed'}
@@ -503,15 +503,15 @@ class SigninTests(unittest.TestCase):
             self.assertEqual(finish_states.browser_report(data, since=900.0)['checked_now'], ['jellyfin'])
             self.assertEqual(finish_states.browser_report(data, since=1100.0)['checked_now'], [])
             self.assertEqual(finish_states.browser_report(data)['checked_now'], [])  # when the run began is not known
-            # A report written before 1.1.0 says nothing of what it checked.
+            # An older report says nothing of what it checked.
             (data / 'reports/browser-signin.json').write_text(json.dumps({'apps': {'jellyfin': 'signed_in'}}))
             self.assertEqual(finish_states.browser_report(data, since=0)['checked_now'], [])
 
 
 class OneListOfOptionalStepsTests(unittest.TestCase):
     def test_the_window_and_the_terminal_agree_on_what_a_finished_server_waits_for(self):
-        """Deep check 293: a failed TV, phone alerts or heartbeat step needed you in the
-        terminal (wizard.OPTIONAL: the assistant alone) but was optional in the window."""
+        """A failed optional step (wizard.OPTIONAL) is optional in the terminal and the window
+        alike; every other failed step needs you in both."""
         import wizard
 
         for step in ('tv', 'notifications', 'heartbeat', 'assistant', 'media'):

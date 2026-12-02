@@ -89,7 +89,7 @@ def media_drive():
     cfg['dashboard'].update(fan_control=False, rgb=False, port=8790, interval_seconds=120, smart_interval_seconds=3600)
     cfg['host_backup'].update(steam=False, extra_paths=['/srv/nekoserver/notes'], keep_snapshots=14, minimum_free_gb=4)
     cfg['app_backup']['keep_snapshots'] = 0
-    # Both counts are from before 0.50.0 (outside 1 to 7): kept, and marked as the earlier setting.
+    # Both counts are in the older form (outside 1 to 7): kept, and marked as the earlier setting.
     cfg['host_backup']['keep_snapshots_earlier'] = cfg['app_backup']['keep_snapshots_earlier'] = True
     cfg['maintenance'].update(keep_snapshots=0, update_day='Sat', nekoserver_channel='stable', settle_days=3)
     cfg['network_storage'] = {
@@ -103,7 +103,7 @@ def media_drive():
 
 
 def before_0480():
-    """(c) A settings file from before 0.48.0: no backup_times, each job's own time, the
+    """(c) A settings file in the oldest form: no backup_times, each job's own time, the
     old daily photo schedule, the HDD left alone."""
     cfg = base()
     del cfg['backup_times']
@@ -134,7 +134,7 @@ def past_midnight():
 
 
 def no_media():
-    """(e) The media apps left out ("media_apps.wanted": false, 0.50.0): no Jellyfin, Seerr, the apps
+    """(e) The media apps left out ("media_apps.wanted": false): no Jellyfin, Seerr, the apps
     that find and download, Immich, Navidrome, hardware video, media monitor or TV mode;
     Nextcloud, the dashboard, the backups and the USB copy of Nextcloud's files stay."""
     cfg = base()
@@ -144,7 +144,7 @@ def no_media():
 
 def nfs_folders():
     """(f) The media drive and the backup drive are folders a NAS shares over NFS
-    (0.50.0, nfs_exports.py): no device to wait for behind either, the NAS check on, the
+    (nfs_exports.py): no device to wait for behind either, the NAS check on, the
     weekly copy told the backup folder's address."""
     import nfs_exports
 
@@ -441,7 +441,7 @@ class GoldenFileTests(unittest.TestCase):
 
     def test_no_media(self):
         produced = self.check('no-media')
-        # 1.0.0 (C-01): the nightly app backup stays for Nextcloud, with no media app in it.
+        # The nightly app backup stays for Nextcloud, with no media app in it.
         self.assertIn('nekoserver-app-backup.timer', produced)
         guard = json.loads(produced['applications.json'])
         self.assertEqual((guard['media'], guard['nextcloud']), ({'services': []}, True))

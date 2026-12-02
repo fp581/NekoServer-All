@@ -1,6 +1,6 @@
-"""Deep check plan 283: gateway_cert.py caught every error and said only "Certificate
-export failed; verify mounts, CA and a new destination", hiding its own plain reasons
-(a settings file missing a line, a destination that already exists or is in /etc)."""
+"""gateway_cert.py says its own plain reasons (a settings file missing a line, a
+destination that already exists or is in /etc), not only "Certificate export failed;
+verify mounts, CA and a new destination"."""
 
 import json
 import subprocess

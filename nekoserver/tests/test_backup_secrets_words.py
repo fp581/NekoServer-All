@@ -67,8 +67,8 @@ class WordsTests(unittest.TestCase):
 
     def test_a_kept_key_says_which_password_is_in_force_also_on_new_drives(self):
         """Both data drives replaced and setup run again on the same Linux: the backup key in
-        /etc/nekoserver-backups stays, and setup used to say nothing, so the new backups were
-        sealed with a password chosen long before without the person being told (T4-alma)."""
+        /etc/nekoserver-backups stays, so setup says which password (chosen when) the new
+        backups are sealed with, or the person would not know."""
         self.make_key()
         made = 1_793_000_000  # 2026-10-26 (UTC)
         os.utime(self.keys / bs.KEY_NAME, (made, made))
@@ -276,7 +276,7 @@ class WordsTests(unittest.TestCase):
             'The backup certificate in this snapshot is damaged (checksum mismatch); nothing was restored. '
             'Use another monthly snapshot.',
         )
-        # Snapshots from before 0.28.7 record no checksum of the key copy: it is opened as it is.
+        # The oldest snapshots record no checksum of the key copy: it is opened as it is.
         (snap / 'manifest.json').write_text(json.dumps({**manifest, 'sha256': {'secrets': sums['secrets']}}))
         self.assertEqual(bs.restore(snap, self.root / 'out', PASSWORD, key_dir=self.keys), self.root / 'out')
 

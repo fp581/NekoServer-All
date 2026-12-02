@@ -1,8 +1,8 @@
-"""A number typed at a question (deep check plan 4).
+"""A number typed at a question.
 
 str.isdigit() is true for "²" (a superscript two) and other digit-like characters that
-int() refuses, so `answer.isdigit() and int(answer)` ended setup's questions, the recovery
-menu and the uninstaller in a traceback. str.isdecimal() is true exactly for what int()
+int() refuses, so `answer.isdigit() and int(answer)` would end setup's questions, the
+recovery menu and the uninstaller in a traceback. str.isdecimal() is true exactly for what int()
 reads (also "١٢", Arabic-Indic twelve, which int() reads as 12)."""
 
 import ast

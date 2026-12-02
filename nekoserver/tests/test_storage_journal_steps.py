@@ -1,6 +1,6 @@
-"""1.0.1 storage from the dashboard: which side of the commit point each step of a job says
-it is on, and what the start of the computer does with a job a power cut stopped
-(plans/1.0.1-contract.md §4, §6). A journal that said "committed" too early would make the
+"""Storage from the dashboard: which side of the commit point each step of a job says
+it is on, and what the start of the computer does with a job a power cut stopped.
+A journal that said "committed" too early would make the
 start finish a move whose data never reached its new place; one that said it too late
 would undo a move whose settings already name the new place. The copies, the stops and
 setup are migrate.py's, faked as in test_storage_jobs."""
@@ -314,7 +314,7 @@ class CutMoveTests(Marked):
     def test_a_job_cut_before_its_switch_is_undone_without_the_drive_it_came_from(self):
         self.cut('copy', kind='photos', to='media', here='d3')
         (self.root / 'drives/d3').rmdir()
-        # T1-18: undone without the drive (nothing was written on it), never waiting for it.
+        # Undone without the drive (nothing was written on it), never waiting for it.
         self.assertEqual(self.resume(), 0)
         self.assertEqual(last_result(self.root)['state'], 'undone')
         self.assertIsNone(saved_journal(self.root))
@@ -572,7 +572,7 @@ class UseAndReleaseTests(Marked):
 
 
 class MirrorJournalTests(Marked):
-    """Job D's resume and finish are mirror_add.py's (T2): this file turns their answers
+    """Job D's resume and finish are mirror_add.py's: this file turns their answers
     into the result the page shows."""
 
     def setUp(self):

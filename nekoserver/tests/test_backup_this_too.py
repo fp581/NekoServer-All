@@ -1,7 +1,6 @@
-"""G7 (the user's decision after gate run C6): data on a network share gets "Back this up
-too?" once on the storage page. Music: yes unless "No", and the nightly music copy then
-takes the folder too. Films and shows have no NekoServer backup job: not asked, listed
-as not backed up."""
+"""Data on a network share gets "Back this up too?" once on the storage page. Music: yes
+unless "No", and the nightly music copy then takes the folder too. Films and shows have no
+NekoServer backup job: not asked, listed as not backed up."""
 
 import sys
 import unittest
@@ -45,8 +44,8 @@ class AskedTests(unittest.TestCase):
         self.assertIs(entry['backup'], False)
 
     def test_an_answer_that_is_not_1_or_2_is_asked_again_not_taken_as_the_first(self):
-        # A beginner answering "Back this up too?" with "no" got it backed up; "copy" to
-        # "How should this server use your music?" left it where it was.
+        # Only 1 or 2 is an answer: "no" to "Back this up too?" or "copy" to "How should this
+        # server use your music?" must not be taken as the first choice.
         entry, keys = asked('music', ON_SHARE, ['copy', '3', '1', 'no', '2'])
         self.assertEqual(keys, ['existing_use'] * 3 + ['existing_backup'] * 2)
         self.assertIs(entry['backup'], False)

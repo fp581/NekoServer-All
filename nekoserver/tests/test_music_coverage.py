@@ -1,6 +1,5 @@
-"""Gate run C7: music on a drive of its own was in no backup job (the nightly music copy is
-off by default since it was retired). Every place that holds data is in a backup or
-listed as not backed up: music on a drive of its own is copied when Music is on."""
+"""Every place that holds data is in a backup or listed as not backed up: music on a drive
+of its own is copied when Music is on (the nightly music copy is off by default)."""
 
 import sys
 import unittest

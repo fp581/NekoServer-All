@@ -1,5 +1,5 @@
-"""nextcloud_restore (setup brings Nextcloud back after a new SSD), the choices a mutation
-run of the 1.0 round found untested: which backup and which database copy are taken, which
+"""nextcloud_restore (setup brings Nextcloud back after a new SSD), the choices it makes:
+which backup and which database copy are taken, which
 snapshots count as keeping Nextcloud, what is unpacked and with which modes and owners,
 and the waits and commands of the restore steps. Fixtures: tests/test_nextcloud_restore.py."""
 

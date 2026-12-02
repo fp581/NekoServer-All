@@ -1,5 +1,5 @@
-"""Gate runs B7 and J10: with every app off, the home-addresses step failed ("No app for
-the gateway") and setup ended "almost ready". With no app it has nothing to do: done."""
+"""With every app off, the home-addresses step has nothing to do and is done: it never
+fails with "No app for the gateway" and leaves setup "almost ready"."""
 
 import importlib
 import sys
@@ -45,10 +45,9 @@ class NoAppsTests(unittest.TestCase):
 
 class GatewayRestartTests(unittest.TestCase):
     def test_a_refused_start_check_stops_the_restarts(self):
-        """The deep check: with its start check refusing (the home address gone, say), the
-        gateway was started again every 10 s for ever, under systemd's default limit of 5
-        starts in 10 s. Its own limit now ends the tries (seen under systemd 255: failed
-        after 6 tries, where the old unit was still retrying after 20)."""
+        """With its start check refusing (the home address gone, say), the gateway is not
+        started again every 10 s for ever: systemd's default limit of 5 starts in 10 s never
+        stops that, so the unit has a limit of its own that ends the tries."""
         text = gateway_tools.unit({'data_mount': '/srv/n', 'media_mount': '/mnt/m'}, Path('/opt/x'), Path('/s'))
         fields = dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
         seconds = {'s': 1, 'min': 60}
@@ -64,11 +63,10 @@ class GatewayRestartTests(unittest.TestCase):
         self.assertLess(text.index('StartLimitBurst='), text.index('[Service]'))  # read only in [Unit]
 
     def test_the_start_check_is_given_the_time_it_waits_for_the_home_address(self):
-        """Deep check 876: after a power cut the PC was up before the router gave it its
-        home address. The start check refused at once, the six tries were used up in about
-        a minute and the home addresses stayed down until someone started the gateway. It
-        now waits for the address (startup.rs wait_for_lan): systemd must let it, and the
-        tries must still end with the address gone for good."""
+        """After a power cut the PC is up before the router gives it its home address, so
+        the start check waits for the address (startup.rs wait_for_lan) instead of using up
+        its tries in a minute. systemd must let it wait, and the tries must still end with
+        the address gone for good."""
         text = gateway_tools.unit({'data_mount': '/srv/n', 'media_mount': '/mnt/m'}, Path('/opt/x'), Path('/s'))
         fields = dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
         wait = SHARED['gateway_start']['address_wait_seconds']

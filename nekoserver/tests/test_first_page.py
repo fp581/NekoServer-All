@@ -1,6 +1,6 @@
-"""Setup's first page, "What would you like this server to do?", and the review after it
-(the wizard of 0.50.0): every part chosen once, the downloads a switch of their own, one
-approval. The same in the window (setup_gui) and in the terminal (wizard)."""
+"""Setup's first page, "What would you like this server to do?", and the review after it:
+every part chosen once, the downloads a switch of their own, one approval. The same in
+the window (setup_gui) and in the terminal (wizard)."""
 
 import json
 import sys
@@ -168,12 +168,12 @@ class PageTests(Base):
         self.assertEqual(dict(explanations.review(none))['Apps to install'], ['None: only what is always set up'])
 
     def test_every_combination_of_switches_installs_what_the_review_says(self):
-        """Plan 95: each of the 256 combinations of the cards, the switches inside them and
-        the extras, settled as Install settles them; the review's apps are the apps the
-        steps set up (the photos step's immich_wanted, the media step's media_services,
-        Nextcloud's switch), and its extras the extras that are asked for. A settings
-        file without "deploy_immich" (taken out by hand) sets no Immich up, and the TV
-        step sets no TV up without Movies and shows: the review promised both."""
+        """Each of the 256 combinations of the cards, the switches inside them and the extras,
+        settled as Install settles them: the review's apps are the apps the steps set up (the
+        photos step's immich_wanted, the media step's media_services, Nextcloud's switch), and
+        its extras the extras that are asked for. That holds too for a settings file without
+        "deploy_immich" (no Immich is set up) and for the TV without Movies and shows (no TV
+        is set up), so the review never promises either."""
         import itertools
 
         switches = ['media_photos', 'media_movies', 'media_music', 'nextcloud']
@@ -210,8 +210,8 @@ class ExistingServerTests(Base):
     exists = True
 
     def test_a_server_set_up_before_keeps_what_it_has_where_nothing_was_saved(self):
-        # No answers at all (every server before 0.50.0): the download apps, the TV, the
-        # alerts and the outage warning are what it has; the assistant was always an opt-in.
+        # No answers saved at all (an older server): the download apps, the TV, the alerts and
+        # the outage warning are what it has; the assistant is always an opt-in.
         now = explanations.states(settings())
         self.assertEqual(
             {key: now[key] for key in ('movies_downloads', 'tv', 'notifications', 'heartbeat', 'assistant')},
@@ -251,8 +251,8 @@ class TerminalTests(Base):
         self.assertIn('=== What would you like this server to do? ===', said)
         self.assertIn(' [x]  2. Movies and shows - Jellyfin', said)
         self.assertIn('      [x]  3. Also find and download new ones', said)  # set in, under its card
-        # The extras after the apps are one line until they are asked for (1.1.0: twelve
-        # switches with a paragraph each filled two screens before the first question).
+        # The extras after the apps are one line until they are asked for, so the first
+        # question is not pushed two screens down.
         self.assertNotIn(' [ ]  7. A TV connected to this PC', said)
         self.assertTrue(any(line.startswith('More options (7 to 13): a TV, phone alerts') for line in said), said)
         self.assertIn('  Switched on: none.', said)

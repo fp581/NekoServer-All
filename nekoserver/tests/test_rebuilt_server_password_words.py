@@ -1,6 +1,6 @@
-"""T3-R8b (after T1-R8): on a rebuilt server, a backup made before the rebuild opens only
-with the old server's backup password, not the one the new setup chose. The recovery
-texts said "the backup password chosen during setup", and the person typed the new one."""
+"""On a rebuilt server, a backup made before the rebuild opens only with the old server's
+backup password, not the one the new setup chose. The recovery texts say so, or a person
+told "the backup password chosen during setup" types the new one."""
 
 import shutil
 import sys

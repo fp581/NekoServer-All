@@ -1,16 +1,16 @@
-"""0.50.0: the recovery menu in three sections (the wizard specification's R01 to R03).
+"""The recovery menu in three sections.
 
-R01 "What would you like to restore?": the backup, its date or version, which files and
-     the folder are chosen first; only the newest version and a new folder are offered first.
-R02 "Review this restore": the exact source and folder, what is overwritten (nothing) and
-     which apps stop (none), then ONE approval. Nothing is written before it, and Enter
-     alone never gives it. "Is this a new server?" is gone: the snapshot and Docker are
-     looked at instead.
-R03 "Check or repair a drive": tests/test_network_storage.py, ReadOnlyCheckTests (a check
-     and a repair are two actions; never on a mounted drive or a network share).
-T31  recovery never appears on the install path.
-T32  exact targets are shown (here for restores; for drives in ReadOnlyCheckTests).
-"""
+- "What would you like to restore?": the backup, its date or version, which files and
+  the folder are chosen first; only the newest version and a new folder are offered first.
+- "Review this restore": the exact source and folder, what is overwritten (nothing) and
+  which apps stop (none), then ONE approval. Nothing is written before it, and Enter
+  alone never gives it. The snapshot and Docker are looked at instead of asking
+  "Is this a new server?".
+- "Check or repair a drive": tests/test_network_storage.py, ReadOnlyCheckTests (a check
+  and a repair are two actions; never on a mounted drive or a network share).
+
+Recovery never appears on the install path, and exact targets are always shown (here
+for restores; for drives in ReadOnlyCheckTests)."""
 
 import ast
 import hashlib
@@ -137,7 +137,7 @@ class MenuTests(Server, unittest.TestCase):
         self.assertIn('It does not reinstall Linux or the apps.', said)
 
     def test_every_entry_of_the_old_menu_is_still_reachable(self):
-        """What 0.49.0's one list of eight offered, and where each is now: (part, number)."""
+        """Each entry of the old one list of eight, and where it is now: (part, number)."""
         moved = {
             'Photos and videos (Immich)': ('1', '1', 'photos'),
             'Nextcloud files': ('1', '2', 'cloud'),
@@ -155,7 +155,7 @@ class MenuTests(Server, unittest.TestCase):
                 with mock.patch.dict(table, {key: called}):
                     self.menu(part, number, '0')
                 called.assert_called_once()
-        # The repair, once the second half of "check a drive", is an entry of its own.
+        # The repair is an entry of its own, no longer the second half of "check a drive".
         self.assertEqual([key for key, _ in recovery_wizard.DRIVE_MENU], ['check', 'repair', 'copies'])
 
     def test_enter_alone_chooses_nothing_in_a_menu(self):
@@ -163,8 +163,8 @@ class MenuTests(Server, unittest.TestCase):
         self.assertIn('Please type one of the numbers shown.', self.said())
 
     def test_a_system_error_is_said_in_words_with_what_to_do(self):
-        """Deep check plan 34: a restore onto a read-only drive said "That did not go through:
-        [Errno 30] Read-only file system: '/mnt/usb/restore'"."""
+        """A restore onto a read-only drive says so in plain words, never with Python's "[Errno 30]
+        Read-only file system"."""
         import errno
 
         cases = (
@@ -200,8 +200,8 @@ class MenuTests(Server, unittest.TestCase):
         self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')
 
     def test_stopping_after_only_looking_around_says_nothing_was_changed(self):
-        """Deep check plan 200: Ctrl+D after opening a section and going back said "what was
-        already restored or repaired stays as it is", though nothing was done."""
+        """Ctrl+D after opening a section and going back never says "what was already restored or
+        repaired stays as it is" when nothing was done."""
 
         def typed_then_ctrl_d(*typed):
             given = iter(typed)
@@ -226,9 +226,8 @@ class MenuTests(Server, unittest.TestCase):
 
 
 class HddAwayTests(Server, unittest.TestCase):
-    """Seen on a fresh Ubuntu with no drive connected: each restore said "No nightly backup
-    of app settings found on the HDD yet", "No complete monthly snapshot on the HDD yet",
-    as if no backup had ever been made, when the HDD that holds them was not connected."""
+    """With no drive connected, each restore says the HDD that holds the backups is not connected,
+    never that no backup was ever made."""
 
     def restore(self, number):
         """Restore choice `number` with the HDD away: whether its restore was started."""
@@ -250,7 +249,7 @@ class HddAwayTests(Server, unittest.TestCase):
                 self.assertIn('so the backups NekoServer keeps on it cannot be seen', self.said())
 
     def test_a_backup_the_usb_drive_may_hold_is_still_looked_for_there(self):
-        # Photos, the password list, and (1.0.0) the nightly app settings' weekly copy.
+        # Photos, the password list, and the nightly app settings' weekly copy.
         for number in ('1', '3', '4'):
             with self.subTest(choice=number):
                 self.out.clear()
@@ -263,7 +262,7 @@ class HddAwayTests(Server, unittest.TestCase):
 
 
 class RestoreChoiceTests(Server, unittest.TestCase):
-    """R01: everything is chosen before anything is written, with the careful choice first."""
+    """Everything is chosen before anything is written, with the careful choice first."""
 
     def setUp(self):
         super().setUp()
@@ -304,10 +303,9 @@ class RestoreChoiceTests(Server, unittest.TestCase):
         self.assertEqual((restored / 'upload/u1/a.jpg').read_bytes(), b'photo, edited')
 
     def test_a_family_members_photos_are_said_to_go_back_with_their_own_login(self):
-        """Deep checks 853 and 863: a family member's photos deleted, then restored. Every
-        person's photos come back together, each in a folder named with their Immich user
-        ID, and the menu only said to upload them in a browser: with the administrator's
-        login, the child's photos went into the administrator's library."""
+        """A family member's photos, restored: every person's photos come back together, each in a
+        folder named with their Immich user ID, so the menu says how to put each person's back
+        into their own library, not the administrator's."""
         self.write('hdd/photos/archive/upload/u2/b.jpg', b'their photo')
         said = self.photos('1', '1', '1', 'yes')
         restored = next((self.media / 'restored').iterdir())
@@ -341,7 +339,7 @@ class RestoreChoiceTests(Server, unittest.TestCase):
 
 
 class ReviewTests(Server, unittest.TestCase):
-    """R02: one review of everything, one approval, and nothing written before it."""
+    """One review of everything, one approval, and nothing written before it."""
 
     def setUp(self):
         super().setUp()
@@ -351,9 +349,9 @@ class ReviewTests(Server, unittest.TestCase):
         self.write('ssd/photos/immich-library/upload/live.jpg', b'live')
 
     def test_a_family_members_nextcloud_files_are_said_to_go_back_with_their_login(self):
-        """Deep check 853: a family member's Nextcloud files restored. The menu said only
-        "upload the files you need": uploaded with the administrator's login (the one at
-        hand), they went into the administrator's files, not back to theirs."""
+        """A family member's Nextcloud files, restored: the menu says how to give them back to that
+        person; uploaded with the administrator's login they would land in the administrator's
+        files."""
         self.write('usb/nextcloud/Mary Smith/files/homework.odt', b'homework')
         users = recovery_wizard.cloud_users(self.root / 'usb')
         typed = str(users.index('Mary Smith') + 1)
@@ -370,7 +368,7 @@ class ReviewTests(Server, unittest.TestCase):
         self.assertIn('signed in with the login of the person whose files they are', row)
 
     def test_the_review_names_the_exact_backup_folder_and_what_stays_untouched(self):
-        """Also T32: the exact source and target of a restore are shown before it."""
+        """The exact source and target of a restore are shown before it."""
         recovery_wizard.restore_photos(self.config, self.watching('1', '1', '1', 'yes'), self.out.append)
         said = self.said()
         review = said[said.index('Review this restore') : said.index('Restore these items now?')]
@@ -479,8 +477,8 @@ class ReviewTests(Server, unittest.TestCase):
 
 
 class AppVersionTests(Server, unittest.TestCase):
-    """R02: "Is this a new server?" is not asked. What the snapshot saved and what Docker
-    on this PC has are looked at; a question comes only when there is a real choice."""
+    """The question "Is this a new server?" is not asked. What the snapshot saved and what Docker on this PC has
+    are looked at; a question comes only when there is a real choice."""
 
     def setUp(self):
         super().setUp()
@@ -573,9 +571,8 @@ RECOVERY_QUESTIONS = [key for key, entry in questions.Q.items() if entry['screen
 
 
 class MissingDriveCheckTests(unittest.TestCase):
-    """Seen on a fresh Ubuntu with neither drive connected: "Check a drive" said "Both
-    drives take new files and Linux counted no errors on them". A drive that is not
-    mounted was skipped, then counted as fine."""
+    """The menu's "Check a drive" with neither drive connected: a drive that is not mounted is never counted
+    as fine."""
 
     CONFIG = {'data_mount': '/srv/nekoserver', 'media_mount': '/mnt/nekoserver-media', 'storage': {}}
 
@@ -609,10 +606,9 @@ class MissingDriveCheckTests(unittest.TestCase):
         self.assertIn('Both drives take new files and Linux counted no errors on them: nothing to check.', said)
 
     def test_a_share_that_stopped_answering_is_never_looked_at_to_see_it_is_mounted(self):
-        """Seen in 0.51.1 (a test system, the program behind a mounted folder stopped):
-        os.path.ismount looks at the folder, which waits for as long as the share is
-        away, so the check froze before the test write and its 20 s limit. Whether a
-        drive is mounted is read from the kernel's mount table."""
+        """Whether a drive is mounted is read from the kernel's mount table: os.path.ismount looks
+        at the folder, which waits for as long as a share is away, and would freeze the check
+        before its test write and its 20 s limit."""
         with tempfile.TemporaryDirectory() as tmp:
             table = Path(tmp) / 'mountinfo'
             table.write_text(
@@ -637,8 +633,8 @@ class MissingDriveCheckTests(unittest.TestCase):
 
 
 class InstallPathTests(unittest.TestCase):
-    """T31: recovery and repair never appear on the normal install path. They are reached
-    by `install.sh --recover` alone."""
+    """Recovery and repair never appear on the normal install path. They are reached by `install.sh
+    --recover` alone."""
 
     def sources(self):
         """The program's own files (not its tests, not the recovery menu itself)."""

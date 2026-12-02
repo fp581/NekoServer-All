@@ -98,7 +98,7 @@ def media_answer():
                 'made': None,
             }
         ],
-        # The Extra drives a folder can be made on (part C, 1.0.1).
+        # The Extra drives a folder can be made on.
         'drives': [{'drive': 'd4', 'words': 'Extra drive d4', 'path': '/mnt/nekoserver-drives/d4/media/movies'}],
         'copies': [],
         'room': 7,
@@ -320,9 +320,8 @@ class DashboardInBrowserTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_keyboard_focus_stays_put_when_the_page_refreshes(self):
-        # Deep check 156: the page redraws itself every few seconds; a keyboard user who
-        # had Tabbed to an app's ⋯ (Your apps, every 3 s) or an update's button (Updates,
-        # every 15 s) was sent back to the top of the page each time.
+        # The page redraws itself every few seconds (Your apps every 3 s, Updates every 15 s):
+        # a keyboard user who Tabbed to an app's ⋯ or an update's button keeps that focus.
         checks = [
             ('apps', 'Actions for Sonarr', 'control'),
             ('home', 'Actions for Immich', 'control'),
@@ -335,9 +334,8 @@ class DashboardInBrowserTests(unittest.TestCase):
                 self.assertEqual(answer, {'before': label, 'after': label})
 
     def test_a_page_whose_work_needs_the_control_service_says_it_is_not_running(self):
-        # T3 loop, dashboard API and page: no control service here (E21). Only Fans &
-        # lights said so; Media folders offered "Unlock media folders", asked for the PIN
-        # and said E21 only after it was typed, and Updates and Ask Neko said nothing.
+        # No control service here (E21): every page whose work needs it says so at once,
+        # instead of offering to unlock or asking for the PIN first.
         routes = ['cooling', 'media', 'drives', 'updates', 'ask', 'home', 'apps']
         answers = self.browse(*[('pageText', {'route': r, 'id': 'problem'}) for r in routes])
         for route, said in zip(routes, answers):
@@ -351,9 +349,9 @@ class DashboardInBrowserTests(unittest.TestCase):
         self.assertNotIn('Unlock', media)
 
     def test_a_phone_at_200_percent_zoom_needs_no_sideways_scrolling(self):
-        # Deep check 170: a 390 px phone at 200% zoom is 195 CSS pixels wide. The cards'
-        # badges ("Won't start after a restart", "Not checked yet") stuck out of their
-        # cards, and the page scrolled sideways (Server health 281 px, Backups 246 px).
+        # A 390 px phone at 200% zoom is 195 CSS pixels wide: the cards' badges ("Won't start
+        # after a restart", "Not checked yet") stay inside their cards, and no page scrolls
+        # sideways.
         routes = ['home', 'apps', 'backups', 'hardware', 'sensors', 'cooling', 'processes', 'health', 'updates']
         routes += ['media', 'drives', 'attention', 'help']
         for width in (390, 320, 195):
@@ -400,7 +398,7 @@ class MediaFoldersInBrowserTests(unittest.TestCase):
         )
 
     def test_a_new_folder_on_an_extra_drive_is_asked_for_by_the_drive_alone(self):
-        # Part C (1.0.1): the Drives page's "Use for films, shows or music" opens the form
+        # The Drives page's "Use for films, shows or music" opens the form
         # with the drive chosen; no path is typed or sent.
         (answer,) = self.browse(('mediaMake', {'width': 390}))
         self.assertEqual(answer['errors'], [])
@@ -416,7 +414,7 @@ class MediaFoldersInBrowserTests(unittest.TestCase):
             },
         )
         sent = [r for r in self.control.asked if r.get('op') == 'app_media_change' and r.get('change') == 'make']
-        # 1.1.0: the drive is used one of three ways, each with an (i) that says what it means.
+        # The drive is used one of three ways, each with an (i) that says what it means.
         ways = answer['ways']
         self.assertEqual(ways['labels'], ['Add as extra room', 'Continue on this drive', 'Replace the old drive'])
         self.assertEqual(ways['chosen'], 1)  # "Continue on this drive" until another is chosen
@@ -494,8 +492,8 @@ class DrivesInBrowserTests(unittest.TestCase):
     browse = DashboardInBrowserTests.browse
 
     def test_a_move_beside_the_backups_is_ticked_first_in_both_looks_at_phone_width(self):
-        # 1.0.1 (T4's bd05f7b, page by T3): the tick before "Move here", the card's
-        # "same drive as its backup", and the tick reaching the job (serve.rs dropped it).
+        # The tick before "Move here", the card's "same drive as its backup", and the tick
+        # reaching the job through serve.rs.
         for look in ('neko', 'professional'):
             for width in (390, 320):
                 with self.subTest(look=look, width=width):
@@ -551,8 +549,7 @@ STUCK_JOB = {
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
 class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
-    """1.1.0: every button of the Drives page pressed in a real browser (none was before:
-    the tests pressed "Move here" and "Give it up" only)."""
+    """Every button of the Drives page pressed in a real browser."""
 
     @classmethod
     def setUpClass(cls):
@@ -603,7 +600,7 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
 
 
 class DrivesStuckInBrowserTests(DrivesInBrowserTests):
-    """The Drives page with a job a journal waits with, its drive away (T1-18)."""
+    """The Drives page with a job a journal waits with, its drive away."""
 
     @classmethod
     def setUpClass(cls):
@@ -658,9 +655,8 @@ class OlderBrowserTests(unittest.TestCase):
     maxDiff = None
 
     def test_ask_neko_sends_the_question_without_array_find_last(self):
-        # 0.52.2 test round (T3-01): a clean-up gave Ask Neko Array findLast (Chrome 97,
-        # Firefox 104). In Chrome 93-96 and Firefox 98-103, pressing Ask emptied the box and
-        # sent nothing.
+        # Ask Neko does not need Array findLast (Chrome 97, Firefox 104): without it, in
+        # Chrome 93-96 and Firefox 98-103, pressing Ask would empty the box and send nothing.
         (answer,) = self.browse(('askSent', {'missing': ['Array.prototype.findLast']}))
         self.assertEqual(answer['errors'], [])
         self.assertEqual(
@@ -708,8 +704,8 @@ class PinInBrowserTests(unittest.TestCase):
     browse = DashboardInBrowserTests.browse
 
     def test_focus_stays_on_unlock_media_folders_when_the_page_refreshes(self):
-        # Deep check 156, for the Media folders page: it offers to unlock only when the
-        # control service answers and this device is not signed in.
+        # The Media folders page offers to unlock only when the control service answers and
+        # this device is not signed in; the focus stays on that button when the page redraws.
         self.control.signed_out = True
         try:
             (answer,) = self.browse(
@@ -720,16 +716,16 @@ class PinInBrowserTests(unittest.TestCase):
         self.assertEqual(answer, {'before': 'Unlock media folders', 'after': 'Unlock media folders'})
 
     def test_updates_knows_this_device_is_signed_in(self):
-        # 0.52.2 test round (T3b-01): Updates never read the control service, so a device
-        # signed in with its PIN was asked for it again by every button there.
+        # Updates reads the control service, so a device signed in with its PIN is not asked
+        # for it again by every button there.
         (answer,) = self.browse(('pinAsked', {'route': 'updates', 'clicks': [['button', 'Check for updates']]}))
         self.assertEqual(answer, {'dialog': '', 'toast': 'Looking for new versions…'})
         self.assertIn('app_update_check', [r.get('op') for r in self.control.asked])
 
     def test_an_unlock_that_ran_out_is_asked_for_in_the_words_of_an_app_change(self):
-        # T3b-01: an app change refused because the unlock ran out asked for the PIN with the
-        # fans and lights words ("only needed on phones, tablets and other computers"),
-        # though app changes need it on the server too.
+        # An app change refused because the unlock ran out asks for the PIN in the app
+        # changes' words, not the fans and lights ones ("only needed on phones, tablets and
+        # other computers"): app changes need it on the server too.
         self.control.run_out = True
         clicks = [['button', 'Actions for Sonarr'], ['menuitem', 'Restart app'], ['button', 'Restart Sonarr']]
         (answer,) = self.browse(('pinAsked', {'route': 'apps', 'clicks': clicks}))

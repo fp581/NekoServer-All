@@ -1,9 +1,8 @@
 """The release number is the same in every place it is kept.
 
-An upgrade checks that the download says the version it was asked for. Twice a release
-was tagged while the code still said the release before (v0.52.0-beta said 0.51.3, and
-0.52.2 said 0.52.1 until the round of tests found it): every server's upgrade to it would
-have stopped with "The download says it is ..., not ...". The newest changelog entry is
+An upgrade checks that the download says the version it was asked for. A release tagged
+while the code still says the release before would stop every server's upgrade to it
+with "The download says it is ..., not ...". The newest changelog entry is
 the release being made, so the code must say that number too.
 """
 

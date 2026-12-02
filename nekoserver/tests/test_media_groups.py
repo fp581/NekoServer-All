@@ -1,8 +1,8 @@
-"""0.50.0: the media apps in three groups, each chosen on its own (the user, 2026-11-11):
+"""The media apps in three groups, each chosen on its own:
 Photos (Immich); Movies and shows (Jellyfin, Seerr and the download apps); Music
 (Navidrome). Any combination is allowed, none and photos alone included. A group
 switched off on a server that has it is stopped and keeps everything; a question that
-belongs to a group that is off is not asked (the setup review, S2, S6 and S7)."""
+belongs to a group that is off is not asked."""
 
 import itertools
 import sys
@@ -347,8 +347,7 @@ class StepTests(unittest.TestCase):
         self.addCleanup(root.stop)
 
     def test_the_media_step_takes_an_empty_list_of_apps(self):
-        """The backend refused an empty media-app list ("must be a nonempty list"), which
-        blocked a photos-only server."""
+        """An empty media-app list is accepted, so a photos-only server can be set up."""
         for config in (settings(**only('photos')), {**settings(), 'media': {'services': []}}):
             ctx = context(config)
             with mock.patch.object(media, 'left_out') as left_out, mock.patch.object(media, 'check_mount') as mounts:
@@ -361,7 +360,7 @@ class StepTests(unittest.TestCase):
             media._run(wrong)
 
     def test_music_alone_asks_nothing_about_jellyfin(self):
-        """S6: a music-only setup still asked for a playback test in Jellyfin."""
+        """A music-only setup asks for no playback test in Jellyfin."""
         config = settings(**only('music'), music_downloads=False)  # Navidrome alone
         ctx = context(config)
         self.assertIsNone(onboarding.run(ctx))
@@ -381,7 +380,7 @@ class StepTests(unittest.TestCase):
             quiet = context(by_hand)
             onboarding.witness_playback(quiet)
             self.assertNotIn(onboarding.PLAYBACK_LATER, quiet.logs)
-            # With Jellyfin it is noted as still to try (never asked during the run, 1.1.0).
+            # With Jellyfin it is noted as still to try (never asked during the run).
             with_jellyfin = context({**settings(folder), 'media_apps': only('movies')})
             onboarding.witness_playback(with_jellyfin)
             self.assertIn(onboarding.PLAYBACK_LATER, with_jellyfin.logs)
@@ -400,7 +399,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual(kept['media'], {'services': MUSIC})
 
     def test_no_place_is_asked_for_files_no_app_here_keeps(self):
-        """S7: apps that are off still produced storage questions (photos, cloud storage)."""
+        """Apps that are off cause no storage questions (photos, cloud storage)."""
 
         def asked(config):
             with tempfile.TemporaryDirectory() as folder:

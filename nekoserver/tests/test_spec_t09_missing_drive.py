@@ -1,4 +1,4 @@
-"""Wizard specification T09: with a drive or a network share missing, no job writes into
+"""With a drive or a network share missing, no job writes into
 the empty folder it would have been mounted on (that folder is on the system disk).
 
 Every job of the runtime (each command of main.rs) is listed here with the chain of
@@ -35,7 +35,7 @@ import spec_sources  # noqa: E402
 
 GUARD = ('backup', 'guard')
 SSD_ONLY = ('backup', 'guard_data')
-# Bringing the apps back (gate run C9): the SSD and the HDD as GUARD checks them, and a
+# Bringing the apps back: the SSD and the HDD as GUARD checks them, and a
 # drive of a group's own either the one setup chose or away (its apps stay stopped).
 PRESENT = ('backup', 'guard_present')
 USB = ('backup', 'validate_external')
@@ -155,7 +155,7 @@ class MissingDriveTests(unittest.TestCase):
         self.assertIn('checked_drive(c, key, path)?', main)
         for body in (guard, self.functions[PRESENT]):
             self.assertIn('main_drives(&c, data, media)?', body)
-            # other drives, NFS shares, and drives holding only a made folder (part C)
+            # other drives, NFS shares, and drives holding only a made folder
             self.assertIn('for name in common::drives_watched(&c)', body)
             self.assertIn('checked_drive(&c, &name, &folder)?', body)
         # Only bringing the apps back lets a placed drive be away: nothing mounted there.

@@ -1,12 +1,12 @@
-"""T1-14 (1.0.1 drill 5): a power cut drops the writes Linux still keeps in memory.
+"""A power cut drops the writes Linux still keeps in memory.
 
-A "Move back" of music cut just after its commit point came back "finished at the start"
-with the music folder empty: the copy and its rename on the new drive were never on the
-disk, only the settings (fsynced) were. Here a ledger stands in for the drives: every copy,
-rename and delete on a drive leaves it with writes not on the disk until the job syncs it;
-a commit point or a result reached with such writes is what the power cut would have lost.
-And a resume of a committed move whose new place lost its files undoes it from the old
-place instead of finishing it over an empty folder."""
+A storage job must sync a drive before it reaches a commit point or a result, or a cut can leave
+the settings (fsynced) saying a move happened while the copy and its rename on the new drive
+never reached the disk. Here a ledger stands in for the drives: every copy, rename and delete on
+a drive leaves it with writes not on the disk until the job syncs it; a commit point or a result
+reached with such writes is what the power cut would lose. And a resume of a committed move
+whose new place lost its files undoes it from the old place instead of finishing it over an
+empty folder."""
 
 import json
 import os
@@ -180,8 +180,8 @@ class LostSwitchTests(Jobs):
         return after_resume
 
     def test_a_move_back_whose_copy_the_power_cut_lost_stays_where_it_was(self):
-        # T1-14 (6): music d3 -> media ("Move back"); the copy into the old copy and its
-        # rename into place never reached the media drive.
+        # Music d3 -> media ("Move back"); the copy into the old copy and its rename into place
+        # never reached the media drive.
         self.config['locations'] = {'music': 'd3'}
         self.files(self.root / 'drives/d3/library/music', **{'a.flac': 'one', 'b.flac': 'two'})
         old = self.root / f'media/nekoserver-new-music-{ID}/library/music'

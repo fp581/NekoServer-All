@@ -1,7 +1,6 @@
-"""Deep check 271: a PC whose locale is not UTF-8 (LANG=en_US.ISO-8859-1, a legacy
-setting) has a terminal that cannot show a dash. "sudo bash install.sh --check" stopped
-on its first line with "ERROR: 'latin-1' codec can't encode character '\\u2014'"; what
-the terminal cannot show now comes out as "?" instead."""
+"""A PC whose locale is not UTF-8 (LANG=en_US.ISO-8859-1, a legacy setting) has a terminal
+that cannot show a dash. What the terminal cannot show comes out as "?", so
+"sudo bash install.sh --check" never stops on a 'latin-1' codec error."""
 
 import json
 import os

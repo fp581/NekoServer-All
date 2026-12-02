@@ -20,8 +20,8 @@ spec.loader.exec_module(music_setup)
 
 class DriveCheckTests(unittest.TestCase):
     def test_a_drive_that_is_not_there_stops_it_with_the_reason_not_a_traceback(self):
-        """Seen on a fresh Ubuntu: `music-setup.py` ended in a Python traceback when the drive
-        check refused (a drive not connected, or the runtime not built yet)."""
+        """When the drive check refuses (a drive not connected, or the runtime not built yet),
+        `music-setup.py` says why, never with a Python traceback."""
         with tempfile.TemporaryDirectory() as tmp:
             settings = Path(tmp) / 'my-config.json'
             settings.write_text(json.dumps({'data_mount': tmp}))
@@ -44,8 +44,8 @@ if __name__ == '__main__':
 
 
 class ListenerReasonTests(unittest.TestCase):
-    """0.52.2 test round, T2c-02: an administrator typed in, no music library, a wrong
-    password or Navidrome down all ended in one line; the check's own reason is kept."""
+    """An administrator typed in, no music library, a wrong password or Navidrome down each
+    keep the check's own reason, rather than ending in one shared line."""
 
     def configure_said(self, refused):
         with tempfile.TemporaryDirectory() as tmp:

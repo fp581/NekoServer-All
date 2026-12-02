@@ -1,4 +1,4 @@
-""" "Save new ones here too" reaches Seerr (0.50.0): a request made in Seerr is saved in the
+""" "Save new ones here too" reaches Seerr: a request made in Seerr is saved in the
 person's own folder when they chose one for new films or shows, not in the library's."""
 
 import json
@@ -114,9 +114,8 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(seerr.posted, [])
 
     def test_nekoservers_own_provider_follows_the_folder_new_films_are_saved_in(self):
-        """1.1.0, seen on a real server: a folder made on an Extra drive took new downloads,
-        the page said "New films are saved there from now on", and a film asked for in
-        Seerr was still saved in the library."""
+        """A folder made on an Extra drive that takes new downloads ("New films are saved there
+        from now on") takes the films asked for in Seerr too, not the library."""
         ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
         seerr = Seerr([ours])
         row = provider(seerr, OWN)
@@ -149,8 +148,8 @@ class FolderTests(unittest.TestCase):
             provider(seerr, OWN)
 
     def test_an_api_key_made_again_in_the_app_is_said_with_where_to_paste_it(self):
-        # Deep check 188: Radarr's key made again by hand. Seerr's provider still holds
-        # the old one; setup said only "Existing standard providers/default routing differ".
+        # Radarr's key made again by hand while Seerr's provider still holds the old one:
+        # said with where to paste it, not as "Existing standard providers/default routing differ".
         seerr = Seerr([{**made('/data/movies'), 'apiKey': 'the-old-key'}])
         for verify_only in (False, True):
             with self.subTest(verify_only=verify_only), self.assertRaises(sp.SetupRequired) as stopped:
@@ -177,8 +176,8 @@ class FolderTests(unittest.TestCase):
 
 class SeerrAnswersFromBeforeTests(unittest.TestCase):
     """Seerr answers a test from what the app told it earlier, once more, while it asks
-    the app again behind that answer (1.1.0, a real server: a folder just added to Sonarr
-    was "not seen" by Seerr, and requests stayed on a folder that had become read-only)."""
+    the app again behind that answer: a folder just added to Sonarr can be "not seen" by
+    Seerr at first, and requests must not stay on a folder that became read-only."""
 
     def stale_then_fresh(self, stale_answers):
         ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
@@ -215,10 +214,10 @@ class SeerrAnswersFromBeforeTests(unittest.TestCase):
 
 
 class ChoiceTakenBackTests(unittest.TestCase):
-    """Deep check 391: "save new ones here too" switched off again (or another folder
-    chosen for new files) after Seerr's provider was made. The folder is read-only for the
-    apps from then on, so a request would be downloaded and never arrive; setup said only
-    "root/quality profile is not valid", and the check after it passed on the path alone."""
+    """ "Save new ones here too" switched off again (or another folder chosen for new files)
+    after Seerr's provider was made: the folder is read-only for the apps from then on, so a
+    request would be downloaded and never arrive. Setup says which folder requests still go
+    to and what to choose, and the check does not pass on the path alone."""
 
     def test_setup_says_which_folder_requests_still_go_to_and_what_to_choose(self):
         for wanted in ('/data/movies', '/data/existing/movies-new'):
@@ -259,7 +258,7 @@ class ChoiceTakenBackTests(unittest.TestCase):
 
 
 class ProfileChoiceTests(unittest.TestCase):
-    """The user (after gate run A): nothing is asked after the one approval that does not
+    """Nothing is asked after the one approval that does not
     need the running server. Seerr's request profiles and Lidarr's are picked, not asked."""
 
     def test_seerr_takes_the_standard_profile_and_says_which(self):
@@ -289,7 +288,7 @@ class ProfileChoiceTests(unittest.TestCase):
 
 
 class SharedRequestFolderTests(unittest.TestCase):
-    """Deep check 429: the runtime's hourly check (media.rs chosen_folder) is told the same
+    """The runtime's hourly check (media.rs chosen_folder) is told the same
     folder for Seerr's requests as setup (request_folders): the cases both run."""
 
     def test_the_settings_choose_the_folder_the_runtime_expects(self):

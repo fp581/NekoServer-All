@@ -112,10 +112,10 @@ class ChecksumVerdictTests(unittest.TestCase):
         )
 
     def test_a_usb_drive_plugged_in_only_for_the_weekly_copy_is_told_when_to_plug_it_in(self):
-        """Deep check 798: a USB drive plugged in only for the weekly copy is never there
-        for the monthly full check, so its row is overdue after 35 days. It said "leave the
-        drive plugged in on the night of the 1st", read as the evening of the 1st, while
-        the check runs early that morning (02:30 by default): it names the next run now."""
+        """A USB drive plugged in only for the weekly copy is never there for the monthly full
+        check, so its row is overdue after 35 days. The advice names the next run itself,
+        since "the night of the 1st" reads as the evening, while the check runs early that
+        morning (02:30 by default)."""
         now = time.time()
         row = {'id': 'usb_photos', 'at': now, 'full_at': now - 40 * 86400, 'unverified': 0}
         at = now + 5 * 86400
@@ -149,7 +149,7 @@ class ServerCheckIssueTests(unittest.TestCase):
         )
 
     def test_a_failed_check_asks_to_finish_one_still_to_do_is_getting_started(self):
-        # The user's choice after the VM installs: a check not done yet is Home's "Getting
+        # A check not done yet is Home's "Getting
         # started" note (gettingStarted), not an item to review.
         self.assertEqual(self.issues({'status': 'failed'}), ['Finish checking your server'])
         for status in ('pending', 'unknown', 'outdated'):

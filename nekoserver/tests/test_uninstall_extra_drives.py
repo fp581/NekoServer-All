@@ -1,10 +1,8 @@
-"""T1-16 (drill 10, 1.0.1): the uninstaller did not know the dashboard's Extra drives. Its
-plan never named d3 or d4, nor what of NekoServer's was on them; choosing to delete the
-backups named only the HDD's folder (only the mount of the backups on d3); the old copies
-moves leave were listed as not NekoServer's; and d4's /etc/fstab line stayed. Now each
-Extra drive is named with what is on it and its size, each choice acts on the kind's real
-place and says which drive, the old copies are a choice of their own, every drive under
-/mnt/nekoserver-drives goes with the mounts, and no drive is ever formatted or wiped."""
+"""The uninstaller and the dashboard's Extra drives. Each Extra drive is named with what of
+NekoServer's is on it and its size; each choice acts on the kind's real place (not only its
+mount on the HDD) and says which drive; the old copies that moves leave are a choice of their
+own; every drive under /mnt/nekoserver-drives goes with the mounts, /etc/fstab lines
+included; and no drive is ever formatted or wiped."""
 
 import json
 import os
@@ -25,8 +23,8 @@ D3, D4, D9 = '/mnt/nekoserver-drives/d3', '/mnt/nekoserver-drives/d4', '/mnt/nek
 MEDIA = '/mnt/nekoserver-media'
 OLD_MUSIC = D3 + '/nekoserver-old-music-0123456789abcdef'
 OLD_PHOTOS = MEDIA + '/nekoserver-old-photos-00000000000000aa'
-# As drill 10 left it: backups, photos, films and Nextcloud's files moved to d3, music
-# moved back to the HDD; d4 added on the Drives page, holding a folder of the person's.
+# Backups, photos, films and Nextcloud's files moved to d3, music moved back to the HDD;
+# d4 added on the Drives page, holding a folder of the person's.
 MOVED = {
     **SETTINGS,
     'storage': {
@@ -183,8 +181,8 @@ class ExtraDriveTests(unittest.TestCase):
             )
 
     def test_neko_s_binds_from_an_extra_drive_go_with_the_mounts_and_the_person_s_stay(self):
-        # T5, review of T1-16: drill 10's binds mount elsewhere (on the HDD, the SSD), so
-        # their mount point alone did not find them. Here they are outside setup's blocks.
+        # These binds mount elsewhere (on the HDD, the SSD), so their mount point alone does not
+        # find them; they are found by their source on the drive. Here they are outside setup's blocks.
         waits = 'bind,nofail,x-systemd.requires-mounts-for=' + D3
         neko = [
             f'{D3}/backups {MEDIA}/backups none {waits} 0 0',
@@ -219,7 +217,7 @@ class ExtraDriveTests(unittest.TestCase):
         self.assertTrue(self.there(D3 + '/backups/apps/nextcloud.tar'))
 
     def test_the_person_s_folder_with_a_space_keeps_its_bind(self):
-        # T5, review of 0443aec: fstab writes "T1 Films" as T1\040Films (drill 9's folder).
+        # fstab writes "T1 Films" as T1\040Films.
         own = D4 + '/T1 Films'
         target = MEDIA + '/library/extra/T1 Films'
         mine = f'{D4}/T1\\040Films {MEDIA}/library/extra/T1\\040Films none bind,ro,nofail 0 0'
@@ -241,9 +239,9 @@ class ExtraDriveTests(unittest.TestCase):
 
 
 class StaleSettingsTests(unittest.TestCase):
-    """T1-16 with T1-17's rule: uninstall.sh run from a folder whose my-config.json is from
-    before the moves (even with a fresh time, as unpacking gives it) uses the places the
-    Drives page last wrote (/etc/nekoserver-os/places.json), says so, and writes nothing."""
+    """uninstall.sh run from a folder whose my-config.json is from before the moves (even with
+    a fresh time, as unpacking gives it) uses the places the Drives page last wrote
+    (/etc/nekoserver-os/places.json), says so, and writes nothing."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -303,10 +301,9 @@ class StaleSettingsTests(unittest.TestCase):
 
 
 class MadeFolderTests(unittest.TestCase):
-    """T3-101-4: part C's Media folders page makes <dN>/media/<kind> on an Extra drive for
-    the person's films or music (saved with "made": "dN"). The plan listed <dN>/media as
-    not NekoServer's and the folder apart from its drive; it is named under its drive, as
-    the person's own folder, kept whatever is chosen."""
+    """The Media folders page can make <dN>/media/<kind> on an Extra drive for the person's
+    films or music (saved with "made": "dN"). The plan names it under its drive, as the
+    person's own folder, kept whatever is chosen."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

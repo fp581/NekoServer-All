@@ -1,7 +1,7 @@
 """An app that answers a byte every few seconds, from a small stand-in on this PC: each
-read came within the socket's timeout, so media-connect.py and qbit_setup.py waited for
-good. Every request now has a time limit in all (neko_common.TimeLimit) and says so
-plainly when it runs out.
+read comes within the socket's timeout, so a socket timeout alone would let
+media-connect.py and qbit_setup.py wait for good. Every request has a time limit in all
+(neko_common.TimeLimit) and says so plainly when it runs out.
 """
 
 import importlib.util

@@ -1,8 +1,7 @@
-"""0.50.0, item 11: the person is an administrator in every app. Navidrome was the one
-exception: the login the guides gave for it was the non-admin "listener". On a server
-whose Navidrome logins are made by 0.50.0 or later the person's login is the
-administrator; the listener stays NekoServer's own account for checking the music
-library. A server set up before keeps the listener on its phones and is told of both
+"""The person is an administrator in every app, Navidrome too: on a server whose Navidrome
+logins are made the current way the person's login is the administrator, and the
+non-admin "listener" stays NekoServer's own account for checking the music library. An
+older server keeps the listener on its phones and is told of both
 (tests/test_phone_guide.py, tests/test_show_login.py)."""
 
 import sys

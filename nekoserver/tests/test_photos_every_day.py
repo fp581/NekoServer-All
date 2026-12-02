@@ -1,4 +1,4 @@
-"""Deep check plans 711-730 (photos every day): what the guides say to do with Immich.
+"""Photos every day: what the guides say to do with Immich.
 
 What breaks each test (one line each):
 - RECOVERY.md's "The SSD or the HDD broke" row without the link to the Immich rebuild
@@ -29,10 +29,9 @@ def rebuild_section():
 
 class ImmichDatabaseBackTests(unittest.TestCase):
     def test_a_new_ssd_leads_to_putting_immichs_database_back(self):
-        """Deep check 726: with the SSD broken, the row said to get the photos back with
-        the recovery menu, whose end says to upload them in the browser: every photo in
-        one account, without albums, faces or the family's accounts, while the weekly
-        database copies sat on the HDD. The rebuild said it was for both drives lost."""
+        """With the SSD broken, the row leads to the Immich rebuild, which puts the weekly
+        database copy from the HDD back. The recovery menu alone would end in uploading
+        every photo into one account, without albums, faces or the family's accounts."""
         row = next(line for line in RECOVERY.splitlines() if line.startswith('| **The SSD or the HDD broke**'))
         self.assertIn('(#rebuild-immich-from-the-usb-drive)', row)
         self.assertIn('/mnt/nekoserver-media/backups/immich-database/', row)

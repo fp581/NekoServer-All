@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard: look.json (plans/1.0.1-contract.md §5), what the
+"""Storage from the dashboard: look.json, what the
 Drives page shows before anything is done: every disk with its offer or the reason it is
 never offered, each kind's size and where it may go, the old copies, and the disks an
 array that lost a drive may take."""
@@ -37,7 +37,7 @@ class LookTests(unittest.TestCase):
         self.free = {}
         for patch in (
             mock.patch('neko_common.EXTRA_MOUNTS', self.root / 'drives'),
-            # A drive is there while its folder is (T1-18: the real check asks findmnt).
+            # A drive is there while its folder is (the real check asks findmnt).
             mock.patch('neko_common.mounted_uuid', lambda folder: '' if Path(folder).is_dir() else None, create=True),
             mock.patch.object(storage_jobs, 'FACTS', {'min_bytes': 16 * GB}),
             # Each folder of the test is a drive of its own, with the room the test gives it.
@@ -74,8 +74,8 @@ class LookTests(unittest.TestCase):
         self.assertEqual(self.look(efi)['disks'][0]['offer'], 'take_over')
 
     def test_memory_used_as_swap_is_no_row_of_the_look(self):
-        """1.1.0, seen on a real server: zram0 was a row, refused as "cannot tell this disk
-        apart" (and the page's own list showed it as a "System drive")."""
+        """Memory used as swap (zram0) is not a disk: no row "refused as cannot tell this
+        disk apart", and not a "System drive" in the page's list."""
         swaps = [
             {**disk(), 'name': name, 'kname': name, 'serial': '', 'fstype': 'swap'} for name in ('zram0', 'zram10')
         ]
@@ -127,8 +127,8 @@ class LookTests(unittest.TestCase):
         self.assertEqual(copies[1]['place_words'], 'Extra drive d3')
 
     def test_an_extra_drive_that_is_not_connected_is_shown_and_can_be_given_up(self):
-        """1.1.0, on a real server: an Extra drive taken out for good was shown nowhere on
-        the Drives page, so its name, its fstab line and its folder could never be removed."""
+        """An Extra drive taken out for good is still shown on the Drives page, so its name,
+        its fstab line and its folder can be removed."""
         d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])
         self.assertEqual(self.look(d3)['away'], [])  # connected: a disk's own card
         self.assertEqual(
@@ -166,7 +166,7 @@ class LookTests(unittest.TestCase):
 
 
 class WordsTests(unittest.TestCase):
-    """T4-101-3: "Your music are on Extra drive d3 now". Music is one thing."""
+    """Music is one thing: "Your music is on Extra drive d3 now", never "are"."""
 
     def test_a_lost_switch_says_music_is_one_thing_and_photos_many(self):
         music = storage_jobs.lost_words('music', 'Extra drive d3', 'Apps drive', '', False)

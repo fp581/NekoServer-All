@@ -1,12 +1,11 @@
-"""1.0 round T1-R13: a whole-server restore put Sonarr's and Radarr's settings back
-(APP-BACKUPS.md), with the old server's qBittorrent login in them; qBittorrent is new, with
-a new login. Their retries with the old one got their address banned by qBittorrent, and
-setup's plain save of the new login failed, because Sonarr and Radarr test a download client
-before they save it and the ban refused the test: "could not save the new qBittorrent login
-(... HTTP 400: Authentication Failure); enter it in sonarr", a page that fails the same way.
-Downloads stayed broken. The login is saved so that the ban cannot stop it (forceSave), the
-ban is cleared by restarting qBittorrent (its ban list is in memory) when nothing in it would
-be harmed by that, and the client is tested again, with the truth said."""
+"""A whole-server restore puts Sonarr's and Radarr's settings back (APP-BACKUPS.md) with the
+old server's qBittorrent login in them, while qBittorrent is new, with a new login. Their
+retries with the old one get their address banned by qBittorrent, and Sonarr and Radarr test
+a download client before they save it, so a plain save of the new login is refused (HTTP
+400: Authentication Failure), in their own pages too. So the login is saved so that the ban
+cannot stop it (forceSave), the ban is cleared by restarting qBittorrent (its ban list is in
+memory) when nothing in it would be harmed by that, and the client is tested again, with the
+truth said."""
 
 import importlib.util
 import sys
@@ -46,7 +45,7 @@ def client(app, username='old_server_login'):
 
 
 class Rig:
-    """Sonarr's and Radarr's API and qBittorrent as T1 met them: each app holds the old
+    """Sonarr's and Radarr's API and qBittorrent after such a restore: each app holds the old
     login and its address is banned. A plain save is tested first and refused; a forced one
     is taken (202); the test is refused while the ban lasts; a restart of qBittorrent ends it."""
 

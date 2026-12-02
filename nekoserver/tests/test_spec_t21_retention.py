@@ -1,6 +1,6 @@
-"""Wizard specification T21: the number of app backups to keep (app_backup.keep_snapshots)
-is never applied to the photo archive, the media, the music backup or the offline (USB)
-copy. Nothing there is removed because "only N are kept".
+"""The number of app backups to keep (app_backup.keep_snapshots) is never applied to the
+photo archive, the media, the music backup or the offline (USB) copy. Nothing there is
+removed because "only N are kept".
 
 The runtime's backup code is read as functions and the calls between them
 (spec_sources). The count is applied in one place, common::prune_snapshots, which
@@ -101,8 +101,8 @@ class RetentionTests(unittest.TestCase):
 
     def test_the_count_is_applied_by_one_function_called_from_one_place(self):
         callers = lambda goal: sorted(caller for caller, called in self.calls.items() if goal in called)  # noqa: E731
-        # 1.0.0 (C-01): Nextcloud's nightly backup, made by the same nightly job, is kept by
-        # the same count in its own folder.
+        # Nextcloud's nightly backup, made by the same nightly job, is kept by the same count in
+        # its own folder.
         self.assertEqual(
             callers(('common', 'prune_snapshots')), [('backup', 'publish_snapshot'), ('nextcloud_nightly', 'make')]
         )
@@ -116,7 +116,7 @@ class RetentionTests(unittest.TestCase):
 
     def test_the_app_backup_count_is_read_only_by_the_app_backup_job(self):
         readers = [name for name, body in self.functions.items() if '["app_backup"]["keep_snapshots"]' in body]
-        # The nightly job's two parts: the media apps' snapshot and Nextcloud's (1.0.0, C-01).
+        # The nightly job's two parts: the media apps' snapshot and Nextcloud's.
         self.assertEqual(readers, [('app_snapshot', 'snapshot'), ('nextcloud_nightly', 'run')])
         self.assertIn('media.join(FOLDER)', self.functions[('nextcloud_nightly', 'run')])
         self.assertIn(
@@ -168,8 +168,6 @@ class RetentionTests(unittest.TestCase):
             for name, tree in spec_sources.python_files().items()
             if any(isinstance(node, ast.Constant) and node.value == 'keep_snapshots' for node in ast.walk(tree))
         )
-        # (installer.py named it for the 14-to-7 review until the backup counts moved to
-        # backup_plan, which reads it through app_backup.KEEP.)
         self.assertEqual(named, ['modules/app_backup.py', 'modules/host_backup.py', 'modules/maintenance.py'])
         # And in every set of unit files setup writes (the golden files), no job but those
         # is started with a count.

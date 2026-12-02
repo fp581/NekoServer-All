@@ -34,7 +34,7 @@ retrying() {
   while :; do
     # (In a || list, so a failure here is judged below instead of ending the script.)
     # In English, as host.py runs them: the patterns above read what they say, and on a
-    # PC in German apt says "Fehlschlag beim Holen von" (deep check 829).
+    # PC in German apt would say "Fehlschlag beim Holen von" instead.
     {
       LC_ALL=C LANGUAGE=C "$@" 2>&1 | tee "$output"
       code=${PIPESTATUS[0]}
@@ -63,8 +63,8 @@ retrying() {
   if grep -qiE "$clock_pattern" "$output"; then
     echo "This PC's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
   elif ((code != 0)) && [[ "$program" != env ]] && worth_retrying "$code" "$output"; then
-    # Three tries and the source still did not answer: setup ended on the package
-    # manager's own lines alone (apt's say "Failed to fetch"), with nothing on what to do.
+    # Three tries and the source still did not answer: say what to do, not only the package
+    # manager's own lines (apt's say "Failed to fetch").
     # (zypper runs as env ...: zypper_run judges its codes and says them itself.)
     echo 'The package source still did not answer after 3 tries, so setup stopped here. Check that this PC is online, and that its network does not block the site named above, then run  sudo bash install.sh  again.' >&2
   fi
@@ -159,8 +159,8 @@ if "$apply" && "$readonly_mode"; then
   echo 'Use --apply separately from --check, --dry-run, or --help.' >&2
   exit 2
 fi
-# The processor first, for --check too: it said "Configuration ... valid" on an ARM
-# board that setup itself then refused (deep check 297).
+# The processor first, for --check too, so --check never calls a configuration valid on
+# a board that setup itself would refuse.
 machine=$(uname -m)
 if ! "$help" && [[ "$machine" != x86_64 ]]; then
   # What kind of computer that is, in words (i686 is an older 32-bit PC, not an ARM board).
@@ -350,7 +350,7 @@ if "$apply"; then
   # A record with nothing at work is one the upgrade left to you (its way back did not
   # pass: it says to run setup), or whose resume could not start (a drive missing): setup
   # by hand is the way on, and closes the record once the server passes its check
-  # (upgrade.settle_after_setup). It stopped here too, so that advice led nowhere.
+  # (upgrade.settle_after_setup), so it must not stop here.
   if ! "$recover" && [[ -e /etc/nekoserver-backups/upgrade.json && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] &&
     ! flock -n /run/nekoserver-operation.lock true; then
     echo 'A NekoServer upgrade is at work (the Updates page of the dashboard shows how far it is). Let it finish, then run  sudo bash install.sh  again.' >&2
@@ -369,7 +369,7 @@ if "$apply"; then
     fi
   fi
   # Is this folder the newest release? A folder never brought up to date (git pull)
-  # holds the release it was downloaded as, and setup then found no update to offer
+  # holds the release it was downloaded as, and setup then finds no update to offer
   # (release_folder.py). Asked at a terminal only: never in a dashboard upgrade
   # (NEKOSERVER_KEEP_SYSTEM), nor again after the folder was just updated.
   if ! "$recover" && ! "$finish" && [[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]] &&

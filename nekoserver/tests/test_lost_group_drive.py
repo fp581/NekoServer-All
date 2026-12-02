@@ -1,13 +1,11 @@
-"""Gate run C17: the Music group's own drive (d3) was lost and replaced by a fresh disk.
-Setup told the person to edit my-config.json, crashed after the approval because the
-settings still named d3, left Lidarr running on the lost drive's empty folder, and the
-empty folders Docker had made there blocked mounting the new drive.
+"""The Music group's own drive (d3) is lost and replaced by a fresh disk.
 
-Now: the first page and the storage page say plainly that the drive for Music is not
-connected; the page asks for the drive that replaces it among the drive list; nothing
-in the settings names the lost drive any more; the group's apps are made again on the
-new drive (which gets a name of its own) with empty settings, and the finishing page
-says so; empty folders left in a mount folder are taken out, files never."""
+The first page and the storage page say plainly that the drive for Music is not connected;
+the page asks for the drive that replaces it among the drive list, never for an edit of
+my-config.json; nothing in the settings names the lost drive any more, so the check after
+the approval passes; the group's apps are made again on the new drive (which gets a name of
+its own) with empty settings, and the finishing page says so; empty folders left in a mount
+folder (which would block mounting the new drive) are taken out, files never."""
 
 import json
 import sys
@@ -188,7 +186,7 @@ class LeftoverTests(unittest.TestCase):
 
 
 class MadeOnlyDriveTests(unittest.TestCase):
-    """T5, review of 02ac9e8: setup's drive check watches a drive that holds only a folder
+    """Setup's drive check watches a drive that holds only a folder
     the Media folders page made (drives_watched), so setup's way out for a lost drive must
     see it too, or every setup run stops at the drive check with no question to give it
     up. Given up, nothing names it: no "made" entry, no drive under "storage", none in
@@ -231,7 +229,7 @@ class MadeOnlyDriveTests(unittest.TestCase):
         asked = []
         neko_common.verify_storage(self.config, ask=lambda folder, cfg, args: asked.append(args) or (0, ''))
         self.assertEqual(asked[0][asked[0].index('--drives') + 1], 'data_ssd,media_hdd')
-        # ... and the record setup writes keeps no drive the run gave up (T1-20's given_up).
+        # ... and the record setup writes keeps no drive the run gave up (given_up).
         record = self.top / 'places.json'
         before = json.loads(json.dumps(self.config))
         before['storage']['d4'] = {'uuid': 'lost-4', 'fstype': 'ext4'}

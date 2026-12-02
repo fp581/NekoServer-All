@@ -1,7 +1,6 @@
-"""1.2.3, a real server upgraded from 1.1.0 with the music backup switched off: the
-schedule was stopped but its files still named 1.1.0's folders, the upgrade's last check
-("every NekoServer service runs the new release") failed on them, and the old release was
-put back. A switched-off schedule keeps its files, now naming this release."""
+"""A switched-off schedule (the music backup turned off, say) keeps its files, naming this release:
+files still naming an older release's folders fail the upgrade's last check ("every NekoServer
+service runs the new release"), and the old release is put back."""
 
 import sys
 import tempfile
@@ -55,8 +54,8 @@ class SwitchedOffTests(unittest.TestCase):
         self.assertEqual(self.ran[-1], ['systemctl', 'daemon-reload'])
 
     def test_a_beta_s_folder_moves_to_this_release_too(self):
-        # From 2.0.0 a release's folder may be a numbered beta's (/v2.0.0-beta.2/); a
-        # schedule switched off under one moves on as from any other release.
+        # A release's folder may be a numbered beta's (/v2.0.0-beta.2/); a schedule switched off
+        # under one moves on as from any other release.
         unit = self.units / 'nekoserver-music-backup.service'
         unit.write_text(SERVICE.replace('/v1.1.0/', '/v2.0.0-beta.2/'))
         with mock.patch.object(upgrade, 'UNITS', self.units):

@@ -1,4 +1,4 @@
-"""Gate run B1: Enter alone takes the "(recommended)" answer, everywhere a choice has one."""
+"""Enter alone takes the "(recommended)" answer, everywhere a choice has one."""
 
 import sys
 import unittest

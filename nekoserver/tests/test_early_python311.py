@@ -1,8 +1,8 @@
-"""Deep check 273: the suite on the oldest Python NekoServer supports. Python 3.11.0 to
-3.11.2 (Debian 12 has 3.11.2) cannot close an HTTPError made without a body
-(fp=None): it raises KeyError('file'), and when a test meets it the unittest runner
-itself stops with a traceback, so none of the later tests run. A test's stand-in error
-gets a body (io.BytesIO()) instead."""
+"""The suite on the oldest Python NekoServer supports. Python 3.11.0 to 3.11.2 (Debian 12
+has 3.11.2) cannot close an HTTPError made without a body (fp=None): it raises
+KeyError('file'), and when a test meets it the unittest runner itself stops with a
+traceback, so none of the later tests run. A test's stand-in error gets a body
+(io.BytesIO()) instead."""
 
 import re
 import unittest

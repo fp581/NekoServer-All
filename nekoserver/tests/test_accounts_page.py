@@ -1,6 +1,6 @@
-"""0.50.0, the wizard (P04): "How would you like to set up your app accounts?" is one page:
+"""The wizard's accounts page: "How would you like to set up your app accounts?" is one page:
 the one choice (strong passwords made for you, or your own logins) and a row for each
-app. Nothing asks "who picks the login for this app?" app by app any more. The window
+app. Nothing asks "who picks the login for this app?" app by app. The window
 sends the page together; the terminal is asked one entry at a time.
 
 That an app whose login could not be verified keeps its address off (nobody types
@@ -171,7 +171,7 @@ class AccountsPageTests(unittest.TestCase):
         self.assertIn('not changed or reset', account_store.EXISTING)
 
     def test_a_store_from_before_reads_and_an_app_added_later_follows_its_choice(self):
-        # "per-app" (asked app by app until 0.50.0) is your own logins; both names load.
+        # "per-app" (the older name) is your own logins; both names load.
         source = (ROOT / 'account_store.py').read_text()
         self.assertIn("not in ('generate', 'custom', 'per-app')", source)
         store = {'format': 1, 'mode': 'generate', 'apps': {'jellyfin': {'username': 'a', 'password': TYPED, 'state': 'verified', 'allow_create': True, 'source': 'generate'}}}  # fmt: skip

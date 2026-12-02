@@ -1,6 +1,6 @@
-"""1.1.0: the server's address on the home network changes (a new router, another address
-after a restart) and NekoServer moves to it by itself. Seen on a real server moved to
-another home: every home address was dead until someone ran setup in a terminal."""
+"""The server's address on the home network changes (a new router, another address after
+a restart, a move to another home) and NekoServer moves to it by itself, without anyone
+running setup in a terminal."""
 
 import sys
 import tempfile
@@ -126,12 +126,12 @@ class RunTests(unittest.TestCase):
         self.assertEqual((self.setups, self.slept), ([], []))
 
     def test_the_gateway_that_gave_up_waiting_is_started_once_the_address_is_there(self):
-        """A start with the router off for long: the gateway gives up after six tries, and
-        nothing started it again when the network came back with the same address."""
+        """A start with the router off for long: the gateway gives up after six tries, so it
+        is started again once the network comes back with the same address."""
         self.here, self.gateway_down = True, True
         # Not after a look that never saw the network away: a gateway that fails for another
         # reason, or was stopped on purpose (a NAS held back, a drive under repair), is not
-        # started every five minutes (from a review of this very change).
+        # started every five minutes.
         self.assertEqual(self.look(), 0)
         self.assertEqual(self.said, [])
         self.here, self.rows = False, []
