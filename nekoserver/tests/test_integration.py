@@ -309,6 +309,11 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" repair$', r'\1echo REPAIR >> "$LOG"', text)
         # The runtime build: asked for with NEEDS_BUILD=1, and logged instead of run.
         text = text.replace('python3 "$ROOT/native_runtime.py" needs-build', '[ -n "${NEEDS_BUILD:-}" ]')
+        # The release build's runtime: taken with RELEASE_BUILD=1, and logged.
+        text = text.replace(
+            'python3 "$ROOT/native_runtime.py" take-release-build',
+            '{ echo TAKE >> "$LOG" && [ -n "${RELEASE_BUILD:-}" ]; }',
+        )
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" toolchain$', r'\1echo TOOLCHAIN >> "$LOG"', text)
         text = re.sub(
             r'(?m)^(\s*)(runuser -u "\$builder" -- env HOME="[^"]*" |NEKOSERVER_BUILD_AS_ROOT=1 )python3 "\$ROOT/runtime/build.py"$',
@@ -460,6 +465,16 @@ class InstallScriptTests(unittest.TestCase):
         self.assertLess(log.index('TOOLCHAIN'), log.index('BUILD'))
         self.assertLess(log.index('BUILD'), log.index('START --wizard'))
         self.assertIn('BUILD NEKOSERVER_BUILD_AS_ROOT=1', log)  # no sudo user in this test
+        self.assertLess(log.index('TAKE'), log.index('TOOLCHAIN'))  # the release build is tried first
+        # The release build's runtime matches these sources: nothing is compiled.
+        os.environ['RELEASE_BUILD'] = '1'
+        self.addCleanup(os.environ.pop, 'RELEASE_BUILD', None)
+        result, log = self.run_script(self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('TAKE', log)
+        self.assertNotIn('TOOLCHAIN', log)
+        self.assertNotIn('BUILD', log)
+        os.environ.pop('RELEASE_BUILD')
         # With a runtime already built from these sources: nothing to build.
         os.environ.pop('NEEDS_BUILD')
         result, log = self.run_script(self.root)
