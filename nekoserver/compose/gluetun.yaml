@@ -1,0 +1,51 @@
+# Downloads through a VPN (DOWNLOAD-VPN.md). Not an app of its own: when the download VPN
+# is switched on, modules/media.py puts this service into qBittorrent's Compose project,
+# with the VPN file kept in the SSD's secrets, and qBittorrent then uses its network
+# (network_mode: service:gluetun). All of qBittorrent's traffic goes through the VPN; when
+# the VPN is down, gluetun's firewall lets nothing of it out (the kill switch).
+services:
+  gluetun:
+    image: qmcgaw/gluetun:v3.41.3
+    environment:
+      TZ: "${NEKO_TZ}"
+      # The provider's own file, whichever provider.
+      VPN_SERVICE_PROVIDER: custom
+      # VPN_TYPE and where the VPN file is: modules/media.py, for the file kept.
+      # Prowlarr's searches go out through this proxy (Prowlarr's proxy setting,
+      # download_vpn.py); only the apps on the apps' network reach it.
+      HTTPPROXY: "on"
+      # The dashboard asks the control server whether the VPN is up and the address it
+      # shows outside; control.toml lets it ask only that.
+      HTTP_CONTROL_SERVER_ADDRESS: ":8000"
+    ports:
+      # qBittorrent's own page: it runs inside this network, so it is published here.
+      - "${NEKO_BIND}:8080:8080"
+      - "${NEKO_BIND}:8190:8000"
+    volumes:
+      - type: bind
+        source: "${NEKO_DATA}/secrets/download-vpn/control.toml"
+        target: /gluetun/auth/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      # The VPN file kept (and its login): modules/media.py.
+    # The VPN tunnel and the firewall need the tunnel device and the right to change the
+    # container's own network (NET_ADMIN); Docker's other usual rights stay, as gluetun's
+    # firewall tool needs some of them. The Compose check allows these for this service
+    # only (shared.json "compose" "vpn").
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      neko-media:
+        # Sonarr, Radarr and Lidarr reach qBittorrent by its name, as without the VPN.
+        aliases:
+          - qbittorrent
+networks:
+  neko-media:
+    external: true
+    name: nekoserver-media

@@ -19,7 +19,7 @@ from neko_common import (
     write_units,
     job_times,
 )
-from neko_common import MAINTENANCE_JOURNAL, RECOVERY, maintenance_running, whole_number
+from neko_common import MAINTENANCE_JOURNAL, RECOVERY, SHARED, maintenance_running, whole_number
 
 # No photo_backup: the monthly snapshot stays on the HDD, so a missing
 # or unconfigured USB drive must not block monthly updates.
@@ -192,6 +192,13 @@ def definitions(config, binary, guard):
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
+        # The download VPN switched on or off, or given a new file, on the dashboard
+        # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
+        # and Prowlarr set up for it (download_vpn.py).
+        SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
+        + shared
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'

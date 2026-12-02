@@ -140,6 +140,11 @@ def save_choices(path, config, changes, settle=False):
     by_id = {e['id']: e for e in explanations.EXTRAS}
     for key, value in changes.items():
         explanations.set_extra(config, by_id[key], value)
+    if 'download_vpn' in changes:
+        # Answered here, the first page's answer counts again over the dashboard's switch.
+        import download_vpn
+
+        download_vpn.forget_dashboard_choice(config)
     if settle:
         explanations.settle(config)
     path = Path(path)
@@ -427,6 +432,7 @@ class Window:
                     'on': explanations.extra_state(self.config, e),
                     'part': dict(explanations.PARTS)[e['part']],
                     'needs': list(e.get('needs', ())),
+                    'needs_said': e.get('needs_said', ''),
                     'under': e.get('under', ''),
                     'small': e.get('small', ''),
                 }

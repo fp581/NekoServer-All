@@ -16,6 +16,10 @@ account_store.py
 backup_secrets.py
     Backup password:
     Same backup password again:
+download_vpn.py
+    vpn_file
+    vpn_password
+    vpn_user
 drive_table.py
     Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py

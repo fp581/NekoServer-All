@@ -126,9 +126,15 @@
      caption always says yes or no, in a fixed width, so nothing moves. */
   let moreSummary = null; // the heading of the first page's folded "More options"
   function showCards() {
+    // A card counts as on for another that needs it only while what it needs is on too
+    // (finding and downloading films, with Movies and shows switched off, does not).
+    const counts = id => {
+      const needs = cards.find(card => card.extra.id === id)?.extra.needs || [];
+      return switches[id] && (!needs.length || needs.some(counts));
+    };
     for (const card of cards) {
       const needs = card.extra.needs || [];
-      const offered = !needs.length || needs.some(id => switches[id]);
+      const offered = !needs.length || needs.some(counts);
       const on = switches[card.extra.id] && offered;
       card.input.checked = on;
       card.input.disabled = !offered;
@@ -138,7 +144,7 @@
     if (moreSummary) {
       const on = cards.filter(card => card.more && card.input.checked).length;
       moreSummary.textContent =
-        'More options: a TV, phone alerts, an AI assistant, a NAS, backup cards' +
+        'More options: a TV, phone alerts, an AI assistant, downloads through a VPN, a NAS, backup cards' +
         (on ? ' (' + on + ' switched on)' : ' (none switched on)');
     }
   }
@@ -177,7 +183,7 @@
   /* Why a card cannot be switched on now: the cards it needs, by their titles. */
   function needsSaid(extra, extras) {
     const titles = extras.filter(other => extra.needs.includes(other.id)).map(other => other.title);
-    return 'Needs ' + titles.join(' or ') + ' switched on.';
+    return 'Needs ' + (extra.needs_said || titles.join(' or ')) + ' switched on.';
   }
 
   /* One choice's card: its switch (saved when pressed), what it needs and installs, and

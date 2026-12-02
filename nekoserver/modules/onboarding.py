@@ -162,6 +162,11 @@ def run(ctx):
         # update gives them to a server set up before they existed.
         extras_said(ctx, extras_without_a_terminal(ctx, settings))
     remove_stale(ctx, release, config)
+    # Prowlarr's searches through the download VPN while it is on, and back to the home
+    # connection once it is off (download_vpn.py; the media step set qBittorrent up).
+    import download_vpn
+
+    download_vpn.prowlarr_proxy(ctx.config, download_vpn.deployed(ctx.config['data_mount']), ctx.log)
     if result:
         # Something to fix, said with its reason: a row of the finishing page, never a
         # question here: nothing is asked after the one approval that does not need the

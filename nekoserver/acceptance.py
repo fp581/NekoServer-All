@@ -4,6 +4,7 @@
 import argparse, hashlib, json, os, platform, re, shlex, subprocess, sys, time, uuid
 from pathlib import Path
 import status_checks as health
+import download_vpn
 import installer, recovery_tools
 import gateway_checks, native_runtime
 import guided_setup
@@ -56,6 +57,10 @@ def peer_bindings(peer, config):
     return {f'{peer}/tcp', f'{peer}/udp'}
 
 
+# The download VPN's container in qBittorrent's project, and the files it may read
+# (compose/gluetun.yaml, download_vpn.py).
+VPN_SERVICE = neko_common.SHARED['compose']['vpn']['service']
+VPN_FILES = [download_vpn.FACTS[key] for key in ('control', 'wireguard', 'openvpn', 'user', 'password')]
 # A container whose health check has not finished yet (Docker started it a moment ago).
 STARTING = 'Still starting: its health check has not finished yet.'
 # Where Immich's containers see the photo library and the database (shared.json, the list
@@ -262,6 +267,9 @@ def containers(config, photos=False):
         specs = [('immich', s) for s in ('immich-server', 'database', 'redis', 'immich-machine-learning')]
     else:
         specs = [(a, a) for a in media_services(config) if a in health.APPS and a != 'immich']
+        if ('qbittorrent', 'qbittorrent') in specs and download_vpn.deployed(config['data_mount']):
+            # Downloads through a VPN: its container is qBittorrent's door (download_vpn.py).
+            specs.append(('qbittorrent', VPN_SERVICE))
     results = []
     for app, svc in specs:
         state, starting = container_state(config, app, svc, photos)
@@ -315,7 +323,10 @@ def inspected_state(config, app, svc, photos, v):
     mounts = mounts_ok(config, app, svc, binds)
     network = v.get('NetworkSettings', {})
     ports = ports_ok(config, app, svc, photos, v, network.get('Ports', {}))
-    if not photos:
+    if behind_vpn(v):
+        # qBittorrent runs in the VPN container's network (checked as its own row).
+        mounts = mounts and app == 'qbittorrent'
+    elif not photos:
         mounts = mounts and 'nekoserver-media' in network.get('Networks', {})
     state = 'pass' if exact and running and healthy and mounts and ports else 'fail'
     # Right after Docker (re)started it: everything in place, the health check
@@ -336,8 +347,17 @@ def bound(binds, source, targets, readonly=False, writable=False):
     )
 
 
+def behind_vpn(inspect):
+    """The container runs in another one's network (qBittorrent behind the download VPN)."""
+    return str(inspect.get('HostConfig', {}).get('NetworkMode', '')).startswith('container:')
+
+
 def mounts_ok(config, app, svc, binds):
     """The container has its own data folder, and the libraries it uses, bound as needed."""
+    if svc == VPN_SERVICE:
+        # The download VPN's container: its own files only, and only to read.
+        allowed = {str(download_vpn.folder(config['data_mount']) / name) for name in VPN_FILES}
+        return bool(binds) and all(m.get('Source') in allowed and m.get('RW') is False for m in binds)
     if app == 'immich':
         # The same bindings the snapshot checks (shared.json "immich_targets").
         targets = IMMICH_TARGETS.get(svc, ())
@@ -379,7 +399,10 @@ def mounts_ok(config, app, svc, binds):
 
 def ports_ok(config, app, svc, photos, v, bindings):
     """Every port the container publishes is on 127.0.0.1 (qBittorrent's peer port aside),
-    and the app's own port is among them."""
+    and the app's own port is among them. Behind the download VPN, qBittorrent publishes
+    nothing itself: the VPN container publishes its page."""
+    if behind_vpn(v):
+        return not any(rows for rows in bindings.values())
     peer = peer_port(v) if app == 'qbittorrent' else None
     published = [p for key, rows in bindings.items() if rows and key not in peer_bindings(peer, config) for p in rows]
     ports = all(p.get('HostIp') == '127.0.0.1' for p in published)

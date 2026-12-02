@@ -339,7 +339,10 @@ class NeedsTests(unittest.TestCase):
 
     # The guides that offer each extra that needs another (a card of its own; a switch
     # inside a card needs no words, the card it is in says it).
-    OFFERED_IN = {'tv': ('../README.md', 'GUIDED-SETUP.md', 'TV-SETUP.md')}
+    OFFERED_IN = {
+        'tv': ('../README.md', 'GUIDED-SETUP.md', 'TV-SETUP.md'),
+        'download_vpn': ('DOWNLOAD-VPN.md',),
+    }
 
     def test_a_guide_that_offers_an_extra_says_what_it_needs(self):
         import explanations

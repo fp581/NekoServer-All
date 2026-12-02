@@ -1062,7 +1062,7 @@ class PortClashTests(unittest.TestCase):
             return mock.Mock(stdout='')
 
         calls = []
-        networks = mock.Mock(returncode=0, stdout='0\n')
+        networks = mock.Mock(returncode=0, stdout='0 bridge\n')
         with (
             mock.patch.object(neko_common, 'checked_run', side_effect=run),
             mock.patch.object(neko_common.subprocess, 'run', return_value=networks) as inspect,
@@ -1073,17 +1073,20 @@ class PortClashTests(unittest.TestCase):
         self.assertEqual(calls[-1], ['up', '-d', '--force-recreate', '--no-deps', 'jellyfin'])
         self.assertIn('jellyfin was running without its network', logged[-1])
         self.assertEqual(
-            inspect.call_args[0][0][-3:], ['--format', '{{len .NetworkSettings.Networks}}', '9d7d354bcebf']
+            inspect.call_args[0][0][-3:],
+            ['--format', '{{len .NetworkSettings.Networks}} {{.HostConfig.NetworkMode}}', '9d7d354bcebf'],
         )
-        # With its network, nothing is recreated.
-        calls.clear()
-        networks.stdout = '1\n'
-        with (
-            mock.patch.object(neko_common, 'checked_run', side_effect=run),
-            mock.patch.object(neko_common.subprocess, 'run', return_value=networks),
-        ):
-            neko_common.compose_up(['docker', 'compose', '-p', 'neko-jellyfin', '-f', 'c.yaml'], 'jellyfin')
-        self.assertEqual(calls, [['up', '-d']])
+        # With its network, nothing is recreated; nor in another container's network (qBittorrent
+        # behind the download VPN runs in gluetun's).
+        for shown in ('1 bridge\n', '0 container:4f1c2a\n'):
+            calls.clear()
+            networks.stdout = shown
+            with (
+                mock.patch.object(neko_common, 'checked_run', side_effect=run),
+                mock.patch.object(neko_common.subprocess, 'run', return_value=networks),
+            ):
+                neko_common.compose_up(['docker', 'compose', '-p', 'neko-jellyfin', '-f', 'c.yaml'], 'jellyfin')
+            self.assertEqual(calls, [['up', '-d']], shown)
 
 
 class DamagedImageTests(unittest.TestCase):

@@ -58,6 +58,23 @@ QBIT_WEBUI_LINE = '      - "127.0.0.1:8080:8080"\n'
 QBIT_ENV_LINE = '      WEBUI_PORT: "8080"\n'
 RESERVED_PORTS = {*APP_PORTS, DASHBOARD_DEFAULT_PORT}
 
+# Downloads through a VPN (download_vpn.py): qBittorrent's own port and network give way
+# to gluetun's, whose service (compose/gluetun.yaml) goes into qBittorrent's project.
+QBIT_PORTS = '    ports:\n' + QBIT_WEBUI_LINE
+QBIT_NETWORKS = '    networks:\n      - neko-media\n'
+BEHIND_VPN = '    network_mode: "service:gluetun"\n'
+TOP_NETWORKS = '\nnetworks:\n'
+VPN_SERVICE = '  gluetun:\n'
+VPN_ENV_MARK = '      # VPN_TYPE and where the VPN file is: modules/media.py, for the file kept.\n'
+VPN_FILE_MARK = '      # The VPN file kept (and its login): modules/media.py.\n'
+# Where gluetun reads each file (its own documentation: the custom provider).
+VPN_TARGETS = {
+    'wireguard': '/gluetun/wireguard/wg0.conf',
+    'openvpn': '/gluetun/custom.ovpn',
+    'user': '/run/secrets/openvpn_user',
+    'password': '/run/secrets/openvpn_password',
+}
+
 
 def torrent_port(settings):
     """Optional qBittorrent peer port (``media.torrent_port``); None keeps it closed."""
@@ -69,18 +86,71 @@ def torrent_port(settings):
     return port
 
 
-def adapt_to_host(name, text, gpu_present=None, peer_port=None):
+def vpn_bind(source, target):
+    """One of the VPN's files, bound read-only (and never made by Docker when missing)."""
+    return (
+        f'      - type: bind\n        source: "{source}"\n        target: {target}\n        read_only: true\n'
+        '        bind:\n          create_host_path: false\n'
+    )
+
+
+def vpn_service(gluetun, data, vpn):
+    """gluetun's service from its rendered template, given the VPN file kept (`vpn`:
+    download_vpn.kept and whether an OpenVPN login is kept beside it)."""
+    import download_vpn
+
+    kind, login = vpn
+    start = gluetun.index(VPN_SERVICE)
+    block = gluetun[start : gluetun.index(TOP_NETWORKS) + 1]
+    files = download_vpn.folder(data)
+    env = f'      VPN_TYPE: {kind}\n'
+    binds = vpn_bind(files / download_vpn.KINDS[kind], VPN_TARGETS[kind])
+    if kind == 'openvpn':
+        env += f'      OPENVPN_CUSTOM_CONFIG: {VPN_TARGETS["openvpn"]}\n'
+        if login:
+            for key in ('user', 'password'):
+                binds += vpn_bind(files / download_vpn.FACTS[key], VPN_TARGETS[key])
+    if VPN_ENV_MARK not in block or VPN_FILE_MARK not in block:
+        raise RuntimeError('The VPN template changed; cannot add the VPN file')
+    return block.replace(VPN_ENV_MARK, env).replace(VPN_FILE_MARK, binds)
+
+
+def behind_vpn(text, service):
+    """qBittorrent's manifest with its traffic sent through the VPN: it runs in gluetun's
+    network (no port or network of its own: gluetun publishes its page), and gluetun's
+    `service` is put beside it."""
+    if QBIT_ENV_LINE + QBIT_PORTS not in text or QBIT_NETWORKS not in text or text.count(TOP_NETWORKS) != 1:
+        raise RuntimeError('qBittorrent template changed; cannot send it through the VPN')
+    text = text.replace(QBIT_PORTS, '').replace(QBIT_NETWORKS, BEHIND_VPN)
+    return text.replace(TOP_NETWORKS, '\n' + service + 'networks:\n')
+
+
+def without_vpn(text):
+    """behind_vpn undone (for recognising our own output whatever the VPN's state)."""
+    if BEHIND_VPN not in text or VPN_SERVICE not in text:
+        return text
+    start = text.index(VPN_SERVICE)
+    text = text[:start] + text[text.index(TOP_NETWORKS, start) + 1 :]
+    return text.replace(BEHIND_VPN, QBIT_NETWORKS, 1).replace(QBIT_ENV_LINE, QBIT_ENV_LINE + QBIT_PORTS, 1)
+
+
+def adapt_to_host(name, text, gpu_present=None, peer_port=None, vpn=None):
     """Fit a rendered manifest to this host and the chosen options.
 
     Jellyfin: drop GPU passthrough on hosts without /dev/dri. Docker refuses to
     create a container whose device does not exist, so on a PC without integrated
     graphics (or a VM) Jellyfin would never start; it transcodes in software instead.
-    qBittorrent: publish the optional peer port so other peers can connect in.
+    qBittorrent: with the download VPN (`vpn`: gluetun's service, vpn_service), all of its
+    traffic goes through it. Otherwise the optional peer port is published so other
+    peers can connect in; through the VPN it would lead nowhere (the VPN's own address
+    takes no connections in for it), so it is left out then.
     """
     if gpu_present is None:
         gpu_present = GPU_DEVICE.is_dir()
     if name == 'jellyfin' and not gpu_present:
         return text.replace(GPU_DEVICE_BLOCK, '')
+    if name == 'qbittorrent' and vpn is not None:
+        return behind_vpn(text, vpn)
     if name == 'qbittorrent' and peer_port is not None:
         if QBIT_WEBUI_LINE not in text or QBIT_ENV_LINE not in text:
             raise RuntimeError('qBittorrent template changed; cannot add the peer port')
@@ -94,7 +164,7 @@ def adapt_to_host(name, text, gpu_present=None, peer_port=None):
 
 def without_host_adaptations(text):
     """A manifest with every adapt_to_host change undone, for recognising our own output."""
-    text = text.replace(GPU_DEVICE_BLOCK, '')
+    text = without_vpn(text).replace(GPU_DEVICE_BLOCK, '')
     text = re.sub(r' {6}TORRENTING_PORT: "\d+"\n', '', text)
     return re.sub(r' {6}- "(\d+):\1/(?:tcp|udp)"\n', '', text)
 
@@ -246,11 +316,21 @@ def checked_ids(config, settings):
     return uid, gid, tz, bind
 
 
-def prepared_manifests(selected, compose_dir, values, settings):
+def template(name):
+    return (Path(__file__).resolve().parents[1] / 'compose' / f'{name}.yaml').read_text(encoding='utf-8')
+
+
+def prepared_manifests(selected, compose_dir, values, settings, vpn=None):
     """Every app's Compose file as this server needs it, and the unedited copies of ours
     that it replaces: ({app: (file, content)}, {app: (backup, previous content)}).
-    Nothing is written. `values`: what the templates are filled in with."""
-    project_root = Path(__file__).resolve().parents[1]
+    Nothing is written. `values`: what the templates are filled in with. `vpn`: the
+    download VPN's file kept ('wireguard' or 'openvpn'), when it is switched on."""
+    import download_vpn
+
+    data = values[0]
+    gluetun = None
+    if vpn is not None:
+        gluetun = vpn_service(render(template('gluetun'), *values), data, (vpn, download_vpn.has_login(data)))
     manifests = {}
     migrations = {}
     for name in selected:
@@ -258,9 +338,8 @@ def prepared_manifests(selected, compose_dir, values, settings):
         safe_path(dest)
         if dest.is_symlink():
             raise RuntimeError(f'Refusing symlink manifest: {dest}')
-        template = (project_root / 'compose' / f'{name}.yaml').read_text(encoding='utf-8')
-        rendered = render(template, *values)
-        desired = adapt_to_host(name, rendered, peer_port=torrent_port(settings))
+        rendered = render(template(name), *values)
+        desired = adapt_to_host(name, rendered, peer_port=torrent_port(settings), vpn=gluetun)
         if dest.exists() and dest.read_text(encoding='utf-8') != desired:
             # Replace only an unedited copy of ours.
             migrations[name] = replacement(dest, rendered)
@@ -347,7 +426,11 @@ def _run(context):
     configs = data / 'appdata'
     # Check ALL destinations first; never clobber previously customized manifests.
     values = (data, films, uid, gid, tz, bind, music)
-    manifests, migrations = prepared_manifests(selected, compose_dir, values, settings)
+    # Downloads through a VPN, when it is switched on (asked for its file if none is kept).
+    import download_vpn
+
+    vpn = download_vpn.for_setup(context.config, context.log) if 'qbittorrent' in selected else None
+    manifests, migrations = prepared_manifests(selected, compose_dir, values, settings, vpn)
     refuse_linked_folders(selected, configs, compose_dir)
     context.log('Prepared all media Compose manifests without touching existing projects')
     library_folders(context, (films, music), uid, gid)
@@ -370,11 +453,69 @@ def _run(context):
     if getattr(context, 'existing_mounts_changed', False):
         restart_for_own_folders(manifests, failed, context.log)
     stop_unselected(compose_dir, selected, context.log)
+    if 'qbittorrent' in selected:
+        started = not any(reason.startswith('qbittorrent') for reason in failed)
+        download_vpn.report(context.config, vpn is not None and started)
     if failed:
         raise RuntimeError(not_started(failed))
     context.log(
         'Media stack deployed. Run the onboarding module to connect accounts, libraries and API keys; verify actual playback.'
     )
+
+
+def redeploy(context, name, vpn, run=None):
+    """One app's Compose project set up again as it is now (the download VPN switched on or
+    off on the dashboard, download_vpn.py apply): the same checks and steps as setup's,
+    for that app alone. With the VPN on and its file the same as before, the project is
+    restarted: a new VPN file (or login) in the same place is read only by a new start.
+    Raises RuntimeError with why it did not start."""
+    settings = context.config.get('media', {})
+    data = Path(context.config['data_mount'])
+    uid, gid, tz, bind = checked_ids(context.config, settings)
+    values = (data, files_root(context.config, 'movies'), uid, gid, tz, bind, files_root(context.config, 'music'))
+    manifests, migrations = prepared_manifests([name], data / 'compose', values, settings, vpn)
+    dest, content = manifests[name]
+    unchanged = dest.exists() and dest.read_text(encoding='utf-8') == content
+    problem = deployed(context, name, manifests[name], migrations.get(name), [])
+    if problem is not None:
+        raise RuntimeError(problem)
+    if vpn is not None and unchanged:
+        (run or run_cmd)(
+            ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'restart'],
+            timeout=300,
+        )
+        context.log(f'{name}: restarted with the VPN file kept now')
+
+
+def vpn_changed(previous, content):
+    """The manifest goes into the download VPN, or out of it."""
+    return (BEHIND_VPN in previous) != (BEHIND_VPN in content)
+
+
+def stopped_before_change(context, name, dest, with_vpn, run=None):
+    """qBittorrent's project stopped (with its current file) before it is set up with the
+    VPN or without it: one of its containers (the VPN's) comes or goes, and its page moves
+    from one to the other, which Docker can't do while the old one still holds the port."""
+    run = run or run_cmd
+    run(
+        ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'down'], timeout=300
+    )
+    context.log(f'{name}: stopped to be set up again {"with" if with_vpn else "without"} the download VPN')
+
+
+def without_vpn_pin(folder):
+    """The weekly updates' image pins (maintenance-images.json, by service) without the VPN
+    container's once the VPN is off: a pin of a service no longer there would make Docker
+    start a container of that image alone, with none of its settings."""
+    pins = safe_path(folder / 'maintenance-images.json')
+    if not pins.is_file():
+        return
+    import json
+
+    value = json.loads(pins.read_text(encoding='utf-8'))
+    services = value.get('services') if isinstance(value, dict) else None
+    if isinstance(services, dict) and services.pop('gluetun', None) is not None:
+        atomic_write(pins, json.dumps(value) + '\n', 0o600)
 
 
 def deployed(context, name, manifest, migration, new_definitions):
@@ -387,7 +528,14 @@ def deployed(context, name, manifest, migration, new_definitions):
         backup, previous = migration
         if not backup.exists():
             atomic_write(backup, previous, 0o640)
+        if vpn_changed(previous, content):
+            try:
+                stopped_before_change(context, name, dest, BEHIND_VPN in content)
+            except RuntimeError as exc:
+                return f'{name}: {exc}'
         atomic_write(dest, content, 0o640)
+    if BEHIND_VPN not in content:
+        without_vpn_pin(dest.parent)
     elif not dest.exists():
         atomic_write(dest, content, 0o640)
     remember(dest, content)

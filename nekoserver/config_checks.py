@@ -106,6 +106,8 @@ def check_switches(config, plan):
         ),
         'docker': ('install_engine', 'enable_service'),
         'photos': ('deploy_immich',),
+        # Downloads through a VPN (download_vpn.py).
+        'media': ('download_vpn',),
         'networking': ('tailnet_only', 'samba_media_write'),
     }
     for name in plan:
