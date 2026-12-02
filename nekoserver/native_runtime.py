@@ -159,6 +159,13 @@ def deploy(project, config, destination):
     return target
 
 
+def open_to_services(binary):
+    """The runtime copy a service with a user of its own runs (DynamicUser=): it and its
+    folders may be read and run by any user (they hold nothing private)."""
+    for path in (binary.parent.parent, binary.parent, binary):
+        os.chmod(path, 0o755)
+
+
 # Where each release keeps its own copy of the runtime (modules/*.py, gateway_tools.py).
 SYSTEM_HOMES = (
     'nekoserver-dashboard',

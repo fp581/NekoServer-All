@@ -1,0 +1,35 @@
+[Unit]
+Description=NekoServer phone alerts test message
+Wants=nekoserver-dashboard-collect.service
+After=nekoserver-dashboard-collect.service network-online.target
+[Service]
+Type=oneshot
+DynamicUser=yes
+User=nekoserver-alerts
+UMask=0077
+StateDirectory=nekoserver-notifications
+StateDirectoryMode=0700
+RuntimeDirectory=nekoserver-notifications
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+LoadCredential=config:/etc/nekoserver-notifications/config.json
+ExecStart=/usr/local/lib/nekoserver-notifications/v2.0.0-rc.1/nekoserver-runtime notify --config /etc/nekoserver-notifications/config.json --test --state /var/lib/private/nekoserver-notifications --runtime /run/private/nekoserver-notifications
+TimeoutStartSec=45
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock

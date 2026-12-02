@@ -798,13 +798,12 @@ fn health_message(events: &[(String, bool, String)], entries: &Value) -> String 
     message
 }
 pub fn run(a: &Args) -> Result<()> {
-    common::require_root()?;
-    let config_path = a.path("config")?;
-    use std::os::unix::fs::MetadataExt;
-    let metadata = common::settings_there(&common::safe(&config_path)?, WHOSE)?;
-    if metadata.uid() != 0 || metadata.mode() & 0o077 != 0 {
-        return Err(Error::new("Private root-owned delivery config required"));
-    }
+    // Run as a user of its own since 2.1: the settings come as systemd's copy.
+    let config_path = common::private_settings(
+        &a.path("config")?,
+        WHOSE,
+        "Private root-owned delivery config required",
+    )?;
     let cfg = common::settings_json(&config_path, WHOSE, 64000)?;
     if !endpoint(cfg["endpoint"].as_str().unwrap_or("")) {
         return Err(Error::new("Notification destination requires setup"));
@@ -857,14 +856,14 @@ pub fn run(a: &Args) -> Result<()> {
     }
     Ok(())
 }
-/// A folder of the alerts' own: made if missing, root's and private.
+/// A folder of the alerts' own: made if missing, private and the user's this runs as
+/// (root, or the service's own user since 2.1).
 fn private_folder(p: &Path) -> Result<()> {
     common::directory(p, 0o700)?;
     use std::os::unix::fs::MetadataExt;
-    if fs::metadata(p)?.mode() & 0o077 != 0 || fs::metadata(p)?.uid() != 0 {
-        return Err(Error::new(
-            "Private root-owned notification directory required",
-        ));
+    let euid = unsafe { libc::geteuid() };
+    if fs::metadata(p)?.mode() & 0o077 != 0 || fs::metadata(p)?.uid() != euid {
+        return Err(Error::new("Private notification directory required"));
     }
     Ok(())
 }

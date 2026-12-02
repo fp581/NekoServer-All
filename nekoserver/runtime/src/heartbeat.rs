@@ -4,7 +4,7 @@ use crate::{
     Args,
 };
 use serde_json::{json, Value};
-use std::{os::unix::fs::MetadataExt, path::Path};
+use std::path::Path;
 fn endpoint(value: &str) -> bool {
     regex::Regex::new(
         r"^https://[A-Za-z0-9][A-Za-z0-9.-]*(?::([0-9]{1,5}))?/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$",
@@ -31,17 +31,19 @@ fn send(cfg: &Value, runtime: &Path) -> Result<()> {
         "Heartbeat delivery failed",
     )
 }
+/// Where the heartbeat keeps its status (the dashboard's collector reads it).
+pub const RUNTIME: &str = "/run/nekoserver-heartbeat";
 /// How the heartbeat's settings file is called when it is missing or damaged.
 const WHOSE: &str = "The heartbeat's";
 pub fn run(a: &Args) -> Result<()> {
-    common::require_root()?;
-    let private = common::safe(&a.path("config")?)?;
-    let m = common::settings_there(&private, WHOSE)?;
-    if m.uid() != 0 || m.mode() & 0o077 != 0 {
-        return Err(Error::new("Private heartbeat configuration required"));
-    }
+    // Run as a user of its own since 2.1: the settings come as systemd's copy.
+    let private = common::private_settings(
+        &a.path("config")?,
+        WHOSE,
+        "Private heartbeat configuration required",
+    )?;
     let cfg = common::settings_json(&private, WHOSE, 64000)?;
-    let runtime = Path::new("/run/nekoserver-heartbeat");
+    let runtime = &common::unit_folder(Path::new(RUNTIME));
     common::directory(runtime, 0o755)?;
     let _lock = common::lock(&runtime.join("worker.lock"))?;
     let previous = common::json(&runtime.join("status.json"), 64000);

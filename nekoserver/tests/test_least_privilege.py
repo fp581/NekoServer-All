@@ -116,5 +116,95 @@ class NoNewPrivilegesTests(unittest.TestCase):
         self.assertIn('for name in [HARDWARE, HARDENING] {', runtime)
 
 
+def unit(name):
+    """A unit as setup writes it on the fixed server of the golden tests (test_golden_units
+    keeps these files equal to what the modules render)."""
+    lines = (ROOT / 'tests/golden/defaults' / name).read_text(encoding='utf-8').splitlines()
+    return lines
+
+
+SANDBOX = [
+    'ProtectKernelLogs=yes',
+    'ProtectClock=yes',
+    'RestrictNamespaces=yes',
+    'LockPersonality=yes',
+    'RestrictRealtime=yes',
+    'SystemCallArchitectures=native',
+    'SystemCallFilter=@system-service',
+]
+
+
+class ServiceRightsTests(unittest.TestCase):
+    def test_the_runtimes_services_are_kept_from_the_kernel_log_clock_and_odd_system_calls(self):
+        for name in (
+            'nekoserver-control.service',
+            'nekoserver-dashboard-collect.service',
+            'nekoserver-heartbeat.service',
+            'nekoserver-notifications.service',
+            'nekoserver-notifications-test.service',
+        ):
+            lines = unit(name)
+            for line in SANDBOX:
+                self.assertIn(line, lines, name)
+        # The fans are set by writing to /sys.
+        self.assertNotIn('ProtectKernelTunables=yes', unit('nekoserver-control.service'))
+
+    def test_the_collector_keeps_only_the_rights_its_readings_need(self):
+        lines = unit('nekoserver-dashboard-collect.service')
+        caps = [line for line in lines if line.startswith('CapabilityBoundingSet=')]
+        self.assertEqual(caps, ['CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH'])
+
+    def test_the_heartbeat_and_the_alerts_run_as_a_user_of_their_own(self):
+        for name, private in (
+            ('nekoserver-heartbeat.service', '/etc/nekoserver-heartbeat/config.json'),
+            ('nekoserver-notifications.service', '/etc/nekoserver-notifications/config.json'),
+            ('nekoserver-notifications-test.service', '/etc/nekoserver-notifications/config.json'),
+        ):
+            lines = unit(name)
+            self.assertIn('DynamicUser=yes', lines, name)
+            self.assertNotIn('User=root', lines, name)
+            self.assertIn('CapabilityBoundingSet=', lines, name)
+            self.assertIn('LoadCredential=config:' + private, lines, name)
+        # The timer's runs and the test share one user, so they keep one record, in the
+        # folders systemd keeps for that user (never through the links to them).
+        for name in ('nekoserver-notifications.service', 'nekoserver-notifications-test.service'):
+            lines = unit(name)
+            self.assertIn('User=nekoserver-alerts', lines)
+            start = next(line for line in lines if line.startswith('ExecStart='))
+            self.assertIn('--state /var/lib/private/nekoserver-notifications', start)
+            self.assertIn('--runtime /run/private/nekoserver-notifications', start)
+        self.assertIn(
+            '--test', next(line for line in unit('nekoserver-notifications-test.service') if 'ExecStart' in line)
+        )
+
+    def test_openrgb_reaches_only_the_devices_the_lights_are_on(self):
+        lines = unit('nekoserver-openrgb.service')
+        for line in (
+            'ProtectSystem=strict',
+            'ProtectKernelModules=yes',
+            'ProtectControlGroups=yes',
+            'CapabilityBoundingSet=CAP_SYS_RAWIO CAP_DAC_OVERRIDE',
+            'DevicePolicy=closed',
+            'DeviceAllow=char-i2c rw',
+            'DeviceAllow=char-hidraw rw',
+        ):
+            self.assertIn(line, lines)
+
+    def test_a_runtime_copy_a_service_user_runs_can_be_run_by_any_user(self):
+        import tempfile
+
+        import native_runtime
+
+        with tempfile.TemporaryDirectory() as top:
+            binary = Path(top) / 'home' / 'v1' / 'nekoserver-runtime'
+            binary.parent.mkdir(parents=True, mode=0o700)
+            binary.parent.parent.chmod(0o700)
+            binary.write_bytes(b'')
+            binary.chmod(0o750)
+            native_runtime.open_to_services(binary)
+            for path in (binary.parent.parent, binary.parent, binary):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o755, path)
+
+
 if __name__ == '__main__':
     unittest.main()

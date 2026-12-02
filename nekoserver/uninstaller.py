@@ -120,6 +120,7 @@ SYSTEM_PATHS = (
     '/var/lib/nekoserver-host',
     '/var/lib/nekoserver-openrgb',
     '/var/lib/nekoserver-notifications',
+    '/var/lib/private/nekoserver-notifications',
     '/var/lib/nekoserver-dashboard',
     '/var/lib/nekoserver-dashboard-prefs',
     '/var/lib/private/nekoserver-dashboard-prefs',

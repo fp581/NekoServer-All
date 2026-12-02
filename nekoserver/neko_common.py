@@ -318,6 +318,14 @@ class _TimedSocket(socket.socket):
 # Where NekoServer's systemd units live; every one it writes starts with this.
 SYSTEMD_UNITS = Path('/etc/systemd/system')
 MANAGED_UNIT = '[Unit]\nDescription=NekoServer '
+# What every long-lived NekoServer service of the runtime is kept from (the control and
+# collect services, the heartbeat and the alerts): the kernel's log, the clock, new
+# namespaces, another personality, real-time scheduling, and system calls outside
+# systemd's set for services (no mounting, swapping, rebooting, module or raw-port calls).
+SERVICE_SANDBOX = (
+    'ProtectKernelLogs=yes\nProtectClock=yes\nRestrictNamespaces=yes\nLockPersonality=yes\n'
+    'RestrictRealtime=yes\nSystemCallArchitectures=native\nSystemCallFilter=@system-service\n'
+)
 # How long a snapshot's recovery (its resume service, and its ExecStopPost) may take: the
 # 3-hour wait for the shared recovery lock while another job holds it (backup.rs
 # coordinate), plus the recovery itself. Without a journal to process it returns at once.

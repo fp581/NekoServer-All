@@ -103,6 +103,101 @@ pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
         ))
     })
 }
+/// The folder a service keeps at `path` (/run/<name>, /var/lib/<name>). For a service with
+/// a user of its own (DynamicUser=), systemd keeps it in `private/<name>` beside it and
+/// puts a link at `path`: that folder is the one used then, as no link is ever followed.
+pub fn unit_folder(path: &Path) -> PathBuf {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return path.to_path_buf();
+    };
+    match fs::read_link(path) {
+        Ok(target) if target == Path::new("private").join(name) => parent.join(target),
+        _ => path.to_path_buf(),
+    }
+}
+#[cfg(test)]
+mod unit_folder_tests {
+    use super::*;
+    #[test]
+    fn systemds_link_to_a_private_folder_is_followed_and_no_other() {
+        let top = std::env::temp_dir().join(format!("neko-unit-folder-{}", std::process::id()));
+        fs::create_dir_all(top.join("private/alerts")).unwrap();
+        fs::create_dir_all(top.join("plain")).unwrap();
+        std::os::unix::fs::symlink("private/alerts", top.join("alerts")).unwrap();
+        std::os::unix::fs::symlink("/etc", top.join("elsewhere")).unwrap();
+        assert_eq!(unit_folder(&top.join("alerts")), top.join("private/alerts"));
+        assert_eq!(unit_folder(&top.join("plain")), top.join("plain"));
+        assert_eq!(unit_folder(&top.join("elsewhere")), top.join("elsewhere"));
+        assert_eq!(unit_folder(&top.join("missing")), top.join("missing"));
+        let _ = fs::remove_dir_all(top);
+    }
+}
+/// The private settings file a service is given: systemd's copy of it (the unit's
+/// `LoadCredential=config:<path>`, in $CREDENTIALS_DIRECTORY, readable by the service's
+/// own user alone) when there is one, else `path` itself, read as root (the units of
+/// before 2.1 run as root): it must then be root's, private. `refused`: said otherwise.
+pub fn private_settings(path: &Path, whose: &str, refused: &str) -> Result<PathBuf> {
+    let given = std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| Path::new(&d).join("config"));
+    private_settings_from(given.filter(|g| g.exists()), path, whose, refused)
+}
+fn private_settings_from(
+    credential: Option<PathBuf>,
+    path: &Path,
+    whose: &str,
+    refused: &str,
+) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    if let Some(given) = credential {
+        let given = safe(&given)?;
+        let m = settings_there(&given, whose)?;
+        let euid = unsafe { libc::geteuid() };
+        // systemd hands it to the service's user (or keeps it root's), never to others.
+        if !(m.uid() == euid || m.uid() == 0) || m.mode() & 0o007 != 0 {
+            return Err(Error::new(refused));
+        }
+        return Ok(given);
+    }
+    require_root()?;
+    let path = safe(path)?;
+    let m = settings_there(&path, whose)?;
+    if m.uid() != 0 || m.mode() & 0o077 != 0 {
+        return Err(Error::new(refused));
+    }
+    Ok(path)
+}
+#[cfg(test)]
+mod private_settings_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn a_service_reads_systemds_copy_and_others_may_not_read_it() {
+        let dir = std::env::temp_dir().join(format!("neko-credential-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("config");
+        fs::write(&copy, b"{}").unwrap();
+        let old = Path::new("/etc/nekoserver-heartbeat/config.json");
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o400)).unwrap();
+        let read = private_settings_from(Some(copy.clone()), old, "The test's", "refused");
+        assert_eq!(read.unwrap(), copy);
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o404)).unwrap();
+        let read = private_settings_from(Some(copy.clone()), old, "The test's", "refused");
+        assert_eq!(read.unwrap_err().to_string(), "refused");
+        // A missing copy is named, as a missing settings file is.
+        let gone = private_settings_from(Some(dir.join("gone")), old, "The test's", "refused");
+        assert!(gone.unwrap_err().to_string().contains("is missing"));
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn without_a_copy_the_file_itself_is_read_by_root_alone() {
+        let old = Path::new("/nonexistent/nekoserver-test/config.json");
+        let read = private_settings_from(None, old, "The test's", "refused");
+        if root() {
+            assert!(read.unwrap_err().to_string().contains("is missing"));
+        } else {
+            assert_eq!(read.unwrap_err().to_string(), "Root required");
+        }
+    }
+}
 /// The JSON a file holds, for a file that must hold it; one that does not is named
 /// (a bare "Invalid JSON" said neither which file nor what was wrong with it).
 pub fn json_from(path: &Path, limit: usize) -> Result<Value> {

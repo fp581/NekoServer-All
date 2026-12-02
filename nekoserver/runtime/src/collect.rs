@@ -2228,7 +2228,10 @@ fn heartbeat_attempt(row: &Value, now: f64) -> Value {
     common::shown_time(&row["last_attempt"], now)
 }
 fn heartbeat(cfg: &Value, now: f64) -> Value {
-    let row = common::json(Path::new("/run/nekoserver-heartbeat/status.json"), 64000);
+    let row = common::json(
+        &common::unit_folder(Path::new(crate::heartbeat::RUNTIME)).join("status.json"),
+        64000,
+    );
     let attempt = heartbeat_attempt(&row, now);
     let (code, text) = probe(
         &[
@@ -3773,7 +3776,7 @@ fn delivery_late(timer_active: bool, checked_at: Option<f64>, now: f64) -> bool 
 }
 fn notification_status(now: f64) -> Value {
     let saved = common::json(
-        Path::new("/run/nekoserver-notifications/delivery.json"),
+        &common::unit_folder(Path::new("/run/nekoserver-notifications")).join("delivery.json"),
         64000,
     );
     let (code, output) = probe(
