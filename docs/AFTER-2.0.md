@@ -41,9 +41,23 @@ Tailscale** link (the container's login address), the owner's one extra click; o
 pastes an auth key. Invites name the new machine; slots made before keep working on the
 old address until they are paired again.
 
-**To find out first (on the VMs):** that the container's own address reaches the
-rest-server through Tailscale's userspace networking; where the login address shows up;
-and how a server without Docker's newer Compose features behaves.
+**Proven on the VMs (2 December 2026):** the nest VM ran a Tailscale container
+(`nekotest-nest-1`) with a rest-server in its network, signed in to the owner's account
+and shared with the test account. From the backing-up VM, with the owner's default
+"allow everything" policy and no rule added: the backup service answered, SSH and the
+dashboard on the nest machine did not, and nothing of the nest server itself was
+reachable. A real restic backup (35 MB) went through, and a `forget` was refused (403):
+append-only holds. Lessons:
+
+- The image's start-up script (containerboot) waits only 60 seconds for a sign-in, then
+  restarts with a new sign-in link (11 links in 11 minutes): no link on a page would
+  live long enough. Running `tailscaled` itself in the container (userspace networking,
+  state on the SSD) and `tailscale up --timeout=5s` gives one link that holds until used,
+  read any time from `tailscale status --json` (`AuthURL`).
+- A sign-in that was thrown away leaves its name taken: the next one became
+  `<name>-1`. The page shows the name Tailscale gave.
+- With a strict policy (only the owner's own devices), the nest machine still needs one
+  rule, a simpler one: this person may reach the nest machine.
 
 ### 2. "What <name> can see"
 
