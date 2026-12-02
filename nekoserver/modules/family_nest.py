@@ -291,9 +291,12 @@ def start_service(ctx, address, manifest, auth):
         'NEST_TAILSCALE': str(machine),
     }
     atomic_write(manifest, render(template, values), 0o600)
-    auth_file = auth / '.htpasswd'
+    # The logins' hashes: root's alone (rest-server reads them as root in its container).
+    auth_file = safe_path(auth / '.htpasswd')
     if not auth_file.exists():
-        atomic_write(auth_file, '', 0o640)
+        atomic_write(auth_file, '', 0o600)
+    else:
+        auth_file.chmod(0o600)  # 0640 before 2.1
     compose_up(compose(manifest), TITLE, ctx.log)
 
 

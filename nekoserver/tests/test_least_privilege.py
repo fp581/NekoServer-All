@@ -222,5 +222,28 @@ class SambaTests(unittest.TestCase):
         self.assertNotIn('SMB2', text)
 
 
+class FamilyNestLoginsTests(unittest.TestCase):
+    def test_the_logins_file_is_root_s_alone_also_one_made_before(self):
+        import tempfile
+
+        from modules import family_nest
+
+        with tempfile.TemporaryDirectory() as top:
+            auth = Path(top) / 'nest' / 'auth'
+            auth.mkdir(parents=True)
+            manifest = Path(top) / 'compose' / 'compose.yaml'
+            manifest.parent.mkdir()
+            ctx = mock.Mock()
+            with mock.patch.object(family_nest, 'compose_up'), mock.patch.object(family_nest, 'compose', create=True):
+                family_nest.start_service(ctx, '127.0.0.1', manifest, auth)
+                logins = auth / '.htpasswd'
+                self.assertEqual(logins.stat().st_mode & 0o777, 0o600)
+                logins.chmod(0o640)  # as 2.0 made it
+                family_nest.start_service(ctx, '127.0.0.1', manifest, auth)
+                self.assertEqual(logins.stat().st_mode & 0o777, 0o600)
+        runtime = (ROOT / 'runtime/src/nest/host.rs').read_text(encoding='utf-8')
+        self.assertNotIn('0o640', runtime)
+
+
 if __name__ == '__main__':
     unittest.main()
