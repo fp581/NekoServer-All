@@ -70,6 +70,11 @@ def options(config):
         raise RuntimeError('Invalid maintenance.nekoserver_channel: use "beta" or "stable"')
     if not isinstance(opts.get('nekoserver_auto_upgrade', True), bool):
         raise RuntimeError('Invalid maintenance.nekoserver_auto_upgrade: use true or false')
+    # The system's own updates (runtime system_update.rs): security updates on the weekly
+    # update night, the rest on the monthly night. On unless set to false.
+    for key in ('security_updates', 'system_updates_monthly'):
+        if not isinstance(opts.get(key, True), bool):
+            raise RuntimeError(f'Invalid maintenance.{key}: use true or false')
     if opts.get('update_day', 'Wed') not in DAYS:
         raise RuntimeError('Invalid maintenance.update_day: use Mon, Tue, Wed, Thu, Fri, Sat or Sun')
     if int(time[:2]) >= opts.get('night_end_hour', 6):
@@ -164,6 +169,16 @@ def definitions(config, binary, guard):
         + shared
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py run --tag %i --config {bundle}/config.json\n',
+        # The system's own updates (%i: security, on the weekly update night; all, on the
+        # monthly night), started by those nights once their own work went well. Never
+        # a question from the package tools; never cut off part-way by a time limit
+        # shorter than an update needs. The system's usual file mode (UMask 0022): the
+        # stricter one of NekoServer's own jobs would leave installed files unreadable.
+        'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
+        + shared
+        + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
+        + 'TimeoutStartSec=6h\n'
+        + f'ExecStart={binary} system-update --kind %i --config {guard}\n',
         # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
         # download sources an update found Prowlarr lacking (media-connect.py).
         'nekoserver-recommended-sources@.service': '[Unit]\nDescription=NekoServer answer %i to the new recommended download sources\n'

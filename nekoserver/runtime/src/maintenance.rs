@@ -4627,6 +4627,15 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Err(failure) if !common::postponed(&failure) => Err(Error::new(&format!(
             "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
         ))),
+        // The system's own updates, all within this Linux version (system_update.rs):
+        // after the month's snapshot and restore test went well, while the night lasts,
+        // as their own job.
+        Ok(()) => {
+            if night(&cfg) && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+                crate::system_update::start(crate::system_update::Kind::All);
+            }
+            Ok(())
+        }
         other => other,
     }
 }
@@ -4659,7 +4668,7 @@ fn both_locks<U, R>(
 }
 /// The backups' shared lock, as the monthly run takes it: setup holding it for half an
 /// hour postpones the job (it is not a failure, and it runs at its next time).
-fn job_lock(data: &Path) -> Result<fs::File> {
+pub(crate) fn job_lock(data: &Path) -> Result<fs::File> {
     common::nightly_lock_wait(
         &data.join("installer/recovery.lock"),
         Duration::from_secs(3 * 3600),
@@ -4675,7 +4684,7 @@ const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
 const MOVING: &str = "A drive is being moved to a new one (or a move was cut off: sudo python3 migrate.py resume), so this waits for its next time";
-fn no_upgrade() -> Result<()> {
+pub(crate) fn no_upgrade() -> Result<()> {
     if Path::new(*UPGRADE_JOURNAL).exists() {
         return Err(Error::new(UPGRADING));
     }
@@ -5234,7 +5243,18 @@ pub fn update_apps(a: &Args) -> Result<()> {
     let release = (only.is_none() && result.is_ok() && night(&cfg))
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten();
+    // The system's own security updates (system_update.rs), after the apps' night went
+    // well, while the night lasts, as their own job: not on a night that upgrades
+    // NekoServer itself (that one restarts every service already).
+    let system = only.is_none()
+        && result.is_ok()
+        && release.is_none()
+        && night(&cfg)
+        && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
     drop((_usb, _lock));
+    if system {
+        crate::system_update::start(crate::system_update::Kind::Security);
+    }
     if let Some(tag) = release {
         let unit = format!("nekoserver-upgrade@{tag}.service");
         match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {

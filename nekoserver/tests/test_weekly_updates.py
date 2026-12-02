@@ -65,6 +65,17 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn('format!("nekoserver-update-now@{app}:{sig}.service")', control)
         self.assertIn('"systemctl", "start", "--no-block"', control)
 
+    def test_the_system_s_own_updates_have_a_job_that_asks_no_questions(self):
+        unit = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-update@.service']
+        self.assertIn(f'ExecStart={BIN} system-update --kind %i --config {GUARD}', unit)
+        self.assertIn('Environment=DEBIAN_FRONTEND=noninteractive', unit)
+        # The system's usual file mode: the jobs' own 0077 would leave installed files unreadable.
+        self.assertIn('UMask=0022', unit)
+        for key in ('security_updates', 'system_updates_monthly'):
+            maintenance.options(config(**{key: False}))
+            with self.assertRaisesRegex(RuntimeError, key):
+                maintenance.options(config(**{key: 'yes'}))
+
     def test_settling_days_and_the_update_day_are_checked(self):
         self.assertEqual(maintenance.options(config(settle_days=3))['settle_days'], 3)
         for bad in (0, 31, '7', True):

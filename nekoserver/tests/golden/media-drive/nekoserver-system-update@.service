@@ -1,0 +1,12 @@
+[Unit]
+Description=NekoServer install the system updates (%i)
+RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+UMask=0022
+Environment=TZ=UTC
+Environment=DEBIAN_FRONTEND=noninteractive
+TimeoutStartSec=6h
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.1/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json

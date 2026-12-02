@@ -70,7 +70,7 @@ fn made_on_this_drive(id: &str, s: &Value, usb: &str) -> bool {
     drive.is_none_or(|drive| drive == usb)
 }
 /// Every monitored job; notify.rs names an alert for each (checked by a test).
-pub(crate) const JOBS: [(&str, &str, &str, f64); 10] = [
+pub(crate) const JOBS: [(&str, &str, &str, f64); 11] = [
     (
         "music",
         "Music library backup",
@@ -130,6 +130,14 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 10] = [
         "upgrade",
         "NekoServer upgrade",
         "nekoserver-upgrade",
+        f64::MAX,
+    ),
+    // Started by the update nights (system_update.rs), with no schedule of its own, and
+    // only when updates are waiting: never overdue.
+    (
+        "system_updates",
+        "System updates",
+        "nekoserver-system-update",
         f64::MAX,
     ),
 ];
@@ -1586,7 +1594,7 @@ fn utc_seconds(shown: &str) -> Option<f64> {
 /// without this, every upgrade that worked was shown as "needs attention: its schedule is
 /// gone" (seen on the rig).
 fn scheduled(key: &str) -> bool {
-    key != "upgrade"
+    !matches!(key, "upgrade" | "system_updates")
 }
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).

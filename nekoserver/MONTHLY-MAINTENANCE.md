@@ -67,14 +67,23 @@ Putting the previous release back re-runs its setup, with the settings file kept
 
 ## System updates
 
-The **System** tab shows the Linux system's side, read once a day by `nekoserver-system-check.timer` (13:51). That job runs `system_updates.py`, which only reads: it never installs, removes or refreshes a package. The tab shows:
+The **System** tab shows the Linux system's side, read once a day by `nekoserver-system-check.timer` (13:51). That job runs `system_updates.py`, which only reads: it never installs, removes or refreshes a package (installing is the update nights' job, below). The tab shows:
 - **The package updates waiting**, counted and listed. Each is marked when it is a security fix, when it needs a restart of the computer (a new kernel, systemd, the C library), or when it restarts a service the apps depend on (Docker restarts every app; Samba, Tailscale, SSH).
   - On Debian and Ubuntu it asks `apt-get -s dist-upgrade` (a simulation), on Fedora and RHEL `dnf check-update`, on openSUSE `zypper list-updates`.
   - On Arch it uses `checkupdates`, from pacman-contrib, which reads a copy of the package lists. Without it the tab says how to install it.
 - **Which updates fix a security issue**: on Debian and Ubuntu from the update list itself, on Fedora and RHEL from `dnf updateinfo`, on Arch from `arch-audit` when it is installed (`sudo pacman -S arch-audit`). Where the system can't say (openSUSE, Arch without arch-audit), the tab says it is not known, never that there is none.
 - **Whether the computer needs a restart now**: needed (the running kernel was replaced by an update, or the system says so: `/run/reboot-required`, `needs-restarting -r`, `zypper needs-rebooting`), not needed, or **not known**, with the reason (on Fedora or RHEL `needs-restarting` comes with `dnf-utils`; a check that is missing or fails is never taken as "not needed").
 
-Installing system updates from the dashboard comes in a later release, with a recovery backup of the system disk first. Until then, update the system as you do now. A major distribution upgrade (a new Ubuntu release, say) is a separate job. Running `sudo bash install.sh` in a terminal also installs the packages NekoServer needs. On Arch that updates the whole system; on Debian and Ubuntu it refreshes the package lists and installs what is missing. The app snapshots cannot undo a Linux, kernel or Docker upgrade.
+**NekoServer installs them too (2.0.0)**, at night, as a job of its own (`nekoserver-system-update@`), started by the update nights once their own work went well and while the night lasts:
+
+- **Every update night (weekly): the security updates.** Only the updates that fix a security issue, so a hole in OpenSSL or Samba does not wait a month: on Debian and Ubuntu the packages from the security archive (`apt-get install --only-upgrade`), on Fedora and RHEL `dnf upgrade --security`, on openSUSE `zypper patch --category security`.
+- **The monthly night: everything else within this Linux version**, after the month's snapshot of the apps and its restore test: `apt-get upgrade --with-new-pkgs` (it never removes a package), `dnf upgrade`, `zypper update`.
+- **Never a new version of your Linux** by itself (Debian 12 to 13, Fedora 42 to 43, a new Ubuntu): the tab says when one is out, and you do it.
+- **A system that updates only as a whole** (Arch, CachyOS, openSUSE Tumbleweed) has no security updates on their own: it is updated on the monthly night only, and only when the system disk can take a snapshot you can start from the boot menu (snapper, with grub-btrfs or limine-snapper-sync, or openSUSE's own). The snapshot is taken first, named "NekoServer: before the monthly system update". Without one, the updates stay listed for you, as before.
+- **Afterwards:** a restart only when an update needs one (a new kernel or system library), a minute after the update, still in the night. Without a restart, every app that ran before is checked to run again, and one that does not is named on **Backups** ("System updates") and in **Needs attention**.
+- Settings in the settings file's `maintenance` section: `"security_updates": false` and `"system_updates_monthly": false` switch either off (both are on).
+
+Package settings files you changed are kept (on Debian and Ubuntu, apt keeps your version and puts the new one beside it). Docker's own update restarts every app, as on any server. The app snapshots cannot undo a Linux, kernel or Docker update; on a system with snapper, the snapshot taken first can.
 
 ## What the monthly snapshot holds
 

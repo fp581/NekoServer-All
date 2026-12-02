@@ -33,6 +33,7 @@ mod serve;
 mod shared_folders;
 mod startup;
 mod storage;
+mod system_update;
 mod updates;
 mod usb_app_settings;
 use common::{Error, Result};
@@ -122,7 +123,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, check-compose, check-drives, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, job-states, nest, nest-kit\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -134,6 +135,7 @@ fn entry() -> Result<()> {
         "music-backup" | "app-snapshot" | "app-resume" | "maintenance" | "maintenance-resume"
         | "update-check" | "cards" => vec!["config"],
         "update-apps" => vec!["config", "app"],
+        "system-update" => vec!["config", "kind"],
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
         "job-states" => vec!["config"],
@@ -220,6 +222,7 @@ fn entry() -> Result<()> {
         "maintenance" => maintenance::run(&a, false),
         "maintenance-resume" => maintenance::run(&a, true),
         "update-check" => maintenance::check_updates(&a),
+        "system-update" => system_update::run(&a),
         "update-apps" => maintenance::update_apps(&a),
         "check-compose" => maintenance::check_compose(&a),
         "check-drives" => backup::check_drives(&a),
