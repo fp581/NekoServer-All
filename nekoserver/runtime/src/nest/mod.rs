@@ -157,6 +157,7 @@ pub fn run(args: &Args) -> Result<()> {
         "backup" => client::backup_now(&place),
         "check" => client::check(&place),
         "snapshots" => client::snapshots(&place),
+        "browse" => client::browse(&place),
         "restore" => client::restore(&place),
         "slot" => host::slot_requested(&place),
         "preview" => host::preview_requested(&place),

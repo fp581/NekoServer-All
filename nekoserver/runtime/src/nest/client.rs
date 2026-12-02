@@ -592,6 +592,84 @@ pub fn snapshots(place: &Place) -> Result<()> {
     refresh_snapshots(place, &invite)
 }
 
+/// The most entries one folder's listing keeps for the page.
+pub const BROWSE_LIMIT: usize = 2000;
+
+/// A restore point's folder as the page may ask for it: absolute, with no "..", no NUL
+/// and no trailing "/" (but "/" itself).
+pub fn browse_path(path: &str) -> Option<String> {
+    let trimmed = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
+    let plain = trimmed.starts_with('/')
+        && !trimmed.contains('\0')
+        && trimmed.len() <= 4096
+        && !trimmed.split('/').any(|part| part == ".." || part == ".");
+    plain.then(|| trimmed.to_string())
+}
+
+/// The entries of `folder` in what `restic ls --json <snapshot> <folder>` printed (one
+/// JSON object a line: the snapshot first, then the folder itself and what is directly in
+/// it): folders first, then files, by name; at most `BROWSE_LIMIT` (and whether some were
+/// left out).
+pub fn folder_entries(printed: &str, folder: &str) -> (Vec<Value>, bool) {
+    let mut entries: Vec<Value> = printed
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|node| node["struct_type"] == "node")
+        .filter(|node| {
+            let path = node["path"].as_str().unwrap_or("");
+            Path::new(path).parent() == Some(Path::new(folder)) && path != folder
+        })
+        .map(|node| {
+            json!({"name": node["name"], "path": node["path"], "type": node["type"],
+                "size": node["size"], "mtime": node["mtime"]})
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        (a["type"] != "dir", a["name"].as_str()).cmp(&(b["type"] != "dir", b["name"].as_str()))
+    });
+    let cut = entries.len() > BROWSE_LIMIT;
+    entries.truncate(BROWSE_LIMIT);
+    (entries, cut)
+}
+
+/// nekoserver-nest@browse.service: one folder of a restore point, for "Bring back one
+/// file" (docs/AFTER-2.0.md idea 4; PeerStash's mount and Backup Buddies' file history).
+/// restic lists only what is directly in a folder it is given, so a big backup is looked
+/// through folder by folder, never all at once.
+pub fn browse(place: &Place) -> Result<()> {
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let request = read(&place.client_file("browse-request.json"));
+    let snapshot = request["snapshot"].as_str().unwrap_or("").to_string();
+    let folder = browse_path(request["path"].as_str().unwrap_or(""));
+    let result = place.client_file("browse.json");
+    let (Some(folder), true) = (
+        folder,
+        !snapshot.is_empty() && snapshot.bytes().all(|c| c.is_ascii_hexdigit()),
+    ) else {
+        return write(
+            &result,
+            &json!({"at": super::now(), "error": "Choose a restore point and a folder"}),
+        );
+    };
+    let restic = restic_for(place, &invite);
+    let done = restic.run(
+        &restic::args(&["ls", "--json", "--no-lock", &snapshot, &folder]),
+        Duration::from_secs(600),
+    )?;
+    let found = if done.code == 0 {
+        let (entries, cut) = folder_entries(&done.stdout, &folder);
+        json!({"at": super::now(), "snapshot": snapshot, "path": folder, "entries": entries, "cut": cut})
+    } else {
+        json!({"at": super::now(), "snapshot": snapshot, "path": folder,
+            "error": restic::reason(&done.stderr, &secrets(&invite))})
+    };
+    write(&result, &found)
+}
+
 /// nekoserver-nest@check.service: the connection test (connect.rs).
 pub fn check(place: &Place) -> Result<()> {
     let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
@@ -948,5 +1026,35 @@ mod tests {
             .to_string()
             .contains("not empty"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_lists_what_is_directly_in_it_folders_first() {
+        let printed = [
+            r#"{"time":"2026-12-02T10:00:00Z","struct_type":"snapshot","id":"ab"}"#,
+            r#"{"name":"photos","type":"dir","path":"/srv/photos","struct_type":"node"}"#,
+            r#"{"name":"b.jpg","type":"file","path":"/srv/photos/b.jpg","size":20,"struct_type":"node"}"#,
+            r#"{"name":"2025","type":"dir","path":"/srv/photos/2025","struct_type":"node"}"#,
+            r#"{"name":"a.jpg","type":"file","path":"/srv/photos/a.jpg","size":10,"struct_type":"node"}"#,
+            r#"{"name":"deep.jpg","type":"file","path":"/srv/photos/2025/deep.jpg","struct_type":"node"}"#,
+        ]
+        .join("\n");
+        let (entries, cut) = folder_entries(&printed, "/srv/photos");
+        let names: Vec<_> = entries
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["2025", "a.jpg", "b.jpg"]);
+        assert!(!cut);
+        assert_eq!(entries[1]["path"], "/srv/photos/a.jpg");
+    }
+
+    #[test]
+    fn only_a_plain_absolute_folder_is_browsed() {
+        assert_eq!(browse_path("/srv/photos/").as_deref(), Some("/srv/photos"));
+        assert_eq!(browse_path("/").as_deref(), Some("/"));
+        for bad in ["srv/photos", "/srv/../etc", "/srv/./x", ""] {
+            assert_eq!(browse_path(bad), None, "{bad}");
+        }
     }
 }

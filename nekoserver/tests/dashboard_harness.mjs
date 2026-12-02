@@ -108,7 +108,8 @@ const DETAILED = new Set([
   'nestShare',
   'nestLast',
   'nestVisible',
-  'nestMachine'
+  'nestMachine',
+  'nestBrowse'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -131,7 +132,9 @@ const ASK_PAGE = [
   'nestShareHelp',
   'nestLastBackup',
   'nestVisibleHelp',
-  'nestMachineCard'
+  'nestMachineCard',
+  'nestBrowseBox',
+  'fileTarget'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -700,6 +703,20 @@ SPECIAL.nestVisible = nest => {
 SPECIAL.nestMachine = host => {
   keptPage();
   return helpShown(app.nestMachineCard(host));
+};
+
+// "Bring back one file": { browse, point, target } as the page has them, and what a
+// click on each button sends.
+SPECIAL.nestBrowse = async ({ browse, point, target, click }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true }));
+  const box = app.nestBrowseBox({ browse }, point, { value: target });
+  const words = shown(box);
+  if (click) {
+    await find(box, n => n.tag === 'button' && n.textContent === click).clicked();
+    await settle();
+  }
+  return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

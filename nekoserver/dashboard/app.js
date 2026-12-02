@@ -3346,9 +3346,92 @@ function nestRestoreCard(c) {
     only,
     field('Into this new folder', target),
     go,
-    look
+    look,
+    nestBrowseBox(c, chosen(), target)
   );
   return card;
+}
+/* The new folder a file brought back goes into: the restore's folder with the file's
+   name added, so a second file never meets a folder that is no longer empty (a restore
+   only goes into a new or empty folder, client.rs restore_target). */
+function fileTarget(folder, name) {
+  const plain = text(name)
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[.-]+/, '')
+    .slice(0, 60);
+  return text(folder).replace(/\/+$/, '') + '-' + (plain || 'file');
+}
+/* "Bring back one file" (docs/AFTER-2.0.md idea 4): a restore point looked through one
+   folder at a time (the browse job, client.rs browse), and one file brought back into the
+   new folder, like a whole restore, so nothing is overwritten. */
+function nestBrowseBox(c, point, target) {
+  const seen = object(c.browse);
+  const box = el('details');
+  box.open = seen.snapshot === point.id && Boolean(seen.path);
+  const tops = words(point.paths);
+  const into = path => void nestAsk('nest-browse', { snapshot: point.id, path });
+  box.append(el('summary', '', 'Bring back one file'));
+  if (seen.snapshot !== point.id || !seen.path) {
+    box.append(
+      hint('Look through this restore point folder by folder, and bring back only what you need.'),
+      button('Look inside', () => into(tops[0] || '/'), 'button small secondary')
+    );
+    return box;
+  }
+  if (seen.running) {
+    box.append(el('p', '', 'Looking inside ' + text(seen.path) + '…'));
+    return box;
+  }
+  const atTop = tops.includes(seen.path) || seen.path === '/';
+  const crumbs = el('div', 'dialog-actions');
+  crumbs.append(el('strong', '', text(seen.path)));
+  if (!atTop) {
+    crumbs.append(button('Up', () => into(seen.path.replace(/\/[^/]*$/, '') || '/'), 'button small secondary'));
+  }
+  if (tops.length > 1) {
+    for (const top of tops.filter(t => t !== seen.path)) {
+      crumbs.append(button(top, () => into(top), 'text-button'));
+    }
+  }
+  box.append(crumbs);
+  if (seen.error) {
+    box.append(el('p', 'reason', 'This folder could not be listed: ' + text(seen.error)));
+    return box;
+  }
+  const entries = list(seen.entries);
+  if (!entries.length) {
+    box.append(el('p', '', 'Nothing in this folder.'));
+  }
+  for (const entry of entries) {
+    const row = el('div', 'dialog-actions');
+    if (entry.type === 'dir') {
+      row.append(button(text(entry.name) + '/', () => into(text(entry.path)), 'text-button'));
+    } else {
+      row.append(
+        el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
+        button(
+          'Bring back',
+          () =>
+            void nestAsk('nest-restore', {
+              snapshot: point.id,
+              target: fileTarget(target.value, entry.name),
+              paths: [text(entry.path)]
+            }),
+          'button small'
+        )
+      );
+    }
+    box.append(row);
+  }
+  if (seen.cut) {
+    box.append(hint('Only the first 2,000 are listed here. Restore the whole folder to see every file.'));
+  }
+  box.append(
+    hint(
+      'Each file you bring back goes into a new folder of its own beside the one above (its name added), under its full path. Nothing is overwritten.'
+    )
+  );
+  return box;
 }
 function nestKitCard(c) {
   const card = el('article', 'card');

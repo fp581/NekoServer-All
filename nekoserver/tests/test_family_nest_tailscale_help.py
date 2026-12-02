@@ -175,3 +175,50 @@ class NestMachineTests(unittest.TestCase):
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
         self.assertIn('1. Share this server with Amy', help_['words'])
         self.assertIn('2. Let only Amy reach the backup service', help_['words'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class BringBackOneFileTests(unittest.TestCase):
+    """A restore point looked through folder by folder, and one file brought back into a
+    new folder of its own (docs/AFTER-2.0.md idea 4)."""
+
+    POINT = {'id': 'ab12', 'paths': ['/srv/photos']}
+    LISTED = {
+        'snapshot': 'ab12',
+        'path': '/srv/photos/2025',
+        'entries': [
+            {'name': 'trip', 'type': 'dir', 'path': '/srv/photos/2025/trip'},
+            {'name': 'a b.jpg', 'type': 'file', 'path': '/srv/photos/2025/a b.jpg', 'size': 2048},
+        ],
+    }
+
+    def sent(self, answer):
+        return [call for call in answer['sent'] if call[0] != '/api/control/nest-state']
+
+    def test_look_inside_starts_at_the_backed_up_folder(self):
+        [answer] = page(('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside'}))
+        self.assertEqual(self.sent(answer), [['/api/control/nest-browse', {'snapshot': 'ab12', 'path': '/srv/photos'}]])
+
+    def test_a_file_comes_back_into_a_new_folder_of_its_own(self):
+        [answer] = page(
+            ('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r/', 'click': 'Bring back'})
+        )
+        self.assertIn('trip/', answer['words'])
+        self.assertIn('a b.jpg · 2.0\xa0KB', answer['words'])  # sizes never wrap
+        self.assertIn('Nothing is overwritten', answer['words'])
+        self.assertEqual(
+            self.sent(answer),
+            [
+                [
+                    '/api/control/nest-restore',
+                    {'snapshot': 'ab12', 'target': '/srv/r-a-b.jpg', 'paths': ['/srv/photos/2025/a b.jpg']},
+                ]
+            ],
+        )
+
+    def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
+        [inside] = page(('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r', 'click': 'Up'}))
+        self.assertEqual(self.sent(inside)[0][1]['path'], '/srv/photos')
+        top = {**self.LISTED, 'path': '/srv/photos'}
+        [at_top] = page(('nestBrowse', {'browse': top, 'point': self.POINT, 'target': '/srv/r'}))
+        self.assertNotIn('\nUp\n', '\n' + at_top['words'] + '\n')

@@ -62,6 +62,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_kit_save" => kit_save(&place, cfg, request),
         "nest_kit_text" => kit_text(&place),
         "nest_machine_sign_in" => machine_sign_in(&place),
+        "nest_browse" => browse(&place, request),
         _ => return refuse("Request not supported"),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
@@ -96,6 +97,7 @@ fn settle_cut_off_jobs(place: &Place) {
         (place.client_file("restore.json"), "restore"),
         (place.client_file("kit-result.json"), "kit"),
         (place.client_file("check.json"), "check"),
+        (place.client_file("browse.json"), "browse"),
         (place.host_file("slot-result.json"), "slot"),
     ];
     for (file, job) in marks {
@@ -132,6 +134,27 @@ fn asking_for_snapshots(place: &Place) -> Result<Value> {
         "snapshots",
         "Asking the nest for its restore points.",
     )
+}
+
+/// "Look inside" a restore point: one folder of it, for bringing back one file. The
+/// answer is written by the browse job (client::browse) and shown by the page.
+fn browse(place: &Place, request: &Value) -> Result<Value> {
+    let snapshot = request["snapshot"].as_str().unwrap_or("");
+    let path = client::browse_path(request["path"].as_str().unwrap_or(""));
+    let Some(path) =
+        path.filter(|_| !snapshot.is_empty() && snapshot.bytes().all(|c| c.is_ascii_hexdigit()))
+    else {
+        return Err(Error::new("Choose a restore point and a folder"));
+    };
+    write(
+        &place.client_file("browse-request.json"),
+        &json!({"snapshot": snapshot, "path": path}),
+    )?;
+    write(
+        &place.client_file("browse.json"),
+        &json!({"running": true, "at": super::now(), "snapshot": snapshot, "path": path}),
+    )?;
+    start(place, "browse", "Looking inside the restore point.")
 }
 
 /// Whether the Family Nest job `job` is starting or at work.
@@ -214,6 +237,7 @@ pub fn state(place: &Place) -> Value {
             "settings": read(&place.client_file("settings.json")),
             "status": read(&place.client_file("status.json")),
             "check": read(&place.client_file("check.json")),
+            "browse": read(&place.client_file("browse.json")),
             "snapshots": read(&place.client_file("snapshots.json")),
             "restore": read(&place.client_file("restore.json")),
             "kit": read(&place.client_file("kit.json")),

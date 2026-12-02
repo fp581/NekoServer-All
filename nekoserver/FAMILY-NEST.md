@@ -207,6 +207,15 @@ Gran's server, not Dana's, removes old restore points: Dana's server can't remov
 restore**, and choose **Into this new folder**. Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
 
+
+**Bring back one file.** Under **Bring back one file** on the same card, press **Look
+inside**: the restore point opens at the folder that was backed up. Click a folder to
+go into it (**Up** goes back), and press **Bring back** next to a file. Each file comes
+back into a new folder of its own, next to the restore's folder (the file's name added),
+under its full path, so nothing is overwritten. Folders are listed one at a time, so even
+a very big backup opens quickly; a folder with more than 2,000 entries shows the first
+2,000 (restore the whole folder for the rest).
+
 ### On a new server, after the old one is lost
 
 You need: **the Recovery Kit** (the USB key and its passphrase, or the `NEST1-` line), and
