@@ -11,6 +11,7 @@ use super::client;
 use super::host;
 use super::invite::Invite;
 use super::kit;
+use super::library;
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
@@ -22,7 +23,8 @@ const MOST_FOLDERS: usize = 50;
 const FASTEST_MBPS: f64 = 10_000.0;
 
 /// The answer to op `op` of the page (the PIN is already checked). `cfg`: the
-/// dashboard's settings; their "nest" block is the Family Nest's own settings.
+/// dashboard's settings; their "nest" block is the Family Nest's own settings, and their
+/// "library" block the family library's (both written by setup).
 pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     let settings = &cfg["nest"];
     // No settings at all: the switch is on (the page is shown only then), but setup's
@@ -87,6 +89,15 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_machine_sign_in" => machine_sign_in(&place),
         "nest_browse" => browse(&place, request),
         "nest_forget" => forget(&place),
+        // The family library (docs/AFTER-2.0.md idea 6): setup's list of what its
+        // Tailscale machine passes through is in the "library" block.
+        "nest_library" => library::state(&place, &cfg["library"]),
+        "nest_library_sign_in" => library::sign_in(&place, &cfg["library"]),
+        "nest_library_add" => library::add(&place, &cfg["library"], request),
+        "nest_library_change" => library::change(&place, &cfg["library"], request),
+        "nest_library_remove" => library::remove(&place, &cfg["library"], request),
+        "nest_library_find" => library::find(&place, &cfg["library"], request),
+        "nest_library_mark" => library::mark(&place, &cfg["library"], request),
         _ => return refuse("Request not supported"),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
@@ -198,8 +209,9 @@ fn machine_sign_in(place: &Place) -> Result<Value> {
     if !place.host_enabled() {
         return Err(Error::new("This server does not keep family backups"));
     }
-    if super::machine::status()["state"] != "on" {
-        super::machine::ask_sign_in(place.settings["host"]["host_name"].as_str().unwrap_or(""))?;
+    if super::machine::NEST.status()["state"] != "on" {
+        super::machine::NEST
+            .ask_sign_in(place.settings["host"]["host_name"].as_str().unwrap_or(""))?;
     }
     Ok(state(place))
 }
@@ -220,7 +232,7 @@ pub fn state(place: &Place) -> Value {
         let port = super::port();
         let maintenance = read(&place.host_file("maintenance.json"));
         // Asked once: it is a `docker exec`.
-        let machine = super::machine::status();
+        let machine = super::machine::NEST.status();
         let slots: Vec<Value> = host::slots(place)
             .into_iter()
             .map(|slot| {

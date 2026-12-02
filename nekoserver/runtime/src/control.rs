@@ -1259,13 +1259,15 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         }
         drop(gate);
         // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
-        // never saved on) with the Family Nest's own settings, which setup writes.
+        // never saved on) with the Family Nest's and the family library's own settings,
+        // which setup writes.
         let mut cfg = service
             .config
             .as_deref()
             .map(|c| common::json(c, 2_000_000))
             .unwrap_or(json!({}));
         cfg["nest"] = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+        cfg["library"] = common::json(Path::new(crate::nest::fact("library_settings")), 64_000);
         return crate::nest::page::answer(&cfg, op, request);
     }
     if op.starts_with("app_") || op.starts_with("desktop_") {

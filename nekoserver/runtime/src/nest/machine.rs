@@ -1,7 +1,11 @@
-//! The nest's own Tailscale machine (2.1, docs/AFTER-2.0.md idea 1). The backup service
-//! lives in the network of a Tailscale container of its own (compose/family-nest.yaml),
-//! which the owner signs in once from the dashboard. Shared with a family member, it lets
-//! them reach the backup service and nothing else of this server, with no access rule.
+//! Tailscale machines of the server's own (2.1, docs/AFTER-2.0.md ideas 1 and 6). Each is
+//! a Tailscale container of its own, signed in once by the owner from the dashboard, and
+//! offering one thing only. Shared with a family member, it lets them reach that and
+//! nothing else of this server, with no access rule:
+//!
+//! - the nest (compose/family-nest.yaml): the backup service lives in its network;
+//! - the library (compose/family-library.yaml): it passes the ports of the apps it
+//!   offers (Jellyfin, Navidrome, Seerr) through to their containers, one port each.
 //!
 //! Learned on the VMs: the container's sign-in link must hold until someone uses it, so
 //! the container runs tailscaled itself and the link is read from `tailscale status`
@@ -11,23 +15,157 @@
 use crate::common;
 use serde_json::{json, Value};
 
-/// The container (compose/family-nest.yaml).
-pub const CONTAINER: &str = "nekoserver-nest-tailscale";
+/// One of the server's own Tailscale machines.
+pub struct Machine {
+    /// Its container.
+    pub container: &'static str,
+    /// What its name adds to the server's: "gran-pc" gives "gran-pc-nest".
+    pub suffix: &'static str,
+    /// What it is, at the start of a sentence: "The nest".
+    pub what: &'static str,
+}
 
-/// The nest machine's state, for the page: "on" (signed in: its name and address),
-/// "sign_in" (waiting for the owner, with the link once there is one), "starting", or
-/// "off" (no container: Family Nest's backup service is not running).
-pub fn status() -> Value {
-    let (code, said) = common::probe(
-        &["docker", "exec", CONTAINER, "tailscale", "status", "--json"],
-        20,
-    );
-    if code != 0 {
-        return json!({"state": "off"});
+/// The nest's machine: family members reach the backup service there.
+pub const NEST: Machine = Machine {
+    container: "nekoserver-nest-tailscale",
+    suffix: "nest",
+    what: "The nest",
+};
+
+/// The family library's machine: family members stream from it.
+pub const LIBRARY: Machine = Machine {
+    container: "nekoserver-library-tailscale",
+    suffix: "library",
+    what: "The library",
+};
+
+/// One port the library machine passes through to an app's container: Tailscale port
+/// `port` to `target` ("jellyfin:8096", the app's name on the apps' Docker network).
+/// A list of these, written by setup, is all the machine offers: a new kind of thing to
+/// share is one more entry, not new code here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pass {
+    pub app: String,
+    pub port: u16,
+    pub target: String,
+}
+
+impl Pass {
+    /// The passes setup wrote ([{"app", "port", "target"}]); an entry that is not one is
+    /// left out, so nothing odd ever reaches the `tailscale serve` command line.
+    pub fn list(passes: &Value) -> Vec<Pass> {
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        };
+        passes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let app = p["app"].as_str()?;
+                let port = u16::try_from(p["port"].as_u64()?).ok()?;
+                let target = p["target"].as_str()?;
+                let (host, to) = target.split_once(':')?;
+                (plain(app) && port > 0 && plain(host) && to.parse::<u16>().is_ok()).then(|| Pass {
+                    app: app.to_string(),
+                    port,
+                    target: target.to_string(),
+                })
+            })
+            .collect()
     }
-    serde_json::from_str(&said)
-        .map(|found: Value| state_of(&found))
-        .unwrap_or_else(|_| json!({"state": "starting"}))
+}
+
+impl Machine {
+    /// The machine's state, for the page: "on" (signed in: its name and address),
+    /// "sign_in" (waiting for the owner, with the link once there is one), "starting",
+    /// or "off" (no container: setup has not started it).
+    pub fn status(&self) -> Value {
+        match self.tailscale(&["status", "--json"], 20) {
+            Some(said) => serde_json::from_str(&said)
+                .map(|found: Value| state_of(&found))
+                .unwrap_or_else(|_| json!({"state": "starting"})),
+            None => json!({"state": "off"}),
+        }
+    }
+
+    /// The name asked for the machine: this server's own Tailscale name and the suffix
+    /// ("gran-pc" gives "gran-pc-nest"), or "nekoserver-nest" when it has none.
+    pub fn wanted_name(&self, server: &str) -> String {
+        let short = server.split('.').next().unwrap_or("").trim();
+        let plain: String = short
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        // A Tailscale name is at most 63 characters, the "-" and suffix included.
+        let room = 62 - self.suffix.len();
+        match plain.trim_matches('-') {
+            "" => format!("nekoserver-{}", self.suffix),
+            name => format!("{}-{}", &name[..name.len().min(room)], self.suffix),
+        }
+    }
+
+    /// Ask the container for a sign-in link: `tailscale up` with the wanted name, cut
+    /// short after 5 seconds, since it would wait for the owner. The link is then in its
+    /// status.
+    pub fn ask_sign_in(&self, server: &str) -> common::Result<()> {
+        let name = format!("--hostname={}", self.wanted_name(server));
+        let (code, said) = common::probe(
+            &[
+                "docker",
+                "exec",
+                self.container,
+                "tailscale",
+                "up",
+                &name,
+                "--timeout=5s",
+            ],
+            30,
+        );
+        // Cut short while it waits for the owner: that is the point.
+        if code == 0 || said.contains("timeout") || said.contains("deadline") {
+            return Ok(());
+        }
+        Err(common::Error::new(&format!(
+            "{}'s Tailscale did not answer ({})",
+            self.what,
+            said.trim().lines().last().unwrap_or("no reason given")
+        )))
+    }
+
+    /// Make the machine pass through exactly `passes`, and nothing else. Only what
+    /// differs is changed: the page asks often, and turning a port off and on again
+    /// would cut a film someone is watching.
+    pub fn serve(&self, passes: &[Pass]) -> common::Result<()> {
+        let current = self
+            .tailscale(&["serve", "status", "--json"], 20)
+            .and_then(|said| serde_json::from_str(&said).ok())
+            .unwrap_or(json!({}));
+        for step in serve_steps(&current, passes) {
+            let words: Vec<&str> = step.iter().map(String::as_str).collect();
+            if self.tailscale(&words, 30).is_none() {
+                return Err(common::Error::new(&format!(
+                    "{}'s Tailscale did not take the change (tailscale {})",
+                    self.what,
+                    step.join(" ")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// `tailscale <words>` in the machine's container: what it said, or None when it
+    /// failed (no container, or Tailscale refused).
+    fn tailscale(&self, words: &[&str], seconds: u64) -> Option<String> {
+        let mut command = vec!["docker", "exec", self.container, "tailscale"];
+        command.extend_from_slice(words);
+        match common::probe(&command, seconds) {
+            (0, said) => Some(said),
+            _ => None,
+        }
+    }
 }
 
 /// What `tailscale status --json` says, as the page needs it.
@@ -58,44 +196,36 @@ pub fn state_of(found: &Value) -> Value {
     }
 }
 
-/// The name asked for the nest machine: this server's own Tailscale name and "-nest"
-/// ("gran-pc" gives "gran-pc-nest"), or "nekoserver-nest" when it has none.
-pub fn wanted_name(server: &str) -> String {
-    let short = server.split('.').next().unwrap_or("").trim();
-    let plain: String = short
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    match plain.trim_matches('-') {
-        "" => "nekoserver-nest".to_string(),
-        name => format!("{}-nest", &name[..name.len().min(57)]),
+/// The `tailscale serve` commands that turn `current` (`tailscale serve status --json`:
+/// {"TCP": {"8096": {"TCPForward": "jellyfin:8096"}}}) into `wanted`: a port no longer
+/// wanted is turned off, a wanted one that is missing is added (kept in the machine's
+/// state, so it holds across restarts). A port already passed on is left alone,
+/// whatever Tailscale wrote for its target, as long as it ends with the same port:
+/// rewriting it would cut what is playing.
+pub fn serve_steps(current: &Value, wanted: &[Pass]) -> Vec<Vec<String>> {
+    let open = current["TCP"].as_object().cloned().unwrap_or_default();
+    let mut steps = vec![];
+    for port in open.keys() {
+        if !wanted.iter().any(|p| p.port.to_string() == *port) {
+            steps.push(vec!["serve".into(), format!("--tcp={port}"), "off".into()]);
+        }
     }
-}
-
-/// Ask the container for a sign-in link: `tailscale up` with the wanted name, cut short
-/// after 5 seconds, since it would wait for the owner. The link is then in its status.
-pub fn ask_sign_in(server: &str) -> crate::common::Result<()> {
-    let name = format!("--hostname={}", wanted_name(server));
-    let (code, said) = common::probe(
-        &[
-            "docker",
-            "exec",
-            CONTAINER,
-            "tailscale",
-            "up",
-            &name,
-            "--timeout=5s",
-        ],
-        30,
-    );
-    // Cut short while it waits for the owner: that is the point.
-    if code == 0 || said.contains("timeout") || said.contains("deadline") {
-        return Ok(());
+    for pass in wanted {
+        let forward = open
+            .get(&pass.port.to_string())
+            .and_then(|p| p["TCPForward"].as_str())
+            .unwrap_or("");
+        let to = pass.target.rsplit(':').next().unwrap_or("");
+        if !forward.ends_with(&format!(":{to}")) {
+            steps.push(vec![
+                "serve".into(),
+                "--bg".into(),
+                format!("--tcp={}", pass.port),
+                format!("tcp://{}", pass.target),
+            ]);
+        }
     }
-    Err(crate::common::Error::new(&format!(
-        "The nest's Tailscale did not answer ({})",
-        said.trim().lines().last().unwrap_or("no reason given")
-    )))
+    steps
 }
 
 #[cfg(test)]
@@ -131,11 +261,67 @@ mod tests {
     }
 
     #[test]
-    fn the_nest_is_named_after_its_server() {
-        assert_eq!(wanted_name("gran-pc.tail4772a4.ts.net"), "gran-pc-nest");
-        assert_eq!(wanted_name("nekotest"), "nekotest-nest");
-        assert_eq!(wanted_name(""), "nekoserver-nest");
-        assert_eq!(wanted_name("we$ird name"), "weirdname-nest");
-        assert!(wanted_name(&"a".repeat(80)).len() <= 63);
+    fn each_machine_is_named_after_its_server() {
+        assert_eq!(
+            NEST.wanted_name("gran-pc.tail4772a4.ts.net"),
+            "gran-pc-nest"
+        );
+        assert_eq!(NEST.wanted_name("nekotest"), "nekotest-nest");
+        assert_eq!(NEST.wanted_name(""), "nekoserver-nest");
+        assert_eq!(NEST.wanted_name("we$ird name"), "weirdname-nest");
+        assert_eq!(LIBRARY.wanted_name("gran-pc"), "gran-pc-library");
+        assert_eq!(LIBRARY.wanted_name(""), "nekoserver-library");
+        for machine in [NEST, LIBRARY] {
+            assert!(machine.wanted_name(&"a".repeat(80)).len() <= 63);
+        }
+    }
+
+    fn passes() -> Vec<Pass> {
+        Pass::list(&json!([
+            {"app": "jellyfin", "port": 8096, "target": "jellyfin:8096"},
+            {"app": "seerr", "port": 5055, "target": "seerr:5055"},
+        ]))
+    }
+
+    #[test]
+    fn only_plain_passes_are_taken() {
+        assert_eq!(passes().len(), 2);
+        let odd = json!([
+            {"app": "jellyfin", "port": 8096, "target": "jellyfin:8096 --funnel"},
+            {"app": "jellyfin", "port": 0, "target": "jellyfin:8096"},
+            {"app": "Jellyfin", "port": 8096, "target": "jellyfin:8096"},
+            {"app": "jellyfin", "port": 8096, "target": "jellyfin"},
+            {"app": "jellyfin", "port": 70000, "target": "jellyfin:8096"},
+        ]);
+        assert_eq!(Pass::list(&odd), vec![]);
+        assert_eq!(Pass::list(&json!(null)), vec![]);
+    }
+
+    #[test]
+    fn serving_changes_only_what_differs() {
+        let words =
+            |steps: Vec<Vec<String>>| steps.into_iter().map(|s| s.join(" ")).collect::<Vec<_>>();
+        // Nothing passed on yet: both are added, in the background (kept for good).
+        assert_eq!(
+            words(serve_steps(&json!({}), &passes())),
+            [
+                "serve --bg --tcp=8096 tcp://jellyfin:8096",
+                "serve --bg --tcp=5055 tcp://seerr:5055"
+            ]
+        );
+        // Already there: nothing to do, however Tailscale wrote the target.
+        let there = json!({"TCP": {"8096": {"TCPForward": "jellyfin:8096"},
+            "5055": {"TCPForward": "172.18.0.4:5055"}}});
+        assert!(serve_steps(&there, &passes()).is_empty());
+        // An app taken out: its port is closed, the others are left as they are.
+        let more = json!({"TCP": {"8096": {"TCPForward": "jellyfin:8096"},
+            "4533": {"TCPForward": "navidrome:4533"}}});
+        assert_eq!(
+            words(serve_steps(&more, &passes())),
+            [
+                "serve --tcp=4533 off",
+                "serve --bg --tcp=5055 tcp://seerr:5055"
+            ]
+        );
     }
 }

@@ -1,4 +1,6 @@
 //! Scheduled, GET-only local API audit. Never persists credentials or raw responses.
+//! Its one HTTP client (`call`) also serves the family library (nest/library.rs), which
+//! makes and removes family members' logins in the same apps.
 use crate::{
     backup,
     common::{self, Error, Result, MEDIA_APPS},
@@ -55,10 +57,15 @@ fn decoded_chunks(mut bytes: &[u8]) -> Result<Vec<u8>> {
 }
 /// A key the app does not (or no longer) accept: setup renews it, checks only report it.
 const REJECTED: &str = "API rejected the key";
+/// What was asked for is not there (404): a family member's login removed by hand in the
+/// app is gone already, which is what removing it wanted.
+pub(crate) const NOT_THERE: &str = "API: not there";
 fn success(code: Option<u16>) -> Result<()> {
     match code {
-        Some(200) => Ok(()),
+        // 204: a change Jellyfin made, with nothing to say.
+        Some(200 | 201 | 204) => Ok(()),
         Some(401 | 403) => Err(Error::new(REJECTED)),
+        Some(404) => Err(Error::new(NOT_THERE)),
         _ => Err(Error::new("API returned non-success status")),
     }
 }
@@ -67,13 +74,19 @@ fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
     let Some((header, key)) = auth else {
         return Ok(String::new());
     };
-    if !["X-Api-Key", "X-Emby-Token"].contains(&header)
+    if !["X-Api-Key", "X-Emby-Token", "X-ND-Authorization"].contains(&header)
         || key.is_empty()
         || !key.bytes().all(|b| b.is_ascii_graphic())
     {
         return Err(Error::new("Invalid local credential"));
     }
-    let mut headers = format!("{header}: {key}\r\n");
+    // Navidrome's session token goes in its own header, as a bearer token.
+    let bearer = if header == "X-ND-Authorization" {
+        "Bearer "
+    } else {
+        ""
+    };
+    let mut headers = format!("{header}: {bearer}{key}\r\n");
     if header == "X-Emby-Token" {
         // Jellyfin 12 no longer reads a key from X-Emby-Token alone (401); it wants
         // it in the MediaBrowser Authorization header. Older Jellyfin takes either.
@@ -114,17 +127,39 @@ fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Optio
     }
 }
 fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
+    call(app, "GET", endpoint, auth, None)
+}
+/// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
+/// when one is given; its JSON answer, or null for an answer with nothing in it.
+pub(crate) fn call(
+    app: &str,
+    method: &str,
+    endpoint: &str,
+    auth: Option<(&str, &str)>,
+    body: Option<&Value>,
+) -> Result<Value> {
     if !endpoint.starts_with('/') || endpoint.starts_with("//") || endpoint.contains(['\r', '\n']) {
         return Err(Error::new("Invalid local endpoint"));
+    }
+    if !["GET", "POST", "PUT", "DELETE"].contains(&method) {
+        return Err(Error::new("Invalid local method"));
     }
     let port = port(app)?;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut request=format!("GET {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer-MediaHealth\r\n");
+    let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer\r\n");
     request.push_str(&auth_headers(auth)?);
+    let sent = body.map(Value::to_string).unwrap_or_default();
+    if body.is_some() {
+        request.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            sent.len()
+        ));
+    }
     request.push_str("\r\n");
+    request.push_str(&sent);
     stream.write_all(request.as_bytes())?;
     let (bytes, header_end) = read_answer(&mut stream, start)?;
     let end = header_end.ok_or_else(|| Error::new("Incomplete HTTP response"))?;
@@ -169,6 +204,9 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
         }
         raw.to_vec()
     };
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
     serde_json::from_slice(&body).map_err(Into::into)
 }
 fn arr_key(data: &Path, app: &str) -> Option<String> {
@@ -451,7 +489,7 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     }
     Ok(true)
 }
-fn encoded(value: &str) -> String {
+pub(crate) fn encoded(value: &str) -> String {
     value
         .bytes()
         .map(|b| {
@@ -527,7 +565,7 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
 /// Jellyfin's own NekoServer key (`secrets/jellyfin-readiness.key`, written by setup);
 /// Seerr's saved link to this server only as a fallback. Jellyfin alone never needs
 /// Seerr. Same rules as `media_readiness.jellyfin_key` in Python.
-fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
+pub(crate) fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
     let own = common::safe(&data.join("secrets/jellyfin-readiness.key"))
         .ok()
         .filter(|p| p.is_file())
@@ -1111,6 +1149,8 @@ mod tests {
     #[test]
     fn a_rejected_key_is_told_apart_from_other_errors() {
         assert!(success(Some(200)).is_ok());
+        assert!(success(Some(204)).is_ok());
+        assert_eq!(success(Some(404)).unwrap_err().to_string(), NOT_THERE);
         for code in [401, 403] {
             assert_eq!(success(Some(code)).unwrap_err().to_string(), REJECTED);
         }
@@ -1291,6 +1331,10 @@ mod split_tests {
             "{jellyfin}"
         );
         assert!(jellyfin.ends_with("Token=\"abc123\"\r\n"), "{jellyfin}");
+        assert_eq!(
+            auth_headers(Some(("X-ND-Authorization", "abc123"))).unwrap(),
+            "X-ND-Authorization: Bearer abc123\r\n"
+        );
         for (header, key) in [
             ("Cookie", "abc123"),
             ("X-Api-Key", ""),

@@ -197,7 +197,7 @@ pub fn room(path: &Path) -> Result<(u64, u64)> {
 /// only), else this server's own address as before. (address, Tailscale name, whether
 /// it is the nest's own machine.)
 pub fn reached_at(place: &Place) -> (String, String, bool) {
-    reached_from(&super::machine::status(), &place.settings["host"])
+    reached_from(&super::machine::NEST.status(), &place.settings["host"])
 }
 
 fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {

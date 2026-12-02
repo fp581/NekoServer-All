@@ -360,7 +360,7 @@ const MEDIA_FIELDS: [&str; 11] = [
 /// Kit's USB key and passphrase, and the nest's tidy-up. Not passed on, 2.0.0-beta.2's
 /// page could not make a slot ("Give the slot a name", with the name typed in) nor pair,
 /// save or restore on a real server: only its tests, which call the page directly, worked.
-const NEST_FIELDS: [&str; 22] = [
+const NEST_FIELDS: [&str; 37] = [
     "name",
     "quota_gb",
     "login",
@@ -385,6 +385,24 @@ const NEST_FIELDS: [&str; 22] = [
     "path",
     // Which nest this home's request is for, or "new" (docs/AFTER-2.0.md idea 5).
     "nest",
+    // The family library (nest/library.rs): a family member, their Tailscale login,
+    // what they may see and how much they may stream and ask for; the owner's filter of
+    // the titles, and the titles marked.
+    "member",
+    "email",
+    "libraries",
+    "way",
+    "streams",
+    "quality_mbps",
+    "movies_week",
+    "seasons_week",
+    "search",
+    "genre",
+    "rating",
+    "year_from",
+    "year_to",
+    "items",
+    "mark",
 ];
 /// The request the control service gets: only the fields it knows, plus who is asking.
 /// `local` is decided here, never taken from the page.
@@ -1022,6 +1040,14 @@ fn control(
             "nest-machine-sign-in" => "nest_machine_sign_in",
             "nest-browse" => "nest_browse",
             "nest-forget" => "nest_forget",
+            // The family library (nest/library.rs).
+            "nest-library" => "nest_library",
+            "nest-library-sign-in" => "nest_library_sign_in",
+            "nest-library-add" => "nest_library_add",
+            "nest-library-change" => "nest_library_change",
+            "nest-library-remove" => "nest_library_remove",
+            "nest-library-find" => "nest_library_find",
+            "nest-library-mark" => "nest_library_mark",
             _ => return Err("E40"),
         },
         _ => return Err("E42"),
@@ -2516,7 +2542,12 @@ mod split_tests {
         // The page code (nest/page.rs) reads request["..."]; a field not in NEST_FIELDS
         // never reaches it from a real browser, though its own tests (which call it
         // directly) pass: 2.0.0-beta.2's slots and the first "Look inside" (no "path").
-        let page = include_str!("nest/page.rs");
+        // The family library's requests are read in nest/library.rs.
+        let page = [
+            include_str!("nest/page.rs"),
+            include_str!("nest/library.rs"),
+        ]
+        .concat();
         let read: std::collections::BTreeSet<&str> = page
             .split("request[\"")
             .skip(1)
