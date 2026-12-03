@@ -1007,22 +1007,24 @@ class DocsTests(unittest.TestCase):
         self.assertNotIn('Four drives', text)
         self.assertIn('Once you start, it first lists what it found on this computer', text)
         self.assertIn('opens again', text)
-        install = text[text.index('## Install') : text.index('Then the setup wizard shows')]
+        install_start = text.index('## Install\n')
+        review_start = text.index('### Choose apps and review the plan\n')
+        install = text[install_start:review_start]
         # The useful part first; the details of each Linux folded away after it.
-        self.assertLess(install.index('That\'s it'), install.index('<details>'))
+        self.assertLess(install.index('sudo bash install.sh'), install.index('<details>'))
         self.assertLess(install.index('<details>'), install.index('pacman -Syu'))
         self.assertLess(install.index('<details>'), install.index('dnf makecache'))
         self.assertIn('> **First, in your router, reserve that address', text)
         # The questions in the order setup asks them: the PIN, then the phone, the home
         # network, and the backup password last.
-        steps = text[text.index('Then the setup wizard shows') : text.index('### Two ways to follow')]
+        steps = text[review_start : text.index('### Two ways to follow')].lower()
         order = [
             steps.index(words)
             for words in (
                 'where to store your apps and files',
-                'dashboard PIN',
+                'dashboard pin',
                 'set up your phone',
-                'Uses your home network',
+                'uses your home network',
                 'backup password',
                 'first checkup',
             )
