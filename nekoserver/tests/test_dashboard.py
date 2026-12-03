@@ -593,6 +593,22 @@ class FanAndLightControlTests(unittest.TestCase):
         for name, text in {**units, dashboard.SERVICE: web}.items():
             self.assertTrue(text.startswith('[Unit]\nDescription=NekoServer '), name)
 
+    def test_the_download_vpns_folder_is_writable_only_with_the_download_apps(self):
+        # The Apps page keeps the VPN file through the control service: without its folder
+        # in ReadWritePaths the file could not be kept ("Read-only file system").
+        on = dashboard.control_units(self.code, False, data=Path('/srv/n'), vpn=True)[dashboard.CONTROL]
+        off = dashboard.control_units(self.code, False, data=Path('/srv/n'), vpn=False)[dashboard.CONTROL]
+        self.assertIn(' -/srv/n/secrets/download-vpn\n', on)
+        self.assertNotIn('download-vpn', off)
+        self.assertNotIn(' -/srv/n/secrets\n', on)  # never the whole secrets folder
+        # Setup makes the folder before the service starts, and only with the download apps.
+        source = (ROOT / 'modules/dashboard.py').read_text()
+        run = source[source.index('def run(ctx):') :]
+        self.assertLess(run.index('ensure_directory(vpn_folder(data), 0o700)'), run.index('start_services('))
+        config = {'media_apps': {'movies': True, 'movies_downloads': True}, 'media': {'services': ['qbittorrent']}}
+        self.assertTrue(dashboard.downloads_on(config))
+        self.assertFalse(dashboard.downloads_on({'media_apps': {'movies': True, 'movies_downloads': False}}))
+
     def test_switches_are_checked(self):
         cfg = {'dashboard': {'port': 8787}}
         self.assertEqual(dashboard.control_options(cfg), (True, True))
