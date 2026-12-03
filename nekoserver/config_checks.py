@@ -179,7 +179,8 @@ def check_weekly_copy(opts):
 SETTINGS_BEYOND_TEMPLATE = {
     '': (
         *('locations', 'placement', 'drives', 'media_apps', 'install', 'acceptance_scope'),
-        # setup's own notes: installer.RETENTION_REVIEWED, CHANNEL_REVIEWED, existing_page.ASKED and COPIES
+        # setup's own notes: KNOWN_STEPS, installer.RETENTION_REVIEWED, existing_page.ASKED and
+        # COPIES, and "channel_reviewed", which settings files set up before 1.2.0 still hold
         *(
             'profile_steps_known',
             'retention_reviewed',
@@ -265,38 +266,13 @@ def _time(value):
 # Where a settings file records the template's profiles as last merged into it: a step
 # listed there but missing from your own profile was taken out on purpose and stays out.
 KNOWN_STEPS = 'profile_steps_known'
-# Settings files made before that record existed (before 0.39.5): the release each step
-# joined the template's profiles, so a step the file's release already had (and you took
-# out) stays out. Steps added later are found through the record instead.
-STEP_ADDED = {
-    'account_credentials': (0, 21, 0),
-    'accounts': (0, 21, 0),
-    'capacity': (0, 22, 0),
-    'tailscale': (0, 22, 0),
-    'gateway_tailnet': (0, 22, 0),
-    'hardware_video': (0, 24, 1),
-    'desktop': (0, 28, 7),
-}
-RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
 
 
-def made_with(config):
-    """The numbers of the release whose template the settings file was made from
-    ("project_name": "NekoServer v2.0.0-beta.2" gives (2, 0, 0)), or None."""
-    match = RELEASE.search(str(config.get('project_name', '')))
-    return tuple(int(n) for n in match.groups()) if match else None
-
-
-def new_step(step, known, release):
-    """The step is new to this settings file (not one you took out): the file's record says
-    it was not offered yet, or without a record, the file's release came before the step."""
-    if known is not None:
-        return step not in known
-    # Without a record (a file made before 0.39.5): only the steps in STEP_ADDED came later
-    # than the oldest supported template; a step added after this release is in the record.
-    # A file that names no release (written by hand) is taken as it is.
-    added = STEP_ADDED.get(step)
-    return added is not None and release is not None and release < added
+def new_step(step, known):
+    """The step is new to this settings file (not one you took out): the file's record of
+    the template's steps (`known`) does not list it. A file without a record (written by
+    hand) is taken as it is."""
+    return known is not None and step not in known
 
 
 def insert_after_neighbour(mine, template, step):
@@ -306,11 +282,11 @@ def insert_after_neighbour(mine, template, step):
     mine.insert(place, step)
 
 
-def merge_profile(name, own, steps, known, release):
+def merge_profile(name, own, steps, known):
     """One profile: the template's new steps added to your list, in their place."""
     lines = []
     for step in steps:
-        if step not in own and new_step(step, known, release):
+        if step not in own and new_step(step, known):
             insert_after_neighbour(own, steps, step)
             lines.append(
                 f'Settings: the step "{step}" (new since your settings were made) is added to the {name} profile'
@@ -329,11 +305,11 @@ def merge_profiles(config, template):
     if not isinstance(mine, dict):
         return [], False
     record = config.get(KNOWN_STEPS) if isinstance(config.get(KNOWN_STEPS), dict) else {}
-    release, lines = made_with(config), []
+    lines = []
     for name, steps in theirs.items():
         if isinstance(steps, list) and isinstance(mine.get(name, []), list):
             known = record.get(name) if isinstance(record.get(name), list) else None
-            lines += merge_profile(name, mine.setdefault(name, []), steps, known, release)
+            lines += merge_profile(name, mine.setdefault(name, []), steps, known)
     updated = {name: list(steps) for name, steps in theirs.items() if isinstance(steps, list)}
     changed = bool(lines) or updated != record
     config[KNOWN_STEPS] = updated
@@ -347,5 +323,5 @@ def expected_steps(config, template):
     record = config.get(KNOWN_STEPS) if isinstance(config.get(KNOWN_STEPS), dict) else {}
     known = record.get('full') if isinstance(record.get('full'), list) else None
     full = template.get('profiles', {}).get('full', []) if isinstance(template.get('profiles'), dict) else []
-    wanted = [s for s in full if s in mine or new_step(s, known, made_with(config))]
+    wanted = [s for s in full if s in mine or new_step(s, known)]
     return wanted + [s for s in mine if s not in wanted]

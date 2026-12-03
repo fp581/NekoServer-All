@@ -438,19 +438,26 @@ class DashboardPageTests(unittest.TestCase):
         )
         self.assertEqual((hottest, unread, one), (71.5, None, 55))
 
-    def test_a_curve_from_before_keeps_its_sensor_and_a_save_never_sends_fan_links(self):
+    def test_a_saved_curve_keeps_its_sensors_and_a_save_never_sends_fan_links(self):
         # A save never sends fan links: links taken when the card was drawn would undo a
         # later Detect fans run.
         temps = [{'id': 'cpu', 'value': 50}, {'id': 'gpu', 'value': 60}]
-        old = {'mode': 'curve', 'sensor': 'gpu', 'points': [[30, 20], [80, 100]], 'fans': ['f1'], 'min': 30}
-        [draft, new] = page(('draftFrom', [old, temps]), ('draftFrom', [None, temps]))
+        saved = {
+            'mode': 'curve',
+            'sensors': ['gpu'],
+            'hysteresis': 0,
+            'points': [[30, 20], [80, 100]],
+            'fans': ['f1'],
+            'min': 30,
+        }
+        [draft, new] = page(('draftFrom', [saved, temps]), ('draftFrom', [None, temps]))
         self.assertEqual((draft['sensors'], draft['hysteresis']), (['gpu'], 0))
         self.assertNotIn('fans', draft)
         self.assertEqual((new['sensors'], new['hysteresis'], new['mode']), (['cpu'], 2, 'auto'))
         draft['sensors'] = ['gpu', 'cpu']
         [setting] = page(('settingFrom', draft))
         self.assertEqual(setting['sensors'], ['gpu', 'cpu'])
-        self.assertEqual(setting['sensor'], 'gpu', 'a control service from before reads this one')
+        self.assertNotIn('sensor', setting)
         self.assertNotIn('fans', setting)
 
     def fans(self):

@@ -24,7 +24,6 @@ it got, so a power cut at any point is put right at the next start):
    (kept on the SSD), so the server is back on the release it had."""
 
 import argparse
-import contextlib
 import errno
 import http.client
 import json
@@ -566,21 +565,12 @@ def tidy(work, journal=JOURNAL, keep_logs=KEEP_LOGS):
     return removed
 
 
-# The units a release added, with that release. An upgrade record written by a release
-# before 0.46.3 has no list of the units it found (`units` in its record), so a way back
-# from there takes these out by name when the release put back is older than theirs: a
-# newer unit left behind (the dashboard socket) would hold the older dashboard's port.
-ADDED_SINCE = {'nekoserver-dashboard.socket': (0, 46, 3)}
-
-
-def units_before(saved, previous, units=None):
-    """The units that were there before the upgrade: the record's own list, or, for a
-    record without one, every installed unit but those a release newer than `previous`
-    added (ADDED_SINCE)."""
+def units_before(saved, units=None):
+    """The units that were there before the upgrade: the list its record holds. A record
+    without one (a damaged file) counts every installed unit, so nothing is removed."""
     if isinstance(saved.get('units'), list):
         return set(saved['units'])
-    older = (numbers(previous.name) or (0, 0, 0))[:3]
-    return {u.name for u in installed_units(units) if ADDED_SINCE.get(u.name, (0, 0, 0)) <= older}
+    return {u.name for u in installed_units(units)}
 
 
 BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
@@ -772,7 +762,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     finished it."""
     saved = record('going_back', journal)
     config = json.loads(settings_path(settings).read_text())
-    removed, stuck = added_units(units_before(saved, previous))
+    removed, stuck = added_units(units_before(saved))
     for name in removed:
         out(f'Removed {name}: the newer release added it')
     if stuck:
@@ -786,8 +776,8 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
             'sudo python3 upgrade.py resume  to put the release back. App updates and the monthly check wait until then.'
         )
         return 2
-    with newer_runtimes_hidden(ssd(config) / 'installer/runtime', previous.name):
-        problem = setup_problem(setup, previous, settings, account, log_file)
+    show_hidden(ssd(config) / 'installer/runtime')
+    problem = setup_problem(setup, previous, settings, account, log_file)
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
@@ -813,45 +803,19 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     return 2
 
 
-HIDDEN = '.going-back'  # the end of a runtime copy's name while the way back hides it
+# The upgrade tool of a 1.2 release moves the newer release's runtime copy to a hidden
+# name, with a link at its own name, while its way back runs the older setup. A way back
+# cut off then leaves both behind, and every later setup of that release would refuse the
+# link ("Refusing symlink path"); show_hidden puts the copy back.
+HIDDEN = '.going-back'  # the end of a hidden runtime copy's name
 
 
-@contextlib.contextmanager
-def newer_runtimes_hidden(home, previous):
-    """While the previous release's setup runs: the runtime copies of newer releases in
-    `home` (installer/runtime) are moved to a hidden name, with a link left at their own
-    name. The guard of an older release (capabilities.newer_installed) knows nothing of
-    the upgrade's record: seeing the services still pointing at the newer runtime, it
-    would stop the way back with "this server already runs ...". The guard and the
-    cleanup after setup count only real folders, never links, while every service the
-    newer setup wrote still finds its program through the link.
-    Afterwards each copy gets its own name back, as before; one hidden when the power was
-    cut is put back first."""
-    import native_runtime
-
-    show_hidden(home)
-    floor = native_runtime.release_number(previous)
-    hidden = []
-    try:
-        for folder in native_runtime.release_folders(home) if floor else []:
-            if native_runtime.release_number(folder.name) > floor:
-                aside = folder.with_name('.' + folder.name + HIDDEN)
-                folder.rename(aside)
-                hidden.append(folder)
-                folder.symlink_to(aside.name)
-        yield
-    finally:
-        show_hidden(home, hidden)
-
-
-def show_hidden(home, folders=None):
-    """Give each hidden runtime copy in `home` its own name back (all of them, or those of
-    `folders`): the link at that name goes, the folder moves back."""
+def show_hidden(home):
+    """Give each hidden runtime copy in `home` (installer/runtime) its own name back: the
+    link at that name goes, the folder moves back."""
     found = [p for p in home.glob('.v*' + HIDDEN) if p.is_dir() and not p.is_symlink()] if home.is_dir() else []
     for aside in found:
         folder = aside.with_name(aside.name[1 : -len(HIDDEN)])
-        if folders is not None and folder not in folders:
-            continue
         if folder.is_symlink():
             folder.unlink()
         if not folder.exists():
@@ -913,10 +877,9 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     without this, the next start would put the older release back over their install.
     `by_hand` (a person's setup run just ended): the release the server had before counts
     too, which is what a failed way back asks for. Says so and returns True; otherwise
-    changes nothing. A runtime copy the way back hid (newer_runtimes_hidden) gets its own
-    name back with the record, even when the way back was cut off early (a power cut,
-    `systemctl stop`): otherwise the link would stay at the copy's name for good and every
-    later setup of that release would refuse it ("Refusing symlink path")."""
+    changes nothing. A runtime copy a 1.2 release's way back hid gets its own name back
+    with the record (show_hidden), also when that way back was cut off early (a power
+    cut, `systemctl stop`)."""
     saved = saved or read(journal)
     if saved is None or saved.get('phase') == 'downloading':
         return False

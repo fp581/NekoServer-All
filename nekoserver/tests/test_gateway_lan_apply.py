@@ -59,7 +59,6 @@ class ApplyLanTests(unittest.TestCase):
             'validate_caddy': note('validate_caddy'),
             'ensure_directory': note('ensure_directory'),
             'set_aside': lambda aside: [],
-            'move_unit_copies': lambda: [],
             'atomic_write': note('atomic_write'),
             'atomic_json': note('atomic_json'),
             'configure_cloud_origin': note('configure_cloud_origin'),

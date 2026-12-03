@@ -329,36 +329,15 @@ class InstallerFlowTests(unittest.TestCase):
             installer._execute(self.args(module='storage'), self.root)
         return '\n'.join(said), json.loads(self.config.read_text())
 
-    def test_a_beta_channel_from_before_1_0_0_moves_to_stable_once(self):
-        # "stable" is the default. Settings files from before 1.0.0 say "beta" (the template
-        # did), so the upgrade's setup run moves them, without a question, once.
+    def test_the_release_channel_in_the_settings_is_kept(self):
+        # "stable" is the template's; a "beta" the owner chose stays, run after run.
         self.assertEqual(json.loads((ROOT / 'config.json').read_text())['maintenance']['nekoserver_channel'], 'stable')
         config = json.loads(self.config.read_text())
-        config.pop(installer.CHANNEL_REVIEWED, None)
         config['maintenance']['nekoserver_channel'] = 'beta'
         self.config.write_text(json.dumps(config))
-        said, saved = self.run_setup_unattended()
-        self.assertEqual(saved['maintenance']['nekoserver_channel'], 'stable')
-        self.assertIs(saved[installer.CHANNEL_REVIEWED], True)
-        self.assertIn('offered stable NekoServer releases only from now on', said)
-        self.assertIn('press Join the beta on the dashboard\'s Updates page', said)
-        # The owner then sets "beta" again: setup again (and the next upgrade's) keeps it.
-        saved['maintenance']['nekoserver_channel'] = 'beta'
-        self.config.write_text(json.dumps(saved))
         for _ in range(2):
             said, saved = self.run_setup_unattended()
             self.assertEqual(saved['maintenance']['nekoserver_channel'], 'beta')
-            self.assertNotIn('offered stable NekoServer releases only', said)
-
-    def test_a_stable_channel_is_left_as_it_is(self):
-        config = json.loads(self.config.read_text())
-        config.pop(installer.CHANNEL_REVIEWED, None)
-        config['maintenance']['nekoserver_channel'] = 'stable'
-        self.config.write_text(json.dumps(config))
-        said, saved = self.run_setup_unattended()
-        self.assertEqual(saved['maintenance']['nekoserver_channel'], 'stable')
-        self.assertNotIn('offered stable NekoServer releases only', said)
-        self.assertIs(saved[installer.CHANNEL_REVIEWED], True)
 
     def test_backup_counts_at_an_earlier_default_are_never_lowered_without_asking(self):
         # An older settings file may hold 14 nightly backups and 8 weekly database copies,

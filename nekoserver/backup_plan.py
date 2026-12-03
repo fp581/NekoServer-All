@@ -27,7 +27,7 @@ from pathlib import Path
 
 import placement
 from modules import app_backup, host_backup, photo_backup, storage
-from neko_common import SHARED, job_times, media_group, media_services, music_backed_up
+from neko_common import SHARED, job_times, media_group, media_services, music_backed_up, photo_schedule
 
 DEFAULT, LEAST, MOST = app_backup.KEEP_DEFAULT, app_backup.KEEP_LEAST, app_backup.KEEP_MOST
 # The backups the 1-to-7 count applies to: (what is counted, their folder on the backup drive).
@@ -255,7 +255,7 @@ def table(config, held=None):
     if media_group(config, 'photos'):
         often = (
             weekly(times)
-            if photos.get('backup_schedule', 'weekly') == 'weekly'
+            if photo_schedule(config) == 'weekly'
             else f"every {photos.get('archive_interval_minutes', 360)} minutes"
         )
         row(

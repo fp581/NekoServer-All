@@ -12,6 +12,7 @@ from neko_common import (
     atomic_json,
     atomic_write,
     fetch,
+    photo_schedule,
     release_rank,
     safe_path,
 )
@@ -605,7 +606,7 @@ def ssd_jobs(config, modules):
         jobs += [('nekoserver-media-health.service', code, 'media-health', False)]
     if 'photo_preservation' in modules:
         jobs += [('nekoserver-immich-db-backup.service', code, 'preservation', True)]
-        if config.get('photos', {}).get('backup_schedule') != 'weekly':
+        if photo_schedule(config) != 'weekly':
             jobs += [('nekoserver-photo-preservation.service', code, 'preservation', True)]
     if 'host_backup' in modules:
         jobs += [('nekoserver-host-backup.service', code, 'host-snapshot', False)]

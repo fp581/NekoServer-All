@@ -633,32 +633,6 @@ impl Lighting {
             .collect();
         Ok((client, named))
     }
-    /// Choices saved under older naming schemes (name and description; name, description
-    /// and raw location; serial only when no other device had it) move to each device's
-    /// lasting name. A name several devices shared gives its choice to all of them.
-    fn adopt_legacy(&mut self, named: &[(String, openrgb::Device)]) {
-        let devices = named.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>();
-        let earlier = openrgb::earlier_identities(&devices);
-        let current = named.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>();
-        for ((key, _), olds) in named.iter().zip(&earlier) {
-            if self.chosen.get(key).is_some() {
-                continue;
-            }
-            // The newest earlier name is the most specific one, so it is tried first.
-            if let Some(want) = olds
-                .iter()
-                .rev()
-                .find_map(|old| self.chosen.get(old).cloned())
-            {
-                self.chosen[key] = want;
-            }
-        }
-        if let Some(map) = self.chosen.as_object_mut() {
-            map.retain(|k, _| {
-                current.contains(&k.as_str()) || !earlier.iter().flatten().any(|o| o == k)
-            });
-        }
-    }
     fn devices(&mut self) -> Option<&Vec<(String, openrgb::Device)>> {
         let fresh = self
             .devices
@@ -667,8 +641,7 @@ impl Lighting {
         if !fresh {
             self.devices = self.ask().ok().map(|(_, named)| (Instant::now(), named));
             if let Some((_, named)) = self.devices.take() {
-                let _ = self.migrate(&named); // kept for the next look when it can't be saved
-                                              // A device that was reset or reconnected shows something else again.
+                // A device that was reset or reconnected shows something else again.
                 if !self.all_showing(&named) {
                     self.pending = true;
                 }
@@ -682,9 +655,6 @@ impl Lighting {
     /// missing for now (still starting, unplugged) keeps it pending.
     fn apply(&mut self, only: Option<&str>) -> std::io::Result<()> {
         let (mut client, named) = self.ask()?;
-        // Names moved from an older scheme are saved before anything counts as done.
-        self.migrate(&named)
-            .map_err(|_| std::io::Error::other("Lighting names couldn't be saved"))?;
         let wanted = self
             .chosen
             .as_object()
@@ -708,19 +678,6 @@ impl Lighting {
         }
         Ok(())
     }
-    /// Move choices saved under earlier names, and save that at once: otherwise they
-    /// could work until a restart renumbers a device, and then be lost.
-    fn migrate(&mut self, named: &[(String, openrgb::Device)]) -> Result<()> {
-        let before = self.chosen.clone();
-        self.adopt_legacy(named);
-        if before != self.chosen {
-            if let Err(e) = self.save() {
-                self.chosen = before;
-                return Err(e);
-            }
-        }
-        Ok(())
-    }
     /// Every device with a saved choice shows it now.
     fn all_showing(&self, named: &[(String, openrgb::Device)]) -> bool {
         named
@@ -728,7 +685,6 @@ impl Lighting {
             .all(|(key, d)| self.chosen.get(key).is_none_or(|want| shows(d, want)))
     }
     fn status(&mut self) -> Value {
-        self.devices(); // may move choices saved under older names
         let chosen = self.chosen.clone();
         match self.devices() {
             Some(named) => json!({
@@ -3251,9 +3207,8 @@ mod tests {
         let (port, seen) = openrgb::tests::fake_server(devices, Duration::ZERO);
         let board = fans::tests::Board::new("twins");
         let s = service(&board, None, port);
-        // A choice saved under the oldest naming scheme, for both sticks at once, goes to
-        // each of them.
-        s.lights.lock().unwrap().chosen = json!({"Vengeance · Desk strip": {"color": "#00ff00"}});
+        s.lights.lock().unwrap().chosen =
+            json!({"Vengeance · Desk strip · I2C: address 0x58": {"color": "#00ff00"}});
         let status = answer(&s, &json!({"op": "status"}));
         let keys = status["lights"]["devices"]
             .as_array()
@@ -3268,7 +3223,8 @@ mod tests {
                 "Vengeance · Desk strip · I2C: address 0x59"
             ]
         );
-        assert_eq!(status["lights"]["devices"][1]["chosen"]["color"], "#00ff00");
+        assert_eq!(status["lights"]["devices"][0]["chosen"]["color"], "#00ff00");
+        assert!(status["lights"]["devices"][1]["chosen"].is_null());
         // Now each stick has its own colour, and only that stick is sent it.
         seen.lock().unwrap().clear();
         let r = answer(
@@ -3279,7 +3235,6 @@ mod tests {
         let chosen = s.lights.lock().unwrap().chosen.clone();
         assert_eq!(chosen[&keys[0]]["color"], "#00ff00");
         assert_eq!(chosen[&keys[1]]["color"], "#0000ff");
-        assert!(chosen.get("Vengeance · Desk strip").is_none());
         thread::sleep(Duration::from_millis(300)); // the last packets have no answer
         let sent = seen
             .lock()
@@ -3522,10 +3477,10 @@ mod tests {
         );
     }
 
-    /// A choice saved under a /dev/hidraw path moves to the device's
-    /// lasting name (its serial number), and keeps working when the path changes.
+    /// A device with a serial number is named by it, not by its /dev/hidraw path, so its
+    /// choice keeps working when the path changes.
     #[test]
-    fn lighting_saved_under_a_changing_path_moves_to_the_serial() {
+    fn lighting_follows_the_serial_when_the_path_changes() {
         let modes = [("Direct", 0)];
         let keyboard =
             |path| openrgb::tests::device_full("Keyboard", "KB7731A", path, &modes, 2, false);
@@ -3534,13 +3489,11 @@ mod tests {
         let board = fans::tests::Board::new("hidraw");
         let s = service(&board, None, port);
         s.lights.lock().unwrap().chosen =
-            json!({"Keyboard · Desk strip · HID: /dev/hidraw5": {"color": "#123456"}});
+            json!({"Keyboard · Desk strip · serial KB7731A": {"color": "#123456"}});
         let status = answer(&s, &json!({"op": "status"}));
         let device = &status["lights"]["devices"][0];
         assert_eq!(device["key"], "Keyboard · Desk strip · serial KB7731A");
         assert_eq!(device["chosen"]["color"], "#123456");
-        let chosen = s.lights.lock().unwrap().chosen.clone();
-        assert_eq!(chosen.as_object().unwrap().len(), 1, "{chosen}");
         // After a restart the same keyboard is /dev/hidraw2: same name, same colour.
         let (port, _) =
             openrgb::tests::fake_server(vec![keyboard("HID: /dev/hidraw2")], Duration::ZERO);
@@ -3635,40 +3588,6 @@ mod tests {
         dark.colors = vec![[0, 0, 0]; 2];
         assert!(shows(&dark, &json!({"off": true, "color": "#ff0080"})));
         assert!(!shows(&device(), &json!({"off": true})));
-    }
-
-    /// Two different devices with the same serial string: an older naming scheme named
-    /// them by their i2c place, the current one by serial. Choices saved under the older
-    /// scheme must follow.
-    #[test]
-    fn lighting_saved_by_0_27_2_moves_to_the_serial_names() {
-        let modes = [("Direct", 0)];
-        let stick =
-            |name, place| openrgb::tests::device_full(name, "SAME5678", place, &modes, 2, false);
-        let devices = vec![
-            stick("Vengeance", "I2C: /dev/i2c-1, address 0x58"),
-            stick("Dominator", "I2C: /dev/i2c-1, address 0x59"),
-        ];
-        let (port, _) = openrgb::tests::fake_server(devices, Duration::ZERO);
-        let board = fans::tests::Board::new("v272");
-        let s = service(&board, None, port);
-        s.lights.lock().unwrap().chosen = json!({
-            "Vengeance · Desk strip · I2C: i2c, address 0x58": {"color": "#111111"},
-            "Dominator · Desk strip · I2C: i2c, address 0x59": {"color": "#222222"},
-        });
-        let status = answer(&s, &json!({"op": "status"}));
-        let shown = status["lights"]["devices"].as_array().unwrap();
-        assert_eq!(shown[0]["key"], "Vengeance · Desk strip · serial SAME5678");
-        assert_eq!(shown[0]["chosen"]["color"], "#111111");
-        assert_eq!(shown[1]["chosen"]["color"], "#222222");
-        let mut l = s.lights.lock().unwrap();
-        assert_eq!(l.chosen.as_object().unwrap().len(), 2, "{}", l.chosen);
-        assert!(l.apply(None).is_ok(), "every saved light found");
-        let saved = common::json(&board.0.join("config/lights.json"), 100000);
-        assert_eq!(
-            saved["Dominator · Desk strip · serial SAME5678"]["color"],
-            "#222222"
-        );
     }
 
     /// RGB switched off in setup: OpenRGB is never asked or changed, even when one is
@@ -4276,32 +4195,6 @@ mod review_extra_tests {
 #[cfg(test)]
 mod review_rgb_extra_tests {
     use super::*;
-    #[test]
-    fn review_startup_apply_persists_migrated_lighting_names() {
-        let b = fans::tests::Board::new("review-rgb-startup");
-        let config = b.0.join("config");
-        fs::create_dir_all(&config).unwrap();
-        let body = openrgb::tests::device_full(
-            "Keyboard",
-            "KB7731A",
-            "HID: /dev/hidraw5",
-            &[("Direct", 0)],
-            2,
-            false,
-        );
-        let (port, _) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
-        let old = json!({"Keyboard · Desk strip · HID: /dev/hidraw5":{"color":"#123456"}});
-        common::atomic_json(&config.join("lights.json"), &old).unwrap();
-        let mut lighting = Lighting::new(old, port, config.clone());
-        lighting.apply(None).unwrap();
-        let saved = common::json(&config.join("lights.json"), 100000);
-        assert!(
-            saved
-                .get("Keyboard · Desk strip · serial KB7731A")
-                .is_some(),
-            "migration only in memory; saved={saved}"
-        );
-    }
     #[test]
     fn review_restarted_openrgb_is_reconfigured_even_after_an_earlier_success() {
         let b = fans::tests::Board::new("review-rgb-restart");

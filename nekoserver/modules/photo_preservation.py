@@ -2,7 +2,7 @@
 
 import native_runtime
 import os, subprocess
-from neko_common import RESUME_TIMEOUT, VERSION, SYSTEMD_UNITS
+from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, VERSION, SYSTEMD_UNITS
 from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
 
@@ -162,7 +162,7 @@ def run(ctx):
         raise RuntimeError('photos.database_keep must be a whole number from 0 to 520')
     guard = native_runtime.backup_guard(cfg)
     base = command_line(binary, guard, data, media, age, archive, keep)
-    schedule = opts.get('backup_schedule', 'legacy')
+    schedule = opts.get('backup_schedule', PHOTO_SCHEDULE_DEFAULT)
     if schedule not in ('legacy', 'weekly'):
         raise RuntimeError('Invalid photo backup schedule')
     if schedule == 'weekly':

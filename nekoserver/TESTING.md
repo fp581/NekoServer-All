@@ -161,12 +161,8 @@ answers are kept; the older release's kept copy stays in its own folder under
 `/srv/nekoserver/installer/releases/`; the upgrade runs the profile the server was set up
 with; every installed service runs the new release; the dashboard answers with the new
 version and no alert; the settings keep each job's own time (a server from before 0.48.0
-has no `backup_times`); `/etc/nekoserver-backups/upgrade.json` is removed at the end. A
-server from before 1.0.0 moves from the `beta` channel to `stable` once, without a question,
-and setup says so: `Updates: this server is offered stable NekoServer releases only from now
-on (stable is the default since 1.0.0). To be offered betas again, press Join the beta on the
-dashboard's Updates page, NekoServer tab`; a server already on
-`stable` is left as it is. With the check made to fail: the release you had is put back and
+has no `backup_times`); `/etc/nekoserver-backups/upgrade.json` is removed at the end; the release channel in the
+settings is kept. With the check made to fail: the release you had is put back and
 checked. An upgrade from a release older than the previous one (0.47.9, say) is still
 wanted, and was not run in the 1.0 round. Evidence: the upgrade log in
 `installer/upgrades/`, `systemctl show` of the services, `maintenance.nekoserver_channel`
@@ -380,8 +376,8 @@ Tests: `a_copy_is_published_only_when_stream_disk_and_source_checksums_agree` (r
 first and rolls back to that snapshot; a NekoServer upgrade keeps the previous release's
 copy on the SSD (`kept_release`, `upgrade.py:169`) and is refused without it
 (`upgrade_held`, `upgrade.py:537`); the way back (`go_back`, `upgrade.py:613`) is checked
-before it is called done, and runtime copies it hid get their names back
-(`show_hidden`, `upgrade.py:689`). Tests:
+before it is called done, and runtime copies a 1.2 release's way back hid get their names
+back (`show_hidden`). Tests:
 `a_rollback_puts_back_only_what_its_run_saved` (runtime/src/maintenance.rs:6808),
 `a_rollback_puts_back_earlier_images_docker_no_longer_has` (runtime/src/maintenance.rs:7615),
 `rollback_with_encryption_restores_the_left_out_config_files` (runtime/src/maintenance.rs:6026),
@@ -480,10 +476,8 @@ exists under `tests/` today:
 - `tests/fixtures/request_folder_cases.json`: the folders a request may land in (used by `tests/test_seerr_folders.py`).
 - `tests/fixtures/cardset/records/`: backup-card records, good and hostile, as the card tool reads them (used by `tests/test_neko_restore.py`).
 - `tests/golden/before-0.48.0/`: what setup writes for a settings file from before 0.48.0 (`tests/test_golden_units.py`; `tests/golden/README.md`).
-- `tests/old_release_guard_0479.py`: the old-release guard exactly as 0.47.9 shipped it, for the way-back test.
 - Older settings shapes are built inline in test code, not kept as files: settings from
   before 0.48.0 without `backup_times` (`tests/test_backup_times.py:95`, `:380`, `:458`),
-  0.46.3's upgrade record without a units list (`upgrade.py:475`, `tests/test_upgrade.py`),
   pre-0.18 settings without switches (`installer.py:251`), NAS settings in
   `tests/test_network_storage.py`, drive moves in `tests/test_migrate.py`.
 - Manifests and journals are also inline: monthly `manifest.json` and resume journals in

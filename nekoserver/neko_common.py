@@ -2680,6 +2680,18 @@ BACKUP_TIMES = 'backup_times'
 WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 DAILY_DEFAULT = '04:15'  # the media apps' snapshot; the other nightly jobs keep their distance from it
 WEEKLY_DAY_DEFAULT, WEEKLY_DEFAULT = 'Sun', '03:00'  # the USB copy of the photos and Nextcloud files
+# How the photo originals and Immich's database are copied (photos.backup_schedule):
+# "weekly", one weekly job before the USB copy, or "legacy", an archive every few minutes
+# and a nightly database copy. A settings file without the switch gets the template's.
+PHOTO_SCHEDULE_DEFAULT = 'weekly'
+
+
+def photo_schedule(config):
+    """The photo backup schedule the settings choose (PHOTO_SCHEDULE_DEFAULT when unset)."""
+    photos = config.get('photos')
+    return photos.get('backup_schedule', PHOTO_SCHEDULE_DEFAULT) if isinstance(photos, dict) else PHOTO_SCHEDULE_DEFAULT
+
+
 MONTHLY_DEFAULT = '02:30'  # the monthly check on the 1st, and the weekly app updates
 # How far from the daily time each nightly job starts (minutes), so they never start in
 # the same minute: the music copy first, then the app snapshot, then this PC's own

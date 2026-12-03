@@ -2129,8 +2129,9 @@ class StaleProfileTests(unittest.TestCase):
     def setUp(self):
         self.template = json.loads((installer.ROOT / 'config.json').read_text())
         self.old = json.loads(json.dumps(self.template))
-        self.old['project_name'] = 'NekoServer v0.23.1'
         full = self.old['profiles']['full']
+        # The record of the steps the file's own template had: all but the two added since.
+        self.old['profile_steps_known'] = {'full': [s for s in full if s not in ('desktop', 'hardware_video')]}
         for step in ('desktop', 'hardware_video', 'samba'):  # samba: taken out by its owner
             full.remove(step)
 

@@ -311,16 +311,13 @@ pub fn parse_device(index: u32, body: &[u8]) -> Option<Device> {
     })
 }
 
-/// The oldest name lighting choices were saved under (name and description), from before
-/// identical devices were told apart. Read only to move old choices to today's names.
-pub fn legacy_identity(d: &Device) -> String {
+/// A device's name and description: the start of its lasting name (`identities`).
+fn name_and_description(d: &Device) -> String {
     format!("{} · {}", d.name, d.description)
 }
 /// A serial number that really tells devices apart: not empty, not a placeholder
-/// ("0000", "Default string"…), and not shared with another device.
-/// `same_name_only`: count a clash only between devices with the same name (today's
-/// naming); the previous naming counted it between any devices.
-fn serial_checked<'a>(d: &'a Device, all: &[Device], same_name_only: bool) -> Option<&'a str> {
+/// ("0000", "Default string"…), and not shared with another device of the same name.
+fn serial_checked<'a>(d: &'a Device, all: &[Device]) -> Option<&'a str> {
     let serial = d.serial.trim();
     let placeholder = serial.len() < 4
         || serial
@@ -338,10 +335,7 @@ fn serial_checked<'a>(d: &'a Device, all: &[Device], same_name_only: bool) -> Op
     // the same serial string can come and go without renaming this one.
     let shared = all
         .iter()
-        .filter(|o| {
-            o.serial.trim() == serial
-                && (!same_name_only || legacy_identity(o) == legacy_identity(d))
-        })
+        .filter(|o| o.serial.trim() == serial && name_and_description(o) == name_and_description(d))
         .count()
         > 1;
     (!placeholder && !shared).then_some(serial)
@@ -383,50 +377,21 @@ fn numbered(base: Vec<String>) -> Vec<String> {
 /// and description, plus a usable serial number or else a stable connection place.
 /// Devices that still look the same are numbered in the order OpenRGB lists them.
 pub fn identities(devices: &[Device]) -> Vec<String> {
-    identities_with(devices, true)
-}
-fn identities_with(devices: &[Device], same_name_only: bool) -> Vec<String> {
     numbered(
         devices
             .iter()
             .map(|d| {
-                match serial_checked(d, devices, same_name_only)
+                match serial_checked(d, devices)
                     .map(|s| format!("serial {s}"))
                     .or_else(|| stable_location(d))
                 {
-                    Some(p) => format!("{} · {p}", legacy_identity(d)),
-                    None => legacy_identity(d),
+                    Some(p) => format!("{} · {p}", name_and_description(d)),
+                    None => name_and_description(d),
                 }
             })
             .collect(),
     )
 }
-/// The names older naming schemes kept lighting under, for each device, oldest first:
-/// name and description; then that plus the raw location or serial; then a serial only
-/// when no other device at all has it, else the stable location.
-pub fn earlier_identities(devices: &[Device]) -> Vec<[String; 3]> {
-    let v1 = numbered(
-        devices
-            .iter()
-            .map(|d| {
-                match [&d.location, &d.serial]
-                    .into_iter()
-                    .find(|v| !v.trim().is_empty())
-                {
-                    Some(p) => format!("{} · {}", legacy_identity(d), p.trim()),
-                    None => legacy_identity(d),
-                }
-            })
-            .collect(),
-    );
-    let v2 = identities_with(devices, false);
-    devices
-        .iter()
-        .zip(v1.into_iter().zip(v2))
-        .map(|(d, (v1, v2))| [legacy_identity(d), v1, v2])
-        .collect()
-}
-
 /// The colour shown when a device is set to `color` at `brightness` percent.
 pub fn dimmed(color: [u8; 3], brightness: u8) -> [u8; 3] {
     let scale = |c: u8| ((c as u32 * brightness.min(100) as u32 + 50) / 100) as u8;
@@ -756,13 +721,6 @@ pub mod tests {
                 "Hub · Desk strip",
             ]
         );
-        let earlier = earlier_identities(&devices);
-        assert_eq!(earlier[0][0], "Vengeance · Desk strip");
-        assert_eq!(
-            earlier[0][1],
-            "Vengeance · Desk strip · I2C: /dev/i2c-1, address 0x58"
-        );
-        assert_eq!(earlier[5][1], "Keyboard · Desk strip · HID: /dev/hidraw5");
     }
 
     #[test]

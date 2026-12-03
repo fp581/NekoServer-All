@@ -22,12 +22,7 @@ The upgrade that works:
 
 - Setup's first page reads `Review this NekoServer update` and `From <old> to <new>`, and the
   saved answers are kept.
-- A server from before 1.0.0 moves from the `beta` channel to `stable` once, without a question,
-  and setup says: `Updates: this server is offered stable NekoServer releases only from now on
-  (stable is the default since 1.0.0). To be offered betas again, set "nekoserver_channel":
-  "beta" under "maintenance" in my-config.json and run setup again`
-  (`test_a_beta_channel_from_before_1_0_0_moves_to_stable_once`, tests/test_installer_flow.py);
-  a server already on `stable` is left as it is (`test_a_stable_channel_is_left_as_it_is`,
+- The release channel in the settings is kept (`test_the_release_channel_in_the_settings_is_kept`,
   tests/test_installer_flow.py); a server that chose no channel is offered stable releases only
   (`a_server_that_chose_no_channel_is_offered_stable_releases_only`, runtime/src/updates.rs).
 
@@ -58,9 +53,9 @@ The upgrade whose check fails:
 - The release you had is put back and checked before it is called done
   (`test_a_failed_setup_or_check_puts_the_release_you_had_back`, tests/test_upgrade.py:325;
   `test_putting_the_release_back_is_checked_before_it_is_called_done`, tests/test_upgrade.py:632).
-- 0.47.9's own guard lets the way back run (`test_the_old_release_guard_lets_the_way_back_run_its_setup`,
-  tests/test_upgrade.py:403; the guard as shipped: tests/old_release_guard_0479.py).
-- A runtime copy hidden by a way back that was cut off gets its name back when the record
+- The previous release's own guard lets the way back run (`test_the_old_release_guard_lets_the_way_back_run_its_setup`,
+  tests/test_upgrade.py:403).
+- A runtime copy hidden by a 1.2 release's way back that was cut off gets its name back when the record
   is closed (`test_a_copy_hidden_by_a_cut_off_way_back_gets_its_name_back_when_the_record_is_closed`,
   tests/test_upgrade.py:772; B-0481-13); no later setup fails with `Refusing symlink path`.
 - The report says each ending as the dashboard reads it

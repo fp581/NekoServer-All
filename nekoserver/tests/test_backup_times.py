@@ -257,6 +257,21 @@ class TimersTests(unittest.TestCase):
         before = {k: v for k, v in settings().items() if k != 'backup_times'}
         self.assertEqual(acceptance_summary.scope_digest(before), acceptance_summary.scope_digest(dict(before)))
 
+    def test_settings_without_a_photo_schedule_get_the_weekly_one_everywhere(self):
+        """Setup fills in "weekly" (the template's) before any step runs, so every reader
+        of settings without the switch takes "weekly" too."""
+        import installer
+        import native_runtime
+
+        config = settings()
+        del config['photos']['backup_schedule']
+        self.assertEqual(neko_common.photo_schedule(config), 'weekly')
+        self.assertEqual(neko_common.photo_schedule({}), 'weekly')
+        jobs = [job[0] for job in native_runtime.ssd_jobs(config, {'photo_preservation'})]
+        self.assertNotIn('nekoserver-photo-preservation.service', jobs)
+        installer.old_switches_defaulted(config)
+        self.assertEqual(config['photos']['backup_schedule'], 'weekly')
+
 
 class SetupQuestionTests(unittest.TestCase):
     """The drives step asks the three times; Enter keeps the time shown."""

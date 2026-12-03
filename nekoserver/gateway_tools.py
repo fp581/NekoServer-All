@@ -565,24 +565,8 @@ def preflight(payloads, ledger, copy=LAN_RECORD):
 
 
 # Where the copy of a unit file is kept: never beside it. A copy in systemd's folder
-# names an old release, and the upgrade check of releases 0.46.0 to 0.46.2 counts it as a
-# service that does not run the new one, so every upgrade from those releases would fail.
+# would name an old release beside the units that run the new one.
 KEPT_UNITS = Path('/etc/nekoserver-backups/units-before')
-
-
-def move_unit_copies(units=SYSTEMD_UNITS, kept=KEPT_UNITS):
-    """The copies of unit files an earlier release's setup kept beside them, moved to
-    their own folder (KEPT_UNITS). The log lines."""
-    notes = []
-    for copy in sorted(Path(units).glob('nekoserver-*.before-*')):
-        if copy.is_symlink() or not copy.is_file():
-            continue
-        ensure_directory(kept, 0o700)
-        shutil.move(copy, Path(kept) / copy.name)
-        notes.append(
-            f'Gateway: the copy {copy} is kept at {Path(kept) / copy.name} now (systemd\'s folder holds units only)'
-        )
-    return notes
 
 
 def set_aside(paths, stamp=None, units=SYSTEMD_UNITS, kept_units=KEPT_UNITS):
@@ -751,7 +735,7 @@ def _apply_lan(config):
         ensure_directory(folder, 0o755)
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chown(state, user.pw_uid, user.pw_gid, follow_symlinks=False)
-    notes = set_aside(aside) + move_unit_copies()
+    notes = set_aside(aside)
     for p, content in payloads.items():
         atomic_write(p, content, 0o750 if p.name == native_runtime.NAME else 0o644)
     selinux_policy.relabel([code / native_runtime.NAME, state])

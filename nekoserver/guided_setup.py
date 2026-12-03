@@ -1387,11 +1387,10 @@ def jobs_moved(config, now, chosen):
     and Immich's database copy had times of their own; from "backup_times" they keep a
     fixed distance from the daily and weekly times (job_times). Each one `chosen` moves,
     in words ("the music copy moves from 03:45 to 22:30"), so nothing changes unsaid."""
-    from neko_common import BACKUP_TIMES, job_times
+    from neko_common import BACKUP_TIMES, job_times, photo_schedule
 
     after = job_times({**config, BACKUP_TIMES: chosen})
-    photos = config.get('photos', {})
-    weekly = isinstance(photos, dict) and photos.get('backup_schedule', 'legacy') == 'weekly'
+    weekly = photo_schedule(config) == 'weekly'
     database = 'photo_database_weekly' if weekly else 'photo_database'
     moved = []
     for job, words in (

@@ -5383,13 +5383,10 @@ function fanName(fan, names = fanNames()) {
 function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
-/* How far a curve's temperature must fall before its fan slows down: an older saved curve
-   has none (0); a new curve starts at 2 °C. */
+/* How far a curve's temperature must fall before its fan slows down: the saved curve's
+   own, or 2 °C for a new curve. */
 function savedHysteresis(s) {
-  if (numeric(s.hysteresis)) {
-    return clamp(s.hysteresis, 0, 10);
-  }
-  return s.mode === 'curve' ? 0 : 2;
+  return numeric(s.hysteresis) ? clamp(s.hysteresis, 0, 10) : 2;
 }
 /* The words before a curve's i-th temperature: "Follows", "Follows the hottest of", "and". */
 function sensorLabel(i, count) {
@@ -5398,13 +5395,13 @@ function sensorLabel(i, count) {
   }
   return count > 1 ? 'Follows the hottest of' : 'Follows';
 }
-/* The temperatures a saved curve follows: "sensors", or the one "sensor" of an older curve. */
+/* The temperatures a saved curve follows, or for a new curve the first one with a reading. */
 function curveSensors(s, temps) {
   const given = values(s.sensors).filter(id => typeof id === 'string' && id);
   if (given.length) {
     return [...new Set(given)].slice(0, MAX_CURVE_SENSORS);
   }
-  return [text(s.sensor, (temps.find(t => numeric(t.value)) || temps[0])?.id || '')];
+  return [(temps.find(t => numeric(t.value)) || temps[0])?.id || ''];
 }
 /* What a curve follows now: the hottest of its temperatures, none when any can't be
  * read (the control service runs the fan at full speed then). */
@@ -5448,7 +5445,6 @@ function settingFrom(draft) {
   if (draft.mode === 'curve') {
     Object.assign(setting, {
       sensors: [...draft.sensors],
-      sensor: draft.sensors[0],
       points: draft.points.map(p => [...p]),
       hysteresis: draft.hysteresis
     });

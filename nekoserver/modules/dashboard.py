@@ -19,6 +19,7 @@ from neko_common import (
     FINDING,
     MEDIA_GROUPS,
     media_services,
+    photo_schedule,
     verify_storage,
     APP_PORTS,
     DASHBOARD_DEFAULT_PORT,
@@ -750,7 +751,7 @@ def collector_settings(cfg, smart, interval=60):
     clean['photos'] = {
         'deploy_immich': immich_wanted(cfg),
         'archive_interval_minutes': cfg.get('photos', {}).get('archive_interval_minutes', 60),
-        'backup_schedule': cfg.get('photos', {}).get('backup_schedule', 'legacy'),
+        'backup_schedule': photo_schedule(cfg),
         # The USB drive now: checksum results made on another one are not shown as its own.
         'external_backup_uuid': cfg.get('photos', {}).get('external_backup_uuid', ''),
     }

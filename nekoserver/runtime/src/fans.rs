@@ -299,8 +299,6 @@ pub fn setting_json(s: &Setting) -> Value {
             hysteresis,
         } => {
             v["mode"] = json!("curve");
-            // "sensor" too, so an older page or runtime that knows only one sensor reads it.
-            v["sensor"] = json!(sensors.first());
             v["sensors"] = json!(sensors);
             v["hysteresis"] = json!(hysteresis);
             v["points"] = json!(points.iter().map(|(t, d)| [t, d]).collect::<Vec<_>>());
@@ -1114,7 +1112,7 @@ pub mod tests {
         .unwrap();
         let saved = setting_json(&new);
         assert_eq!(saved["sensors"], json!(["a", "b"]));
-        assert_eq!(saved["sensor"], "a", "still readable by a page from before");
+        assert!(saved.get("sensor").is_none());
         assert_eq!(setting_from(&saved).unwrap(), new);
         for bad in [
             json!({"mode":"curve","sensors":[],"points":[[30,20],[70,100]]}),
