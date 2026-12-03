@@ -479,6 +479,11 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Steam on your TV is set up by the tv or full profile with --apply')
         return
+    # Switched off is skipped before anything else: an option the person turned off is
+    # never reported as "not available on this system".
+    if switched_off(ctx.config):
+        ctx.log('Steam on your TV: switched off in setup; skipped')
+        return
     impossible = not_possible(ctx)
     if impossible:
         return impossible
@@ -593,6 +598,12 @@ def say_no_vulkan(ctx, vendors):
         + (" (NVIDIA needs its maker's driver, installed your Linux's own way)" if 'nvidia' in vendors else '')
         + '; installing Steam without a Vulkan driver package'
     )
+
+
+def switched_off(config):
+    """Whether the person switched Steam on your TV off (setup's first page saves it)."""
+    section = config.get('tv')
+    return isinstance(section, dict) and section.get('wanted') is False
 
 
 def left_out_by_choice(ctx):

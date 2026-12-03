@@ -187,3 +187,19 @@ class AutostartTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SwitchedOffTests(unittest.TestCase):
+    def test_switched_off_is_skipped_by_choice_even_without_a_desktop(self):
+        # An upgrade checks that every step that worked before still works: a switched-off
+        # option must stay "done" (skipped), never become "not available on this system".
+        ctx = Ctx({'tv': {'wanted': False}})
+        with mock.patch.object(tv, 'not_possible', side_effect=AssertionError('checked a desktop')):
+            self.assertIsNone(tv.run(ctx))
+        self.assertIn('Steam on your TV: switched off in setup; skipped', ctx.logs)
+
+    def test_switched_on_still_checks_the_pc(self):
+        ctx = Ctx({'tv': {'wanted': True}})
+        unavailable = {'status': 'unavailable', 'reason': 'No desktop on this PC'}
+        with mock.patch.object(tv, 'not_possible', return_value=unavailable):
+            self.assertEqual(tv.run(ctx), unavailable)
