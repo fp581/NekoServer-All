@@ -820,9 +820,13 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     let health = item["State"]["Health"]["Status"]
         .as_str()
         .unwrap_or("not_defined");
-    let network = item["NetworkSettings"]["Networks"]
-        .get("nekoserver-media")
-        .is_some();
+    let network = on_apps_network(item, &|id| {
+        let (code, raw) = common::command(&["docker", "inspect", id], 10).ok()?;
+        (code == 0)
+            .then(|| serde_json::from_str::<Value>(&raw).ok())
+            .flatten()
+            .and_then(|v| v.get(0).cloned())
+    });
     let mounts = array(&item["Mounts"])?;
     let appdata = own_data_mounted(app, mounts, &data.join(format!("appdata/{app}")));
     let expected_media = match app {
@@ -866,6 +870,26 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     Ok(
         json!({"result":if running&&health!="unhealthy"&&network&&appdata&&media_ok&&reachable {"pass"}else{"fail"},"container":item["State"]["Status"],"docker_health":health,"network":network,"appdata_mount":appdata,"media_mount":media_ok,"http_status":http_status}),
     )
+}
+/// The container is on the apps' network (nekoserver-media), itself or, for qBittorrent
+/// behind the download VPN, through the VPN container whose network it runs in
+/// (`network_mode: service:gluetun`; Docker shows it as "container:<id>"). `inspect`
+/// gives what `docker inspect` says of a container.
+fn on_apps_network(item: &Value, inspect: &dyn Fn(&str) -> Option<Value>) -> bool {
+    let on = |v: &Value| {
+        v["NetworkSettings"]["Networks"]
+            .get("nekoserver-media")
+            .is_some()
+    };
+    if on(item) {
+        return true;
+    }
+    item["HostConfig"]["NetworkMode"]
+        .as_str()
+        .and_then(|mode| mode.strip_prefix("container:"))
+        .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(inspect)
+        .is_some_and(|vpn| on(&vpn))
 }
 fn reachability(app: &str) -> Option<u16> {
     port(app).ok().and_then(answers)
@@ -1312,6 +1336,43 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod vpn_network_tests {
+    use super::*;
+    /// qBittorrent behind the download VPN has no network of its own: it is on the apps'
+    /// network through the VPN container's, which is asked; any other is not.
+    #[test]
+    fn qbittorrent_behind_the_vpn_is_on_the_apps_network_through_it() {
+        let on = json!({"NetworkSettings": {"Networks": {"nekoserver-media": {}}}});
+        let none = |_: &str| -> Option<Value> { panic!("nothing else is asked") };
+        assert!(on_apps_network(&on, &none));
+        let behind = json!({"HostConfig": {"NetworkMode": "container:4f1c2a9b"},
+            "NetworkSettings": {"Networks": {}}});
+        let asked = std::cell::RefCell::new(vec![]);
+        let vpn = |id: &str| {
+            asked.borrow_mut().push(id.to_string());
+            Some(on.clone())
+        };
+        assert!(on_apps_network(&behind, &vpn));
+        assert_eq!(*asked.borrow(), ["4f1c2a9b"]);
+        // The VPN container off the apps' network, or not found: not on it.
+        let elsewhere = |_: &str| Some(json!({"NetworkSettings": {"Networks": {"bridge": {}}}}));
+        assert!(!on_apps_network(&behind, &elsewhere));
+        assert!(!on_apps_network(&behind, &|_| None));
+        // Another network mode, or a name that is not a container's ID, is never followed.
+        for mode in [
+            "host",
+            "bridge",
+            "container:../x",
+            "container:",
+            "service:gluetun",
+        ] {
+            let item =
+                json!({"HostConfig": {"NetworkMode": mode}, "NetworkSettings": {"Networks": {}}});
+            assert!(!on_apps_network(&item, &none), "{mode}");
+        }
+    }
+}
 #[cfg(test)]
 mod status_line_tests {
     use super::*;

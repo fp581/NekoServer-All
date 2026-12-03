@@ -68,7 +68,31 @@
       "cap_drop",
       "cap_add",
       "read_only"
-    ]
+    ],
+    "vpn": {
+      "_about": "The one exception to the rules above: the download VPN (DOWNLOAD-VPN.md). In qBittorrent's own Compose project only, the service `service` may add the capabilities `cap_add` (none of the others) and have the device `devices` (gluetun needs them for its VPN tunnel and its firewall), bind the files of the download VPN's folder read-only, and also be known on the apps' network by the app's name (`alias`), so Sonarr, Radarr and Lidarr reach qBittorrent where they always did. qBittorrent then has `network_mode` and no network or port of its own. Any other app or service asking for these is refused.",
+      "app": "qbittorrent",
+      "service": "gluetun",
+      "network_mode": "service:gluetun",
+      "alias": "qbittorrent",
+      "cap_add": ["NET_ADMIN"],
+      "devices": ["/dev/net/tun"]
+    }
+  },
+  "download_vpn": {
+    "_about": "Downloads through a VPN (DOWNLOAD-VPN.md). The VPN file, and the OpenVPN login when there is one, are kept root-only in `folder` on the app SSD, never in the settings file: `wireguard` or `openvpn`, `user` and `password`, and `control` (what gluetun's control server lets the dashboard ask). `choice` is the dashboard's switch, which wins over \"download_vpn\" under \"media\" in the settings. `report` is what was set up last (download_vpn.py writes it, the collector reads it). gluetun's control server is published on 127.0.0.1:`control_port`; its HTTP proxy, for Prowlarr's searches, is gluetun:`proxy_port` on the apps' network. The dashboard's changes are made by `service`.",
+    "folder": "secrets/download-vpn",
+    "wireguard": "wg0.conf",
+    "openvpn": "custom.ovpn",
+    "user": "openvpn_user",
+    "password": "openvpn_password",
+    "control": "control.toml",
+    "choice": "choice.json",
+    "report": "reports/download-vpn.json",
+    "control_port": 8190,
+    "proxy_port": 8888,
+    "max_file_bytes": 32768,
+    "service": "nekoserver-download-vpn.service"
   },
   "writers": ["docker.socket", "docker.service", "smbd.service", "smb.service", "nekoserver-gateway-lan.service"],
   "usb_keeps": {

@@ -226,9 +226,12 @@ def app_ports(apps):
     return {app: app_port(app) for app in apps}
 
 
-# Local ports already taken: every app, Immich's restore test (2284) and the private
-# Tailscale addresses (8442-8448). The dashboard (8787 by default) must avoid them all.
-APP_PORTS = frozenset({*(port for _, _, port in APPS.values()), 2284, *range(8442, 8449)})
+# Local ports already taken: every app, Immich's restore test (2284), the private
+# Tailscale addresses (8442-8448) and the download VPN's control server (shared.json
+# "download_vpn" "control_port"). The dashboard (8787 by default) must avoid them all.
+APP_PORTS = frozenset(
+    {*(port for _, _, port in APPS.values()), 2284, *range(8442, 8449), SHARED['download_vpn']['control_port']}
+)
 DASHBOARD_DEFAULT_PORT = 8787
 # The optional AI assistant (modules/assistant.py, ASSISTANT.md): Ollama, on this PC
 # only (127.0.0.1), asked by the dashboard's Ask Neko page. Its port is not in
@@ -2037,7 +2040,8 @@ def without_network(base, what):
     """Services whose running container has no network at all. A start that failed while
     Docker set up its networking (a port in use, say) can leave the container that way,
     and Docker 29 goes on starting it without one: the app runs, but nothing can reach it.
-    No NekoServer app runs without a network."""
+    No NekoServer app runs without a network: qBittorrent behind the download VPN runs in
+    the VPN container's (network_mode "container:..."), which is no network of its own."""
     docker = list(base[: base.index('compose')]) if 'compose' in base else ['docker']
     lost = []
     for row in compose_rows(base, what):
@@ -2045,7 +2049,13 @@ def without_network(base, what):
             continue
         try:
             shown = subprocess.run(
-                [*docker, 'inspect', '--format', '{{len .NetworkSettings.Networks}}', row.get('ID') or row.get('Name')],
+                [
+                    *docker,
+                    'inspect',
+                    '--format',
+                    '{{len .NetworkSettings.Networks}} {{.HostConfig.NetworkMode}}',
+                    row.get('ID') or row.get('Name'),
+                ],
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -2053,7 +2063,8 @@ def without_network(base, what):
             )
         except (OSError, subprocess.SubprocessError):
             continue
-        if shown.returncode == 0 and shown.stdout.strip() == '0':
+        count, _, mode = shown.stdout.strip().partition(' ')
+        if shown.returncode == 0 and count == '0' and not mode.startswith('container:'):
             lost.append(row.get('Service'))
     return sorted(name for name in lost if name)
 

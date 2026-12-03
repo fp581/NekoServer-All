@@ -219,6 +219,26 @@ EXTRAS = (
         'shows how much memory each model needs before you choose one.',
         'installs': (),
     },
+    # Downloads through a VPN (download_vpn.py): off until switched on, also on a server
+    # set up before. Offered with the download apps only; the dashboard can switch it too.
+    {
+        'id': 'download_vpn',
+        'section': 'media',
+        'key': 'download_vpn',
+        'part': 'extras',
+        'on_default': False,
+        'needs': ('movies_downloads', 'music_downloads'),
+        # The two it needs have the same title: said once, with the cards they are in.
+        'needs_said': 'Also find and download new ones (in Movies and shows, or in Music)',
+        'step': 'media',
+        'title': 'Downloads through a VPN',
+        'explanation': "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your "
+        'home address; with the VPN down, qBittorrent downloads nothing. Your other apps are not changed. Setup asks '
+        "for your provider's WireGuard or OpenVPN file.",
+        'small': 'Needs a paid VPN plan that allows torrents: free plans usually forbid them. Streaming in Jellyfin '
+        'still uses your home address.',
+        'installs': (),
+    },
     # Family Nest: read everywhere through neko_common.nest_enabled. Off until
     # switched on, also on a server set up before (an upgrade changes nothing).
     {
@@ -297,9 +317,16 @@ def extra_chosen(config, extra):
 
 def extra_state(config, extra):
     """Whether this extra is on: its saved answer; with none, what a server set up
-    before has (`on_default`), or what a new server is offered (`new_default`)."""
+    before has (`on_default`), or what a new server is offered (`new_default`). The
+    download VPN: the dashboard's switch, when it was used, wins (download_vpn.py)."""
     import neko_common
 
+    if extra['id'] == 'download_vpn':
+        import download_vpn
+
+        choice = download_vpn.dashboard_choice(config['data_mount']) if config.get('data_mount') else None
+        if choice is not None:
+            return choice
     chosen = extra_chosen(config, extra)
     if not chosen and not neko_common.server_exists(config) and not extra.get('new_default', extra['on_default']):
         return False
@@ -317,6 +344,13 @@ def states(config):
     return {extra['id']: extra_state(config, extra) for extra in EXTRAS}
 
 
+def counts(now, extra_id):
+    """The extra counts as on for another that needs it: switched on, and what it needs
+    itself on too (finding and downloading films counts only with Movies and shows on)."""
+    extra = EXTRA_BY_ID[extra_id]
+    return now[extra_id] and (not extra.get('needs') or any(counts(now, other) for other in extra['needs']))
+
+
 def settle(config):
     """Every extra saved as it stands (the first page was gone through): from here on
     each one has an answer, so no step asks about it."""
@@ -325,13 +359,15 @@ def settle(config):
         # A switch inside a card keeps its own answer while its card is off: it counts
         # again when the card is switched back on.
         needed = not extra.get('under') and extra.get('needs')
-        set_extra(config, extra, now[extra['id']] and (not needed or any(now[other] for other in extra['needs'])))
+        set_extra(
+            config, extra, now[extra['id']] and (not needed or any(counts(now, other) for other in extra['needs']))
+        )
 
 
 def offered(config, extra):
     """The extra can be switched on: what it needs (one of them) is on."""
     now = states(config)
-    return not extra.get('needs') or any(now[other] for other in extra['needs'])
+    return not extra.get('needs') or any(counts(now, other) for other in extra['needs'])
 
 
 # ---- the review before anything is installed ("Ready to install NekoServer")
@@ -360,6 +396,7 @@ ASKED_DURING = {
     'notifications': 'your ntfy notification address: the address your phone subscribes to for server alerts',
     'heartbeat': 'the check-in address of your outage service',
     'assistant': 'which AI model to use',
+    'download_vpn': "where the file from your VPN provider is, when none is kept yet (and its login, if it asks for one)",
     'phone': 'signing in to Tailscale, and setting up your phone',
     # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
     'family_nest': 'whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
@@ -408,7 +445,7 @@ def review(config):
         if extra['part'] in ('extras', 'storage') and now[extra['id']] and offered(config, extra)
     ]
     left_out = left_out_titles(now)
-    asked = [words for key, words in ASKED_DURING.items() if key not in now or now[key]]
+    asked = [words for key, words in ASKED_DURING.items() if key not in now or counts(now, key)]
     if neko_common.media_group(config, 'downloads'):
         # Only with the download apps: asking for sources needs Prowlarr running.
         asked.append(SOURCES_ASKED)

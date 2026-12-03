@@ -53,6 +53,7 @@ class PageTests(Base):
                 ('extras', 'Send alerts to my phone'),
                 ('extras', 'Warn me if the server stops checking in'),
                 ('extras', 'Add a local AI assistant'),
+                ('extras', 'Downloads through a VPN'),
                 ('extras', 'Family Nest - backups with family'),
                 ('storage', 'My media and backup drives are in a NAS (a storage device on my home network)'),
                 ('storage', 'Backup cards'),
@@ -90,6 +91,7 @@ class PageTests(Base):
                 'notifications': False,
                 'heartbeat': False,
                 'assistant': False,
+                'download_vpn': False,
                 'family_nest': False,
                 'network_storage': False,
                 'backup_cards': False,
@@ -254,7 +256,7 @@ class TerminalTests(Base):
         # The extras after the apps are one line until they are asked for, so the first
         # question is not pushed two screens down.
         self.assertNotIn(' [ ]  7. A TV connected to this PC', said)
-        self.assertTrue(any(line.startswith('More options (7 to 13): a TV, phone alerts') for line in said), said)
+        self.assertTrue(any(line.startswith('More options (7 to 14): a TV, phone alerts') for line in said), said)
         self.assertIn('  Switched on: none.', said)
         self.assertIn('=== Ready to install NekoServer ===', said)
         self.assertIn('  - Jellyfin: movies & shows', said)
@@ -285,9 +287,9 @@ class TerminalTests(Base):
         self.assertEqual(saved['notifications'], {'wanted': True})
 
     def test_no_stops_and_a_wrong_line_is_said(self):
-        started, asked, said, saved = self.run_page('14', 'no')
+        started, asked, said, saved = self.run_page('15', 'no')
         self.assertFalse(started)
-        self.assertIn('Type the number of a line (1 to 13), press Enter to go on, or type no to stop.', said)
+        self.assertIn('Type the number of a line (1 to 14), press Enter to go on, or type no to stop.', said)
         self.assertNotIn('=== Ready to install NekoServer ===', said)
         self.assertEqual(saved, settings())  # nothing was saved
         # On the review, Enter alone approves nothing, and no stops with nothing saved.

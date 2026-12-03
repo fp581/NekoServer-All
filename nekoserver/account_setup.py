@@ -13,7 +13,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 import account_store as store
-from neko_common import app_port, local_opener, occ_json, photo_library, safe_path
+from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path
 
 ARR = {
     app: (version, app_port(app))
@@ -592,6 +592,30 @@ def nextcloud(client, entry, config):
 QUARANTINED = ('immich', 'nextcloud')
 
 
+VPN = SHARED['compose']['vpn']
+
+
+def door(project, value):
+    """The container that publishes the app's page (`value`: `docker inspect` of the app's
+    own). qBittorrent behind the download VPN runs in the VPN container's network
+    ("container:<id>"), which publishes its page: that one, checked to be this project's
+    own VPN container, running."""
+    mode = str(value.get('HostConfig', {}).get('NetworkMode', ''))
+    if project != VPN['app'] or not mode.startswith('container:'):
+        return value
+    vpn = mode.split(':', 1)[1]
+    check(re.fullmatch(r'[a-f0-9]{12,64}', vpn))
+    found = json.loads(docker(['inspect', vpn]))
+    check(isinstance(found, list) and len(found) == 1)
+    labels = found[0].get('Config', {}).get('Labels', {})
+    check(
+        found[0].get('State', {}).get('Running') is True
+        and labels.get('com.docker.compose.project') == 'neko-' + project
+        and labels.get('com.docker.compose.service') == VPN['service']
+    )
+    return found[0]
+
+
 def verify_project(config, app, quarantined=False):
     """Prove the local port belongs to this managed app before sending a secret; returns
     that port. Normally the app's own fixed port. With `quarantined` (the weekly update's
@@ -635,7 +659,7 @@ def verify_project(config, app, quarantined=False):
         else root / {'nextcloud': 'appdata/nextcloud/html'}.get(project, 'appdata/' + project)
     )
     check(any(m.get('Type') == 'bind' and m.get('Source') == str(expected) for m in value.get('Mounts', [])))
-    bindings = value.get('HostConfig', {}).get('PortBindings', {})
+    bindings = door(project, value).get('HostConfig', {}).get('PortBindings', {})
     port = 80 if project == 'nextcloud' else store.APPS[project][1]
     ports = bindings.get(str(port) + '/tcp')
     check(isinstance(ports, list) and len(ports) == 1 and ports[0].get('HostIp') == '127.0.0.1')

@@ -41,6 +41,7 @@ CONNECTING = 'Connecting your apps'
 ALERTS = 'Alerts on your phone'
 YOUR_MEDIA = 'Media you already have'
 NEST = 'Family Nest'
+VPN = 'Downloads through a VPN'
 
 # The questions. For each:
 #   title   the question itself
@@ -311,6 +312,34 @@ Q = {
         'send': 'Save',
         'skip': '',
         'skip_label': 'Later',
+    },
+    # ---- downloads through a VPN (download_vpn.py)
+    'vpn_file': {
+        'screen': VPN,
+        'title': 'Where is the file from your VPN provider?',
+        'hint': 'On your VPN provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) '
+        'for one server, save it on this PC, and give where it is, for example /home/you/Downloads/vpn.conf. '
+        'Setup keeps a copy that only the system can read. Skipped, the VPN stays off; you can add the file '
+        'on the dashboard later.',
+        'kind': 'text',
+        'send': 'Use this file',
+        'skip': '',
+        'skip_label': 'Later',
+    },
+    'vpn_user': {
+        'screen': VPN,
+        'title': 'What is the username for this VPN file?',
+        'hint': 'Your OpenVPN file asks for a username and password. Many providers give special ones for this '
+        '(called "service credentials" or "manual setup"), not the ones you sign in to their website with.',
+        'kind': 'text',
+        'send': 'Next',
+    },
+    'vpn_password': {
+        'screen': VPN,
+        'title': 'And its password?',
+        'hint': 'Kept with the VPN file, readable only by the system.',
+        'kind': 'secret',
+        'send': 'Save',
     },
     # ---- alerts
     'alert_arrived': {

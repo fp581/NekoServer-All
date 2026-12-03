@@ -69,6 +69,8 @@ CHECKED = {
         SSD_ONLY,
     ],
     'cloud-resume': [('backup', 'cloud_resume'), ('backup', 'resume_paused'), ('backup', 'coordinate_data'), SSD_ONLY],
+    # Setup's VPN file kept on the app SSD (DOWNLOAD-VPN.md).
+    'download-vpn': [('download_vpn', 'keep_command'), SSD_ONLY],
     'control': [('control', 'run'), ('apps', 'finish_restarts_when_free'), ('apps', 'shared_lock'), GUARD],
 }
 # The weekly job also writes to the USB drive: that drive has its own check.

@@ -394,7 +394,7 @@ def show_first_page(config, output, more=False):
         chosen = [extra['title'] for _, extra, on in folded if on]
         output(
             f'More options ({folded[0][0]} to {folded[-1][0]}): a TV, phone alerts, an outage warning, an AI '
-            'assistant, a Family Nest, a NAS, backup cards. Type m to see them.'
+            'assistant, downloads through a VPN, a Family Nest, a NAS, backup cards. Type m to see them.'
         )
         output('  Switched on: ' + (', '.join(chosen) if chosen else 'none') + '.')
     return explanations.shown()
@@ -429,7 +429,7 @@ def switched(config, extras, answer, output):
             return None
         extra = extras[int(token) - 1]
         if not explanations.offered(config, extra):
-            names = ' or '.join(e['title'] for e in extras if e['id'] in extra['needs'])
+            names = extra.get('needs_said') or ' or '.join(e['title'] for e in extras if e['id'] in extra['needs'])
             output(f'"{extra["title"]}" needs one of these switched on first: {names}.')
             return None
         changes[extra['id']] = not now[extra['id']]

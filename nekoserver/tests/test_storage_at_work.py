@@ -22,6 +22,8 @@ WRITE = {
     'nekoserver-app-resume.service',
     'nekoserver-cards.service',
     'nekoserver-drive-return.service',
+    # The download VPN switched on or off on the dashboard: it sets qBittorrent up again.
+    'nekoserver-download-vpn.service',
     'nekoserver-favourite-shows.service',
     'nekoserver-host-backup.service',
     'nekoserver-system-update@.service',
