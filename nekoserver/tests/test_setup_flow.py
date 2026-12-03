@@ -153,6 +153,14 @@ class SetupWindowTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_current_step_number_counts_the_same_list_as_its_total(self):
+        steps = [
+            {'id': 'tv', 'status': 'unavailable', 'title': 'TV'},
+            {'id': 'dashboard', 'status': 'running', 'title': 'Dashboard', 'packages': [], 'notes': []},
+        ]
+        state = {**self.choose(), 'phase': 'running', 'current': 'dashboard', 'steps': steps, 'total': 1}
+        self.assertEqual(self.page([state])['now'][0], 'Step 2 of 2')
+
     def choose(self):
         extras = [
             {'id': name, 'title': name, 'explanation': '', 'installs': [], 'on': True}

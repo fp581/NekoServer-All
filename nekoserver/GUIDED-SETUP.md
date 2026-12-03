@@ -45,7 +45,7 @@ How to answer:
 
 ### 1. Getting the PC ready (no questions, 5 to 15 minutes)
 
-Setup first installs the programs the apps need, and then builds NekoServer's own background program.
+Setup prepares the packages the apps need and checks for a prebuilt NekoServer runtime that matches this release. It builds the runtime locally if the prebuilt copy is unavailable or fails verification.
 
 - The terminal shows a lot of text. You don't need to read it.
 - On Arch, the whole system is updated first.
@@ -83,13 +83,13 @@ These switches are your answer: no step asks "do you want this?" again. Where a 
 3. The app passwords ([step 6](#6-app-passwords)).
 4. The review, **Ready to install NekoServer**. It lists the apps that will be installed, the extras, what is left out, what is always set up, where your apps and files are kept, and what setup still stops to ask you.
 
-**Nothing is installed or mounted before you approve the review.** One button starts it, **Install selected apps**. In the terminal, type `yes`; `back` returns to the first page; Enter alone approves nothing.
+**The selected apps are set up after you approve the review.** The system packages were prepared before the questions began. Select **Install selected apps** in the window or type `yes` in the terminal. Type `back` to return to the first page. Enter alone leaves the review unapproved.
 
 On a PC that already has NekoServer, setup says so before this page: which release is set up and where, or that a setup was cut off and at which step. It then offers the choices that apply: continue, review this update, change apps or settings, or restore from a backup.
 
 ### 3. Your drives
 
-The drives are chosen right after the first page, before anything is installed. First, a word on the three media groups of the first page, because they decide which places setup asks for.
+You choose the drives after selecting the apps and before approving the review. Your choices on the first page determine which folders setup asks about.
 
 #### The media apps: three groups, a yes or no each
 

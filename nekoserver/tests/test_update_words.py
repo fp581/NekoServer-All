@@ -98,13 +98,13 @@ class SecondRunWindowWordsTests(unittest.TestCase):
         self.assertEqual(again['note'], explanations.CHOOSE_NOTE_AGAIN)
         self.assertNotIn('installed yet', again['intro'] + again['note'])
 
-    def test_a_first_install_keeps_its_words(self):
+    def test_a_first_install_names_the_next_page_and_when_apps_are_set_up(self):
         first = self.review(False)
         self.assertEqual(
             first['intro'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Read what setup will do, then press the button.',
+            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your choices before continuing.',
         )
         self.assertEqual(
             first['note'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. The next page shows what will be set up.',
+            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose where to keep your apps and files.',
         )
