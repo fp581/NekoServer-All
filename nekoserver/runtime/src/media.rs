@@ -113,7 +113,16 @@ fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Optio
         }
     }
 }
-fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
+pub(crate) fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
+    request("GET", app, endpoint, auth)
+}
+/// A POST without a body that asks the app to do something (Jellyfin's "scan this
+/// library"): its answer is "204 No Content", or 200.
+pub(crate) fn post(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<()> {
+    request("POST", app, endpoint, auth).map(|_| ())
+}
+/// The answer to a GET or a body-less POST, read as JSON (null for no content).
+fn request(method: &str, app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
     if !endpoint.starts_with('/') || endpoint.starts_with("//") || endpoint.contains(['\r', '\n']) {
         return Err(Error::new("Invalid local endpoint"));
     }
@@ -122,7 +131,10 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut request=format!("GET {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer-MediaHealth\r\n");
+    let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer-MediaHealth\r\n");
+    if method == "POST" {
+        request.push_str("Content-Length: 0\r\n");
+    }
     request.push_str(&auth_headers(auth)?);
     request.push_str("\r\n");
     stream.write_all(request.as_bytes())?;
@@ -136,6 +148,9 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
         .is_complete()
     {
         return Err(Error::new("Incomplete HTTP response"));
+    }
+    if method == "POST" && response.code == Some(204) {
+        return Ok(Value::Null);
     }
     success(response.code)?;
     let lengths = response
@@ -169,6 +184,9 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
         }
         raw.to_vec()
     };
+    if method == "POST" && body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
     serde_json::from_slice(&body).map_err(Into::into)
 }
 fn arr_key(data: &Path, app: &str) -> Option<String> {
@@ -527,7 +545,7 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
 /// Jellyfin's own NekoServer key (`secrets/jellyfin-readiness.key`, written by setup);
 /// Seerr's saved link to this server only as a fallback. Jellyfin alone never needs
 /// Seerr. Same rules as `media_readiness.jellyfin_key` in Python.
-fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
+pub(crate) fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
     let own = common::safe(&data.join("secrets/jellyfin-readiness.key"))
         .ok()
         .filter(|p| p.is_file())

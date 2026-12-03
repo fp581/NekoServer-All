@@ -34,6 +34,9 @@ fn label(id: &str) -> Option<String> {
             return Some("Outage alerts: the outside monitor is not reached".into())
         }
         "battery" => return Some("The server is running on its battery".into()),
+        crate::collect::STREAMING_KEY_NEEDED => {
+            return Some("Streaming in Jellyfin needs a free TMDB key".into())
+        }
         "home-network" => {
             return Some("Home addresses stopped: this server's address at home changed".into())
         }

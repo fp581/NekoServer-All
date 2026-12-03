@@ -151,7 +151,7 @@ On a computer, right-click an app on **Your apps**, or a program on **Processes*
 
 ## Streaming's TMDB key
 
-Streaming in Jellyfin what the server doesn't have needs a free TMDB API key, to look titles up. When it has none (a server upgraded from here or on the update night, where nobody was at a terminal to be asked), **Your apps** shows a card that asks for it. Make an account at themoviedb.org, open *Settings*, *API*, copy the **API Key**, paste it and press **Save** (the PIN is asked on a phone or tablet). The key goes to the P2P Stream plugin in Jellyfin and is kept nowhere else; the card goes once the plugin has it.
+Streaming in Jellyfin what the server doesn't have needs a free TMDB API key, to look titles up. When it has none (a server upgraded from here or on the update night, where nobody was at a terminal to be asked), **Your apps** shows a card that asks for it. Make an account at themoviedb.org, open *Settings*, *API*, copy the **API Key**, paste it and press **Save** (the PIN is asked on a phone or tablet). The key goes to the P2P Stream plugin in Jellyfin and is kept nowhere else; the card goes once the plugin has it. Until the plugin has it, the key waits in a folder of its own on the apps SSD, `secrets/streaming-key`, readable by root only, which setup makes when streaming in Jellyfin is set up (from 1.2.9; before, saving the key always failed). If that folder is not there yet, the card says to run the upgrade or setup again. While streaming has no key, **Needs attention** (and the phone, with alerts set up) says so too, with a guide that leads to the card.
 
 ## Media folders
 
