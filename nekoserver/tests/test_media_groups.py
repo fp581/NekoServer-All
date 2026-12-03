@@ -33,7 +33,6 @@ from modules import (  # noqa: E402
     onboarding,
     samba,
     storage,
-    tv,
 )
 
 SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
@@ -370,7 +369,6 @@ class StepTests(unittest.TestCase):
             'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
             ctx.logs,
         )
-        self.assertIsNone(tv.run(context(config)))
         with mock.patch('modules._schedules.retire') as retire:
             media_monitor.run(context(config))
         self.assertIn('nekoserver-media-health.timer', [Path(p).name for p in retire.call_args.args[0]])

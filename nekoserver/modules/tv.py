@@ -20,7 +20,9 @@ SCHEMA = 'org.gnome.settings-daemon.plugins.power'
 POWER_KEY = 'sleep-inactive-ac-type'
 REPORT = 'reports/tv-setup.json'
 # The login autostart entry that opens Steam in Big Picture, inside the TV user's home.
-AUTOSTART = '.config/autostart/nekoserver-steam.desktop'
+# The name of Steam's shortcut, in the menu and (with Big Picture) in the login autostart.
+STEAM_SHORTCUT = 'nekoserver-steam.desktop'
+AUTOSTART = '.config/autostart/' + STEAM_SHORTCUT
 IDLE_CHECK = 'tv:idle_suspend'
 # The TV tests a person tries (picture, sound, controller, Steam) that each try of this
 # step stands for: a "yes" here is their word for those tests too, so the finishing page
@@ -124,7 +126,7 @@ def launchers(steam='/usr/bin/steam', browser='/usr/bin/firefox'):
     dashboard, browser, Steam and app shortcuts come from the desktop step
     (modules/desktop.py), on every Linux."""
     return {
-        'nekoserver-steam.desktop': desktop_entry('Steam Big Picture', steam + ' -gamepadui', 'steam'),
+        STEAM_SHORTCUT: desktop_entry('Steam Big Picture', steam + ' -gamepadui', 'steam'),
         'nekoserver-youtube.desktop': desktop_entry(
             'YouTube', browser + ' --new-window https://www.youtube.com/', 'web-browser'
         ),
@@ -166,7 +168,7 @@ def big_picture(ctx, prompt=None, output=None):
 def autostart_files(steam, wanted):
     """{name: text} of the login autostart entry: Steam in Big Picture when it is
     `wanted`, else nothing."""
-    return {'nekoserver-steam.desktop': launchers(steam)['nekoserver-steam.desktop']} if wanted else {}
+    return {STEAM_SHORTCUT: launchers(steam)[STEAM_SHORTCUT]} if wanted else {}
 
 
 def remove_autostart(home, user, recorded, log):
