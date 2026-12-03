@@ -28,6 +28,7 @@ from neko_common import (
     SYSTEMD_UNITS,
     VERSION,
     atomic_json,
+    ensure_directory,
     atomic_write,
     check_units,
     chosen_timezone,
@@ -266,7 +267,7 @@ INSTALL_MULTI_USER = '[Install]\nWantedBy=multi-user.target\n'
 CONFIG_FLAG = ' --config '
 
 
-def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, nest=False):
+def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, nest=False, vpn=False):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
     service runs whenever the dashboard is installed: with fan control switched off it
@@ -315,6 +316,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
         + (cards_paths(data) if cards and data else '')
         + (nest_paths(data, cards) if nest and data else '')
+        + (vpn_paths(data) if vpn and data else '')
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
         # Not ProtectKernelTunables: the fans are set by writing to /sys.
         + SERVICE_SANDBOX
@@ -440,6 +442,24 @@ def nest_paths(data, cards):
     where backup cards are, which list those folders already when they are on)."""
     folder = Path(data) / SHARED['nest']['folder']
     return ' -' + str(folder) + ('' if cards else ' -/media -/run/media -/mnt')
+
+
+def vpn_paths(data):
+    """With the download apps on, the Apps page keeps the download VPN's file through this
+    service: its own private folder on the SSD, and nothing else of the secrets folder."""
+    return ' -' + str(vpn_folder(data))
+
+
+def vpn_folder(data):
+    """The private folder the download VPN's file is kept in (download_vpn.rs)."""
+    return Path(data) / SHARED['download_vpn']['folder']
+
+
+def downloads_on(cfg):
+    """The download apps are set up with qBittorrent, so the download VPN can be switched on."""
+    import download_vpn
+
+    return download_vpn.can_use(cfg)
 
 
 def lighting_units(proxyd):
@@ -905,7 +925,9 @@ def install_smart(cfg):
     family.install(['smartmontools'])
 
 
-def prepare_control(code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, nest=False):
+def prepare_control(
+    code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, nest=False, vpn=False
+):
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
     control_group()
@@ -917,7 +939,7 @@ def prepare_control(code, definitions, lighting, log, fans=True, data=None, sett
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
-    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest))
+    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest, vpn=vpn))
     return False
 
 
@@ -1112,11 +1134,16 @@ def run(ctx):
     # The settings file setup runs from (the Media folders page saves its changes there too).
     settings = getattr(ctx, 'original_config_path', None)
     nest = nest_enabled(cfg)
-    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards, nest=nest))
+    vpn = bool(data) and downloads_on(cfg)
+    if vpn:
+        # Made here, private to root: systemd lets the service write only to a folder that
+        # is there when it starts.
+        ensure_directory(vpn_folder(data), 0o700)
+    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards, nest=nest, vpn=vpn))
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)
-    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, nest)
+    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, nest, vpn)
     write_files(folders, payloads, definitions)
     atomic_json(config, collector_settings(cfg, smart, interval))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
