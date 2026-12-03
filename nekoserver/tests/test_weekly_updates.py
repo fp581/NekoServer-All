@@ -73,8 +73,9 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn('UMask=0022', unit)
         for key in ('security_updates', 'system_updates_monthly'):
             maintenance.options(config(**{key: False}))
+            settings = config(**{key: 'yes'})
             with self.assertRaisesRegex(RuntimeError, key):
-                maintenance.options(config(**{key: 'yes'}))
+                maintenance.options(settings)
 
     def test_settling_days_and_the_update_day_are_checked(self):
         self.assertEqual(maintenance.options(config(settle_days=3))['settle_days'], 3)

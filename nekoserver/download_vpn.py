@@ -29,7 +29,6 @@ import json
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -151,6 +150,23 @@ def needs_login(path):
     return any(line.split()[:1] == ['auth-user-pass'] for line in lines)
 
 
+def ask_login(path, ask):
+    """The OpenVPN login the file at path needs, asked for, or None when it needs none."""
+    if not needs_login(path):
+        return None
+    return ((ask('vpn_user') or '').strip(), ask('vpn_password', secret=True) or '')
+
+
+def offer_file(config, log, keep, path, login):
+    """Keeps the file at path when it is a usable VPN file, and returns its kind, or None when it is not taken."""
+    kind, why = keep(config, path, login)
+    if kind:
+        log(f'Downloads through a VPN: your {"WireGuard" if kind == "wireguard" else "OpenVPN"} file is kept')
+        return kind
+    log(f'Downloads through a VPN: that file was not taken. {why}')
+    return None
+
+
 def ask_for_file(config, log, ask=None, keep=None):
     """Asked during setup's media step while the VPN is on and no file is kept yet: the
     file's place (and an OpenVPN login), until one is kept or the question is skipped.
@@ -164,25 +180,18 @@ def ask_for_file(config, log, ask=None, keep=None):
     while True:
         try:
             answer = (ask('vpn_file') or '').strip()
+            if not answer:
+                return None
+            path = Path(answer).expanduser()
+            if not path.is_file():
+                log(f'Downloads through a VPN: there is no file at {path}. Give the place of the file you downloaded.')
+                continue
+            login = ask_login(path, ask)
         except EOFError:
             return None
-        if not answer:
-            return None
-        path = Path(answer).expanduser()
-        if not path.is_file():
-            log(f'Downloads through a VPN: there is no file at {path}. Give the place of the file you downloaded.')
-            continue
-        login = None
-        if needs_login(path):
-            try:
-                login = ((ask('vpn_user') or '').strip(), ask('vpn_password', secret=True) or '')
-            except EOFError:
-                return None
-        kind, why = keep(config, path, login)
+        kind = offer_file(config, log, keep, path, login)
         if kind:
-            log(f'Downloads through a VPN: your {"WireGuard" if kind == "wireguard" else "OpenVPN"} file is kept')
             return kind
-        log(f'Downloads through a VPN: that file was not taken. {why}')
 
 
 def for_setup(config, log, interactive=None, asked=None):
@@ -276,7 +285,7 @@ def prowlarr_proxy(config, on, log=print, opener=None):
                 return 'Prowlarr has a proxy of your own, which is left as it is: its searches do not use the VPN'
             return ''
         host_settings(key, 'PUT', changed, opener=opener)
-    except (OSError, ValueError, urllib.error.URLError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
         return 'Prowlarr could not be changed now; setup tries again when it next runs'
     log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))

@@ -404,7 +404,7 @@ pub fn network_with(current: &Value, address: &str, before: Option<&str>) -> Opt
         .map(str::to_string)
         .collect();
     if subnets.iter().all(|s| s.starts_with('!')) {
-        subnets.extend(HOME.iter().map(|s| s.to_string()));
+        subnets.extend(HOME.iter().map(ToString::to_string));
     }
     subnets.push(outside);
     let mut changed = current.clone();

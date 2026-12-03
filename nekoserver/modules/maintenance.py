@@ -94,6 +94,8 @@ def guard_settings(config):
 
 # A one-off job that may take as long as it needs (finishing or undoing a run).
 ONESHOT = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+# A one-off job that is stopped when it takes more than half an hour.
+ONESHOT_HALF_HOUR = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
 
 
 def night_job(description, shared, zone, limit, start, finish):
@@ -183,7 +185,7 @@ def definitions(config, binary, guard):
         # download sources an update found Prowlarr lacking (media-connect.py).
         'nekoserver-recommended-sources@.service': '[Unit]\nDescription=NekoServer answer %i to the new recommended download sources\n'
         + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + ONESHOT_HALF_HOUR
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/media-connect.py --config {bundle}/config.json'
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # The TMDB key pasted on the dashboard (control.rs keeps it in the SSD's secrets),
@@ -197,7 +199,7 @@ def definitions(config, binary, guard):
         # and Prowlarr set up for it (download_vpn.py).
         SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
         + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + ONESHOT_HALF_HOUR
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).
@@ -220,7 +222,7 @@ def definitions(config, binary, guard):
         # is needed: read-only, it never installs or refreshes a package.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + ONESHOT_HALF_HOUR
         + f'ExecStart={binary} system-check --config {guard}\n',
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
         f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',

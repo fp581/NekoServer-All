@@ -79,7 +79,7 @@ pub enum Plan {
 }
 
 fn words(list: &[&str]) -> Vec<String> {
-    list.iter().map(|w| w.to_string()).collect()
+    list.iter().map(ToString::to_string).collect()
 }
 
 /// apt, without a question (the service sets DEBIAN_FRONTEND=noninteractive), keeping a

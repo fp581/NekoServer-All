@@ -352,49 +352,64 @@ def behind_vpn(inspect):
     return str(inspect.get('HostConfig', {}).get('NetworkMode', '')).startswith('container:')
 
 
-def mounts_ok(config, app, svc, binds):
-    """The container has its own data folder, and the libraries it uses, bound as needed."""
-    if svc == VPN_SERVICE:
-        # The download VPN's container: its own files only, and only to read.
-        allowed = {str(download_vpn.folder(config['data_mount']) / name) for name in VPN_FILES}
-        return bool(binds) and all(m.get('Source') in allowed and m.get('RW') is False for m in binds)
-    if app == 'immich':
-        # The same bindings the snapshot checks (shared.json "immich_targets").
-        targets = IMMICH_TARGETS.get(svc, ())
-        if svc == 'immich-server':
-            expected = str(photo_library(config))
-        elif svc == 'database':
-            expected = str(Path(config['data_mount']) / 'appdata/immich/postgres')
-        else:
-            expected = None
-        # Photos are uploaded and the database written there: read-only, the
-        # folder would be the right one and Immich still unusable, so being writable
-        # is checked too, not only the path. The same for an app's own data.
-        return expected is None or bound(binds, expected, targets, writable=True)
-    destination = {'seerr': '/app/config', 'navidrome': DATA}.get(app, '/config')
-    mounts = bound(binds, str(Path(config['data_mount']) / 'appdata' / app), (destination,), writable=True)
-    if app not in ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'qbittorrent'):
-        return mounts
-    library = files_root(config, 'music' if app in ('navidrome', 'lidarr') else 'movies') / 'library'
-    # (folder, where the app sees it, whether the app only reads it)
+def vpn_mounts_ok(config, binds):
+    """The download VPN's container has its own files only, and only to read them."""
+    allowed = {str(download_vpn.folder(config['data_mount']) / name) for name in VPN_FILES}
+    return bool(binds) and all(m.get('Source') in allowed and m.get('RW') is False for m in binds)
+
+
+def immich_mounts_ok(config, svc, binds):
+    """An Immich container has the same bindings the snapshot checks (shared.json "immich_targets")."""
+    targets = IMMICH_TARGETS.get(svc, ())
+    if svc == 'immich-server':
+        expected = str(photo_library(config))
+    elif svc == 'database':
+        expected = str(Path(config['data_mount']) / 'appdata/immich/postgres')
+    else:
+        expected = None
+    # Photos are uploaded and the database written there: read-only, the
+    # folder would be the right one and Immich still unusable, so being writable
+    # is checked too, not only the path. The same for an app's own data.
+    return expected is None or bound(binds, expected, targets, writable=True)
+
+
+def library_mounts(app):
+    """The library folders an app uses, as (folder, where the app sees it, whether the app only reads it)."""
     if app == 'jellyfin':
         # Writable: films and shows can be deleted from Jellyfin's apps.
-        needed = [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
-    elif app == 'navidrome':
-        needed = [('music', '/music', True)]
-    elif app == 'qbittorrent':
-        needed = [('downloads', DATA + '/downloads', False)]
-    else:
-        needed = [('', DATA, False)]
+        return [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
+    if app == 'navidrome':
+        return [('music', '/music', True)]
+    if app == 'qbittorrent':
+        return [('downloads', DATA + '/downloads', False)]
+    return [('', DATA, False)]
+
+
+def library_mounts_ok(config, app, binds):
+    """The app has its library folders bound, writable where it changes them."""
+    library = files_root(config, 'music' if app in ('navidrome', 'lidarr') else 'movies') / 'library'
     # The others import, rename and download there: read-only (as a
     # monthly update checks them, and leaves them when it cannot open
     # them up again) they cannot work, though the folder is right.
-    mounts = mounts and all(
-        bound(binds, str(library / rel), (dest,), readonly=ro, writable=not ro) for rel, dest, ro in needed
+    mounts = all(
+        bound(binds, str(library / rel), (dest,), readonly=ro, writable=not ro) for rel, dest, ro in library_mounts(app)
     )
     if app == 'qbittorrent':
         mounts = mounts and bound(binds, str(music_downloads(config)), ('/data/downloads/music',), writable=True)
     return mounts
+
+
+def mounts_ok(config, app, svc, binds):
+    """The container has its own data folder, and the libraries it uses, bound as needed."""
+    if svc == VPN_SERVICE:
+        return vpn_mounts_ok(config, binds)
+    if app == 'immich':
+        return immich_mounts_ok(config, svc, binds)
+    destination = {'seerr': '/app/config', 'navidrome': DATA}.get(app, '/config')
+    mounts = bound(binds, str(Path(config['data_mount']) / 'appdata' / app), (destination,), writable=True)
+    if app not in ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'qbittorrent'):
+        return mounts
+    return mounts and library_mounts_ok(config, app, binds)
 
 
 def ports_ok(config, app, svc, photos, v, bindings):
@@ -402,7 +417,7 @@ def ports_ok(config, app, svc, photos, v, bindings):
     and the app's own port is among them. Behind the download VPN, qBittorrent publishes
     nothing itself: the VPN container publishes its page."""
     if behind_vpn(v):
-        return not any(rows for rows in bindings.values())
+        return not any(bindings.values())
     peer = peer_port(v) if app == 'qbittorrent' else None
     published = [p for key, rows in bindings.items() if rows and key not in peer_bindings(peer, config) for p in rows]
     ports = all(p.get('HostIp') == '127.0.0.1' for p in published)

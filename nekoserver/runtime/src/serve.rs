@@ -421,38 +421,47 @@ const NEST_FIELDS: [&str; 37] = [
     "items",
     "mark",
 ];
-/// The request the control service gets: only the fields it knows, plus who is asking.
-/// `local` is decided here, never taken from the page.
-pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -> Value {
-    let mut request = json!({"op": op, "local": who.local});
-    for key in [
-        "pin",
-        "output",
-        "setting",
-        "device",
-        "color",
-        "brightness",
-        "effect",
-        "off",
-        "app",
-        "pid",
-        "start",
-        "sig",
-        "tag",
-        "question",
-        "item",
-        // Ask Neko's question before a follow-up, and its answer (assist::earlier).
-        "before",
-        "action",
-        // The Backup cards page: the card's folder, its number, and the privacy tick.
-        "mount",
-        "number",
-        "acknowledged",
-    ] {
+/// Copies each of these fields that the page sent into the request.
+fn copy_fields(request: &mut Value, body: &Value, keys: &[&str]) {
+    for key in keys {
         if let Some(v) = body.get(key) {
             request[key] = v.clone();
         }
     }
+}
+
+/// The request the control service gets: only the fields it knows, plus who is asking.
+/// `local` is decided here, never taken from the page.
+pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -> Value {
+    let mut request = json!({"op": op, "local": who.local});
+    copy_fields(
+        &mut request,
+        body,
+        &[
+            "pin",
+            "output",
+            "setting",
+            "device",
+            "color",
+            "brightness",
+            "effect",
+            "off",
+            "app",
+            "pid",
+            "start",
+            "sig",
+            "tag",
+            "question",
+            "item",
+            // Ask Neko's question before a follow-up, and its answer (assist::earlier).
+            "before",
+            "action",
+            // The Backup cards page: the card's folder, its number, and the privacy tick.
+            "mount",
+            "number",
+            "acknowledged",
+        ],
+    );
     // The answer to "Add them" for the recommended download sources, and the TMDB key
     // pasted on the Apps page, each for its own request only (control.rs checks them).
     // Left out here, both buttons would be refused ("Add them, or not?", "Which key?").
@@ -462,9 +471,7 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
         ("app_release_channel", "channel"),
     ] {
         if op == wanted {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
+            copy_fields(&mut request, body, &[key]);
         }
     }
     // The Media folders page's fields, for its own requests only (media_folders.rs
@@ -472,32 +479,16 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     // The Downloads through a VPN card: the switch, a VPN file and its login, for its own
     // request only (control.rs checks each one).
     if op == "app_download_vpn" {
-        for key in VPN_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
+        copy_fields(&mut request, body, &VPN_FIELDS);
     }
     if op.starts_with("app_media_") {
-        for key in MEDIA_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
+        copy_fields(&mut request, body, &MEDIA_FIELDS);
     }
     if op.starts_with("nest_") {
-        for key in NEST_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
+        copy_fields(&mut request, body, &NEST_FIELDS);
     }
     if crate::storage::is_op(op) {
-        for key in STORAGE_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
+        copy_fields(&mut request, body, &STORAGE_FIELDS);
     }
     if let Some(t) = token {
         request["token"] = json!(t);

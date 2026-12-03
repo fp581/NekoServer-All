@@ -32,6 +32,8 @@ NAVIDROME_LOGIN = '/auth/login'
 NAVIDROME_USERS = '/api/user/'
 # What Seerr tells anyone: whether it is set up, and whether password sign-in is on.
 SEERR_PUBLIC = '/api/v1/settings/public'
+# A Docker container's id, in its short or full form.
+CONTAINER_ID = r'[a-f0-9]{12,64}'
 
 
 def arr_endpoint(app, path):
@@ -381,7 +383,7 @@ def qbittorrent(client, entry):
                 'label=com.docker.compose.service=qbittorrent',
             ]
         ).split()
-        check(len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0]))
+        check(len(ids) == 1 and re.fullmatch(CONTAINER_ID, ids[0]))
         logs = docker(['logs', '--tail', '200', ids[0]])
         matches = re.findall(r'temporary password is provided for this session:\s*(\S+)', logs)
         check(bool(matches))
@@ -604,7 +606,7 @@ def door(project, value):
     if project != VPN['app'] or not mode.startswith('container:'):
         return value
     vpn = mode.split(':', 1)[1]
-    check(re.fullmatch(r'[a-f0-9]{12,64}', vpn))
+    check(re.fullmatch(CONTAINER_ID, vpn))
     found = json.loads(docker(['inspect', vpn]))
     check(isinstance(found, list) and len(found) == 1)
     labels = found[0].get('Config', {}).get('Labels', {})
@@ -643,7 +645,7 @@ def verify_project(config, app, quarantined=False):
         # Said as what it is (the app never started), not as "identity check did not
         # match", which would send a beginner to sign in to an app that is not there.
         raise stopped
-    check(len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0]))
+    check(len(ids) == 1 and re.fullmatch(CONTAINER_ID, ids[0]))
     values = json.loads(docker(['inspect', ids[0]]))
     check(isinstance(values, list) and len(values) == 1)
     value = values[0]

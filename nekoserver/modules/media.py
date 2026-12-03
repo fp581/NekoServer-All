@@ -391,21 +391,17 @@ def app_folders(selected, configs, uid, gid, log):
             adopt_seerr_folder(target, uid, gid, log)
 
 
-def _run(context):
-    settings = context.config.get('media', {})
-    if not context.apply:
-        context.log('Media is available but inactive: use --module media --apply to deploy.')
-        return
-    if os.geteuid() != 0:
-        raise RuntimeError('Media deployment requires root (sudo)')
-    # The apps asked for (media.services), then those whose group is on: the list may
-    # be empty (photos alone, or no media group at all), and then nothing is set up.
+def chosen_services(config, settings):
+    """The apps asked for (media.services), then those whose group is on. The list may
+    be empty (photos alone, or no media group at all), and then nothing is set up."""
     asked = settings.get('services', list(SERVICES))
     if not isinstance(asked, list) or any(x not in SERVICES for x in asked):
         raise RuntimeError('media.services must be a list of known services')
-    selected = media_services({**context.config, 'media': {**settings, 'services': asked}})
-    if not selected:
-        return left_out(context)
+    return media_services({**config, 'media': {**settings, 'services': asked}})
+
+
+def checked_host(context):
+    """Checks the data and media drives and Docker before anything is set up, and returns the data drive."""
     data = Path(context.config['data_mount'])
     media = Path(context.config['media_mount'])
     if data == media or str(data) == '/' or str(media) == '/':
@@ -416,6 +412,40 @@ def _run(context):
     # Docker gets up to two minutes to answer, as the photos step gives it: a PC still busy
     # right after building the runtime (a small VM, say) can take longer than 20 seconds.
     run_cmd(['docker', 'info', '--format', '{{.ServerVersion}}'], timeout=120)
+    return data
+
+
+def media_network():
+    """Makes sure the apps' shared Docker network is there, and creates it when it is not."""
+    if network_exists():
+        run_cmd(['docker', 'network', 'inspect', 'nekoserver-media'], timeout=15)
+    else:
+        run_cmd(['docker', 'network', 'create', 'nekoserver-media'], timeout=20)
+
+
+def deploy_manifests(context, manifests, migrations, new_definitions):
+    """Starts every app's Compose project, and returns why each one that did not start failed."""
+    failed = []
+    for name, (dest, content) in manifests.items():
+        problem = deployed(context, name, (dest, content), migrations.get(name), new_definitions)
+        if problem is not None:
+            failed.append(problem)
+    if getattr(context, 'existing_mounts_changed', False):
+        restart_for_own_folders(manifests, failed, context.log)
+    return failed
+
+
+def _run(context):
+    settings = context.config.get('media', {})
+    if not context.apply:
+        context.log('Media is available but inactive: use --module media --apply to deploy.')
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError('Media deployment requires root (sudo)')
+    selected = chosen_services(context.config, settings)
+    if not selected:
+        return left_out(context)
+    data = checked_host(context)
     uid, gid, tz, bind = checked_ids(context.config, settings)
     compose_dir = data / 'compose'
     # The drive that holds the films, the shows and their downloads ("locations": the
@@ -442,16 +472,8 @@ def _run(context):
     # The download sources NekoServer adds to Prowlarr's catalogue (Torrentio), in its
     # custom definitions folder before it starts; Prowlarr reads that folder only then.
     new_definitions = custom_indexers.install(data, uid, gid, context.log) if 'prowlarr' in selected else []
-    run_cmd(['docker', 'network', 'inspect', 'nekoserver-media'], timeout=15) if network_exists() else run_cmd(
-        ['docker', 'network', 'create', 'nekoserver-media'], timeout=20
-    )
-    failed = []
-    for name, (dest, content) in manifests.items():
-        problem = deployed(context, name, (dest, content), migrations.get(name), new_definitions)
-        if problem is not None:
-            failed.append(problem)
-    if getattr(context, 'existing_mounts_changed', False):
-        restart_for_own_folders(manifests, failed, context.log)
+    media_network()
+    failed = deploy_manifests(context, manifests, migrations, new_definitions)
     stop_unselected(compose_dir, selected, context.log)
     if 'qbittorrent' in selected:
         started = not any(reason.startswith('qbittorrent') for reason in failed)
