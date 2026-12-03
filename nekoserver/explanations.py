@@ -6,7 +6,7 @@ module adds the one-line explanation under each."""
 
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
-    'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs.',
+    'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
     'network_storage': 'Connects the drives on your NAS, over iSCSI or NFS, when you switched that on.',
     'storage': 'Asks which drives hold the apps, your media and the backups (one drive is enough), and mounts them.',
     'capacity': 'Makes sure each drive has room for what will go on it.',

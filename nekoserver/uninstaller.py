@@ -27,6 +27,7 @@ from pathlib import Path
 
 import custom_indexers
 import host
+import selinux_policy
 from neko_common import SETUP_LOCK, SHARED, answered_within
 
 ROOT = Path(__file__).resolve().parent
@@ -1132,6 +1133,12 @@ class Plan:
                 + ', '.join(self.served)
                 + '); any of your own stay, and this PC stays logged in to Tailscale'
             )
+        self.selinux = selinux_policy.read_record(self.at(selinux_policy.RECORD))  # read now: the file goes
+        if selinux_policy.removal(self.selinux):
+            notes.append(
+                "SELinux: what setup added goes (its policy module, its file and port labels, and the switches it "
+                'turned on); SELinux itself stays as it is'
+            )
         if self.group_exists(CONTROL_GROUP):
             notes.append('The ' + CONTROL_GROUP + ' group goes')
         if self.docker_root():
@@ -1610,6 +1617,7 @@ def _destroy(plan, chosen, out, tools, accounts, drives, jobs):
     held = _unbind_own_folders(plan, chosen, call, out, left) + unchecked
     keep = jobs.kept() | kept_folders(plan, skip=set(unchecked))
     left += _remove_files(plan, chosen, out, rmtree, drives, keep, held)
+    _remove_selinux_parts(plan, call, out, left)
     # The lock last: released first, then its file (with the folder, when the SSD data goes).
     jobs.release()
     jobs.tidy('data' in chosen and plan.folder_of('data') / 'installer' in plan.groups['data']['paths'])
@@ -1622,6 +1630,17 @@ def _destroy(plan, chosen, out, tools, accounts, drives, jobs):
             "NekoServer's log limits (until the next restart)",
         )
     return left
+
+
+def _remove_selinux_parts(plan, call, out, left):
+    """What setup added to SELinux (its record, read with the plan), once the programs it
+    labelled are gone: each part on its own, so one that was removed by hand already
+    does not keep the others."""
+    commands = selinux_policy.removal(getattr(plan, 'selinux', {}), exists=lambda path: plan.at(path).exists())
+    if commands:
+        out('Removing what setup added to SELinux (each change takes a few seconds)')
+    for argv in commands:
+        _tried(call, out, argv, left, 'part of what setup added to SELinux', timeout=300)
 
 
 def kept_folders(plan, skip=()):
@@ -1794,10 +1813,10 @@ def _tidy_system(plan, units, shares, own, run, out):
         run(['groupdel', CONTROL_GROUP], 30)
 
 
-def _tried(call, out, argv, left=None, what=''):
+def _tried(call, out, argv, left=None, what='', timeout=60):
     """Run one change; when it fails, say so with the command to run by hand (and add
     `what` to the list of what was left, when given). True when it worked."""
-    code, said = call(argv, 60)
+    code, said = call(argv, timeout)
     if code != 0:
         out('  could not (' + (said or EXIT_STATUS + str(code)) + '): sudo ' + ' '.join(argv))
         if left is not None and what:

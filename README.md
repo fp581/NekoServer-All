@@ -30,7 +30,7 @@ Optional extras: a TV mode, alerts on your phone, a warning when the server stop
 ## Requirements
 
 - **A 64-bit Intel or AMD PC** (x86_64). ARM boards such as the Raspberry Pi are not supported.
-- **Linux**, one of: Debian 12+, Ubuntu 24.04+ (and Linux Mint and others built on them), Arch Linux, Fedora 42+, RHEL 10+ (and Rocky Linux, AlmaLinux, CentOS Stream 10), openSUSE Leap 16+ or Tumbleweed. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested on each.
+- **Linux**, one of: Debian 12+, Ubuntu 24.04+ (and Linux Mint and others built on them), Arch Linux, Fedora 42+, RHEL 10+ (and Rocky Linux, AlmaLinux, CentOS Stream 10), openSUSE Leap 16+ or Tumbleweed; SELinux can stay switched on. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested on each.
 - **Storage**: one drive is enough, already formatted (or about 70 GB free on the system disk). More drives let you keep the apps, the media and the backups apart. NekoServer never formats a drive.
 
 Try it on a spare PC or a virtual machine first.

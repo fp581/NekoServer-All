@@ -1,4 +1,4 @@
-"""Read-only host inventory and prerequisites."""
+"""Host inventory and prerequisites, and SELinux's rules for NekoServer where SELinux is on."""
 
 import os
 import platform
@@ -6,10 +6,11 @@ import shutil
 import subprocess
 
 import host
+import selinux_policy
 from neko_common import host_timezone, local_timezone
 
 DEPENDENCIES = []
-DESCRIPTION = "Inspect distribution, hardware and basic prerequisites"
+DESCRIPTION = "Inspect distribution, hardware and basic prerequisites; add SELinux's rules where it is on"
 
 
 def timezone_note(config):
@@ -36,4 +37,10 @@ def run(context):
     else:
         context.log('GPU inspection skipped: lspci not installed')
     context.log(timezone_note(context.config))
-    context.log('System check complete (read-only).')
+    # Before any NekoServer service starts: the drives step (storage), which every other
+    # step needs, needs this one.
+    if context.apply:
+        selinux_policy.setup(context.config, getattr(context, 'plan', ()), context.log)
+    elif selinux_policy.enabled():
+        context.log('SELinux is ' + selinux_policy.mode() + ": setup adds NekoServer's rules to it when it runs")
+    context.log('System check complete.')

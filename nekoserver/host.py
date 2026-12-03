@@ -495,6 +495,9 @@ class Family:
     # settle() switches off again (NekoServer starts them itself)
     autostarted = MappingProxyType({})
     settings = ()  # this family's own host settings, kept in host backups
+    # The packages with the tools setup adds NekoServer's SELinux rules with
+    # (selinux_policy.py); none: SELinux is not set up on this family
+    selinux_packages = ()
     journal = None  # where an unfinished installation is recorded, for families
     # whose packages need tidying afterwards (settle)
     root = Path('/')  # where system files are (a folder in tests)
@@ -1701,6 +1704,9 @@ class Fedora(PackageLock, Family):
     )
     # Fedora's own container packages that would conflict with Docker's.
     conflicts = ('moby-engine', 'podman-docker', 'containerd')
+    # checkmodule, and semanage (RHEL and openSUSE name them the same way); semodule_package,
+    # semodule and restorecon come with policycoreutils, which every system with SELinux has.
+    selinux_packages = ('checkpolicy', 'policycoreutils-python-utils')
 
     def __init__(self, run=run_command, release=None, fetch=_fetch):
         super().__init__(run, release)

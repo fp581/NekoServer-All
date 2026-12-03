@@ -402,8 +402,8 @@ if "$apply"; then
     fi
     # Recovery skips this so restoring never depends on the network.
     if ! "$recover" && command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-      # What setup cannot run without (SELinux enforcing, an older systemd, a pending
-      # restart), said before the system update when Python is already here; with
+      # What setup cannot run without (an older systemd, a pending restart, SELinux
+      # enforcing outside Fedora, RHEL and openSUSE), said before the system update when Python is already here; with
       # no Python yet, it is said as soon as it is installed (below).
       python3 "$ROOT/capabilities.py" preflight || exit 1
     fi
@@ -596,8 +596,8 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
   exit 1
 fi
 if "$apply" && ! "$recover"; then
-  # What setup cannot run without (SELinux enforcing, an older systemd, a restart an
-  # update is waiting for): said now, before minutes of installing and building.
+  # What setup cannot run without (an older systemd, a restart an update is waiting
+  # for, SELinux enforcing outside Fedora, RHEL and openSUSE): said now, before minutes of installing and building.
   python3 "$ROOT/capabilities.py" preflight || exit 1
 fi
 if "$apply" && "$full"; then

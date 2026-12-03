@@ -5,6 +5,7 @@ from acceptance_summary import scope_digest
 import getpass, grp, json, os, platform, re, shutil, socket, subprocess, sys, time
 from pathlib import Path
 import host
+import selinux_policy
 import setup_progress
 from neko_common import (
     cards_enabled,
@@ -927,6 +928,7 @@ def write_files(folders, payloads, definitions):
     for path, payload in payloads.items():
         if not path.exists() or (path.read_bytes() != payload and replaceable(path, payloads)):
             atomic_write(path, payload, 0o755 if path.name == native_runtime.NAME else 0o644)
+    selinux_policy.relabel([path for path in payloads if path.name == native_runtime.NAME])
     write_units(definitions)
 
 
