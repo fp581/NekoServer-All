@@ -111,9 +111,13 @@ While it installs, a package source that does not answer is tried again a little
 
 </details>
 
+### Choose apps and review the plan
+
 On **What would you like this server to do?**, choose the apps and extras you want. In the terminal, type the number of a line to switch it on or off. **Movies and shows** and **Music** each have an **Also find and download new ones** switch. Turning it off leaves Jellyfin or Navidrome available for your own library.
 
 Continue through storage, backup times and app accounts, then review **Ready to install NekoServer**. It shows the selected apps, where they will keep files and which steps still need you. Select **Install selected apps** in the window or type `yes` in the terminal to apply the plan. Type `back` to return to the first page. Enter alone leaves the review unapproved. System packages are prepared earlier, and setup can save your choices in `my-config.json` as you go.
+
+After you approve, setup asks you to choose a model if you enabled Ask Neko.
 
 On a PC that already has NekoServer, setup first says what it found (the release that is set up, a setup that was cut off and where, or saved answers) and offers the choices that apply.
 

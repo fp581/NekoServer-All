@@ -213,8 +213,8 @@ class FirstReadTests(unittest.TestCase):
     def test_ask_nekos_model_is_among_what_stops_setup_after_the_approval(self):
         # With Ask Neko switched on, its model is asked during the run.
         self.assertIn('def ask_model(', (ROOT / 'modules' / 'assistant.py').read_text())
-        stops = self.readme().split('After the approval only these stop it')[1].split(chr(10))[0]
-        self.assertIn('Ask Neko', stops)
+        review = self.readme().split('### Choose apps and review the plan\n', 1)[1].split('\n### ', 1)[0]
+        self.assertRegex(review, r'After you approve[^\n]*choose a model[^\n]*Ask Neko')
 
     def test_the_shared_folders_are_said_to_need_something_to_share(self):
         # With no app, or Nextcloud alone, the shares step shares nothing.
