@@ -4,6 +4,13 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.4
+
+A fix for upgrading to rc.3, found by the soak on its first day.
+
+### Fixed
+- **An upgrade no longer goes back because of a switched-off Steam option.** On a server without a desktop, "Steam on your TV" switched off was recorded as "not available on this system" instead of "skipped", so the upgrade's check counted the step as lost and put the previous release back.
+
 ## v2.0.0-rc.3
 
 The third release candidate: the family sharing features, system updates, the optional download VPN, SELinux support, tighter rights for every app, and a clean-up of code nothing needs any more.
