@@ -8,7 +8,7 @@ removes only folders named snapshot-<number>-<number> in the folder it is given.
 
 What breaks each test (one line each):
 - a call to common::prune_snapshots (or backup::publish_snapshot) in backup::archive_with,
-  backup::mirror or music_backup::run fails
+  backup::mirror_on or music_backup::run fails
   test_no_archive_media_or_offline_job_can_reach_the_snapshot_count;
 - reading ["app_backup"]["keep_snapshots"] in backup.rs fails
   test_the_app_backup_count_is_read_only_by_the_app_backup_job;
@@ -44,11 +44,10 @@ SNAPSHOT_COUNT = [
 KEEP_EVERYTHING = {
     'the photo archive (weekly, with the Immich database copy)': ('backup', 'preservation'),
     'the photo archive pass itself': ('backup', 'archive_with'),
-    'the photo archive, run by hand': ('backup', 'archive'),
     'the monthly check of the archive': ('backup', 'monthly_archive_check'),
     'the offline copy to the USB drive (weekly)': ('backup', 'weekly'),
     'the offline copy itself': ('backup', 'copy_to_usb'),
-    'the copy of a folder tree (photos to USB; copy by hand)': ('backup', 'mirror'),
+    'the copy of a folder tree (photos to USB)': ('backup', 'mirror_on'),
     'the Nextcloud files to the HDD and the USB drive': ('backup', 'cloud_to_usb'),
     'the music backup': ('music_backup', 'run'),
     'the media check': ('media', 'run'),

@@ -6,6 +6,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 - **Fedora, RHEL and openSUSE with SELinux enforcing.** Setup no longer stops while SELinux is enforcing: its first step adds the file labels, ports, switches and small policy module NekoServer's services need (SERVER-OS.md, "SELinux"), and the uninstaller takes them away again.
 - **Downloads through a VPN (optional, off unless switched on).** On setup's first page or the dashboard's *Your apps*, qBittorrent's whole traffic and Prowlarr's searches can go through any VPN provider's WireGuard or OpenVPN file, with a kill switch; the dashboard shows whether the VPN is up and its outside address, and *Needs attention* says when it is down. Everything else is unchanged. [DOWNLOAD-VPN.md](nekoserver/DOWNLOAD-VPN.md).
+- The background program no longer has the commands `archive`, `copy` and `database`, which nothing started: the weekly photo backup does their work.
 
 ## v2.0.0-rc.2
 

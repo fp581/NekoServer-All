@@ -17,8 +17,8 @@ What breaks each test (one line each):
   test_every_command_of_the_runtime_is_accounted_for;
 - removing the loop over common::drives_watched from backup::guard fails
   test_the_check_covers_both_drives_and_every_share_in_use;
-- a unit whose ExecStart runs `archive`, `copy` or `database` fails
-  test_the_commands_without_a_check_are_never_run_by_a_timer.
+- a unit whose ExecStart runs a command main.rs does not have fails
+  test_every_command_a_unit_starts_is_one_of_the_runtimes.
 
 The check itself refusing a folder with nothing mounted is tested in the runtime
 (backup.rs drive_check: "Another drive, or nothing mounted: refused as before").
@@ -84,16 +84,12 @@ NOT_CHECKED = {
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
     'check-drives': 'it is the drive check, run by setup',
     'check-compose': "a check of an app's compose file, run by setup",
-    'archive': 'run by hand with the folders given on the command line; no timer runs it',
-    'copy': 'run by hand; with --apply the USB drive is checked by its UUID (validate_external in main.rs)',
-    'database': 'run by hand with the folders given on the command line; no timer runs it',
     'nest': (
         'Family Nest: its jobs need the app SSD (RequiresMountsFor in the unit) and write to '
         "the family's own slots, which are image files mounted under /srv, not to the drives"
     ),
     'nest-kit': 'opens a Recovery Kit given on the command line during setup; it writes to no drive',
 }
-BY_HAND = ('archive', 'copy', 'database')
 
 
 class MissingDriveTests(unittest.TestCase):
@@ -170,13 +166,12 @@ class MissingDriveTests(unittest.TestCase):
         for job in (('music_backup', 'run'), ('app_snapshot', 'snapshot'), ('host_snapshot', 'snapshot')):
             self.assertIn('common::expect_drive(', self.functions[job], job)
 
-    def test_the_commands_without_a_check_are_never_run_by_a_timer(self):
+    def test_every_command_a_unit_starts_is_one_of_the_runtimes(self):
         started = set()
         for unit in sorted((spec_sources.PROJECT / 'tests' / 'golden').glob('*/*.service')):
             started.update(re.findall(r'Exec\w+=\S*nekoserver-runtime ([a-z-]+)', unit.read_text(encoding='utf-8')))
         self.assertGreaterEqual(len(started), 15)
         self.assertLessEqual(started, set(self.commands))
-        self.assertEqual(started & set(BY_HAND), set())
 
 
 if __name__ == '__main__':

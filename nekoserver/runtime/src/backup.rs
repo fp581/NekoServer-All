@@ -1174,13 +1174,6 @@ fn quarantine_folder(root: &Path) -> PathBuf {
             .unwrap_or_default(),
     )
 }
-pub fn archive(source: &Path, archive: &Path, apply: bool, age: u64, check: Check) -> Result<u64> {
-    let (copied, report) = archive_checked(source, archive, apply, age, check)?;
-    match report.problem("HDD archive") {
-        Some(problem) => Err(Error::new(&problem)),
-        None => Ok(copied),
-    }
-}
 /// The archive copy and what its checksum checks found.
 pub fn archive_checked(
     source: &Path,
@@ -1577,34 +1570,9 @@ fn histories_apart(
     }
     Ok(true)
 }
-/// Mirror the HDD photo archive to the USB drive, checking both copies against the
-/// archive's checksum ledger (recorded when each file was first verified):
-///
-/// | HDD copy | USB copy | what happens                                              |
-/// |----------|----------|-----------------------------------------------------------|
-/// | matches  | matches  | nothing                                                   |
-/// | matches  | differs  | USB copy moved to `neko-damaged/<time>/`, copied again    |
-/// | differs  | matches  | USB copy kept; the HDD file is reported as damaged         |
-/// | differs  | differs  | both kept untouched; reported as a critical failure       |
-///
-/// A file without a recorded checksum is unverified: when both copies agree, their
-/// checksum is recorded; when they differ, both are kept and it is reported.
-/// Size and dates only let unchanged files be skipped; files named by a
-/// current-version note are read every week and everything in the monthly check (`Full`).
-/// The archive's notes and ledger are mirrored after the files they describe.
-pub fn copy_tree(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<u64> {
-    let (copied, report) = mirror(source, dest, apply, check)?;
-    match report.problem("HDD archive") {
-        Some(problem) => Err(Error::new(&problem)),
-        None => Ok(copied),
-    }
-}
 /// How long the archive and the weekly USB copy wait for each other's hold on the HDD
 /// archive's checksum ledger (a first big archive run can take hours).
 const LEDGER_WAIT: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
-pub fn mirror(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<(u64, Integrity)> {
-    mirror_on(source, dest, apply, check, false)
-}
 /// The names already on `dest` (an exFAT drive), so a new name that differs from one of
 /// them only in case is left out too (`case_clash`, `remember_kept`).
 fn names_on(dest: &Path) -> Result<std::collections::HashMap<String, String>> {
@@ -1641,8 +1609,24 @@ fn note_left_out(dest: &Path, exfat: bool, left: &[String]) -> Result<()> {
     let note = json!({"format": common::shared("left_out", "format"), "files": left});
     common::atomic(&path, &serde_json::to_vec(&note)?, 0o600)
 }
-/// `mirror` onto a drive that is exFAT or not (`exfat`): there, files whose names it
-/// can't store are left out and listed (`Integrity::unstorable`).
+/// Mirror the HDD photo archive to the USB drive, checking both copies against the
+/// archive's checksum ledger (recorded when each file was first verified):
+///
+/// | HDD copy | USB copy | what happens                                              |
+/// |----------|----------|-----------------------------------------------------------|
+/// | matches  | matches  | nothing                                                   |
+/// | matches  | differs  | USB copy moved to `neko-damaged/<time>/`, copied again    |
+/// | differs  | matches  | USB copy kept; the HDD file is reported as damaged         |
+/// | differs  | differs  | both kept untouched; reported as a critical failure       |
+///
+/// A file without a recorded checksum is unverified: when both copies agree, their
+/// checksum is recorded; when they differ, both are kept and it is reported.
+/// Size and dates only let unchanged files be skipped; files named by a
+/// current-version note are read every week and everything in the monthly check (`Full`).
+/// The archive's notes and ledger are mirrored after the files they describe.
+///
+/// On an exFAT drive (`exfat`), files whose names it can't store are left out and listed
+/// (`Integrity::unstorable`).
 fn mirror_on(
     source: &Path,
     dest: &Path,
@@ -6235,6 +6219,26 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     use super::*;
+    /// The archive copy, failing on any problem its checks found.
+    fn archive(source: &Path, archive: &Path, apply: bool, age: u64, check: Check) -> Result<u64> {
+        let (copied, report) = archive_checked(source, archive, apply, age, check)?;
+        match report.problem("HDD archive") {
+            Some(problem) => Err(Error::new(&problem)),
+            None => Ok(copied),
+        }
+    }
+    /// The USB mirror of the archive onto a drive that is not exFAT.
+    fn mirror(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<(u64, Integrity)> {
+        mirror_on(source, dest, apply, check, false)
+    }
+    /// The USB mirror of the archive, failing on any problem its checks found.
+    fn copy_tree(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<u64> {
+        let (copied, report) = mirror(source, dest, apply, check)?;
+        match report.problem("HDD archive") {
+            Some(problem) => Err(Error::new(&problem)),
+            None => Ok(copied),
+        }
+    }
     #[test]
     fn the_usb_drive_is_checked_as_the_weekly_copy_checks_it() {
         // Acceptance checks the USB drive as the weekly copy does, not on its UUID alone.
@@ -10668,7 +10672,7 @@ mod tests {
         for (function, first) in [
             ("fn archive_with(", "walk(&root"),
             ("fn copy_cloud(", "walk(&files"),
-            ("pub fn mirror(", "for (key, path) in &files"),
+            ("fn mirror_on(", "for (key, path) in &files"),
         ] {
             let body =
                 &include_str!("backup.rs")[include_str!("backup.rs").find(function).unwrap()..];

@@ -124,7 +124,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -155,8 +155,6 @@ fn entry() -> Result<()> {
         ],
         "control" => vec!["restore", "set-pin", "no-lights", "no-fans", "config"],
         "collect" => vec!["config", "output", "state"],
-        "archive" => vec!["source", "archive", "min-age", "apply"],
-        "copy" => vec!["source", "dest", "uuid", "apply"],
         "preservation" => vec![
             "config",
             "data",
@@ -176,7 +174,6 @@ fn entry() -> Result<()> {
             "data",
             "cloud",
         ],
-        "database" => vec!["compose", "env", "dest", "apply"],
         _ => return Err(Error::new("Unknown command")),
     };
     let mut a = Args::default();
@@ -198,8 +195,7 @@ fn entry() -> Result<()> {
         if !allowed.contains(&key) || a.0.contains_key(key) {
             return Err(Error::new("Unknown or repeated option"));
         }
-        let value = if key == "apply"
-            || key == "db-backup"
+        let value = if key == "db-backup"
             || key == "test"
             || key == "restore"
             || key == "set-pin"
@@ -249,43 +245,11 @@ fn entry() -> Result<()> {
         "serve" => serve::run(&a),
         "control" => control::run(&a),
         "collect" => collect::run(&a),
-        "archive" => {
-            backup::archive(
-                &a.path("source")?,
-                &a.path("archive")?,
-                a.flag("apply"),
-                a.number("min-age", 600)?,
-                // Manual runs are rare: compare every existing copy by checksum.
-                backup::Check::Full,
-            )?;
-            Ok(())
-        }
-        "copy" => {
-            if a.flag("apply") {
-                backup::validate_external(&a.path("dest")?, a.get("uuid")?)?;
-            }
-            backup::copy_tree(
-                &a.path("source")?,
-                &a.path("dest")?,
-                a.flag("apply"),
-                backup::Check::Full,
-            )?;
-            Ok(())
-        }
         "preservation" => backup::preservation(&a),
         "immich-resume" => backup::immich_resume(&a),
         "cloud-resume" => backup::cloud_resume(&a),
         "seal-passwords" => backup::seal_passwords(&a),
         "weekly" => backup::weekly(&a),
-        "database" => {
-            backup::database(
-                &a.path("compose")?,
-                &a.path("env")?,
-                &a.path("dest")?,
-                a.flag("apply"),
-            )?;
-            Ok(())
-        }
         _ => unreachable!(),
     }
 }
