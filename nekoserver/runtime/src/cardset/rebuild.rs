@@ -10,11 +10,7 @@
 //! a rebuild the catalogue starts a new epoch, so its revisions are never compared with
 //! those of the history that was lost.
 //!
-//! The report says plainly what cannot be known: a card enrolled, or a file copied, after
-//! the newest snapshot that was read is unknown to this catalogue.
-// The Backup cards page offers this as "Take these cards back"; parts of its report are
-// read by tests only.
-#![cfg_attr(not(test), allow(dead_code))]
+//! The Backup cards page offers this as "Take these cards back" (cards/tasks.rs).
 use super::catalogue::{CopyRow, CopyState};
 use super::error::{CardError, Kind, Res};
 use super::format::{self, Record};
@@ -23,51 +19,15 @@ use super::store::{Store, VolumeRow, VolumeState};
 use super::volume::Volume;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// What one rebuild did and what it could not know.
+/// What one rebuild did, as the Backup cards page reports it.
 #[derive(Debug, Default, Clone)]
 pub struct RebuildReport {
     /// Records imported, per attached volume, with their payload hashed and matching.
     pub imported: BTreeMap<String, usize>,
     /// Records whose payload is missing or has other bytes: kept, marked damaged.
     pub damaged: Vec<String>,
-    /// Record files that did not parse or contradict their card: left in place, ignored.
-    pub quarantined: Vec<String>,
     /// Volumes known only from a snapshot (not attached), by ID.
     pub unobserved_volumes: Vec<String>,
-    /// Copies learnt from snapshots only: not healthy.
-    pub historical_copies: usize,
-    /// Copies a snapshot listed on an attached card that the card does not have.
-    pub missing: Vec<String>,
-    /// Disagreements kept for review.
-    pub conflicts: Vec<String>,
-    /// Snapshots refused, and version lists without a header.
-    pub unusable_snapshots: Vec<String>,
-    /// The newest snapshot read in each epoch: (epoch, revision, exported at, card).
-    pub newest: Vec<(String, u64, String, String)>,
-    /// The new epoch the rebuilt catalogue starts.
-    pub epoch: String,
-}
-
-impl RebuildReport {
-    /// The plain statement of what the rebuilt catalogue cannot know.
-    pub fn unknown_coverage(&self) -> String {
-        if self.newest.is_empty() {
-            return "No inventory was found on the attached cards: only their own files are known. \
-                    Cards that are not attached, and the files on them, are unknown."
-                .to_string();
-        }
-        let latest = self
-            .newest
-            .iter()
-            .map(|(_, rev, at, card)| format!("revision {rev} of {at} on card {card}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        format!(
-            "Known from the cards attached and their inventories ({latest}). A card enrolled, or a \
-             file copied, after the newest of these is not known; copies on cards that are not \
-             attached are not counted as protection."
-        )
-    }
 }
 
 /// The records of one attached card: (valid records, quarantined file names).
@@ -125,7 +85,6 @@ impl Rebuild<'_> {
             Some(_) => {
                 let what = format!("version {version_id} is described differently by {from}");
                 self.store.add_conflict(&what, &self.now)?;
-                self.report.conflicts.push(what);
                 Ok(false)
             }
         }
@@ -140,11 +99,8 @@ impl Rebuild<'_> {
             let room = vol.room()?;
             self.store
                 .saw_volume(&vol.identity, room.capacity, &self.now)?;
-            let (records, bad) = card_records(vol)?;
-            self.report.quarantined.extend(
-                bad.into_iter()
-                    .map(|n| format!("{}: {n}", vol.identity.label())),
-            );
+            // A record file that does not parse or contradicts its card is left in place.
+            let (records, _) = card_records(vol)?;
             for r in records {
                 let ok = vol.payload_matches(r.txn(), &r.meta.checksum, r.meta.byte_size)?;
                 all.push((r, ok));
@@ -245,15 +201,11 @@ impl Rebuild<'_> {
             }
             let state = if attached.contains(&c.volume_id) {
                 if c.state == CopyState::Committed {
-                    self.report.missing.push(c.record_id.clone());
-                }
-                if c.state == CopyState::Committed {
                     CopyState::Missing
                 } else {
                     c.state
                 }
             } else if c.state == CopyState::Committed {
-                self.report.historical_copies += 1;
                 CopyState::Historical
             } else {
                 c.state
@@ -296,22 +248,10 @@ pub fn rebuild(store: &mut Store, cards: &[&Volume]) -> Res<RebuildReport> {
     let seen = work.import_records(cards)?;
     let attached: HashSet<String> = cards.iter().map(|v| v.identity.volume_id.clone()).collect();
     let mut worst: HashMap<String, VolumeState> = HashMap::new();
-    let mut newest: BTreeMap<String, (u64, String, String)> = BTreeMap::new();
     for vol in cards {
+        // Snapshots that are refused or have no header are left out.
         let found = inventory::read(vol)?;
         let label = vol.identity.label();
-        work.report.unusable_snapshots.extend(
-            found
-                .invalid
-                .iter()
-                .map(|(n, why)| format!("{label}: {n}: {why}"))
-                .chain(
-                    found
-                        .headless
-                        .iter()
-                        .map(|n| format!("{label}: {n}: no header")),
-                ),
-        );
         for header in &found.valid {
             for s in &header.sources {
                 work.store.add_source(s)?;
@@ -323,14 +263,6 @@ pub fn rebuild(store: &mut Store, cards: &[&Volume]) -> Res<RebuildReport> {
             inventory::each_version(vol, header, |line| {
                 work.learn_version(&line, &attached, &seen, &from)
             })?;
-            let best = newest.entry(header.catalogue_epoch_id.clone()).or_insert((
-                0,
-                String::new(),
-                String::new(),
-            ));
-            if header.revision > best.0 {
-                *best = (header.revision, header.exported_at.clone(), label.clone());
-            }
         }
     }
     for (volume_id, state) in &worst {
@@ -345,10 +277,8 @@ pub fn rebuild(store: &mut Store, cards: &[&Volume]) -> Res<RebuildReport> {
             }
         }
     }
-    work.report.newest = newest
-        .into_iter()
-        .map(|(epoch, (rev, at, card))| (epoch, rev, at, card))
-        .collect();
-    work.report.epoch = work.store.start_epoch()?;
+    // A new epoch: the rebuilt catalogue's revisions are never compared with those of
+    // the history that was lost.
+    work.store.start_epoch()?;
     Ok(work.report)
 }

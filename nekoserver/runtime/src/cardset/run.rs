@@ -251,7 +251,7 @@ impl Run<'_> {
         };
         for attempt in 1..=ATTEMPTS {
             match commit::commit_file(self.vol, self.cat, &job, self.hook) {
-                Ok(Outcome::Committed { record, .. }) => {
+                Ok(Outcome::Committed { record }) => {
                     result.committed.push(record.txn().record_id.clone());
                     return Flow::Go;
                 }

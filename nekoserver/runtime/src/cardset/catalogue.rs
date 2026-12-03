@@ -92,8 +92,8 @@ pub trait Catalogue {
     fn kept_files(&self) -> Res<Vec<(String, String)>>;
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // the catalogue contract in memory, for the tests
-/// The catalogue contract kept in memory.
+/// The catalogue contract kept in memory, for the tests.
+#[cfg(test)]
 #[derive(Debug, Default, Clone)]
 pub struct Memory {
     pub txs: Vec<TxRow>,
@@ -102,6 +102,7 @@ pub struct Memory {
     pub orphan_rows: Vec<OrphanRow>,
 }
 
+#[cfg(test)]
 impl Catalogue for Memory {
     fn begin(&mut self, row: &TxRow) -> Res<()> {
         self.txs.retain(|t| t.transaction_id != row.transaction_id);

@@ -88,14 +88,9 @@ pub struct Job<'a> {
 
 #[derive(Debug)]
 pub enum Outcome {
-    /// Committed on the card and counted by the catalogue. A failed D8 is reported here;
-    /// it does not undo the commit.
-    Committed {
-        record: Box<Record>,
-        // Not reported to anyone: the next run's recovery redoes a failed clean-up (D8).
-        #[allow(dead_code)]
-        cleanup_failed: Option<CardError>,
-    },
+    /// Committed on the card and counted by the catalogue. A failed clean-up (D8) does
+    /// not undo the commit: the next run's recovery redoes it.
+    Committed { record: Box<Record> },
     /// Nothing committed and this transaction's staging files removed: the file is
     /// still pending (the source changed, the readback differed, the card is full ...).
     Deferred(CardError),
@@ -303,11 +298,10 @@ pub fn finish(
     publish_record(vol, &record, hook)?;
     cat.commit_copy(&record, Some(&meta.copy_verified_at))?;
     hook.at(Point::CatalogueCommitted)?;
-    let cleanup_failed = clean_up(vol, &txn.transaction_id).err();
+    let _ = clean_up(vol, &txn.transaction_id);
     hook.at(Point::CleanedUp)?;
     Ok(Outcome::Committed {
         record: Box::new(record),
-        cleanup_failed,
     })
 }
 

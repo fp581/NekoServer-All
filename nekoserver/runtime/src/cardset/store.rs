@@ -383,7 +383,6 @@ impl Store {
         Store::prepare(conn)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // the tests' catalogue, and the rebuild's dry run
     /// A catalogue in memory (tests, and the rebuild's dry run).
     pub fn in_memory() -> Res<Store> {
         Store::prepare(Connection::open_in_memory().map_err(|e| db("open", e))?)
@@ -679,7 +678,6 @@ impl Store {
         Ok(())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // marking a card lost or retired, not offered yet
     /// A person's or a check's decision about a volume. Its copies follow: a lost or
     /// retired volume's copies are lost, a damaged one's damaged; none of them protects.
     pub fn set_volume_state(&mut self, volume_id: &str, state: VolumeState, now: &str) -> Res<()> {
@@ -839,11 +837,6 @@ impl Store {
         Ok(())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // for the rebuild of a lost catalogue from the cards, not offered yet
-    pub fn conflicts(&self) -> Res<Vec<String>> {
-        self.rows("SELECT what FROM conflicts ORDER BY seq", [], |r| r.get(0))
-    }
-
     /// A rebuild's own import of a record observed on a card: the copy keyed by its
     /// record, in `state`.
     pub fn import_copy(
@@ -857,35 +850,9 @@ impl Store {
         tx.commit().map_err(|e| db("commit", e))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // what no card protects, not shown yet
-    /// Versions with no copy that protects them. `true` beside one: no copy is even on
-    /// an offline or unobserved volume (lost or damaged everywhere): it cannot be got
-    /// back from any known copy.
-    pub fn unprotected(&self) -> Res<Vec<(VersionRow, bool)>> {
-        let versions = self.rows(
-            &format!(
-                "SELECT {VERSION_COLUMNS} FROM versions v WHERE NOT EXISTS (SELECT 1 FROM copies c \
-                 WHERE c.version_id = v.version_id AND c.state = 'committed') ORDER BY seq"
-            ),
-            [],
-            version_row,
-        )?;
-        let mut out = Vec::new();
-        for v in versions {
-            let unrecoverable = self.copies_of(&v.version_id)?.iter().all(|c| {
-                matches!(
-                    c.state,
-                    CopyState::Lost | CopyState::Damaged | CopyState::Missing
-                )
-            });
-            out.push((v, unrecoverable));
-        }
-        Ok(out)
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))] // a copy for the host backup, not taken yet
-    /// A consistent copy of the catalogue for the host backup, at `target` (which must not
-    /// exist yet): SQLite writes it from one read transaction, WAL included.
+    /// A consistent copy of the catalogue at `target` (which must not exist yet): SQLite
+    /// writes it from one read transaction, WAL included. "Take these cards back" puts
+    /// the rebuilt catalogue in place this way.
     pub fn export(&self, target: &Path) -> Res<()> {
         let path = target
             .to_str()
