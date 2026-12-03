@@ -295,7 +295,7 @@ def start_service(ctx, address, manifest, auth):
     if not auth_file.exists():
         atomic_write(auth_file, '', 0o600)
     else:
-        auth_file.chmod(0o600)  # 0640 before 2.1
+        auth_file.chmod(0o600)  # an older install made it 0640
     compose_up(compose(manifest), TITLE, ctx.log)
 
 

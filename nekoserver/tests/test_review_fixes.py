@@ -1031,6 +1031,22 @@ class PortClashTests(unittest.TestCase):
                 # Running and on this PC already: started again as it is, not updated.
                 self.assertEqual(self.compose(ps), [['up', '-d']])
 
+    def test_a_port_moved_to_another_of_the_apps_services_is_still_its_own(self):
+        # A new release publishes the port on another service (Family Nest's moved from
+        # rest-server to its Tailscale container): the old container still holds it.
+        ps = json.dumps(
+            {
+                'Service': 'old-part',
+                'State': 'running',
+                'Publishers': [{'URL': '127.0.0.1', 'PublishedPort': self.port}],
+            }
+        )
+        self.assertEqual(self.compose(ps + '\n'), [['up', '-d']])
+        # A port the app's containers do not publish is still another program's.
+        other = json.dumps({'Service': 'old-part', 'State': 'running', 'Publishers': [{'PublishedPort': 1}]})
+        with self.assertRaises(RuntimeError):
+            self.compose(other + '\n')
+
     def test_another_docker_container_on_the_port_is_named(self):
         def run(argv, **kwargs):
             if argv[0] == 'ss':

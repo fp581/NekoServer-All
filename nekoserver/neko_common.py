@@ -2071,7 +2071,8 @@ def without_network(base, what):
 
 def busy_ports(base, services, what):
     """[(port, address, holder)] for the ports these services publish that another program
-    holds now. The app's own running containers hold theirs: those are left out."""
+    holds now. The app's own running containers hold theirs: those are left out, also when
+    a new release moves a port to another of the app's services (`up` frees it)."""
     wanted = [
         (name, p)
         for name, service in sorted(services.items())
@@ -2080,12 +2081,19 @@ def busy_ports(base, services, what):
     ]
     if not wanted:
         return []
-    running = {row.get('Service') for row in compose_rows(base, what) if row.get('State') == 'running'}
+    rows = [row for row in compose_rows(base, what) if row.get('State') == 'running']
+    running = {row.get('Service') for row in rows}
+    own = {
+        int(publisher['PublishedPort'])
+        for row in rows
+        for publisher in (row.get('Publishers') or [])
+        if isinstance(publisher, dict) and str(publisher.get('PublishedPort', '')).isdecimal()
+    }
     docker = tuple(base[: base.index('compose')]) if 'compose' in base else ('docker',)
     taken = []
     for name, p in wanted:
         ip, port, protocol = p.get('host_ip') or '0.0.0.0', int(p['published']), p.get('protocol') or 'tcp'
-        if name not in running and port_taken(ip, port, protocol):
+        if name not in running and port not in own and port_taken(ip, port, protocol):
             taken.append((port, ip, port_holder(port, protocol, docker)))
     return taken
 
