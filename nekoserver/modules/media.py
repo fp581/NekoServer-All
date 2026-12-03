@@ -534,10 +534,10 @@ def deployed(context, name, manifest, migration, new_definitions):
             except RuntimeError as exc:
                 return f'{name}: {exc}'
         atomic_write(dest, content, 0o640)
+    if not dest.exists():
+        atomic_write(dest, content, 0o640)
     if BEHIND_VPN not in content:
         without_vpn_pin(dest.parent)
-    elif not dest.exists():
-        atomic_write(dest, content, 0o640)
     remember(dest, content)
     try:
         run_cmd(

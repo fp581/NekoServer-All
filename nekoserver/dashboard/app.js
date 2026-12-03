@@ -4331,7 +4331,9 @@ function libraryHelp(lib, m) {
   const machine = object(lib.machine);
   const name = machine.state === 'on' ? text(machine.name) : '';
   const who = text(m.name, 'the family member');
-  const address = port => (name ? 'http://' + name + ':' + port : 'the library machine’s address (sign it in first)');
+  // Plain http on purpose: these addresses work only inside Tailscale, which encrypts every
+  // connection, and the apps' own ports there have no HTTPS.
+  const address = port => (name ? 'http://' + name + ':' + port : 'the library machine’s address (sign it in first)'); // NOSONAR
   const box = el('details');
   box.append(
     el('summary', '', 'Let ' + who + ' in (Tailscale)'),

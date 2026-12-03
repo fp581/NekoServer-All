@@ -297,6 +297,22 @@ class DeployTests(unittest.TestCase):
         self.assertTrue(media.vpn_changed(qbittorrent(gluetun()), qbittorrent()))
         self.assertFalse(media.vpn_changed(qbittorrent(gluetun()), qbittorrent(gluetun('openvpn'))))
 
+    def test_a_new_apps_compose_file_is_written_with_the_vpn_on_or_off(self):
+        # A fresh install: no Compose file yet, for an app inside the VPN or not.
+        for content in ('services:\n  jellyfin:\n    image: jellyfin/jellyfin\n', qbittorrent(gluetun())):
+            with self.subTest(vpn=media.BEHIND_VPN in content), tempfile.TemporaryDirectory() as folder:
+                dest = Path(folder) / 'app' / 'compose.yaml'
+                context = self.Context({'data_mount': folder})
+                with (
+                    mock.patch.object(media, 'run_cmd'),
+                    mock.patch.object(media, 'verify_storage'),
+                    mock.patch.object(media, 'compose_up'),
+                    mock.patch.object(media, 'compose_image_override', return_value=[]),
+                    mock.patch.object(media, 'remember'),
+                ):
+                    self.assertIsNone(media.deployed(context, 'app', (dest, content), None, []))
+                self.assertEqual(dest.read_text(), content)
+
     def test_a_new_vpn_file_in_the_same_place_restarts_qbittorrents_project(self):
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / 'compose.yaml'
