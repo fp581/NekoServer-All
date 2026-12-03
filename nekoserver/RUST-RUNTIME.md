@@ -8,6 +8,7 @@ The installer and configuration modules remain Python. The dashboard browser UI 
 | control | Root fan-curve and RGB lighting service behind a private socket (`--restore` hands every fan back to the motherboard; `--set-pin` reads a new PIN on standard input) |
 | hardware | Prints what the dashboard can read on this computer (sensors, graphics, network, drives), for checking detection |
 | media-health | Scheduled GET-only local media API and container audit |
+| jellyfin-streaming-sync | Started when P2P Stream writes into its two folders (a systemd folder watch): asks Jellyfin to scan "Streaming films" or "Streaming shows" when something found in search is not listed there or has no poster, at most every 20 seconds per library |
 | collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports |
 | preservation | Weekly original-photo archive and Immich database dump |
 | weekly | Scheduled mounted external add-only photo copy |

@@ -38,7 +38,7 @@ from pathlib import Path
 
 import jellyfin_requests
 from media_libraries import SetupRequired, folders, row
-from neko_common import app_port, atomic_write, local_opener, read_settings, safe_path
+from neko_common import SHARED, app_port, atomic_write, local_opener, media_services, read_settings, safe_path
 
 NAME = 'P2P Stream'
 # The plugin's own ID and repository (its manifest.json; it needs Jellyfin 12.4 or later).
@@ -65,10 +65,20 @@ PROWLARR = 'http' + '://prowlarr:9696'
 PROWLARR_HERE = f'http://127.0.0.1:{app_port("prowlarr")}'
 TMDB_QUESTION = 'tmdb_key'  # its words are in questions.py
 # A server with no TMDB key says so to the dashboard, which asks for it (its card on the
-# Apps page). The key pasted there waits in the SSD's secrets, readable by root only, for
-# nekoserver-streaming-key.service, which gives it to the plugin and removes it.
+# Apps page). The key pasted there waits in a folder of its own in the SSD's secrets,
+# readable by root only (shared.json "streaming_key"), for nekoserver-streaming-key.service,
+# which gives it to the plugin and removes it. KEY_OLD is where earlier releases put
+# it: a key left there (by hand, or by an older release) is taken too.
 NEEDS_KEY = ('reports', 'streaming-needs-key.json')
-KEY_WAITING = ('secrets', 'streaming-tmdb-key')
+KEY_FOLDER = tuple(SHARED['streaming_key']['folder'].split('/'))
+KEY_WAITING = (*KEY_FOLDER, SHARED['streaming_key']['file'])
+KEY_OLD = tuple(SHARED['streaming_key']['old'].split('/'))
+
+
+def wanted(config):
+    """Streaming in Jellyfin is set up: Jellyfin is one of the apps, and it is not switched
+    off (onboarding.streaming)."""
+    return config.get('onboarding', {}).get('streaming', True) is not False and 'jellyfin' in media_services(config)
 
 
 # ---- Prowlarr's download sources ------------------------------------------------------------
@@ -184,16 +194,43 @@ def catalog_folders(root):
             os.chown(folder, owner.st_uid, owner.st_gid, follow_symlinks=False)
 
 
-def ensure_libraries(client, log):
-    """A Jellyfin library for each search folder, when no library has that folder yet."""
-    known = {str(path).rstrip('/') for f in folders(client) for path in f['Locations']}
+def ensure_libraries(client, root, log):
+    """A Jellyfin library for each search folder, when no library has that folder yet.
+
+    Jellyfin skips a library folder that is empty when it scans, and a library made empty
+    has no folder of its own in Jellyfin until it is scanned with something in it; the
+    plugin's quick scan then never reaches the titles it writes there. So once a library
+    was made here, or one lists nothing while its folder holds titles, Jellyfin scans every
+    library once (what its "Scan All Libraries" does)."""
+    known = {str(path).rstrip('/'): f for f in folders(client) for path in f['Locations']}
+    scan = False
     for folder, kind, name in LIBRARIES:
         path = f'{CATALOG}/{folder}'
         if path in known:
+            scan = scan or (lists_nothing(client, known[path]) and holds_titles(root, folder))
             continue
         query = urllib.parse.urlencode({'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'false'})
         client.call('/Library/VirtualFolders?' + query, 'POST', {'LibraryOptions': {'EnableRealtimeMonitor': True}})
         log(f'jellyfin: made the library "{name}" for what you find and stream')
+        scan = True
+    if scan:
+        client.call('/Library/Refresh', 'POST')
+        log('jellyfin: scanning the libraries, so what you find and stream appears in them')
+
+
+def lists_nothing(client, library):
+    """Jellyfin lists no item at all in the library (one without an ID yet: not known)."""
+    if not library.get('ItemId'):
+        return False
+    query = urllib.parse.urlencode({'ParentId': library['ItemId'], 'Recursive': 'true', 'Limit': 0})
+    found = client.call('/Items?' + query)
+    return isinstance(found, dict) and found.get('TotalRecordCount') == 0
+
+
+def holds_titles(root, folder):
+    """The plugin's search folder on the SSD holds a title (a film's or a show's folder)."""
+    place = safe_path(Path(root).joinpath(*CATALOG_ON_SSD, folder))
+    return place.is_dir() and any(entry.is_dir() for entry in place.iterdir())
 
 
 # ---- Setting it up (the step that connects the apps) ----------------------------------------
@@ -228,7 +265,7 @@ def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=
         client.call(settings_endpoint(), 'POST', wanted_now)
         log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
     catalog_folders(root)
-    ensure_libraries(client, log)
+    ensure_libraries(client, root, log)
     key_needed(root, not wanted_now.get('TmdbApiKey'))
     if not wanted_now.get('TmdbApiKey'):
         return [row(CHECK, 'needs_setup', NO_TMDB)]
@@ -297,19 +334,20 @@ def refresh_sources(config, log=print, factory=None):
 
 
 def give_key(config, log=print, factory=None):
-    """The TMDB key pasted on the dashboard (KEY_WAITING) given to P2P Stream, which is
-    installed first when it is not; the key's file is removed either way, so a key that
-    did not work is pasted again. Returns 0 when streaming has its key."""
+    """The TMDB key pasted on the dashboard (KEY_WAITING, else one left at KEY_OLD) given
+    to P2P Stream, which is installed first when it is not; the key's files are removed
+    either way, so a key that did not work is pasted again. Returns 0 when streaming has
+    its key."""
     root = config['data_mount']
-    waiting = safe_path(Path(root).joinpath(*KEY_WAITING))
-    try:
-        key = waiting.read_text().strip()
-    except OSError:
+    places = [safe_path(Path(root).joinpath(*place)) for place in (KEY_WAITING, KEY_OLD)]
+    key = ''
+    for place in places:
+        if place.is_file():
+            key = key or place.read_text().strip()
+            place.unlink()
+    if not key:
         log('No TMDB key is waiting: paste it on the dashboard again')
         return 1
-    finally:
-        if waiting.exists():
-            waiting.unlink()
     client = None
     try:
         client = signed_in(config, factory)

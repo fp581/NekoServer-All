@@ -1951,9 +1951,9 @@ def _nothing_running(units, call):
 
 
 # The kinds of NekoServer's systemd units the uninstaller stops and removes, and those that
-# start a service by themselves.
-UNIT_KINDS = ('.service', '.timer', '.socket')
-STARTERS = ('.timer', '.socket')
+# start a service by themselves (a .path unit: when a folder changes).
+UNIT_KINDS = ('.service', '.timer', '.socket', '.path')
+STARTERS = ('.timer', '.socket', '.path')
 EXIT_STATUS = 'exit status '  # what a failed command said when it said nothing
 STILL_RUNNING = ('active', 'activating', 'deactivating', 'reloading', 'refreshing')
 STOPPED = ('inactive', 'failed')  # what systemctl is-active says of a service that has stopped
@@ -2018,7 +2018,7 @@ def _stop_units(plan, units, call, out, sleep=None, check=None):
     if not units:
         return
     out("Stopping NekoServer's services and timers")
-    # Timers and sockets first: either would start its service again once that is stopped.
+    # Timers, sockets and folder watches first: each would start its service again once that is stopped.
     timers = [u for u in units if u.endswith(STARTERS)]
     failed = _disable(timers, call)
     if check:

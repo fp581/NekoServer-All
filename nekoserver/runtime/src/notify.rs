@@ -37,6 +37,9 @@ fn label(id: &str) -> Option<String> {
         crate::collect::VPN_DOWN => {
             return Some("Downloads stopped: the download VPN is not connected".into())
         }
+        crate::collect::STREAMING_KEY_NEEDED => {
+            return Some("Streaming in Jellyfin needs a free TMDB key".into())
+        }
         "home-network" => {
             return Some("Home addresses stopped: this server's address at home changed".into())
         }

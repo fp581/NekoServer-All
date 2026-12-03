@@ -267,7 +267,18 @@ INSTALL_MULTI_USER = '[Install]\nWantedBy=multi-user.target\n'
 CONFIG_FLAG = ' --config '
 
 
-def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, nest=False, vpn=False):
+def control_units(
+    code,
+    lighting,
+    fans=True,
+    data=None,
+    proxyd=None,
+    settings=None,
+    cards=False,
+    nest=False,
+    vpn=False,
+    streaming=False,
+):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
     service runs whenever the dashboard is installed: with fan control switched off it
@@ -317,6 +328,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         + (cards_paths(data) if cards and data else '')
         + (nest_paths(data, cards) if nest and data else '')
         + (vpn_paths(data) if vpn and data else '')
+        + (streaming_paths(data) if streaming and data else '')
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
         # Not ProtectKernelTunables: the fans are set by writing to /sys.
         + SERVICE_SANDBOX
@@ -460,6 +472,25 @@ def downloads_on(cfg):
     import download_vpn
 
     return download_vpn.can_use(cfg)
+
+
+def streaming_paths(data):
+    """With streaming in Jellyfin set up, the Apps page keeps the TMDB key pasted there
+    through this service: its own private folder on the SSD, and nothing else of the
+    secrets folder."""
+    return ' -' + str(streaming_key_folder(data))
+
+
+def streaming_key_folder(data):
+    """The private folder the pasted TMDB key waits in (control.rs, p2p_stream.py)."""
+    return Path(data) / SHARED['streaming_key']['folder']
+
+
+def streaming_on(cfg):
+    """Streaming in Jellyfin is set up, so the Apps page may ask for its TMDB key."""
+    import p2p_stream
+
+    return p2p_stream.wanted(cfg)
 
 
 def lighting_units(proxyd):
@@ -926,7 +957,17 @@ def install_smart(cfg):
 
 
 def prepare_control(
-    code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, nest=False, vpn=False
+    code,
+    definitions,
+    lighting,
+    log,
+    fans=True,
+    data=None,
+    settings=None,
+    cards=False,
+    nest=False,
+    vpn=False,
+    streaming=False,
 ):
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
@@ -939,7 +980,9 @@ def prepare_control(
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
-    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest, vpn=vpn))
+    definitions.update(
+        control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming)
+    )
     return False
 
 
@@ -1139,11 +1182,21 @@ def run(ctx):
         # Made here, private to root: systemd lets the service write only to a folder that
         # is there when it starts.
         ensure_directory(vpn_folder(data), 0o700)
-    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards, nest=nest, vpn=vpn))
+    streaming = bool(data) and streaming_on(cfg)
+    if streaming:
+        # The same for the folder the pasted TMDB key waits in.
+        ensure_directory(streaming_key_folder(data), 0o700)
+    definitions.update(
+        control_units(
+            code, lighting, control, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming
+        )
+    )
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)
-    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, nest, vpn)
+    lighting = prepare_control(
+        code, definitions, lighting, ctx.log, control, data, settings, cards, nest, vpn, streaming
+    )
     write_files(folders, payloads, definitions)
     atomic_json(config, collector_settings(cfg, smart, interval))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)

@@ -3098,6 +3098,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
     vpn_alerts(&mut out, s);
+    streaming_key_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
     json!(out.0)
@@ -3765,6 +3766,22 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
 }
 /// The alert of a download VPN that is down (notify.rs gives it its phone label).
 pub(crate) const VPN_DOWN: &str = "download-vpn:down";
+/// Streaming in Jellyfin is set up but has no TMDB key (p2p_stream.py says so): what the
+/// server does not have cannot be looked up, so it never plays. The Apps page's card takes
+/// the key; this says so where problems are looked for, and to the phone.
+fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
+    if s["streaming_key_needed"] == true {
+        out.add(
+            STREAMING_KEY_NEEDED.into(),
+            "warning",
+            "Streaming in Jellyfin needs a free TMDB key".into(),
+            "Films and shows the server doesn't have keep loading in Jellyfin and never play until it has the key. To get one: on themoviedb.org, make a free account, then open Settings, API, and copy the API Key. Paste it on Your apps, in the card \"Streaming in Jellyfin needs a TMDB key\".",
+        );
+    }
+}
+/// The alert of streaming in Jellyfin without its TMDB key (notify.rs gives it its phone
+/// label).
+pub(crate) const STREAMING_KEY_NEEDED: &str = "jellyfin:streaming-key";
 /// The phone alerts' last delivery check is overdue (over 3 minutes old, or dated ahead):
 /// only while their timer runs. A timer switched off by choice ("wanted": false) is not
 /// an overdue delivery check.
@@ -4194,6 +4211,54 @@ mod upgrade_progress_tests {
         // The file build.py and upgrade.py write is the one shared.json names.
         assert!(common::shared_text("upgrade_progress").starts_with("/run/"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod streaming_key_tests {
+    use super::*;
+    /// Streaming in Jellyfin without its TMDB key: Needs attention (and the phone) says
+    /// what goes wrong, how to get the key and where to paste it. With a key: nothing.
+    #[test]
+    fn streaming_in_jellyfin_without_its_key_needs_attention() {
+        let raised = |needed: Value| {
+            alerts(&json!({"streaming_key_needed": needed}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == STREAMING_KEY_NEEDED)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let needed = raised(json!(true));
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0]["id"], "jellyfin:streaming-key");
+        assert_eq!(needed[0]["level"], "warning");
+        assert_eq!(
+            needed[0]["title"],
+            "Streaming in Jellyfin needs a free TMDB key"
+        );
+        let detail = needed[0]["detail"].as_str().unwrap();
+        for said in [
+            "keep loading",
+            "themoviedb.org",
+            "make a free account",
+            "Settings, API",
+            "Your apps",
+            "\"Streaming in Jellyfin needs a TMDB key\"",
+        ] {
+            assert!(detail.contains(said), "{said}: {detail}");
+        }
+        assert!(raised(json!(false)).is_empty());
+        assert!(alerts(&json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["id"] != STREAMING_KEY_NEEDED));
+        // Its phone label: an alert without one is never sent.
+        assert_eq!(
+            crate::notify::label_of(STREAMING_KEY_NEEDED).as_deref(),
+            Some("Streaming in Jellyfin needs a free TMDB key")
+        );
     }
 }
 #[cfg(test)]

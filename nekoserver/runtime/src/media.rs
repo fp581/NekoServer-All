@@ -179,6 +179,10 @@ pub(crate) fn call(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
             sent.len()
         ));
+    } else if method != "GET" {
+        // A request that asks for something without saying more (Jellyfin's "scan this
+        // library") says it has no body.
+        request.push_str("Content-Length: 0\r\n");
     }
     request.push_str("\r\n");
     request.push_str(&sent);
