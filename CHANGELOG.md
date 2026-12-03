@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **Fedora and RHEL: the System tab says whether a restart is needed.** It asks `dnf needs-restarting -r` (setup installs dnf5-plugins on Fedora, dnf-plugins-core on RHEL), and without it compares the installed kernels with the running one, instead of saying "not known".
+- **Fedora and RHEL: each waiting update shows the version it replaces.** `dnf check-update` names only the new version, so the installed ones are asked of rpm in one call; a new package still shows none.
+
 ## v2.0.0-rc.4
 
 A fix for upgrading to rc.3, found by the soak on its first day.
