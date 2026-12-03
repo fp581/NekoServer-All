@@ -688,6 +688,7 @@ const ALERT_GUIDES = [
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
   [id => id.startsWith('job:') || id === 'backup-key', 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
+  [id => id === 'jellyfin:streaming-key', 'streaming'],
   [id => id.includes('heartbeat'), 'heartbeat'],
   [id => id.includes('notif'), 'notifications'],
   [id => id.includes('media') || id.startsWith('app:'), 'apps'],
@@ -5894,6 +5895,19 @@ const GUIDES = {
     unit: 'docker.service',
     extra: 'sudo docker ps -a',
     setup: true
+  },
+  /* Streaming in Jellyfin without its TMDB key: the key is pasted on the Apps page's card. */
+  streaming: {
+    title: 'Give streaming in Jellyfin its TMDB key',
+    intro:
+      'Jellyfin looks up films and shows the server doesn’t have on TMDB. Without a key they keep loading and never play. The key is free.',
+    steps: [
+      'On themoviedb.org, make a free account and sign in.',
+      'Open Settings, then API, and copy the API Key (32 letters and digits).',
+      'Open Your apps: paste it in the card “Streaming in Jellyfin needs a TMDB key” and press Save.',
+      'After a minute, search in Jellyfin for a film you don’t have.'
+    ],
+    unit: 'nekoserver-streaming-key.service'
   },
   startup: {
     title: 'Get a service running again',

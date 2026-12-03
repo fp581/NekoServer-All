@@ -151,7 +151,7 @@ On a computer, right-click an app on **Your apps**, or a program on **Processes*
 
 ## Streaming's TMDB key
 
-Streaming in Jellyfin what the server doesn't have needs a free TMDB API key, to look titles up. When it has none (a server upgraded from here or on the update night, where nobody was at a terminal to be asked), **Your apps** shows a card that asks for it. Make an account at themoviedb.org, open *Settings*, *API*, copy the **API Key**, paste it and press **Save** (the PIN is asked on a phone or tablet). The key goes to the P2P Stream plugin in Jellyfin and is kept nowhere else; the card goes once the plugin has it.
+Streaming in Jellyfin what the server doesn't have needs a free TMDB API key, to look titles up. When it has none (a server upgraded from here or on the update night, where nobody was at a terminal to be asked), **Your apps** shows a card that asks for it. Make an account at themoviedb.org, open *Settings*, *API*, copy the **API Key**, paste it and press **Save** (the PIN is asked on a phone or tablet). The key goes to the P2P Stream plugin in Jellyfin and is kept nowhere else; the card goes once the plugin has it. Until the plugin has it, the key waits in a folder of its own on the apps SSD, `secrets/streaming-key`, readable by root only, which setup makes when streaming in Jellyfin is set up (from 1.2.9; before, saving the key always failed). If that folder is not there yet, the card says to run the upgrade or setup again. While streaming has no key, **Needs attention** (and the phone, with alerts set up) says so too, with a guide that leads to the card.
 
 ## Media folders
 
@@ -256,7 +256,7 @@ There is nothing to configure. The dashboard reads what Linux reports:
 To see everything the dashboard can read on this computer:
 
 ```bash
-/usr/local/lib/nekoserver-dashboard/v1.2.8/nekoserver-runtime hardware
+/usr/local/lib/nekoserver-dashboard/v1.2.9/nekoserver-runtime hardware
 ```
 
 ### Fan control in detail
@@ -302,7 +302,7 @@ The dashboard is part of the normal setup (the full profile installs it). To ins
 sudo bash install.sh --profile dashboard --apply
 ```
 
-Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v1.2.8` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
+Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v1.2.9` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
 
 ### What runs, and what it can see
 

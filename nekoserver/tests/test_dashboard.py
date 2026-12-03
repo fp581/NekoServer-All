@@ -590,6 +590,29 @@ class FanAndLightControlTests(unittest.TestCase):
         for name, text in {**units, dashboard.SERVICE: web}.items():
             self.assertTrue(text.startswith('[Unit]\nDescription=NekoServer '), name)
 
+    def test_the_streaming_keys_folder_is_writable_only_with_streaming_in_jellyfin(self):
+        # The Apps page keeps the pasted TMDB key through the control service: without its
+        # folder in ReadWritePaths the key could not be kept ("Read-only file system").
+        on = dashboard.control_units(self.code, False, data=Path('/srv/n'), streaming=True)[dashboard.CONTROL]
+        off = dashboard.control_units(self.code, False, data=Path('/srv/n'), streaming=False)[dashboard.CONTROL]
+        self.assertIn(' -/srv/n/secrets/streaming-key\n', on)
+        self.assertNotIn('streaming-key', off)
+        self.assertNotIn(' -/srv/n/secrets\n', on)  # never the whole secrets folder
+        self.assertNotIn(' -/srv/n/secrets ', on)
+        # Setup makes the folder before the service starts, and only with streaming.
+        source = (ROOT / 'modules/dashboard.py').read_text()
+        run = source[source.index('def run(ctx):') :]
+        self.assertLess(run.index('ensure_directory(streaming_key_folder(data), 0o700)'), run.index('start_services('))
+        self.assertLess(run.index('streaming=streaming'), run.index('start_services('))
+        config = {'media': {'services': ['jellyfin']}}
+        self.assertTrue(dashboard.streaming_on(config))
+        self.assertFalse(dashboard.streaming_on({**config, 'onboarding': {'streaming': False}}))
+        self.assertFalse(dashboard.streaming_on({'media': {'services': ['immich']}}))
+        # When OpenRGB can't be had, the unit made again keeps the folder.
+        self.assertIn(
+            'streaming=streaming', source[source.index('def prepare_control(') : source.index('def write_files(')]
+        )
+
     def test_switches_are_checked(self):
         cfg = {'dashboard': {'port': 8787}}
         self.assertEqual(dashboard.control_options(cfg), (True, True))

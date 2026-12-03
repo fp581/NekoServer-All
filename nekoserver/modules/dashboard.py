@@ -26,6 +26,7 @@ from neko_common import (
     atomic_json,
     atomic_write,
     check_units,
+    ensure_directory,
     chosen_timezone,
     host_timezone,
     mount_path,
@@ -262,7 +263,7 @@ INSTALL_MULTI_USER = '[Install]\nWantedBy=multi-user.target\n'
 CONFIG_FLAG = ' --config '
 
 
-def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False):
+def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, streaming=False):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
     service runs whenever the dashboard is installed: with fan control switched off it
@@ -310,6 +311,7 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         + str(CONTROL_CONFIG)
         + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
         + (cards_paths(data) if cards and data else '')
+        + (streaming_paths(data) if streaming and data else '')
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
         # CAP_KILL: closing an app someone opened on the desktop (their own user's process).
         # The computer's own loopback only: the apps answer there; nothing else is reached.
@@ -425,6 +427,25 @@ def cards_paths(data):
     it is there. Without the switch the unit stays as it was."""
     folder = Path(data) / SHARED['cards']['folder']
     return ' -' + str(folder) + ' -/media -/run/media -/mnt'
+
+
+def streaming_paths(data):
+    """With streaming in Jellyfin set up, the Apps page keeps the TMDB key pasted there
+    through this service: its own private folder on the SSD, and nothing else of the
+    secrets folder."""
+    return ' -' + str(streaming_key_folder(data))
+
+
+def streaming_key_folder(data):
+    """The private folder the pasted TMDB key waits in (control.rs, p2p_stream.py)."""
+    return Path(data) / SHARED['streaming_key']['folder']
+
+
+def streaming_on(cfg):
+    """Streaming in Jellyfin is set up, so the Apps page may ask for its TMDB key."""
+    import p2p_stream
+
+    return p2p_stream.wanted(cfg)
 
 
 def lighting_units(proxyd):
@@ -876,7 +897,9 @@ def install_smart(cfg):
     family.install(['smartmontools'])
 
 
-def prepare_control(code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False):
+def prepare_control(
+    code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, streaming=False
+):
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
     control_group()
@@ -888,7 +911,7 @@ def prepare_control(code, definitions, lighting, log, fans=True, data=None, sett
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
-    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards))
+    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, streaming=streaming))
     return False
 
 
@@ -1081,11 +1104,18 @@ def run(ctx):
     definitions = units(data, code, config, port, interval, public, True)
     # The settings file setup runs from (the Media folders page saves its changes there too).
     settings = getattr(ctx, 'original_config_path', None)
-    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards))
+    streaming = bool(data) and streaming_on(cfg)
+    if streaming:
+        # Made here, private to root: systemd lets the service write only to a folder that
+        # is there when it starts.
+        ensure_directory(streaming_key_folder(data), 0o700)
+    definitions.update(
+        control_units(code, lighting, control, data, settings=settings, cards=cards, streaming=streaming)
+    )
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)
-    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards)
+    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, streaming)
     write_files(folders, payloads, definitions)
     atomic_json(config, collector_settings(cfg, smart, interval))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)

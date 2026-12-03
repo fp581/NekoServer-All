@@ -1615,5 +1615,29 @@ class MonitorCardTests(unittest.TestCase):
         self.assertEqual(said, [['neutral', 'Not set up'], ['neutral', 'Off'], ['fail']])
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class StreamingKeyAlertTests(unittest.TestCase):
+    """Streaming in Jellyfin without its TMDB key: Needs attention lists it, and its
+    guide leads to the card on Your apps that takes the key."""
+
+    def test_its_alert_opens_a_guide_that_leads_to_the_card(self):
+        alert = {
+            'id': 'jellyfin:streaming-key',
+            'level': 'warning',
+            'title': 'Streaming in Jellyfin needs a free TMDB key',
+            'detail': 'x',
+        }
+        issues = page(('issueDetails', status(alerts=[alert])))[0]
+        shown = [i for i in issues if i['id'] == 'jellyfin:streaming-key']
+        self.assertEqual([(i['guide'], i['level']) for i in shown], [('streaming', 'warning')])
+        self.assertEqual(shown[0]['title'], 'Streaming in Jellyfin needs a free TMDB key')
+        source = (ROOT / 'dashboard/app.js').read_text()
+        guide = source[source.index('  streaming: {') : source.index('  startup: {')]
+        for said in ('themoviedb.org', 'Settings, then API', 'Your apps', '“Streaming in Jellyfin needs a TMDB key”'):
+            self.assertIn(said, guide)
+        # The card's own heading is the one the guide names.
+        self.assertIn("el('strong', '', 'Streaming in Jellyfin needs a TMDB key')", source)
+
+
 if __name__ == '__main__':
     unittest.main()

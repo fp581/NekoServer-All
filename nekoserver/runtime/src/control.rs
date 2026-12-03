@@ -1661,9 +1661,23 @@ fn start_recommended_sources(answer: &str) -> Value {
         ),
     }
 }
-/// Where the pasted TMDB key waits for the service that gives it to P2P Stream, which
-/// removes it (p2p_stream.py KEY_WAITING): in the SSD's secrets, readable by root only.
-const STREAMING_KEY: &str = "secrets/streaming-tmdb-key";
+/// One fact of where the pasted TMDB key waits for the service that gives it to P2P
+/// Stream, which removes it (shared.json "streaming_key", p2p_stream.py KEY_WAITING).
+fn streaming_key(fact: &str) -> &'static str {
+    common::SHARED["streaming_key"][fact].as_str().unwrap_or("")
+}
+/// The key kept in its own folder on the SSD, readable by root only: setup makes that
+/// folder (when streaming in Jellyfin is set up), and it is the only part of the secrets
+/// folder this service may write to. Without it (setup not run since the update) the key
+/// has nowhere to go, which is said plainly.
+fn keep_streaming_key(data: &Path, key: &str) -> std::result::Result<(), &'static str> {
+    let folder = data.join(streaming_key("folder"));
+    if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+        return Err("The apps drive has no place for the key yet: setup has not run since NekoServer was updated. Run the upgrade again, or setup (sudo bash install.sh), then paste the key again. Nothing was changed.");
+    }
+    common::atomic(&folder.join(streaming_key("file")), key.as_bytes(), 0o600)
+        .map_err(|_| "The key could not be written on the apps drive. Nothing was changed.")
+}
 /// A TMDB key as themoviedb.org shows it (Settings, API): the API Key, 32 hexadecimal
 /// characters, or the longer API Read Access Token. Nothing else is written anywhere.
 fn tmdb_key_shape(key: &str) -> bool {
@@ -1686,14 +1700,16 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         );
     }
     let cfg = common::json(config, 64000);
-    let kept = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
+    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
         .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .and_then(|data| common::atomic(&data.join(STREAMING_KEY), key.as_bytes(), 0o600));
-    if kept.is_err() {
+    else {
         return refuse(
             "E47",
             "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
+    };
+    if let Err(said) = keep_streaming_key(&data, key) {
+        return refuse("E47", said);
     }
     match common::probe(
         &["systemctl", "start", "--no-block", "nekoserver-streaming-key.service"],
@@ -2358,6 +2374,30 @@ mod tests {
         s.fans.lock().unwrap().controller.inventory.outputs[n]
             .id
             .clone()
+    }
+
+    #[test]
+    fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
+        // From 1.2.3 to 1.2.8 the key went into the secrets folder itself, which this
+        // service may not write to, so every save failed with "Is it connected?".
+        let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("secrets")).unwrap();
+        let key = "0123456789abcdef0123456789abcdef";
+        let said = keep_streaming_key(&data, key).unwrap_err();
+        assert!(said.contains("Run the upgrade again, or setup"), "{said}");
+        assert!(!said.contains("connected"), "{said}");
+        assert_eq!(fs::read_dir(data.join("secrets")).unwrap().count(), 0);
+        fs::create_dir(data.join("secrets/streaming-key")).unwrap();
+        keep_streaming_key(&data, key).unwrap();
+        let kept = data.join("secrets/streaming-key/tmdb-key");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), key);
+        assert_eq!(
+            fs::metadata(&kept).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_dir(data.join("secrets")).unwrap().count(), 1);
+        fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

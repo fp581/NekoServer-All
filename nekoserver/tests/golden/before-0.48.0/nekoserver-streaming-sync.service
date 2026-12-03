@@ -1,0 +1,10 @@
+[Unit]
+Description=NekoServer bring films and shows found in Jellyfin's search into its libraries
+RequiresMountsFor=/srv/nekoserver
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+TimeoutStartSec=10min
+ExecStart=/srv/nekoserver/installer/runtime/v1.2.9/nekoserver-runtime jellyfin-streaming-sync --config /etc/nekoserver-backups/maintenance.json

@@ -77,6 +77,7 @@ NOT_CHECKED = {
     'serve': 'the dashboard: it shows what the collector saved and writes to no drive',
     'collect': "the dashboard's collector: it reads the drives' state and saves it under /run",
     'job-states': 'a read for the dashboard',
+    'jellyfin-streaming-sync': "it reads the streaming folders on the SSD and asks Jellyfin to scan; its state is under /run",
     'notify': 'phone alerts: its state is under /var/lib and /run, on the system disk by design',
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
     'check-drives': 'it is the drive check, run by setup',

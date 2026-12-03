@@ -1,6 +1,17 @@
 # Changelog
 
-## Licence (after 1.2.8)
+## v1.2.9
+
+Streaming in Jellyfin works again from start to end: the TMDB key can be given from the dashboard, the dashboard says when it is missing, and what you find in Jellyfin's search appears in its libraries with posters and plays.
+
+### Fixed
+- **The TMDB key pasted on the dashboard is kept.** On Your apps, the card "Streaming in Jellyfin needs a TMDB key" always failed with "The key could not be kept on the apps drive. Is it connected?", on every server since 1.2.3. The dashboard's control service may write to only a few folders on the apps drive, and the key went into the secrets folder, which is not one of them. The key now waits in a folder of its own, `secrets/streaming-key` (readable by root only). Setup makes it when streaming in Jellyfin is set up, and the control service may write to that folder and nothing else of the secrets folder. A key left at the old place still reaches Jellyfin. If the folder is not there yet (setup not run since the update), the card says to run the upgrade or setup again instead of asking whether the drive is connected.
+- **Films and shows found in Jellyfin's search appear, with their posters, and play.** The streaming plugin writes what a search finds into the libraries "Streaming films" and "Streaming shows" and asks Jellyfin for a quick scan of just those titles. That scan often missed them (always, on a server whose two libraries were made while empty), and what it did add had no poster or details. NekoServer now watches the two folders: a few seconds after the plugin has written something, it checks whether Jellyfin lists every new film, show and episode with a poster, and if not asks Jellyfin to scan that library, fetching what is missing (at most every 20 seconds per library; a minute and a half later it looks once more, for the rest of a show's episodes). Setup also has Jellyfin scan every library once when it makes the two libraries, or when one lists nothing while its folder holds titles.
+
+### Added
+- **Needs attention says when streaming in Jellyfin has no TMDB key.** Until it has one, films and shows the server doesn't have keep loading and never play. The alert (sent to the phone too) says how to get the free key on themoviedb.org and where to paste it (Your apps, the card "Streaming in Jellyfin needs a TMDB key"); its guide leads there.
+
+### Changed
 - **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
 
 ## v1.2.8

@@ -79,7 +79,7 @@ WRITERS = (*SHARED['writers'], 'nmb.service', 'nmbd.service')
 # pattern (nekoserver-*: systemctl matches it itself), never a shell construct or a
 # control character (the commands run without a shell anyway).
 ARGUMENT = re.compile(r'[A-Za-z0-9_@%+=:,./*-]+')
-UNIT = re.compile(r'[A-Za-z0-9_@.-]+\.(?:service|timer|socket)')
+UNIT = re.compile(r'[A-Za-z0-9_@.-]+\.(?:service|timer|socket|path)')
 
 
 def run(argv, timeout=None, check=True, capture=True):
@@ -444,6 +444,8 @@ QUIET = frozenset(
         'nekoserver-media-health.service',
         'nekoserver-update-check.service',
         'nekoserver-system-check.service',
+        # It only asks Jellyfin to scan its streaming libraries.
+        'nekoserver-streaming-sync.service',
     }
 )
 

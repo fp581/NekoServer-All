@@ -1,0 +1,8 @@
+[Unit]
+Description=NekoServer watch for films and shows found in Jellyfin's search
+[Path]
+PathChanged=/srv/nekoserver/appdata/jellyfin/p2pstream/P2P Movies
+PathChanged=/srv/nekoserver/appdata/jellyfin/p2pstream/P2P Shows
+Unit=nekoserver-streaming-sync.service
+[Install]
+WantedBy=paths.target
