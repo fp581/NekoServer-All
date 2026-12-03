@@ -74,8 +74,9 @@ INVENTORY = {
 }  # fmt: skip
 FOLDERS = {
     'data_mount': '/nonexistent/nekoserver-test',
-    'media_mount': '/mnt/nekoserver-media',
-    'external_backup_mount': '/mnt/nekoserver-photos',
+    # Folders no computer has: a server's own media drive (with photos on it, say) is not the test's.
+    'media_mount': '/nonexistent/nekoserver-media',
+    'external_backup_mount': '/nonexistent/nekoserver-photos',
 }
 # What looking into each drive finds: (how full in percent, whether it holds files).
 INSIDE = {'sda1': (1, None), 'sdb1': (40, True), 'sdc1': (None, None), 'sdd1': (3, None), 'nvme1n1p1': (None, None)}

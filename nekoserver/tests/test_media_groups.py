@@ -346,6 +346,13 @@ class StepTests(unittest.TestCase):
         root = mock.patch('os.geteuid', return_value=0)
         root.start()
         self.addCleanup(root.stop)
+        # This computer's systemd units are not the test's: onboarding looks for its
+        # schedules in an empty folder.
+        units = tempfile.TemporaryDirectory()
+        self.addCleanup(units.cleanup)
+        schedules = mock.patch.object(onboarding, 'SYSTEMD_UNITS', Path(units.name))
+        schedules.start()
+        self.addCleanup(schedules.stop)
 
     def test_the_media_step_takes_an_empty_list_of_apps(self):
         """An empty media-app list is accepted, so a photos-only server can be set up."""

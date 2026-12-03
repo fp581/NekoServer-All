@@ -7,6 +7,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -663,12 +664,13 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertIn('(GATEWAY.md#the-warning-at-the-home-address)', doc('README.md'))
 
     def test_the_file_name_of_the_example_is_one_the_tool_takes(self):
-        import tempfile
-
         import gateway_cert
 
-        with tempfile.TemporaryDirectory() as home:
-            self.assertEqual(gateway_cert.export_target(home + '/nekoserver-root.crt').name, 'nekoserver-root.crt')
+        # The guide's ~/nekoserver-root.crt, in a home folder that is there (the test's
+        # temporary folder may be under /var, one of the system's folders the tool refuses).
+        with mock.patch.object(gateway_cert.Path, 'is_dir', return_value=True):
+            target = gateway_cert.export_target('/home/neko/nekoserver-root.crt')
+        self.assertEqual(target.name, 'nekoserver-root.crt')
 
     def test_the_home_network_is_not_selected_by_hand(self):
         self.assertNotIn('Select the physical home interface', doc('GATEWAY.md'))

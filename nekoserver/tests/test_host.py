@@ -1,3 +1,5 @@
+import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -1144,14 +1146,19 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(installed, list(host.APP_PACKAGES))
 
     def test_command_line(self):
-        self.assertEqual(host.main([]), 2)
-        self.assertEqual(host.main(['other']), 2)
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(host.main([]), 2)
+            self.assertEqual(host.main(['other']), 2)
+        self.assertEqual(said.getvalue(), 'usage: python3 host.py bootstrap|repair|toolchain\n' * 2)
         family = mock.Mock()
         with mock.patch('host.current', return_value=family):
             self.assertEqual(host.main(['repair']), 0)
         family.repair.assert_called_once_with()
-        with mock.patch('host.bootstrap', side_effect=RuntimeError('no')):
+        said = io.StringIO()
+        with mock.patch('host.bootstrap', side_effect=RuntimeError('no')), contextlib.redirect_stderr(said):
             self.assertEqual(host.main(['bootstrap']), 1)
+        self.assertIn('ERROR: no', said.getvalue())
 
 
 class UnavailableTvTest(unittest.TestCase):
@@ -1177,14 +1184,19 @@ class UnavailableTvTest(unittest.TestCase):
         self.assertIn('Flatpak', result['reason'])
         # Debian has a Steam package: the step goes on there (here to the desktop check).
         debian = host.Debian(run=lambda *args, **kwargs: None, release={'ID': 'debian'}, fetch=lambda url: b'')
+
+        def which(name):
+            return '/usr/sbin/runuser' if name == 'runuser' else None
+
         with (
             mock.patch.object(tv.os, 'geteuid', return_value=0),
             mock.patch.object(tv.platform, 'machine', return_value='x86_64'),
             mock.patch.object(host, 'supported', return_value=True),
             mock.patch.object(host, 'current', return_value=debian),
-            mock.patch.object(
-                tv.shutil, 'which', side_effect=lambda name: '/usr/sbin/runuser' if name == 'runuser' else None
-            ),
+            mock.patch.object(tv.shutil, 'which', side_effect=which),
+            # has_desktop took the real shutil.which as its default: it is given this one,
+            # so this computer's own desktop is not the test's.
+            mock.patch.object(tv, 'has_desktop', functools.partial(tv.has_desktop, which)),
         ):
             result = tv.run(ctx)
         self.assertEqual(result, {'status': 'unavailable', 'reason': tv.NO_DESKTOP})
@@ -1199,6 +1211,9 @@ class UnavailableTvTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(installer, 'load_modules', return_value={'tv': {'object': step, 'deps': []}}),
+            # The settings' SSD (/srv/nekoserver) is not mounted here: on a server that has
+            # one, the run's reports and tidying are not the test's.
+            mock.patch.object(installer, 'mounted_here', return_value=False),
             mock.patch('builtins.print') as printed,
         ):
             # A copy: a run with --apply writes its settings file back (never the template).
@@ -1483,8 +1498,13 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertEqual(lines[1], '  MISSING Thing: none')
 
     def test_this_sandbox_is_detected(self):
-        # Whatever runs the tests: detection never crashes and always fills every row.
-        rows = capabilities.detect()
+        # Whatever runs the tests: detection never crashes and always fills every row. The
+        # programs it asks (systemctl, docker, timedatectl) are missing, so this computer's
+        # own are never started.
+        def missing(argv, **kwargs):
+            raise FileNotFoundError(argv[0])
+
+        rows = capabilities.detect(run=missing)
         self.assertEqual(len({row['name'] for row in rows}), len(rows))
 
 
