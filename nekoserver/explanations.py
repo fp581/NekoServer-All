@@ -73,6 +73,7 @@ PACKAGES = {
     'nfs-utils': 'Opens the folders your NAS shares (NFS)',
     'restic': 'Makes the encrypted Family Nest backups, and restores them',
     'openssl': 'Encrypts the Family Nest Recovery Kit on a USB key',
+    'needs-restarting': 'Tells the Updates page when the computer needs a restart after an update',
 }
 
 # Setup's first page, "What would you like this server to do?": every part a person can

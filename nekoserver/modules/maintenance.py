@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 
+import host
 import native_runtime
 from neko_common import (
     VERSION,
@@ -268,6 +269,7 @@ def run(ctx):
     backup_key(ctx)
     atomic_json(guard, guard_settings(config))
     write_units(units)
+    restart_check(ctx.log)
     for args in (
         ['systemctl', 'daemon-reload'],
         ['systemctl', 'enable', '--now', '--no-block', RESUME_SERVICE],
@@ -290,6 +292,18 @@ def run(ctx):
         + str(opts.get('keep_snapshots', 3) or 'all')
         + ' complete monthly snapshots are kept.'
     )
+
+
+def restart_check(log, family=None):
+    """On Fedora and RHEL, the package with dnf needs-restarting, which the System tab asks
+    whether the computer needs a restart (runtime system_check.rs). Without it the tab
+    compares the installed kernels with the running one, so a failed install is only said."""
+    try:
+        family = family or host.current()
+        if family.name in ('fedora', 'rhel'):
+            family.install(['needs-restarting'])
+    except RuntimeError as exc:
+        log(f'System updates: the restart check (dnf needs-restarting) was not installed: {exc}')
 
 
 def backup_key(ctx):

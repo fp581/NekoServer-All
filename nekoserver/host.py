@@ -1577,6 +1577,9 @@ class Fedora(PackageLock, Family):
             'bluez-utils': 'bluez',
             # Building the runtime: Rust comes as two packages here.
             'rust': ('rust', 'cargo'),
+            # dnf needs-restarting, which the System tab asks whether a restart is needed:
+            # dnf5's plugins (Fedora 41 and newer).
+            'needs-restarting': 'dnf5-plugins',
         }
     )
     services = MappingProxyType({'samba': SAMBA_UNIT, 'tailscale': TAILSCALE_UNIT, 'iscsi-login': ISCSI_LOGIN_UNIT})
@@ -1734,6 +1737,8 @@ class Rhel(Fedora):
     # Docker's own instructions for RHEL remove runc (RHEL's or EPEL's) and podman-docker:
     # they clash with Docker's containerd.io and its docker command.
     conflicts = ('moby-engine', 'podman-docker', 'containerd', 'runc')
+    # dnf needs-restarting comes with dnf4's plugins here.
+    packages = MappingProxyType({**Fedora.packages, 'needs-restarting': 'dnf-plugins-core'})
     epel = frozenset({'caddy', 'qrencode'})
     EPEL_ADDRESS = 'repo=epel-'  # in every EPEL repository definition (its metalink)
 

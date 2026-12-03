@@ -7611,6 +7611,8 @@ function systemTab(s) {
     nodes.push(el('p', 'callout', 'The computer needs a restart: ' + reasons + '.'));
   } else if (sys.restart === 'unknown' && numeric(sys.checked_at)) {
     nodes.push(el('p', 'section-note', 'Whether the computer needs a restart is not known: ' + reasons + '.'));
+  } else if (sys.restart === 'not_required' && reasons) {
+    nodes.push(el('p', 'section-note', 'No restart needed, as far as could be checked: ' + reasons + '.'));
   }
   if (sys.security_note) {
     nodes.push(el('p', 'section-note', text(sys.security_note) + '.'));
