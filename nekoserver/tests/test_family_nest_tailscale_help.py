@@ -117,6 +117,16 @@ class LastBackupTests(unittest.TestCase):
         self.assertEqual(lines, [])
 
 
+class GuideNamesTests(unittest.TestCase):
+    """The guides call the two sides by their role (the nest, the family member), never by
+    made-up names a reader could take for someone real."""
+
+    def test_the_family_nest_guide_uses_no_example_names(self):
+        guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
+        for example in EXAMPLES:
+            self.assertNotRegex(guide, rf'\b{example}\b')
+
+
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class WhatTheNestSeesTests(unittest.TestCase):
     """The backing-up card says what the person keeping the nest can see, as honestly as

@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 pub struct Machine {
     /// Its container.
     pub container: &'static str,
-    /// What its name adds to the server's: "gran-pc" gives "gran-pc-nest".
+    /// What its name adds to the server's: "home-pc" gives "home-pc-nest".
     pub suffix: &'static str,
     /// What it is, at the start of a sentence: "The nest".
     pub what: &'static str,
@@ -92,7 +92,7 @@ impl Machine {
     }
 
     /// The name asked for the machine: this server's own Tailscale name and the suffix
-    /// ("gran-pc" gives "gran-pc-nest"), or "nekoserver-nest" when it has none.
+    /// ("home-pc" gives "home-pc-nest"), or "nekoserver-nest" when it has none.
     pub fn wanted_name(&self, server: &str) -> String {
         let short = server.split('.').next().unwrap_or("").trim();
         let plain: String = short
@@ -263,13 +263,13 @@ mod tests {
     #[test]
     fn each_machine_is_named_after_its_server() {
         assert_eq!(
-            NEST.wanted_name("gran-pc.tail4772a4.ts.net"),
-            "gran-pc-nest"
+            NEST.wanted_name("home-pc.tail4772a4.ts.net"),
+            "home-pc-nest"
         );
         assert_eq!(NEST.wanted_name("nekotest"), "nekotest-nest");
         assert_eq!(NEST.wanted_name(""), "nekoserver-nest");
         assert_eq!(NEST.wanted_name("we$ird name"), "weirdname-nest");
-        assert_eq!(LIBRARY.wanted_name("gran-pc"), "gran-pc-library");
+        assert_eq!(LIBRARY.wanted_name("home-pc"), "home-pc-library");
         assert_eq!(LIBRARY.wanted_name(""), "nekoserver-library");
         for machine in [NEST, LIBRARY] {
             assert!(machine.wanted_name(&"a".repeat(80)).len() <= 63);
