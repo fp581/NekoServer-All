@@ -5694,9 +5694,9 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'Eligible for automatic upgrade from ' +
+          'Installs by itself on the first update night from ' +
             from.toLocaleDateString() +
-            '. Select Upgrade NekoServer to start now.'
+            '. Press Upgrade NekoServer to install it now.'
         )
       );
     }
