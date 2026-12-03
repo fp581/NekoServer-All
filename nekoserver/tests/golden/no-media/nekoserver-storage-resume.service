@@ -8,6 +8,6 @@ ConditionPathExists=/etc/nekoserver-backups/storage/journal.json
 Type=oneshot
 UMask=0077
 TimeoutStartSec=30min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.8/storage_jobs.py resume --config /srv/nekoserver/installer/releases/v1.2.8/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json"
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.9/storage_jobs.py resume --config /srv/nekoserver/installer/releases/v1.2.9/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json"
 [Install]
 WantedBy=multi-user.target
