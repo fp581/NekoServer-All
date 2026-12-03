@@ -73,7 +73,7 @@ To remove NekoServer, first preview the choices with `bash uninstall.sh --dry-ru
 
 ## Promises
 
-- **Uses the drives you prepare.** Setup leaves your existing files in place.
+- **Never formats a drive**, and never deletes your files. It uses the drives you prepare and leaves what is on them in place.
 - **Never opens your server to the internet.** No port forwarding, no public address.
 - **Never writes onto the wrong drive.** If a drive is missing, the apps that need it stay stopped.
 - **Never says something passed that was not checked.**
