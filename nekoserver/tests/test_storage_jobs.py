@@ -6,6 +6,7 @@ each step, which side of the commit point (the settings write) the job is on: a 
 before it is undone at the next start, one after it is finished. The copies, the stops and
 setup are migrate.py's, faked here; the folders are real (a temporary folder per drive)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import shutil

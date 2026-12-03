@@ -1,5 +1,6 @@
 """Install order, system update first, drive picking and weekly catch-up."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import tempfile

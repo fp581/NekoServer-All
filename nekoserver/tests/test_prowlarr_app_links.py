@@ -4,6 +4,7 @@ app as its download client (media-connect.py).
 The apps' API is a small fake that answers like Prowlarr and the Arr apps, and refuses a
 request made with another app's key."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import importlib.util
 import io

@@ -4,6 +4,7 @@ checked too, so another disk in its place is refused at setup's re-run as it is 
 job's start. neko_common.drives_watched follows common::drives_watched: the drives in use,
 then those holding only a made folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

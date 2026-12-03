@@ -1,6 +1,7 @@
 """monthly-recovery.py --stage: a monthly snapshot unpacked into a new folder, checked
 against its archives, then marked as checked."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import importlib.util
 import io

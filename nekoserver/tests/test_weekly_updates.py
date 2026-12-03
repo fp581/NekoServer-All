@@ -3,6 +3,7 @@ update night installs each app's version once it has settled (one app at a time,
 snapshot of it first, checks after, undone on failure), "Update now" on the dashboard
 goes through the same steps, and the monthly run is a check of every backup copy."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import sys

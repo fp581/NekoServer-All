@@ -3,6 +3,7 @@ steps for the phone, each ending in the same "Have you completed this step
 successfully?"), and every step's own question says what it asks.
 In the setup window a part is one page with a sliding yes for each step."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import json
 import sys

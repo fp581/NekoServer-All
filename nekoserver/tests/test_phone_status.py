@@ -3,6 +3,7 @@ Tailscale itself says, and unknown is never shown as pass. Tailscale is a fake h
 no tailnet is joined and no certificate is asked for.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

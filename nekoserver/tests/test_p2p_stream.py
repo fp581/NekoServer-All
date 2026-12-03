@@ -1,6 +1,7 @@
 """Streaming in Jellyfin what the server does not have: P2P Stream installed, and given
 Prowlarr's download sources (Torrentio among them), its cache folder and its libraries."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import sys

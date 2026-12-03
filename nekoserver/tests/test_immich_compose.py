@@ -2,6 +2,7 @@
 the same rules as the monthly update (maintenance.rs valid_model): an altered file gets
 no more of this PC than NekoServer gives Immich."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import io
 import json

@@ -2,6 +2,7 @@
 destination that already exists or is in /etc), not only "Certificate export failed;
 verify mounts, CA and a new destination"."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys

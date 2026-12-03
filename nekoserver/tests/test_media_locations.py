@@ -8,6 +8,7 @@ keep what is mounted in a small state file and a mount table of their own). The 
 APIs (Jellyfin, Navidrome, Sonarr/Radarr/Lidarr, Seerr) are stand-in steps that note
 what they were asked. No root, no real mounts, no Docker, no network."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import fcntl
 import functools

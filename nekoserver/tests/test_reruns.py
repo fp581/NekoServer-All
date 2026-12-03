@@ -1,6 +1,7 @@
 """Re-runs do not repeat finished steps, optional extras can be skipped,
 and recovery never shares the USB drive with a running backup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import json
 import os

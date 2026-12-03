@@ -4,6 +4,7 @@ to date and says so in one line. This matters after a move from the Drives page 
 SSD: setup run as RECOVERY.md says starts from a my-config.json (where the person unpacked
 a release) that still has every kind of files on the media drive."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import sys

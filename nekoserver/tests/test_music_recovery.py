@@ -1,5 +1,6 @@
 """music-recovery.py: a music backup inventory checked, and restored into a new folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import errno
 import hashlib
 import io

@@ -1,6 +1,7 @@
 """Health checks that match what setup writes, hardware video that
 remembers your choice, and imports, Nextcloud and onboarding that say what is left."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import sys

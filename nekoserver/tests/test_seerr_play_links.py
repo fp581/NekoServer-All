@@ -4,6 +4,7 @@ leads to http://jellyfin:8096, the address Seerr uses inside Docker, which no ph
 open. Each gateway puts its Jellyfin address there: the Tailscale one over a home one,
 never over an address someone typed."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import http.server
 import json
 import sys

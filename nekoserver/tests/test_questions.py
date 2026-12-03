@@ -2,6 +2,7 @@
 they do) and the terminal asks the same question in the same words, with one line on how to
 answer (questions.py)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

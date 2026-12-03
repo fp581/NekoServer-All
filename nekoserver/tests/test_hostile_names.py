@@ -1,6 +1,7 @@
 """Names that come from outside (a drive's label and model, a folder's name) never carry
 a terminal escape or a right-to-left mark onto the terminal as they are."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

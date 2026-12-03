@@ -5,6 +5,7 @@ For example, a phone left for later, or no USB drive chosen for the offline copy
 results say `later`, and are listed with the optional extras, while every app is installed
 and answering."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

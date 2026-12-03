@@ -1,5 +1,6 @@
 """The runtime build (runtime/build.py): static when the toolchain can, else for this PC."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import importlib.util

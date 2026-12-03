@@ -1,6 +1,7 @@
 """Whole tasks a beginner does, followed only by the docs and the product's own messages
 ("I deleted a movie by mistake", "I forgot the backup password")."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import shutil
 import sys

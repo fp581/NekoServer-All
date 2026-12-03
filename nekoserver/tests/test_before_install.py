@@ -5,6 +5,7 @@ before_install.check(config, look) only looks. Every case here stands in for thi
 (its drives, its memory, the download places) with a fake `look`.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

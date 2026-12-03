@@ -2,6 +2,7 @@
 installs and cannot do, the four TV tests, and a topic change shown without the topic.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

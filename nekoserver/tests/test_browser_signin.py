@@ -1,5 +1,6 @@
 """The server's own browser is signed in to each app with the saved login."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import pwd
 import os

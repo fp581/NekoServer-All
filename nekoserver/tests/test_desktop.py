@@ -1,6 +1,7 @@
 """Desktop shortcuts: the dashboard, the browser, Steam and the installed apps, and Steam
 Big Picture at login only when the TV step was asked for it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import pwd
 import sys

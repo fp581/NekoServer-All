@@ -3,6 +3,7 @@ progress file and the recovery menu's list of a backup's files are read a chunk 
 one read(1 GB + 1) sets that much memory aside before reading anything, and the restore
 would stop with MemoryError however small the file."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import json
 import resource

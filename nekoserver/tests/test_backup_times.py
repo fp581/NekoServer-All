@@ -2,6 +2,7 @@
 as "backup_times" in the settings; every timer is written from them through one helper
 (neko_common.job_times), and a server set up before keeps the times its settings had."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

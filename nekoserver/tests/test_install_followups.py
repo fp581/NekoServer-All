@@ -2,6 +2,7 @@
 Samba was on before NekoServer switched it on, and a timer created again forgets the last
 run an older uninstaller left behind."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

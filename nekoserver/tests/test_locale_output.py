@@ -2,6 +2,7 @@
 that cannot show a dash. What the terminal cannot show comes out as "?", so
 "sudo bash install.sh --check" never stops on a 'latin-1' codec error."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import subprocess

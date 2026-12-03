@@ -7,6 +7,7 @@ These tests are of every group off together, as "wanted": false in a settings fi
 reads; tests/test_media_groups.py has each group
 on its own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

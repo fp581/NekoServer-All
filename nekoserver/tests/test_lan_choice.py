@@ -1,6 +1,7 @@
 """LAN folder sharing (Samba) and the LAN HTTPS gateway share one home-network choice,
 so a fresh setup with automatic LAN settings finishes Samba on the first pass."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile

@@ -2,6 +2,7 @@
 command the installer writes into a systemd unit, checked against the Rust program's
 own option table and, when it matches its sources, the bundled binary itself."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import os

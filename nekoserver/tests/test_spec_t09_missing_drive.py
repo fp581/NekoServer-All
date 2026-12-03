@@ -24,6 +24,7 @@ The check itself refusing a folder with nothing mounted is tested in the runtime
 (backup.rs drive_check: "Another drive, or nothing mounted: refused as before").
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest

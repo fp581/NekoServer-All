@@ -1,5 +1,6 @@
 """The dashboard: its files, the server that serves them, and how it is installed."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import inspect
 import json

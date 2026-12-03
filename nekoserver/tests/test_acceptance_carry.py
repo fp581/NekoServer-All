@@ -2,6 +2,7 @@
 tests you witnessed yourself (a test restore) for the same profile and settings; and
 Nextcloud switched off is not something to accept."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys

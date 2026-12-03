@@ -4,6 +4,7 @@ checks before anything is downloaded, and never in the way of anything else: its
 cannot fail setup, an upgrade never goes back because of it, and Ollama runs on this PC
 only within hard limits."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import io
 import json

@@ -2,6 +2,7 @@
 takes a drive only by its real, mounted folder, and the recovery tools run Immich only
 from the Compose files setup left on the app SSD."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile

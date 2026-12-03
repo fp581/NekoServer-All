@@ -5,6 +5,7 @@ named next action. An empty library is neither a failure nor a passed playback t
 single "all passed" covers what nobody tested; and a task put off leaves the server ready
 and stays in the list."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import sys

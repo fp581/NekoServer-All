@@ -2,6 +2,7 @@
 false) are switched off for real: the installed timer is stopped and disabled before
 the saved destination is read, and no timer is enabled again."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

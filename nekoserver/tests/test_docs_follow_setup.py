@@ -3,6 +3,7 @@ What a guide quotes (a question, a line of the terminal, an option, a section of
 guide) is what setup really says and has, so the reader finds on the screen what the
 page told them to look for."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest

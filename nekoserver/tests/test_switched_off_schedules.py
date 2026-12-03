@@ -2,6 +2,7 @@
 files still naming an older release's folders fail the upgrade's last check ("every NekoServer
 service runs the new release"), and the old release is put back."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

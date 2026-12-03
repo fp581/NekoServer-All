@@ -4,6 +4,7 @@ With no drive connected and the runtime not built, `acceptance.py --save` and
 `source_import.py` name the reason (the HDD not mounted, the runtime not built) rather
 than a vague "could not finish; inspect configuration"."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

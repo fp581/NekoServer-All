@@ -3,6 +3,7 @@ Drives page shows before anything is done: every disk with its offer or the reas
 never offered, each kind's size and where it may go, the old copies, and the disks an
 array that lost a drive may take."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import tempfile

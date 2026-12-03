@@ -1,6 +1,7 @@
 """The setup driver: stopping with Ctrl+C, a settings file missing what it needs, and
 the log kept from before the SSD was mounted; the boot-time drive lines."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import copy
 import json

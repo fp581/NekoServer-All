@@ -2,6 +2,7 @@
 that fails, the setup window opened again, the drive sizes, the drive question, the
 finishing screen, and the docs that promise these."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import functools
 import io

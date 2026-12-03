@@ -2,6 +2,7 @@
 config.json in the copy kept on the SSD. The template config.json (no drives in it) is
 refused with a sentence that names --config, instead of a puzzling failure later."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import contextlib
 import io

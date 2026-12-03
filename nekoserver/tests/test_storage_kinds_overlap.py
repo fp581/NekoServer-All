@@ -4,6 +4,7 @@ owns its own folders only: another kind's folder inside one is never copied, com
 or moved with it, and never counts as in the way. Every order of moves and moves back ends with
 each file where its kind is."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

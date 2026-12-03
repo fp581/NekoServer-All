@@ -8,6 +8,7 @@ again on purpose:
 
     NEKO_UPDATE_GOLDEN=1 python3 -m unittest tests.test_drive_table"""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import difflib
 import os

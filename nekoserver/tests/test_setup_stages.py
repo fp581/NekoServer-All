@@ -1,6 +1,7 @@
 """Where the person is in setup: the six stages (terminal and window), the steps under a
 few headings with one status each, and the card a step that did not finish shows."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import shutil
 import subprocess

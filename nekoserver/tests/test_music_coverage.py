@@ -1,6 +1,7 @@
 """Every place that holds data is in a backup or listed as not backed up: music on a drive
 of its own is copied when Music is on (the nightly music copy is off by default)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

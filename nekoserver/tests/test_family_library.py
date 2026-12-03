@@ -2,6 +2,7 @@
 which apps its Tailscale machine passes through, when it is set up at all, and the
 Compose file it starts, without root, Docker or a real Tailscale."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import sys

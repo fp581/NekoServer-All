@@ -1,6 +1,7 @@
 """dashboard/app.js run in Node against a stand-in page (skipped without Node): what the
 page lists as needing attention, how it reads backup checksums and app states."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import re

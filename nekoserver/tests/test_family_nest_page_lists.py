@@ -3,6 +3,7 @@ back empty, so the Family Nest page would show its Folders box empty after a sav
 second Save would back up nothing) and restore points with no folder to restore. Folder
 names and paths are read with words()."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

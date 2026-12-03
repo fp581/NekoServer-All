@@ -1,6 +1,7 @@
 """Family Nest during setup (modules/family_nest.py): the Recovery Kit chosen from the USB
 keys plugged in or typed, and the restore point chosen, without root or a real nest."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

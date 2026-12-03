@@ -4,6 +4,7 @@ KeyError('file'), and when a test meets it the unittest runner itself stops with
 traceback, so none of the later tests run. A test's stand-in error gets a body
 (io.BytesIO()) instead."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

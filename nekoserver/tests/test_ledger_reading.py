@@ -2,6 +2,7 @@
 (ledger.rs), never as one JSON tree (829 MB and 6.8 s at a million entries). Its write path
 (record_ledger) copies it row by row too."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

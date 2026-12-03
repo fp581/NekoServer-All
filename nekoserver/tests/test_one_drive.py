@@ -4,6 +4,7 @@ may. The drive is mounted once (storage.ONE_DRIVE) and each role is a folder of 
 at the role's usual place; the backups on the same drive are said once. Two drives work
 in either order."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

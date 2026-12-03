@@ -6,6 +6,7 @@ Immich starts once setup is run again after that, not only "Immich administrator
 verified (it did not answer within 180 seconds ...)". A new Immich that is slow or stopped
 is never told to restore anything."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

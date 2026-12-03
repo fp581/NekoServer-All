@@ -6,6 +6,7 @@ sends the page together; the terminal is asked one entry at a time.
 That an app whose login could not be verified keeps its address off (nobody types
 SECURED) is in tests/test_review_fixes.py (GatewayConfirmationTests)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import secrets
 import sys
 import tempfile

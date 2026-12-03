@@ -3,6 +3,7 @@ another type) are "not ready yet" to every reader, never a Python error that sto
 or the phone page.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

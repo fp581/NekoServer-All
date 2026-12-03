@@ -3,6 +3,7 @@
 Each test pins one thing a person sees: the refusal of a settings file that is not JSON,
 and the progress shown while files are copied (with a file that has a second name)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import sys

@@ -4,6 +4,7 @@ their limits and the upgrade of an earlier count are backup_plan's
 (tests/test_backup_plan.py); this is the page's side: what it shows, and that a number
 is written only when one is chosen."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

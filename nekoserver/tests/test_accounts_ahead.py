@@ -2,6 +2,7 @@
 after "Install selected apps" but what needs the running server. The dashboard PIN and the shared folders' password are on the accounts page,
 made for you or typed, and the steps after the approval take them without asking."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

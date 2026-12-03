@@ -1,5 +1,6 @@
 """Restoring an add-only backup "as of" a backup: only the files you had then."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import hashlib
 import json

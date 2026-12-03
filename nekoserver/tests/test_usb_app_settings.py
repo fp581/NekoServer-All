@@ -1,6 +1,7 @@
 """The weekly USB copy carries the newest nightly backup of the app settings,
 sealed for the backup key, and the recovery menu restores it from there when the HDD is lost."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import os

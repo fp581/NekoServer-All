@@ -14,6 +14,7 @@ What breaks each test (one line each):
   test_install_sh_turns_recovery_on_only_for_its_own_option.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import re
 import sys

@@ -3,6 +3,7 @@ left out finish too, so a finished step is not taken for a part that is set up (
 server has no TV picture, sound, controller, Steam or music restore to try, and no playback to
 verify)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

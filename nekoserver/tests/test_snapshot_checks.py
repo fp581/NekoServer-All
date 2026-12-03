@@ -6,6 +6,7 @@ Compose settings as they were (compose-resolved.json) and its record (snapshot.j
 a checksum for every other file. A damaged or changed snapshot must be refused before
 anything is restored from it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import os

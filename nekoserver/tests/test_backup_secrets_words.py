@@ -2,6 +2,7 @@
 restoring the app password list after a dead drive, or choosing a new backup password,
 acts on them; and what it keeps (the old key) and refuses (a snapshot it cannot trust)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

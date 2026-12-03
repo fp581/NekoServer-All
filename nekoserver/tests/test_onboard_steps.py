@@ -5,6 +5,7 @@ The drives, the apps and the programs onboarding runs are fakes; what is checked
 report setup and the dashboard read (reports/onboarding.json), the exit code, and the
 commands it gives the importer and the connector."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import sys

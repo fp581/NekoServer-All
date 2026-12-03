@@ -5,6 +5,7 @@ Before each write the disk is found again by its by-id name, its serial and size
 again and the refusals asked again; a disk that changed meanwhile stops the erase before
 anything is written. The journal is told each step's new ids before the step writes."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

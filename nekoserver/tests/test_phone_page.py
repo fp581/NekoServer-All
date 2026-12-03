@@ -6,6 +6,7 @@ an app opened with Wi-Fi off stays the person's own observation.
 
 The checks themselves are phone_status's (tests/test_phone_status.py)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

@@ -2,6 +2,7 @@
 it writes and where, that the settings are checked before anything is replaced, how its
 service is started, and which of the ports in use are its own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

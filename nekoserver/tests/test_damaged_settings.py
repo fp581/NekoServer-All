@@ -2,6 +2,7 @@
 plain words that name the file, by every command that reads it: never a Python
 traceback, never a hang."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys

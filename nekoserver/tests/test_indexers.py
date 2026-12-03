@@ -5,6 +5,7 @@ its own and can be skipped, and one Prowlarr refuses is said with its reason and
 tried again while the rest still go in. A "Recommended" group comes from a data file
 whose names the person who ships NekoServer approves."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import io
 import json

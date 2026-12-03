@@ -2,6 +2,7 @@
 snapshot, restore-test, resume, install-docker): each command's options, which recovery
 step it runs with what, what it prints, its exit code, and its words when it stops."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

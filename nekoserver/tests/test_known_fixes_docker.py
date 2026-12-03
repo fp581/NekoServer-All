@@ -1,6 +1,7 @@
 """With Docker stopped, the connecting step says Docker is down first, in words the retry
 page has a fix for, rather than calling each app "unavailable" and blaming its setup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import subprocess
 import sys
 import unittest

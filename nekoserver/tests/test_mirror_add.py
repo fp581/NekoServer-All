@@ -5,6 +5,7 @@ On stand-in /sys and /dev folders and a stand-in runner that notes every command
 no mdadm, no btrfs is touched. The drive is checked and erased by storage_jobs' one entry
 point, here a stand-in that notes what it was asked."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile

@@ -1,6 +1,7 @@
 """No module defines one top-level name twice: a merge that brings in two functions of one
 name keeps only the later, and the earlier one's callers then run the wrong one."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import unittest
 from pathlib import Path

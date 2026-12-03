@@ -3,6 +3,7 @@ the apps on this PC that behave as each app's documentation and source say, reac
 through setup's real HTTP client. Each case is a setting a person may change in the app
 itself, or an app busy after an update."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

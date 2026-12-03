@@ -11,6 +11,7 @@ locked and no ssh. Two things stand in the way:
   line without `nofail` fails local-fs.target when its mount fails, and the boot with it.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

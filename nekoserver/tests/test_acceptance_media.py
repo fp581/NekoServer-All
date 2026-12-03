@@ -1,6 +1,7 @@
 """Acceptance reads the media apps' configuration from the runtime's own check (media.rs,
 the one the dashboard shows), not from a check of its own, so the two cannot disagree."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

@@ -8,6 +8,7 @@ drive), launches a new address only, and "Open again" (open, in the terminal) la
 once more on request. The record holds no address, only its site and a fingerprint: a
 sign-in link carries its code in its path. All of it simulated: no browser is started."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

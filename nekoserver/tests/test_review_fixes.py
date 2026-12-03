@@ -1,6 +1,7 @@
 """Checks of many setup steps: compose files, timezones, media imports, app logins, Docker,
 the gateway, Nextcloud and restores."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import io

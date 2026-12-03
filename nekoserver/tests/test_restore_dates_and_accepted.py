@@ -2,6 +2,7 @@
 back (original_date), and the files accepted as lost in the repair menu, which a restore
 names instead of asking about as new damage (accepted_check)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import shutil
 import sys

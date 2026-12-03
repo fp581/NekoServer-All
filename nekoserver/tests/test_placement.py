@@ -3,6 +3,7 @@ server set up before there was such a table gets it worked out from the layout i
 with no question and no change on disk; the table of the settings file is checked before
 it is trusted."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import unittest

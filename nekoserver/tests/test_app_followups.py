@@ -2,6 +2,7 @@
 connections to a removed app taken away, a changed qBittorrent password passed on to the
 download apps, and qBittorrent's automatic mode switched on only for Lidarr."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import errno

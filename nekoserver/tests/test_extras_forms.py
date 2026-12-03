@@ -6,6 +6,7 @@ has to take the test; whether a message arrived on a phone is the person's own w
 The sending itself is the helper's (tests/test_outside_tests.py); here: the forms and
 what each result leads to."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import secrets
 import sys
 import unittest

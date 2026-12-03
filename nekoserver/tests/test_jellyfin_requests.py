@@ -2,6 +2,7 @@
 connected to Seerr through Jellyfin's own API, as Jellyfin's source has it (Jellyfin.Api
 Controllers: Packages, Repositories, Plugins, System)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 import urllib.parse

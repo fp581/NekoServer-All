@@ -4,6 +4,7 @@ Photos (Immich); Movies and shows (Jellyfin, Seerr and the download apps); Music
 switched off on a server that has it is stopped and keeps everything; a question that
 belongs to a group that is off is not asked."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import itertools
 import sys
 import tempfile

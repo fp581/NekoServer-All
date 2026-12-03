@@ -1,3 +1,4 @@
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import itertools
 import string
 import unittest

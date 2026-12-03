@@ -2,6 +2,7 @@
 yes/no, also "It is lost: set them up again" (apps set up again with empty settings), a NAS
 disk's password (most have none: Enter alone means no) and a Family Nest restore."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

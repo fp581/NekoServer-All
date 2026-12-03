@@ -6,6 +6,7 @@ nightly jobs give way to a running job (the runtime's common::nightly_lock_wait)
 inside a job waits for the backups' lock instead of being refused; and a job that stopped
 for a reason the journal recorded says that reason, never a power cut."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import json
 import os

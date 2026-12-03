@@ -3,6 +3,7 @@ the storage page just chose for files or installs is not offered for it too, no 
 asked for a weekly copy that has nothing to take, and "none for now" can be undone
 without editing the settings file."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import types
 import unittest

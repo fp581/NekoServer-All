@@ -2,6 +2,7 @@
 measured as Professional's own are (tests/test_professional_theme.py), in both schemes, and
 each theme the page offers has its colours and a picture of itself."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

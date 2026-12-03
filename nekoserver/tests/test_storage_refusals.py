@@ -1,6 +1,7 @@
 """Storage from the dashboard: the one list of reasons a disk is never offered. Every code
 has a test; no test reads a real disk."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sqlite3
 import sys
 import tempfile

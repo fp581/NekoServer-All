@@ -3,6 +3,7 @@ whole drive (or a Btrfs subvolume) is taken as the SSD or HDD, setup asks the ru
 drive check (check-drives) instead of keeping its own, Docker's start guard must run on this
 Linux, the space check leaves a busy USB drive alone, and a failed restore says why."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import hashlib
 import io

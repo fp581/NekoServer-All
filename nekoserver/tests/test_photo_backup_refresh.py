@@ -1,6 +1,7 @@
 """The weekly USB copy follows the apps set up now: Nextcloud added after the USB copy
 was installed is copied from the next week on (and a switched-off Immich is not)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

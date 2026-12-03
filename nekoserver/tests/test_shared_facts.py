@@ -3,6 +3,7 @@
 Python reads the file, the runtime builds it in. These tests fail when a copy of one of
 those facts comes back in either half, so the two can never quietly disagree."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import sys

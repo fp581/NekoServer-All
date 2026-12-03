@@ -2,6 +2,7 @@
 autostart entry it adds or takes away, never one of someone else's or one reached
 through a link."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import pwd

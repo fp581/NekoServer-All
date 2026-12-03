@@ -2,6 +2,7 @@
 is that release, runs its setup without questions and without a system update, checks
 the result, and puts the previous release back when anything fails."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import subprocess

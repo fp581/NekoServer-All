@@ -5,6 +5,7 @@ its token and the ping address reach no log, no progress event, no command line 
 result. No request leaves this computer: the server is a fake with open(), and the one
 real socket is a local one that proves a redirect is not followed."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import http.server
 import io

@@ -5,6 +5,7 @@ member's login, which they must accept; add the access rule, with its Copy butto
 links to Tailscale's admin console. The backing-up server's card says how to accept the
 share and links to Machines. Both use each server's own names, never an example name."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import time
 import unittest

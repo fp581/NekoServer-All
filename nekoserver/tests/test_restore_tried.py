@@ -3,6 +3,7 @@ data the server backs up (photos, Nextcloud files, music, app state, host settin
 read from each backup row's own list (collect.rs restore_tests, the one place that says
 which restore tests each backup needs)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import shutil

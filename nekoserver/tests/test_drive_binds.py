@@ -5,6 +5,7 @@ making the folder on the disk Linux runs from), setup makes the folders those bi
 while the drive is there, and the drive-return service also runs when such a drive
 appears, to start the apps Docker could not start meanwhile (drive_return.rs)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

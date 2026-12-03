@@ -2,6 +2,7 @@
 named on the command line (--config) can never make it read another kind of file, or
 read through a link (path traversal)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

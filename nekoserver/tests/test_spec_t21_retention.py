@@ -20,6 +20,7 @@ What breaks each test (one line each):
   test_no_archive_or_copy_command_carries_the_app_backup_count.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import re
 import sys
