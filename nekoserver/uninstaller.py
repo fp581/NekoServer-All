@@ -700,13 +700,19 @@ class Plan:
         return found
 
     def shortcuts(self):
-        """Desktop entries NekoServer wrote for each person's account."""
+        """Desktop entries NekoServer wrote for each person's account: the app menu, the
+        desktop, and the login autostart entry that opens Steam in Big Picture."""
         found = []
         homes = (
             [self.at(ROOT_HOME)] + sorted(self.at(HOMES).glob('*')) if self.at(HOMES).is_dir() else [self.at(ROOT_HOME)]
         )
         for home in homes:
-            for folder in (home / '.local/share/applications', home / 'Desktop', self.xdg_desktop(home)):
+            for folder in (
+                home / '.local/share/applications',
+                home / 'Desktop',
+                self.xdg_desktop(home),
+                home / '.config/autostart',
+            ):
                 try:
                     if folder is not None and self.folder_here(folder) and inside_home(folder, home):
                         found.extend(p for p in folder.glob('nekoserver-*.desktop') if self.ours(p))

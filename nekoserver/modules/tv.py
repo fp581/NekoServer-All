@@ -1,7 +1,8 @@
-"""TV desktop setup (Steam Big Picture, a browser, Bluetooth), installed for a real
-non-root desktop user, with the packages each Linux family has for it."""
+"""Steam on your TV: Steam with Big Picture, a browser and Bluetooth, installed for a
+real non-root desktop user, with the packages each Linux family has for it."""
 
 import guided_setup
+import questions
 import hashlib
 import os
 import platform
@@ -10,14 +11,16 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from neko_common import safe_path, atomic_write, atomic_json, ensure_directory, find_program, media_group
+from neko_common import safe_path, atomic_write, atomic_json, ensure_directory, find_program
 import host
 
 DEPENDENCIES = ['system', 'recovery']
-DESCRIPTION = 'Install Steam, graphics/controller support and TV launch shortcuts'
+DESCRIPTION = 'Install Steam, graphics/controller support and TV shortcuts'
 SCHEMA = 'org.gnome.settings-daemon.plugins.power'
 POWER_KEY = 'sleep-inactive-ac-type'
 REPORT = 'reports/tv-setup.json'
+# The login autostart entry that opens Steam in Big Picture, inside the TV user's home.
+AUTOSTART = '.config/autostart/nekoserver-steam.desktop'
 IDLE_CHECK = 'tv:idle_suspend'
 # The TV tests a person tries (picture, sound, controller, Steam) that each try of this
 # step stands for: a "yes" here is their word for those tests too, so the finishing page
@@ -106,7 +109,9 @@ def desktop_user(config):
         or not home.is_dir()
         or home.stat().st_uid != user.pw_uid
     ):
-        raise RuntimeError('TV setup needs an existing non-root desktop user with an owned home directory; set tv.user')
+        raise RuntimeError(
+            'Steam on your TV needs an existing non-root desktop user with an owned home directory; set tv.user'
+        )
     return user, home
 
 
@@ -124,6 +129,57 @@ def launchers(steam='/usr/bin/steam', browser='/usr/bin/firefox'):
             'YouTube', browser + ' --new-window https://www.youtube.com/', 'web-browser'
         ),
     }
+
+
+def big_picture_on(config):
+    """Steam starts in Big Picture when the TV user logs in: "big_picture" under "tv" is
+    true and the TV is not switched off. Off when it was never answered."""
+    opts = config.get('tv', {}) if isinstance(config.get('tv'), dict) else {}
+    return opts.get('big_picture') is True and opts.get('wanted') is not False
+
+
+def big_picture(ctx, prompt=None, output=None):
+    """Whether Steam should start in Big Picture when the TV user logs in. The answer is
+    "big_picture" under "tv" in the settings: asked once, only when someone is at the
+    keyboard (Enter alone means yes), and saved there. Without a keyboard, or when the
+    question is left, the saved answer counts, and none means no."""
+    opts = ctx.config.setdefault('tv', {})
+    if isinstance(opts.get('big_picture'), bool):
+        return opts['big_picture']
+    if not guided_setup.interactive(ctx):
+        return False
+    output = output or print
+    while True:
+        try:
+            typed = questions.ask('tv_big_picture', prompt).strip().lower()
+        except EOFError:
+            output('')
+            return False
+        if typed in ('', 'yes', 'y', 'no', 'n'):
+            break
+        output('Please type yes or no.')
+    opts['big_picture'] = typed in ('', 'yes', 'y')
+    guided_setup.save_settings(ctx)
+    return opts['big_picture']
+
+
+def autostart_files(steam, wanted):
+    """{name: text} of the login autostart entry: Steam in Big Picture when it is
+    `wanted`, else nothing."""
+    return {'nekoserver-steam.desktop': launchers(steam)['nekoserver-steam.desktop']} if wanted else {}
+
+
+def remove_autostart(home, user, recorded, log):
+    """NekoServer's own Big Picture autostart entry taken away: one the TV step recorded
+    or marked as NekoServer's. A file of someone else's, or one reached through a link,
+    stays as it is."""
+    try:
+        path = safe_path(home / AUTOSTART)
+    except RuntimeError:
+        return
+    if path.is_file() and own_launcher(path, home, user, recorded):
+        path.unlink()
+        log('Steam: no longer starts in Big Picture when ' + user.pw_name + ' logs in')
 
 
 def browser():
@@ -383,7 +439,7 @@ def not_possible(ctx):
     if not has_desktop():
         # No desktop on this PC (a server install): there is nothing to show on a TV.
         ctx.log(
-            'TV setup: this PC has no desktop (no graphical session installed), so there is nothing to put on a TV; skipped'
+            'Steam on your TV: this PC has no desktop (no graphical session installed), so there is nothing to put on a TV; skipped'
         )
         return {'status': 'unavailable', 'reason': NO_DESKTOP}
     return None
@@ -419,17 +475,14 @@ def wanted_packages(opts, vendors, has_browser, flatpak=False):
 
 def run(ctx):
     if not ctx.apply:
-        ctx.log('TV setup available through the tv/full profile with --apply')
-        return
-    if not media_group(ctx.config, 'movies'):
-        ctx.log('TV setup: left out, as Movies and shows is switched off (the TV mode opens Jellyfin)')
+        ctx.log('Steam on your TV is set up by the tv or full profile with --apply')
         return
     impossible = not_possible(ctx)
     if impossible:
         return impossible
     family = host.current()
     if left_out_by_choice(ctx):
-        ctx.log('TV setup: skipped by choice')
+        ctx.log('Steam on your TV: skipped by choice')
         return
     cfg = ctx.config
     opts = cfg.get('tv', {})
@@ -443,7 +496,10 @@ def run(ctx):
             + ') is already on this PC; the TV uses it, no second Steam is installed'
         )
     steam_program, browser_program = expected_programs(family, flatpak)
-    destinations = launcher_places(launchers(steam_program, browser_program), home, desktop)
+    starts = big_picture(ctx)
+    destinations = launcher_places(
+        launchers(steam_program, browser_program), home, desktop, autostart_files(steam_program, starts)
+    )
     # Inspect every launcher/ancestor before any packages, power settings or files change.
     recorded = recorded_launchers(root)
     check_launchers(destinations, user, home, recorded)
@@ -461,6 +517,8 @@ def run(ctx):
     programs_are_there(steam_program, browser_program)
     files = launchers(steam_program, browser_program)
     destinations = {path: files[path.name] for path in destinations}
+    if not starts:
+        remove_autostart(home, user, recorded, ctx.log)
     results = [{'check': 'tv:packages', 'status': 'pass'}]
     if opts.get('bluetooth', True):
         results.append(bluetooth_row())
@@ -479,7 +537,10 @@ def run(ctx):
     )
     if any(row['status'] == 'needs_setup' for row in results):
         return {'status': 'needs_setup', 'reason': 'TV software installed; unfinished desktop/hardware handoffs remain'}
-    return {'status': 'configured', 'reason': 'TV setup and user-witnessed tests completed; see tv-setup.json'}
+    return {
+        'status': 'configured',
+        'reason': 'Steam on your TV is set up and its tests were confirmed by you; see tv-setup.json',
+    }
 
 
 def checked_places(cfg, opts):
@@ -512,12 +573,14 @@ def programs_are_there(steam_program, browser_program):
             raise RuntimeError('Required TV launcher executable missing: ' + binary)
 
 
-def launcher_places(files, home, desktop):
-    """{where each launcher goes: its text}: the user's applications, and the desktop when
-    the shortcuts are wanted there (`desktop`, else None)."""
+def launcher_places(files, home, desktop, autostart=None):
+    """{where each launcher goes: its text}: the user's applications, the desktop when
+    the shortcuts are wanted there (`desktop`, else None), and the login autostart
+    folder for the `autostart` entries (autostart_files)."""
     destinations = {home / '.local/share/applications' / name: text for name, text in files.items()}
     if desktop:
         destinations.update({desktop / name: text for name, text in files.items()})
+    destinations.update({home / AUTOSTART: text for text in (autostart or {}).values()})
     return destinations
 
 
@@ -536,11 +599,11 @@ def left_out_by_choice(ctx):
         guided_setup.wanted(
             ctx,
             'tv',
-            'Use a TV connected to this server',
+            'Set up Steam on your TV',
             [
-                'If a TV is plugged into this PC, NekoServer installs Steam Big Picture and adds',
-                'its shortcut and YouTube\'s, and helps you test a controller and the TV picture.',
-                'Skip it if this server has no TV; your apps work on your other devices either way.',
+                'If a TV is plugged into this PC, NekoServer installs Steam with controller and graphics',
+                'support, Bluetooth for a controller and a YouTube shortcut, and helps you test them on the TV.',
+                'Skip it if this PC has no TV; your apps work on your other devices either way.',
             ],
         )
         is False

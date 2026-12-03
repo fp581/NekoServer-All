@@ -1,5 +1,5 @@
-"""Desktop shortcuts: the dashboard, the browser, Steam and the installed apps, and no
-Steam Big Picture at login."""
+"""Desktop shortcuts: the dashboard, the browser, Steam and the installed apps, and Steam
+Big Picture at login only when the TV step was asked for it."""
 
 import os
 import pwd
@@ -154,7 +154,7 @@ class DesktopShortcutTests(unittest.TestCase):
 
     def test_old_shortcuts_are_updated_and_big_picture_no_longer_starts_at_login(self):
         home = self.root / 'home'
-        autostart = home / desktop.OLD_AUTOSTART
+        autostart = home / tv.AUTOSTART
         autostart.parent.mkdir(parents=True)
         autostart.write_text(tv.desktop_entry('Steam Big Picture', '/usr/bin/steam -gamepadui', 'steam'))
         (home / 'Desktop').mkdir()
@@ -175,11 +175,24 @@ class DesktopShortcutTests(unittest.TestCase):
 
     def test_an_autostart_someone_else_made_is_kept(self):
         home = self.root / 'home'
-        autostart = home / desktop.OLD_AUTOSTART
+        autostart = home / tv.AUTOSTART
         autostart.parent.mkdir(parents=True)
         autostart.write_text('[Desktop Entry]\nExec=steam -bigpicture\n')
         self.run_step(home)
         self.assertTrue(autostart.exists())
+
+    def test_big_picture_at_login_stays_when_it_was_asked_for(self):
+        home = self.root / 'home'
+        autostart = home / tv.AUTOSTART
+        autostart.parent.mkdir(parents=True)
+        autostart.write_text(tv.desktop_entry('Steam Big Picture', '/usr/bin/steam -gamepadui', 'steam'))
+        self.config['tv'] = {'big_picture': True}
+        self.run_step(home)
+        self.assertTrue(autostart.exists())
+        # The TV switched off: Steam no longer starts at login.
+        self.config['tv'] = {'big_picture': True, 'wanted': False}
+        self.run_step(home)
+        self.assertFalse(autostart.exists())
 
 
 class TvSleepTests(unittest.TestCase):

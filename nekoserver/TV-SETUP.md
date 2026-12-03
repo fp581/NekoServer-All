@@ -1,4 +1,4 @@
-# NekoServer TV setup
+# Steam on your TV
 
 ## Guided setup
 
@@ -7,7 +7,7 @@ Interactive setup now opens Steam, selected Bluetooth settings, display settings
 
 ## Before applying
 
-The TV needs **Movies and shows** (Jellyfin) switched on on setup's first page: its TV mode opens Jellyfin, so without it setup leaves the TV step out.
+**Steam on your TV** is a switch on setup's first page, for a TV plugged into this PC. It installs Steam with controller and graphics support, so you can play there and use Remote Play from your gaming PC, Bluetooth for a controller, and a YouTube shortcut. Leave it off if this PC has no TV.
 
 This module installs Steam from your Linux's own repositories on x86_64 **Arch/Nyarch, Debian, Ubuntu, Fedora and openSUSE Tumbleweed/Slowroll**. Two systems have no Steam package, so the step reports itself unavailable there: **RHEL and its rebuilds** (Rocky, AlmaLinux, CentOS Stream) and **openSUSE Leap 16** (it dropped the 32-bit libraries Steam needs); Flatpak Steam is the way on those, which NekoServer does not set up yet. Bazzite requires a future backend. Sign into the existing desktop user, connect the TV, and make sure the desktop works.
 
@@ -34,6 +34,8 @@ Review `tv` in config.json:
 }
 ```
 
+Setup also asks once whether Steam should start in Big Picture when this PC starts, and saves the answer as `"big_picture"` under `"tv"` (`true` or `false`). Without anyone at the keyboard to ask, it stays off.
+
 `auto` chooses the invoking non-root SUDO_USER, otherwise the account with `media.uid` (default 1000). Set an explicit username when installing from a different administrative account. The selected user must own a real non-symlink home and shortcut directories. No users are created automatically.
 
 ```bash
@@ -42,15 +44,15 @@ bash install.sh --profile tv --dry-run
 sudo bash install.sh --profile tv --apply
 ```
 
-This profile includes storage checks and the persistent recovery bundle. Drive assignment still requires confirmation; nothing is formatted. The full profile also includes TV setup. Unavailable package repositories produce needs_setup so you can fix them and retry.
+This profile includes storage checks and the persistent recovery bundle. Drive assignment still requires confirmation; nothing is formatted. The full profile also includes Steam on your TV. Unavailable package repositories produce needs_setup so you can fix them and retry.
 
 ## What is installed
 
 Packages are Steam, its device rules (`steam-devices`), the Vulkan driver for your Intel or AMD graphics for both 64-bit and 32-bit clients, a web browser only if the PC has none (Firefox, or Firefox ESR on Debian), and optionally BlueZ. Each family's own names are used (`steam-installer` and `mesa-vulkan-drivers:i386` on Debian and Ubuntu, `mesa-vulkan-drivers.i686` on Fedora, `libvulkan_intel-32bit` and `MozillaFirefox` on openSUSE). Bluetooth is enabled when selected. Steam device rules prepare permissions; pairing or model-specific controller drivers are separate steps. NVIDIA graphics need the maker's driver, installed your Linux's own way; Steam is installed without a Vulkan package then.
 
-The TV step adds two shortcuts of its own, to the app menu (`.local/share/applications`) and, with `desktop_shortcuts`, to the desktop: **Steam Big Picture** (Steam with `-gamepadui`, from `/usr/games` on Debian and Ubuntu) and **YouTube** in the browser the PC has. The shortcuts for the dashboard, the web browser, Steam in a normal window and each app come from the desktop step, on every Linux (see README.md, "Desktop shortcuts"). GNOME shows desktop icons only with a desktop-icons extension; the app menu always has them.
+Steam on your TV adds two shortcuts of its own, to the app menu (`.local/share/applications`) and, with `desktop_shortcuts`, to the desktop: **Steam Big Picture** (Steam with `-gamepadui`, from `/usr/games` on Debian and Ubuntu) and **YouTube** in the browser the PC has. The shortcuts for the dashboard, the web browser, Steam in a normal window and each app come from the desktop step, on every Linux (see README.md, "Desktop shortcuts"). GNOME shows desktop icons only with a desktop-icons extension; the app menu always has them.
 
-Custom or incompatible files are preserved and block setup with a review message. Matching generated launchers are reused. Nothing starts by itself when you log in: since 0.28.7 the desktop step removes the Steam Big Picture autostart an older version could add (`.config/autostart/nekoserver-steam.desktop`; one you made yourself is kept). Automatic user login is not configured.
+Custom or incompatible files are preserved and block setup with a review message. Matching generated launchers are reused. With `"big_picture": true`, Steam starts in Big Picture when the TV user logs in: the step adds a login autostart entry, `.config/autostart/nekoserver-steam.desktop`, marked as NekoServer's. With `false`, or with Steam on your TV switched off, setup removes that entry again, but only NekoServer's own: one you made yourself, or one reached through a link, is kept. The uninstaller removes NekoServer's entry too. Automatic user login is not configured, so the TV user logs in as usual first.
 
 With `keep_awake=true`, the step checks that sleep is blocked system-wide (the server-OS step masks every sleep target, which no desktop setting can override); that counts on every desktop, KDE and XFCE included. On GNOME its own suspend-on-AC setting is switched off too, so the power panel agrees. Only when the system-wide block is missing does the step ask you to turn off automatic suspend in your desktop's power settings. Screen blanking is separate; do not mistake a dark screen for suspension.
 
@@ -62,7 +64,7 @@ The private report is `/srv/nekoserver/reports/tv-setup.json` with default mount
 2. Enable Remote Play on the main PC. Run the chosen game there once to confirm it works, then select Stream from the server's Steam library. Test a wired connection first when possible.
 3. Connect the Xbox controller by USB first and check Steam's controller/Steam Input settings. For Bluetooth, pair your intended device through the desktop Bluetooth settings and retest. Some controller revisions and Xbox wireless dongles need additional model-specific drivers; the installer does not add AUR/DKMS drivers automatically.
 4. Check HDMI resolution, TV sound output, controller navigation and keyboard/mouse access. Play a stream long enough to check lag and reconnect behavior. The module does not force display or sound settings or change firewall policy.
-5. Test Jellyfin playback, music, Seerr requests and YouTube from the desktop shortcuts. Verify hardware acceleration separately; generated shortcuts do not prove media decoding, browser DRM or TV resolution compatibility.
+5. Test YouTube from its shortcut, and the other apps' shortcuts (Jellyfin, music, Seerr) when they are set up. Verify hardware acceleration separately; generated shortcuts do not prove media decoding, browser DRM or TV resolution compatibility.
 6. Leave the server idle on AC and verify services remain reachable, then reboot and check Docker/media startup.
 
 ## Check current media connections

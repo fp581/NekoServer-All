@@ -2413,7 +2413,7 @@ def atomic_json(path, payload):
 # ---- The media apps, a part of their own --------------------------------------------------
 # The media apps (setup's first page; guided_setup.choose_media_apps without it): Jellyfin with Seerr, the
 # apps that find and download (Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent), Immich,
-# Navidrome, video on the graphics chip, the hourly app check and the TV mode. The answer
+# Navidrome, video on the graphics chip and the hourly app check. The answer
 # is "wanted" under "media_apps"; nothing there means yes, as older servers have them all.
 # Every step that looks after these apps asks the two functions below,
 # never media.services or photos.deploy_immich alone.
@@ -2564,13 +2564,12 @@ MEDIA_STEPS = (
     'music',
     'music_backup',
     'media_monitor',
-    'tv',
     'app_backup',
 )
 # ... and the ones that are about one group alone.
 GROUP_STEPS = {
     'photos': ('photos', 'photo_preservation'),
-    'movies': ('tv',),
+    'movies': (),
     'music': ('music', 'music_backup'),
 }
 

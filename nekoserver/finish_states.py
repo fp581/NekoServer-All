@@ -58,7 +58,7 @@ APP_TESTS = (
     ('phone_photo', 'immich', False),
     ('cloud_file', 'nextcloud', False),
 )
-# A TV connected to this PC: each seen on its own, never "everything worked".
+# Steam on your TV: each test seen on its own, never "everything worked".
 TV_TESTS = ('tv_picture', 'tv_sound', 'tv_controller', 'tv_steam')
 # A witnessed test of the acceptance checklist that shows the same thing (acceptance.manual_tests).
 SAME_AS = {
@@ -556,9 +556,8 @@ def switched_off(config):
 
 
 def tv_set_up(config, data):
-    """The TV step set the TV up: Movies and shows is on, the TV was not turned down, and
-    the step wrote its report."""
-    if not media_group(config, 'movies') or config.get('tv', {}).get('wanted') is False:
+    """The TV step set the TV up: the TV was not turned down, and the step wrote its report."""
+    if config.get('tv', {}).get('wanted') is False:
         return False
     report = below(data, TV_REPORT)
     return report is not None and report.is_file()

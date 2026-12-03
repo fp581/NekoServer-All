@@ -25,7 +25,7 @@
 | 📊 **Dashboard** | Apps, drives, backups, updates and hardware on one page, on the server and your phone |
 | 📱 **Remote access** | A private address for each app through [Tailscale](https://tailscale.com), on your own devices only |
 
-Optional extras: a TV mode, alerts on your phone, a warning when the server stops, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks kept elsewhere), and network storage (NAS). Switch on any combination, including none of the apps.
+Optional extras: Steam on your TV, alerts on your phone, a warning when the server stops, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks kept elsewhere), and network storage (NAS). Switch on any combination, including none of the apps.
 
 ## Requirements
 

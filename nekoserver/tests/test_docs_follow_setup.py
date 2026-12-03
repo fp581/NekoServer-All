@@ -335,14 +335,12 @@ class MessageReferenceTests(unittest.TestCase):
 
 
 class NeedsTests(unittest.TestCase):
-    """A guide that offers an extra says what it needs: the TV needs Movies and shows (setup
-    leaves it out without it). Otherwise a reader who wants it for games alone finds the
-    switch greyed and setup skipping it."""
+    """A guide that offers an extra says what it needs: downloads through a VPN need finding
+    and downloading. Otherwise a reader finds the switch greyed and setup skipping it."""
 
     # The guides that offer each extra that needs another (a card of its own; a switch
     # inside a card needs no words, the card it is in says it).
     OFFERED_IN = {
-        'tv': ('README.md', 'GUIDED-SETUP.md', 'TV-SETUP.md'),
         'download_vpn': ('DOWNLOAD-VPN.md',),
     }
 

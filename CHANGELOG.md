@@ -24,6 +24,7 @@ The third release candidate: the family sharing features, system updates, the op
 - The home-address check (every five minutes) and the System tab's daily update check run in the background program, no longer in Python.
 - Clearer words in setup and on the dashboard, and the guides call the two sides of Family Nest by their role.
 - Release downloads leave out the tests, lab tools and documentation pictures (14.6 MB to 10.2 MB), and the dashboard's cat animations are a fifth of their size (6.3 MB to 1.1 MB).
+- The TV option is now called "Steam on your TV", no longer needs Movies and shows, and asks whether Steam starts in Big Picture.
 
 ### Fixed
 - **Family Nest starts on a server upgraded from rc.2.** Setup took the nest's own older container for another program on its port and refused to start it.

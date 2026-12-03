@@ -31,7 +31,7 @@ STEP_EXPLANATIONS = {
     'samba': 'Shares your media folders on the home network, for Windows, Mac and the TV.',
     'media_monitor': 'Schedules an hourly check that the apps are still connected to each other.',
     'dashboard': 'Installs the NekoServer dashboard: apps, backups, drives, temperatures and fans in one page.',
-    'tv': 'Installs Steam Big Picture and a YouTube shortcut for a TV connected to this PC.',
+    'tv': 'Installs Steam with controller and graphics support, Bluetooth and a YouTube shortcut for the TV.',
     'desktop': 'Puts shortcuts for the dashboard, the browser and each app on the desktop.',
     'app_backup': 'Schedules a nightly backup of every app and its settings.',
     'notifications': 'Sends a message to your phone (through ntfy) when something fails.',
@@ -173,12 +173,10 @@ EXTRAS = (
         'part': 'extras',
         'on_default': True,
         'new_default': False,
-        # The TV mode opens Jellyfin: the TV step leaves it out without Movies and shows.
-        'needs': ('media_movies',),
         'step': 'tv',
-        'title': 'A TV connected to this PC',
-        'explanation': 'Play games from your gaming PC and watch YouTube on the TV this PC is plugged into: Steam Big '
-        'Picture with Remote Play, a YouTube shortcut and Bluetooth for a controller. Leave it off if this PC has no TV.',
+        'title': 'Steam on your TV',
+        'explanation': 'For a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your '
+        'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this PC has no TV.',
         'installs': ('steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'firefox', 'bluez'),
     },
     {

@@ -1,5 +1,5 @@
 """The media apps can be left out (guided_setup.choose_media_apps). Yes keeps them; no leaves out Jellyfin with Seerr, the apps that find and download,
-Immich, Navidrome, hardware video, the media monitor and the TV mode, and every step
+Immich, Navidrome, hardware video and the media monitor, and every step
 that depends on them handles it. No on a server that already has them stops them and
 keeps all their data.
 
@@ -37,7 +37,6 @@ from modules import (  # noqa: E402
     photos,
     samba,
     storage,
-    tv,
 )
 
 SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
@@ -330,11 +329,10 @@ class StepTests(unittest.TestCase):
             photos._run(ctx)
         off.assert_called_once()
 
-    def test_music_tv_onboarding_and_hardware_video_have_nothing_to_do(self):
+    def test_music_onboarding_and_hardware_video_have_nothing_to_do(self):
         config = settings(False)
         for step, words in (
             (music, 'Music: switched off (Music (Navidrome) in setup); no music player to set up'),
-            (tv, 'TV setup: left out, as Movies and shows is switched off (the TV mode opens Jellyfin)'),
             (
                 onboarding,
                 'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',

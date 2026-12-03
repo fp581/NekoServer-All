@@ -192,12 +192,12 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['posts'], [['api/start', {'choices': {}, 'reviewed': 4}]])
 
     def test_a_card_greyed_by_another_says_which_it_needs(self):
-        # With Movies and shows off, the TV card is grey and cannot be pressed, so it says
-        # why (the TV mode opens Jellyfin): otherwise someone who wants the TV for games
-        # reads it as not possible.
+        # A card of its own that needs another (downloads through a VPN, say) is grey and
+        # cannot be pressed while that one is off, so it says why: otherwise someone reads
+        # it as not possible.
         extras = [
             {'id': 'media_movies', 'title': 'Movies and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
-            {'id': 'tv', 'title': 'A TV connected to this PC', 'part': 'Optional extras', 'on': True},
+            {'id': 'download_vpn', 'title': 'Downloads through a VPN', 'part': 'Optional extras', 'on': True},
         ]
         extras[1]['needs'] = ['media_movies']
         extras = [{'explanation': '', 'installs': [], **extra} for extra in extras]
@@ -208,15 +208,15 @@ class SetupWindowTests(unittest.TestCase):
             seen['smallPrint'],
             [
                 ['Movies and shows - Jellyfin', []],
-                ['A TV connected to this PC', ['Needs Movies and shows - Jellyfin switched on.']],
+                ['Downloads through a VPN', ['Needs Movies and shows - Jellyfin switched on.']],
             ],
         )
-        # Movies and shows switched on: the TV card is offered again; the words stay (still
+        # Movies and shows switched on: the card is offered again; the words stay (still
         # true, and nothing moves).
         seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin'}])
         self.assertEqual(seen['cards'][1], ['extra on', 'yes', False])
         self.assertEqual(
-            seen['smallPrint'][1], ['A TV connected to this PC', ['Needs Movies and shows - Jellyfin switched on.']]
+            seen['smallPrint'][1], ['Downloads through a VPN', ['Needs Movies and shows - Jellyfin switched on.']]
         )
 
     def test_a_refused_start_gives_the_button_back_with_the_reason(self):
@@ -251,7 +251,7 @@ class SetupWindowTests(unittest.TestCase):
                 'needs': ['media_music'],
                 'on': True,
             },
-            {'id': 'tv', 'title': 'A TV connected to this PC', 'part': 'Optional extras', 'needs': [], 'on': False},
+            {'id': 'tv', 'title': 'Steam on your TV', 'part': 'Optional extras', 'needs': [], 'on': False},
         ]
         extras = [{'explanation': '', 'installs': [], **extra} for extra in extras]
         review = {
