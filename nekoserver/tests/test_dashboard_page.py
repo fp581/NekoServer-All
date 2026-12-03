@@ -1011,6 +1011,15 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('Channel: beta', beta)
         self.assertIn('Channel: stable', unread)
 
+    def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
+        unchecked, checked = page(
+            ('nekoserverWords', status(nekoserver_release={}, backups=[])),
+            ('nekoserverWords', status(nekoserver_release={'checked_at': time.time()}, backups=[])),
+        )
+        self.assertIn('No release check has completed yet.', unchecked)
+        self.assertNotIn('Up to date.', unchecked)
+        self.assertIn('No newer release is listed for this channel.', checked)
+
     def test_each_cat_has_its_animation_and_the_page_serves_every_one(self):
         files = page(
             ('catFile', {'mood': 'afraid', 'small': False}),

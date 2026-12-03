@@ -7256,7 +7256,9 @@ function updateCard(u) {
     )
   );
   const waiting = list(u.waiting);
-  card.append(...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'Up to date.')]));
+  card.append(
+    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update listed.')])
+  );
   return card;
 }
 function appsTab(s) {
@@ -7282,7 +7284,7 @@ function appsTab(s) {
   );
   const cards = found.apps.length
     ? found.apps.map(updateCard)
-    : [empty('No check has run yet. The first one runs today; Check for updates runs it now.')];
+    : [empty('No app versions are listed yet. Select Check for updates to look now.')];
   const grid = el('div', 'card-grid two');
   grid.append(...cards);
   return [intro, actions, status, ...(s.updates.length ? [updatesBox(s.updates)] : []), grid];
@@ -7294,7 +7296,7 @@ function confirmUpgrade(tag) {
       'Upgrade NekoServer to ' + tag + '?',
       'NekoServer downloads ' +
         tag +
-        ' and runs its setup with your saved settings (it builds the background program, so it takes a while). Your apps may restart. The system packages are not updated. If the new release does not pass its checks, the release you have now is put back. It goes on if you close this page.',
+        ' and runs setup with your saved settings. It uses the verified prebuilt runtime when available, or builds it locally. Your apps may restart. Linux package updates are handled separately. If verification fails, NekoServer attempts to restore your previous release. You can close this page while it runs.',
       'Upgrade',
       () =>
         appAction('upgrade-nekoserver', { tag }, 'Upgrading NekoServer to ' + tag + '…', () => {
@@ -7452,7 +7454,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'section-note',
-        'Upgraded from here. Before you run  sudo bash install.sh  in your NekoServer-All folder again, run  git pull  there, so the folder has this release too.'
+        'Upgraded from this dashboard. Before running setup from your local checkout, make sure it matches the release on this server. For a stable server, update a checkout of main with git pull.'
       )
     );
   }
@@ -7488,9 +7490,9 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'Installs by itself on the first update night from ' +
+          'Eligible for automatic upgrade from ' +
             from.toLocaleDateString() +
-            ' (checked afterwards, and the previous release put back if it fails). Upgrade NekoServer installs it now.'
+            '. Select Upgrade NekoServer to start now.'
         )
       );
     }
@@ -7506,7 +7508,13 @@ function nekoserverTab(s) {
     card.append(actions);
     nodes.push(card);
   } else {
-    nodes.push(el('p', '', 'Up to date.'));
+    nodes.push(
+      el(
+        'p',
+        '',
+        numeric(r.checked_at) ? 'No newer release is listed for this channel.' : 'No release check has completed yet.'
+      )
+    );
   }
   // The daily check looks for a new release once a day; this button looks now, so a
   // release out since then need not wait for the next day.

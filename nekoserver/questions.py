@@ -122,7 +122,7 @@ Q = {
     'nas_address': {
         'screen': NAS,
         'title': 'What is the address of your NAS?',
-        'hint': 'It is what you open in a browser to reach it, such as 192.168.1.20.',
+        'hint': 'Use its IP address or network name, such as 192.168.1.20 or nas.home. Leave out http://, https:// and any path.',
         'kind': 'text',
         'send': 'Find my NAS',
     },

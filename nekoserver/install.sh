@@ -617,8 +617,8 @@ if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
   ! python3 "$ROOT/native_runtime.py" take-release-build; then
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
-  echo "Building NekoServer's background program for this PC (Rust is installed from your Linux's packages,"
-  echo 'then the program is compiled). This takes a few minutes and needs the internet.'
+  echo "Building NekoServer's background program for this PC."
+  echo 'Setup installs the build tools it needs, then compiles the runtime. This can take several minutes and needs internet access.'
   python3 "$ROOT/host.py" toolchain
   builder=''
   if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] && [[ "$(stat -c %U "$ROOT")" == "$SUDO_USER" ]]; then

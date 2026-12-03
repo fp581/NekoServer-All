@@ -1840,7 +1840,7 @@
   }
 
   function showCurrent(state, current) {
-    $('now-label').textContent = 'Step ' + (state.steps.indexOf(current) + 1) + ' of ' + state.total;
+    $('now-label').textContent = 'Step ' + (state.steps.indexOf(current) + 1) + ' of ' + state.steps.length;
     $('now-title').textContent = current.title;
     $('now-text').textContent = current.explanation;
     const box = $('now-packages');
