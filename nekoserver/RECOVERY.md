@@ -220,7 +220,7 @@ sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.3/recover.py reattach 
 
 `check` also says when NekoServer's program kept on the SSD does not start on this Linux; then run `sudo bash install.sh` (step 3) first. The UUID must exactly match storage.data_ssd.uuid. The tool installs the mount/UUID guard before daemon configuration/startup. The existing Docker store's restart policies may start its existing containers. Failed post-start verification stops Docker and its socket. The tool preserves foreign configuration and refuses an automatic ownership or backend change, or an older Docker; after a successful takeover the host checkpoint names the Docker version now running.
 
-6. Rerun the needed deployment profiles from the same release to recreate OS-side timers/networking/TV setup. Complete Tailscale authentication, Samba credentials and Steam login as required. Run media health checks and test application data, uploads/playback, backup jobs and reboot/missing-disk behavior.
+6. Rerun the needed deployment profiles from the same release to recreate OS-side timers/networking/Steam on your TV. Complete Tailscale authentication, Samba credentials and Steam login as required. Run media health checks and test application data, uploads/playback, backup jobs and reboot/missing-disk behavior.
 
 Do not treat this store reattachment as a backup restore. Actual hardware/OS replacement, matched-snapshot restoration and independent photo retention must still pass before deleting your only originals.
 

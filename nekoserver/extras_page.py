@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from modules import assistant, notifications, tv
-from neko_common import atomic_json, media_group, safe_path
+from neko_common import atomic_json, safe_path
 
 # ----- The AI assistant's model
 
@@ -209,6 +209,8 @@ def tv_installs(opts, vendors, has_browser, flatpak=False):
     if opts.get('bluetooth', True):
         lines.append('Bluetooth, switched on, for a wireless controller.')
     lines.append('Two shortcuts: "NekoServer Steam Big Picture" and "NekoServer YouTube".')
+    if opts.get('big_picture') is True:
+        lines.append('Steam starting in Big Picture when this PC starts.')
     if opts.get('keep_awake', True):
         lines.append(
             'A power setting so this PC does not go to sleep while it is plugged in (the server jobs keep running).'
@@ -217,10 +219,8 @@ def tv_installs(opts, vendors, has_browser, flatpak=False):
 
 
 def why_no_tv(config, family, has_desktop):
-    """Why the TV extra cannot be set up on this PC ('' when it can): it opens Jellyfin,
-    and it needs a Linux setup supports, Steam for it, and a desktop."""
-    if not media_group(config, 'movies'):
-        return 'The TV mode opens Jellyfin, and Movies and shows is switched off on this server.'
+    """Why Steam on your TV cannot be set up on this PC ('' when it can): it needs a Linux
+    setup supports, Steam for it, and a desktop."""
     if family is None:
         return 'The TV extra is not supported on this Linux yet.'
     no_steam = tv.unavailable_reason(family)
@@ -255,7 +255,7 @@ def tv_plan(config, family=None, has_desktop=None, vendors=None, has_browser=Non
     opts = config.get('tv', {})
     if not isinstance(opts, dict):
         opts = {}
-    if family is None and media_group(config, 'movies'):
+    if family is None:
         family = host.current() if host.detect() is not None else None
     plan['reason'] = why_no_tv(config, family, has_desktop)
     if plan['reason']:

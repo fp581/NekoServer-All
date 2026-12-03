@@ -135,7 +135,7 @@ def past_midnight():
 
 def no_media():
     """(e) The media apps left out ("media_apps.wanted": false): no Jellyfin, Seerr, the apps
-    that find and download, Immich, Navidrome, hardware video, media monitor or TV mode;
+    that find and download, Immich, Navidrome, hardware video or media monitor;
     Nextcloud, the dashboard, the backups and the USB copy of Nextcloud's files stay."""
     cfg = base()
     cfg['media_apps'] = {'wanted': False}

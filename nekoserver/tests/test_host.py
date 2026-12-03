@@ -1236,7 +1236,7 @@ class UnavailableTvTest(unittest.TestCase):
         text = '\n'.join(out)
         self.assertTrue(complete)
         self.assertIn('Done: 1 of 1 steps.', text)
-        self.assertIn('Not available on this system:\n  - TV setup: Not on this Linux', text)
+        self.assertIn('Not available on this system:\n  - Steam on your TV: Not on this Linux', text)
 
     def test_acceptance_leaves_it_out(self):
         import acceptance

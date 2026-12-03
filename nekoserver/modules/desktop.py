@@ -38,8 +38,6 @@ from neko_common import (
 DEPENDENCIES = ['dashboard']
 DESCRIPTION = 'Desktop shortcuts for the dashboard, the web browser, Steam and your apps'
 MANAGED = 'X-NekoServer-Managed=true'
-# Older releases' TV step could start Steam Big Picture at every login: that file is removed.
-OLD_AUTOSTART = '.config/autostart/nekoserver-steam.desktop'
 # Debian's own Firefox is called firefox-esr there.
 BROWSERS = (
     'firefox',
@@ -387,9 +385,11 @@ def run(ctx):
     except (KeyError, RuntimeError) as exc:
         ctx.log(f'Desktop shortcuts skipped ({exc}); every app also opens in any browser')
         return {'status': 'unavailable', 'reason': 'No desktop user on this server'}
-    old = safe_path(home / OLD_AUTOSTART)
-    if old.is_file() and ours(old):
-        old.unlink()
+    # Steam starts in Big Picture at login only when the TV step was asked for it
+    # (tv.big_picture); otherwise NekoServer's own autostart entry is taken away.
+    autostart = safe_path(home / tv.AUTOSTART)
+    if not tv.big_picture_on(ctx.config) and autostart.is_file() and ours(autostart):
+        autostart.unlink()
         ctx.log('Desktop: Steam Big Picture no longer opens by itself at login')
     files = shortcuts(ctx.config)
     folders = [home / '.local/share/applications']

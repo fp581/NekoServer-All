@@ -371,6 +371,17 @@ class PlanTests(unittest.TestCase):
         self.assertIn('home/carol/Desktop/nekoserver-b.desktop', names)
         self.assertIn('home/neko/Desktop/nekoserver-steam.desktop', names)
 
+    def test_the_big_picture_autostart_entry_is_taken_away_but_not_someone_elses(self):
+        autostart = self.system.root / 'home/neko/.config/autostart'
+        autostart.mkdir(parents=True)
+        (autostart / 'nekoserver-steam.desktop').write_text(
+            '[Desktop Entry]\nName=NekoServer Steam Big Picture\nX-NekoServer-Managed=true\n'
+        )
+        (autostart / 'nekoserver-mine.desktop').write_text('[Desktop Entry]\nName=My own\n')
+        names = {str(p.relative_to(self.system.root)) for p in self.plan.shortcuts()}
+        self.assertIn('home/neko/.config/autostart/nekoserver-steam.desktop', names)
+        self.assertNotIn('home/neko/.config/autostart/nekoserver-mine.desktop', names)
+
     def test_the_server_choice_lists_only_nekoservers_own_things(self):
         group = self.plan.groups['server']
         names = {str(p.relative_to(self.system.root)) for p in group['paths']}

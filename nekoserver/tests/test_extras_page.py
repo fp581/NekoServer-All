@@ -232,6 +232,9 @@ class TvPlanTests(Base):
         quiet = self.plan()
         self.assertNotIn('bluez', quiet['packages'])
         self.assertFalse([line for line in quiet['installs'] if 'Bluetooth' in line or 'sleep' in line])
+        self.assertFalse([line for line in quiet['installs'] if 'Big Picture when' in line])
+        self.config['tv'] = {'big_picture': True}
+        self.assertIn('Steam starting in Big Picture when this PC starts.', self.plan()['installs'])
         nvidia = self.plan(vendors=('nvidia',))
         self.assertFalse([line for line in nvidia['installs'] if 'Vulkan' in line])
         self.assertIn("NVIDIA graphics: its maker's driver, installed your Linux's own way.", nvidia['not_automatic'])
@@ -262,10 +265,9 @@ class TvPlanTests(Base):
         ):
             self.assertEqual((found['possible'], found['installs'], found['packages']), (False, [], []))
             self.assertIn(why, found['reason'])
+        # Steam on your TV needs none of the apps.
         self.config['media_apps'] = {'movies': False}
-        off = self.plan()
-        self.assertFalse(off['possible'])
-        self.assertIn('Movies and shows is switched off', off['reason'])
+        self.assertTrue(self.plan()['possible'])
 
     def test_steam_not_offered_yet_says_what_the_person_switches_on(self):
         for family in (FakeLinux(i386=False), FakeLinux(offered=False)):

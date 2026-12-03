@@ -42,6 +42,7 @@ ALERTS = 'Alerts on your phone'
 YOUR_MEDIA = 'Media you already have'
 NEST = 'Family Nest'
 VPN = 'Downloads through a VPN'
+STEAM = 'Steam on your TV'
 
 # The questions. For each:
 #   title   the question itself
@@ -461,9 +462,18 @@ Q = {
         'how': 'Type its number, then press Enter. Enter alone chooses {default}.',
         'example': {'default': 'no assistant'},
     },
-    # ---- the TV
+    # ---- Steam on your TV
+    'tv_big_picture': {
+        'screen': STEAM,
+        'title': 'Start Steam in Big Picture when this PC starts?',
+        'hint': "Big Picture is Steam's full-screen view, made for a TV and a controller.",
+        'kind': 'yesno',
+        'yes': 'Yes, start in Big Picture',
+        'no': 'No, I open Steam myself',
+        'how': 'Type yes or no, then press Enter. Enter alone means yes.',
+    },
     'tv_worked': {
-        'screen': 'A TV connected to this PC',
+        'screen': STEAM,
         'title': 'Did everything work on the TV?',
         'hint': 'Steam, the controller, and the picture and sound.',
         'kind': 'yesno',

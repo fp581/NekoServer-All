@@ -157,10 +157,12 @@ class MembershipTests(unittest.TestCase):
         left = neko_common.media_steps_left_out
         self.assertEqual(left(settings()), set())
         self.assertEqual(left(settings(**only('movies', 'music'))), {'photos', 'photo_preservation'})
-        self.assertEqual(left(settings(**only('photos', 'music'))), {'tv'})  # Lidarr is still connected
+        # Lidarr is still connected; Steam on your TV needs none of the apps.
+        self.assertEqual(left(settings(**only('photos', 'music'))), set())
         self.assertEqual(
-            left(settings(**only('photos', 'music'), music_downloads=False)), {'onboarding', 'media_monitor', 'tv'}
+            left(settings(**only('photos', 'music'), music_downloads=False)), {'onboarding', 'media_monitor'}
         )
+        self.assertNotIn('tv', left(settings(**only())))
         self.assertEqual(left(settings(**only('photos', 'movies'))), {'music', 'music_backup'})
         self.assertEqual(left(settings(**only())), set(neko_common.MEDIA_STEPS))
 

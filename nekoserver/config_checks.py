@@ -93,7 +93,7 @@ def check_groups(config):
 def check_switches(config, plan):
     """The on/off settings of this run's steps are true or false."""
     switches = {
-        'tv': ('desktop_shortcuts', 'bluetooth', 'keep_awake'),
+        'tv': ('desktop_shortcuts', 'bluetooth', 'keep_awake', 'big_picture'),
         'onboarding': (
             'enabled',
             'collect_sources',
@@ -192,6 +192,7 @@ SETTINGS_BEYOND_TEMPLATE = {
         'cards',  # the backup cards switch (explanations.EXTRAS "backup_cards"), saved once chosen
         'family_nest',  # the Family Nest switch and its sides (modules/family_nest.py), saved once chosen
     ),
+    'tv': ('big_picture',),  # asked once by the TV step (modules/tv.big_picture), saved once answered
     'docker': ('persistent_root',),
     'photos': (
         'backup_time',

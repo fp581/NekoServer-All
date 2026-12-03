@@ -63,7 +63,7 @@ STEPS = {
     'samba': 'Shared folders',
     'media_monitor': 'App health checks',
     'dashboard': 'Dashboard',
-    'tv': 'TV setup',
+    'tv': 'Steam on your TV',
     'desktop': 'Desktop shortcuts',
     'app_backup': 'Nightly app backup',
     'notifications': 'Phone alerts',
@@ -393,7 +393,7 @@ def show_first_page(config, output, more=False):
         output('')
         chosen = [extra['title'] for _, extra, on in folded if on]
         output(
-            f'More options ({folded[0][0]} to {folded[-1][0]}): a TV, phone alerts, an outage warning, an AI '
+            f'More options ({folded[0][0]} to {folded[-1][0]}): Steam on your TV, phone alerts, an outage warning, an AI '
             'assistant, downloads through a VPN, a Family Nest, a NAS, backup cards. Type m to see them.'
         )
         output('  Switched on: ' + (', '.join(chosen) if chosen else 'none') + '.')

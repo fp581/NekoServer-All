@@ -71,6 +71,7 @@ modules/samba.py
 modules/storage.py
     install_drive_lost
 modules/tv.py
+    tv_big_picture
     tv_worked
 music-setup.py
     Listener username:

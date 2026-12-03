@@ -144,7 +144,7 @@
     if (moreSummary) {
       const on = cards.filter(card => card.more && card.input.checked).length;
       moreSummary.textContent =
-        'More options: a TV, phone alerts, an AI assistant, downloads through a VPN, a NAS, backup cards' +
+        'More options: Steam on your TV, phone alerts, an AI assistant, downloads through a VPN, a NAS, backup cards' +
         (on ? ' (' + on + ' switched on)' : ' (none switched on)');
     }
   }
@@ -202,7 +202,7 @@
       const change = { [extra.id]: input.checked };
       saving = saving.then(() => save(change));
     });
-    // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
+    // A card of its own that needs another says so, always,
     // so it reads before the card goes grey and nothing moves when it does; a switch
     // inside its card needs no words, the card it is in says it.
     if (!parent && extra.needs?.length)

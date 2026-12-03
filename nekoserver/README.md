@@ -25,9 +25,9 @@ Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent come with **Also find an
 
 **Only want some of it?** Setup's first page has a switch for each app: Photos (Immich), Movies and shows (Jellyfin, with Seerr and the download apps when you want them), Music (Navidrome) and Personal files (Nextcloud). Any combination works, photos alone or none included; the dashboard, the backups and Tailscale are always set up, and the shared folders when there is something to share (photos, films and shows, or music). You can answer yes at a later run, and no later never deletes anything ([GUIDED-SETUP.md](GUIDED-SETUP.md#the-media-apps-three-groups-a-yes-or-no-each)).
 
-Also included: shared folders on your home network (Samba) and, if you want them, watching on a TV connected to the server (Steam Big Picture) and phone alerts when something fails (ntfy).
+Also included: shared folders on your home network (Samba) and, if you want them, Steam on a TV connected to the server and phone alerts when something fails (ntfy).
 
-**What you can switch on** (setup's first page): a TV connected to the server (it needs **Movies and shows**: its TV mode opens Jellyfin), phone alerts, outage alerts, the AI assistant, **Family Nest** (your chosen folders backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
+**What you can switch on** (setup's first page): **Steam on your TV** (for a TV plugged into the server: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut), phone alerts, outage alerts, the AI assistant, **Family Nest** (your chosen folders backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
 
 ---
 
@@ -59,7 +59,7 @@ The SSD and HDD can be ext4, XFS or Btrfs (a Btrfs pool over several drives coun
 
 > ⚠️ **Formatting erases everything on a drive.** NekoServer will never do it for you. Format the SSD, HDD and USB drive yourself (for example with GNOME Disks), and double-check which drive you are formatting.
 
-The TV extras (Steam Big Picture on a TV) come from your Linux's own repositories on Arch/Nyarch, Debian, Ubuntu, Fedora and openSUSE Tumbleweed; RHEL (and Rocky/AlmaLinux) and openSUSE Leap have no Steam package, so the step skips itself there. Steam lives in a part of the repositories that is off by default (Arch's **multilib**, Debian's contrib/non-free with 32-bit packages, Fedora's RPM Fusion Steam repository, openSUSE's non-OSS): setup never switches those on itself; it tells you the exact command and you run setup again. On Debian and Ubuntu, Steam's installer asks you to accept Valve's licence: since you chose the TV step, setup answers "I agree" for you (without an answer the install fails). See [TV-SETUP.md](TV-SETUP.md).
+Steam on your TV comes from your Linux's own repositories on Arch/Nyarch, Debian, Ubuntu, Fedora and openSUSE Tumbleweed; RHEL (and Rocky/AlmaLinux) and openSUSE Leap have no Steam package, so the step skips itself there. Steam lives in a part of the repositories that is off by default (Arch's **multilib**, Debian's contrib/non-free with 32-bit packages, Fedora's RPM Fusion Steam repository, openSUSE's non-OSS): setup never switches those on itself; it tells you the exact command and you run setup again. On Debian and Ubuntu, Steam's installer asks you to accept Valve's licence: since you chose Steam on your TV, setup answers "I agree" for you (without an answer the install fails). See [TV-SETUP.md](TV-SETUP.md).
 
 ---
 
@@ -310,6 +310,7 @@ Everything works without editing anything. If you want to change something, edit
 | --- | --- | --- |
 | `"timezone"` | Timezone for the night-time backups and updates, e.g. `"Europe/London"` | `"auto"`: the PC's own timezone, as it was when setup last ran (change it later and the dashboard says so: run setup again) |
 | `"user"` under `"tv"` | Which account is the TV user (below) | `"auto"`: you |
+| `"big_picture"` under `"tv"` | Steam starts in Big Picture, its full-screen view for a TV and a controller, when the TV user logs in. Setup asks once, with Steam on your TV switched on. | asked once (off until answered) |
 | `"search_and_request_in_jellyfin"` under `"onboarding"` | Jellyfin's search also finds films and shows you don't have, with a button to ask for them (above). | on, with Jellyfin and Seerr |
 | `"streaming"` under `"onboarding"` | Jellyfin streams films and shows you don't have, through Prowlarr's download sources (above). | on, with Jellyfin |
 | `"torrent_port"` under `"media"` | Lets other peers connect to qBittorrent for faster downloads. Set a port such as `51413`, then forward it on your router. Left out while downloads go through a VPN. | off |
@@ -321,7 +322,7 @@ Everything works without editing anything. If you want to change something, edit
 | `"daily"`, `"weekly_day"`, `"weekly"` and `"monthly"` under `"backup_times"` | When the backups run, as setup asked at the drives step: the nightly jobs (the music copy 30 minutes before the daily time, the apps' snapshot at it, this PC's own settings an hour after it), the weekly USB copy (with Immich's database copy 45 minutes before it) and the monthly check (at night, before `night_end_hour`). Times as `HH:MM` on this PC's clock. A time the clocks skip when they go forward (02:00 to 02:59 in most of Europe and the US, 01:00 to 01:59 in London) would make that night's backup wait for its next run: setup says so and offers another time, and Enter keeps yours. Run `sudo bash install.sh` again and say yes to asking the optional questions again to change them. A server set up before 0.48.0 keeps the times its settings had until setup asks. | asked at setup: `04:15`, `Sun` `03:00`, `02:30` |
 | `"nekoserver_channel"` under `"maintenance"` | Which NekoServer releases the Updates page offers: `"stable"` (stable only) or `"beta"` (stable and beta). **Join the beta** on the Updates page's NekoServer tab changes it, and that choice wins over this setting. See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#upgrading-nekoserver-itself). | `"stable"` |
 | `"nekoserver_auto_upgrade"` under `"maintenance"` | Whether the weekly update night upgrades NekoServer itself to a new release once it has waited the settle days (`settle_days`), as app updates do. `false`: only **Upgrade NekoServer** on the dashboard does. See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#upgrading-nekoserver-itself). | `true` |
-| `"wanted"` under `"tv"`, `"notifications"` or `"heartbeat"` | Your answer to the optional extras (TV, phone alerts, outage alerts). Change `false` to `true` to set one up later. | asked once |
+| `"wanted"` under `"tv"`, `"notifications"` or `"heartbeat"` | Your answer to the optional extras (Steam on your TV, phone alerts, outage alerts). Change `false` to `true` to set one up later. | asked once |
 | `"data_mount"`, `"media_mount"`, `"external_backup_mount"` | Where the SSD, HDD and USB drive are mounted. Anywhere under `/srv` or `/mnt`; not under `/home`, `/root` or `/run/user`, which NekoServer's services can't see. | `/srv/nekoserver`, `/mnt/nekoserver-media`, `/mnt/nekoserver-photos` |
 | `"enabled"` under `"nextcloud"` | Set to `false` if you don't want Nextcloud | on |
 | `"lan_ports"` under `"gateway"` | The home addresses' ports, written by setup only when the usual port (8442-8447) was taken by another program. Delete an entry to go back to the usual port once that program is gone. | none |
@@ -330,7 +331,7 @@ Everything works without editing anything. If you want to change something, edit
 
 ### Who is the TV user?
 
-The **TV user** is the account you log into on the server PC itself: the one whose desktop shows on a TV connected to it. NekoServer puts its shortcuts on that account's desktop (see "Desktop shortcuts" below). Nothing starts by itself when it logs in. Left as `"auto"`, it is the person who ran `sudo bash install.sh` the first time, and later runs keep that account; put a username under `"user"` in `"tv"` to choose another.
+The **TV user** is the account you log into on the server PC itself: the one whose desktop shows on a TV connected to it. NekoServer puts its shortcuts on that account's desktop (see "Desktop shortcuts" below). Nothing starts by itself when it logs in, except Steam in Big Picture when you said yes to it (`"big_picture"` under `"tv"`). Left as `"auto"`, it is the person who ran `sudo bash install.sh` the first time, and later runs keep that account; put a username under `"user"` in `"tv"` to choose another.
 
 ### Desktop shortcuts
 
@@ -338,7 +339,7 @@ At the end of setup, the server's desktop (and its app menu) gets a shortcut for
 
 - the **NekoServer Dashboard**, in its own window;
 - the **web browser**;
-- **Steam**, if it is installed (with the TV extras, also **Steam Big Picture** and **YouTube**);
+- **Steam**, if it is installed (with Steam on your TV, also **Steam Big Picture** and **YouTube**);
 - **each app** that was set up: Jellyfin, Immich, Seerr, Navidrome, Nextcloud and the others. Each opens in your browser.
 
 A shortcut you changed or made yourself with the same name is never replaced. To leave the desktop alone (the app menu still gets them), set `"desktop_shortcuts": false` under `"tv"`. On GNOME (Ubuntu's desktop), desktop icons need the desktop-icons extension; Ubuntu has it already.
@@ -434,7 +435,7 @@ Good to know:
 | App accounts and passwords | [ACCOUNT-SETUP.md](ACCOUNT-SETUP.md) |
 | Each guided step | [GUIDED-SETUP.md](GUIDED-SETUP.md) |
 | Home and remote access, certificates | [GATEWAY.md](GATEWAY.md) |
-| TV setup (Steam, controllers) | [TV-SETUP.md](TV-SETUP.md) |
+| Steam on your TV (Steam, controllers) | [TV-SETUP.md](TV-SETUP.md) |
 | Music | [MUSIC.md](MUSIC.md) |
 | Downloads through a VPN (optional) | [DOWNLOAD-VPN.md](DOWNLOAD-VPN.md) |
 | The AI assistant (optional) | [ASSISTANT.md](ASSISTANT.md) |

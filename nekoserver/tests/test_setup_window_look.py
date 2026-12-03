@@ -55,7 +55,7 @@ CHOOSE = {
     'extras': [
         extra('media_movies', 'Movies and shows - Jellyfin', installs=0),
         extra('nextcloud', 'Personal files - Nextcloud'),
-        extra('tv', 'A TV connected to this PC', part='Optional extras', installs=6),
+        extra('tv', 'Steam on your TV', part='Optional extras', installs=6),
         extra('notifications', 'Send alerts to my phone', part='Optional extras'),
         extra(
             'network_storage',

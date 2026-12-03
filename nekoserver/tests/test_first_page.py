@@ -49,7 +49,7 @@ class PageTests(Base):
                 ('apps', 'Music - Navidrome'),
                 ('apps', 'Also find and download new ones'),
                 ('apps', 'Personal files - Nextcloud'),
-                ('extras', 'A TV connected to this PC'),
+                ('extras', 'Steam on your TV'),
                 ('extras', 'Send alerts to my phone'),
                 ('extras', 'Warn me if the server stops checking in'),
                 ('extras', 'Add a local AI assistant'),
@@ -74,7 +74,7 @@ class PageTests(Base):
         words = ' '.join(extra['explanation'] for extra in explanations.EXTRAS)
         for gone in ('never slows', 'slower', 'nothing you ask leaves', 'asked later', 'ASSISTANT.md'):
             self.assertNotIn(gone, words)
-        # The word TV is the TV connected to this PC, nothing else.
+        # The word TV is Steam on your TV, nothing else.
         self.assertEqual([e['id'] for e in explanations.EXTRAS if 'TV' in e['title']], ['tv'])
 
     def test_a_new_server_is_offered_the_apps_on_and_the_extras_off(self):
@@ -194,9 +194,8 @@ class PageTests(Base):
                 installed += [neko_common.APPS[app][0] for app in neko_common.media_services(config)]
                 installed += ['Nextcloud'] if config['nextcloud']['enabled'] else []
                 self.assertEqual(apps, installed, (deploy, combination))
-                # The TV step leaves the TV out without Movies and shows (it opens Jellyfin).
-                tv = config['tv']['wanted'] and neko_common.media_group(config, 'movies')
-                extras = {by_id('tv')['title']} if tv else set()
+                # Steam on your TV needs none of the apps.
+                extras = {by_id('tv')['title']} if config['tv']['wanted'] else set()
                 extras |= {by_id('assistant')['title']} if config['assistant']['wanted'] else set()
                 self.assertEqual(extras, set(review.get('Extras', [])), combination)
                 # The review shown before Install (nothing settled yet) says the same.
@@ -255,8 +254,10 @@ class TerminalTests(Base):
         self.assertIn('      [x]  3. Also find and download new ones', said)  # set in, under its card
         # The extras after the apps are one line until they are asked for, so the first
         # question is not pushed two screens down.
-        self.assertNotIn(' [ ]  7. A TV connected to this PC', said)
-        self.assertTrue(any(line.startswith('More options (7 to 14): a TV, phone alerts') for line in said), said)
+        self.assertNotIn(' [ ]  7. Steam on your TV', said)
+        self.assertTrue(
+            any(line.startswith('More options (7 to 14): Steam on your TV, phone alerts') for line in said), said
+        )
         self.assertIn('  Switched on: none.', said)
         self.assertIn('=== Ready to install NekoServer ===', said)
         self.assertIn('  - Jellyfin: movies & shows', said)
@@ -270,9 +271,7 @@ class TerminalTests(Base):
     def test_m_shows_the_folded_options_and_m_again_folds_them(self):
         started, asked, said, saved = self.run_page('m', 'm', '', 'yes')
         self.assertTrue(started)
-        self.assertEqual(
-            sum(line == ' [ ]  7. A TV connected to this PC' for line in said), 1
-        )  # shown once, then folded
+        self.assertEqual(sum(line == ' [ ]  7. Steam on your TV' for line in said), 1)  # shown once, then folded
         self.assertEqual(saved['tv'], {'wanted': False})  # looking changes nothing
 
     def test_a_number_switches_its_line_and_the_page_is_shown_again(self):

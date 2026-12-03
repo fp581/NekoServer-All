@@ -68,7 +68,7 @@ The window opens in the quiet **Professional** look, dark, like the dashboard. T
 - **Apps:** Photos and phone backup (Immich), Movies and shows (Jellyfin), Music (Navidrome), Personal files (Nextcloud).
 - **Also find and download new ones:** one more switch inside Movies and shows, and one inside Music. It is on unless you switch it off. Off leaves Jellyfin, or Navidrome, alone. See [the media groups](#the-media-apps-three-groups-a-yes-or-no-each) below.
 - **Optional extras**, off until you switch them on:
-  - A TV connected to this PC (Steam Big Picture). It needs **Movies and shows**, because its TV mode opens Jellyfin; its card is greyed while that is off.
+  - Steam on your TV, for a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut.
   - Alerts on your phone when something fails.
   - A warning from outside when the server stops checking in.
   - A local AI assistant for the dashboard ("Ask Neko"; see ASSISTANT.md).
@@ -231,9 +231,9 @@ The recommended sources are a short list NekoServer ships (`recommended-indexers
 
 The dashboard is a page that shows how your server is doing. Its **PIN** (6 to 8 digits) lets you change fans and lights from your phone, and restart an app from the dashboard. It is made or chosen on the accounts page (step 6), and this step only sets it, asking nothing. Left empty there (or typed wrong three times), the dashboard has no PIN and this step does not ask again; you can choose one later by running setup again. Only a run that did not show the accounts page asks for one here, typed twice (nothing appears while you type), and Enter skips it.
 
-### 10. The TV (optional)
+### 10. Steam on your TV (optional)
 
-Only if you switched on **A TV connected to this PC** on the first page: setup then sets up Steam Big Picture and walks you through a few tests on the TV. With the switch off, nothing is asked.
+Only if you switched on **Steam on your TV** on the first page: setup installs Steam and asks once `Start Steam in Big Picture when this PC starts?` (Big Picture is Steam's full-screen view for a TV and a controller; Enter alone means yes). Then it walks you through a few tests on the TV. With the switch off, nothing is asked.
 
 ### 11. Your phone
 
