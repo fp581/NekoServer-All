@@ -48,6 +48,8 @@ CHECKED = {
     'update-check': [('maintenance', 'check_updates'), ('maintenance', 'mounts'), GUARD],
     'update-apps': [('maintenance', 'update_apps'), ('maintenance', 'mounts'), GUARD],
     'system-update': [('system_update', 'run'), GUARD],
+    # The System tab's daily answer, written on the app SSD.
+    'system-check': [('system_check', 'run'), SSD_ONLY],
     'hdd-policy': [('os_policy', 'run'), GUARD],
     'music-backup': [('music_backup', 'run'), *COORDINATE],
     'storage-guard': [('startup', 'run'), ('backup', 'open_job'), GUARD],

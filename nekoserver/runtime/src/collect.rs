@@ -2596,7 +2596,7 @@ fn remote_apps(report: &Path) -> Value {
         .take(20)
         .collect::<Vec<_>>())
 }
-/// What the System tab shows (system_updates.py writes it daily, as root): names,
+/// What the System tab shows (system_check.rs writes it daily, as root): names,
 /// versions, counts and reasons only, each shortened.
 fn system_updates(path: &Path) -> Value {
     let saved = common::json(path, 4_000_000);

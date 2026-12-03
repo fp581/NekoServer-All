@@ -65,7 +65,7 @@ Putting the previous release back re-runs its setup, with the settings file kept
 
 ## System updates
 
-The **System** tab shows the Linux system's side, read once a day by `nekoserver-system-check.timer` (13:51). That job runs `system_updates.py`, which only reads: it never installs, removes or refreshes a package (installing is the update nights' job, below). The tab shows:
+The **System** tab shows the Linux system's side, read once a day by `nekoserver-system-check.timer` (13:51). That job runs the runtime's `system-check`, which only reads: it never installs, removes or refreshes a package (installing is the update nights' job, below). The tab shows:
 - **The package updates waiting**, counted and listed. Each is marked when it is a security fix, when it needs a restart of the computer (a new kernel, systemd, the C library), or when it restarts a service the apps depend on (Docker restarts every app; Samba, Tailscale, SSH).
   - On Debian and Ubuntu it asks `apt-get -s dist-upgrade` (a simulation), on Fedora and RHEL `dnf check-update`, on openSUSE `zypper list-updates`.
   - On Arch it uses `checkupdates`, from pacman-contrib, which reads a copy of the package lists. Without it the tab says how to install it.

@@ -249,6 +249,13 @@ class TimersTests(unittest.TestCase):
         self.assertIn('must start at night, before 06:00', str(caught.exception))
         self.assertIn('not at 06:30', str(caught.exception))
 
+    def test_the_system_tabs_daily_look_runs_the_runtime(self):
+        """Read-only and in the runtime: the unit setup writes over the one that ran Python."""
+        service = maintenance.definitions(settings(), BIN, GUARD)['nekoserver-system-check.service']
+        self.assertIn(f'ExecStart={BIN} system-check --config {GUARD}\n', service)
+        self.assertNotIn('python3', service)
+        self.assertTrue(service.startswith('[Unit]\nDescription=NekoServer '))  # setup's own: replaced on upgrade
+
     def test_a_changed_schedule_makes_witnessed_results_outdated(self):
         import acceptance_summary
 

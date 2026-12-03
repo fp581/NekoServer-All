@@ -523,7 +523,7 @@ class DashboardGuideTests(unittest.TestCase):
 
     def test_the_system_tab_is_described_as_it_is(self):
         """The System tab is described as it is: it shows the waiting Linux updates and whether
-        a restart is needed (system_updates.py); only installing them from the page is for later."""
+        a restart is needed (the runtime's system-check); only installing them from the page is for later."""
         text = doc('DASHBOARD.md')
         self.assertNotIn('what it will cover', text)
         self.assertIn("'No package updates waiting.'", self.APP.read_text())
@@ -713,7 +713,6 @@ class ToolHelpTests(unittest.TestCase):
         'recover.py': ('check', 'checkpoint', 'reattach', 'snapshot', 'restore-test', 'resume', 'install-docker'),
         'neko_restore.py': ('list', 'verify', 'restore', 'where'),
         'upgrade.py': (),
-        'system_updates.py': (),
         'app-recovery.py': (),
         'host-recovery.py': (),
         'monthly-recovery.py': (),

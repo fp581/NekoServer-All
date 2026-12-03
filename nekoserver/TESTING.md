@@ -289,7 +289,7 @@ stops with `Application SSD missing` when nothing is mounted there. Tests:
 `test_a_restore_never_writes_onto_the_system_disk_when_the_hdd_is_missing` (tests/test_wizards.py:1544),
 `test_repair_never_writes_onto_another_drive_at_the_hdd_folder` (tests/test_wizards.py:1213),
 `test_nothing_is_written_while_the_ssd_is_not_mounted` (tests/test_upgrade.py:940),
-`test_the_answer_is_never_written_where_the_ssd_is_missing` (tests/test_system_updates.py:164).
+`the_answer_is_never_written_where_the_ssd_is_missing` (runtime/src/system_check.rs).
 
 **S02 Wrong UUID, subvolume or NAS identity blocks the operation.** Drives are mounted by
 UUID only (`modules/storage.py:35`), two devices with one UUID are clones and stop setup
@@ -329,7 +329,7 @@ B-0482-01). Tests:
 `test_a_failed_checkup_is_never_ready` (tests/test_wizards.py:376),
 `test_the_finishing_screen_judges_against_the_templates_steps` (tests/test_setup_flow.py:1080),
 `test_a_pool_whose_layout_cannot_be_read_counts_only_its_smallest_drive` (tests/test_setup_flow.py:444),
-`test_a_restart_check_that_cannot_answer_is_not_known_never_not_needed` (tests/test_system_updates.py:200),
+`a_restart_check_that_cannot_answer_is_not_known_never_not_needed` (runtime/src/system_check.rs),
 `a_check_that_could_not_run_since_the_last_report_makes_it_stale` (runtime/src/collect.rs:3066),
 `an_unreadable_journal_is_reported_not_taken_for_absent` (runtime/src/control.rs:2571),
 `a_refused_stop_is_never_taken_for_a_stop` (runtime/src/nas_watch.rs:480),

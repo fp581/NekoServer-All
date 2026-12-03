@@ -221,7 +221,7 @@ def definitions(config, binary, guard):
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/system_updates.py check --config {bundle}/config.json\n',
+        + f'ExecStart={binary} system-check --config {guard}\n',
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
         f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'

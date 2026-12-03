@@ -22,7 +22,6 @@ COMMANDS = (
     ('migrate.py', 'list'),
     ('onboard.py',),
     ('source-wizard.py', '--list'),
-    ('system_updates.py', 'check'),
     ('upgrade.py', 'resume'),
     ('recover.py', 'check'),
 )
