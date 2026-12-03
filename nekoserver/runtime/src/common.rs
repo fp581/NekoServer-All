@@ -506,6 +506,10 @@ pub fn app_port(app: &str) -> Option<u16> {
 pub fn journal(job: &str) -> &'static str {
     SHARED["recovery"][job]["journal"].as_str().unwrap_or("")
 }
+/// A text field at the top of SHARED.
+pub fn shared_text(key: &str) -> &'static str {
+    SHARED[key].as_str().unwrap_or("")
+}
 /// A text field of SHARED.
 pub fn shared(section: &str, key: &str) -> &'static str {
     SHARED[section][key].as_str().unwrap_or("")

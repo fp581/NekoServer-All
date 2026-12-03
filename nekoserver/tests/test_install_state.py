@@ -171,6 +171,20 @@ class FoundTests(unittest.TestCase):
         self.assertEqual(found['choices'], [UPDATE, CHANGE, RESTORE])
         self.assertEqual(found['default'], UPDATE)
 
+    def test_a_monthly_update_finished_by_this_release_does_not_make_the_server_this_release(self):
+        # install.sh --finish-update from a newer folder points only the three services
+        # that finish a monthly update at it; every other service still runs the older
+        # release, which setup must say, and offer the update (1.2.8, a real server).
+        self.pc.settings()
+        self.pc.steps()
+        for name in ('app-backup.service', 'dashboard.service', 'control.service', 'maintenance.service'):
+            (self.pc.units / f'nekoserver-{name}').write_text(f'ExecStart=/usr/local/lib/x/v{OLDER}/run\n')
+        for name in ('maintenance-resume.service', 'maintenance-retry.service', 'maintenance-retry.timer'):
+            (self.pc.units / f'nekoserver-{name}').write_text(f'ExecStart=/srv/x/runtime/v{THIS}/run\n')
+        found = self.pc.found()
+        self.assertEqual((found['kind'], found['version']), (install_state.INSTALLED, OLDER))
+        self.assertEqual(found['default'], UPDATE)
+
     def test_the_release_is_read_from_the_copy_on_the_app_drive_when_no_schedule_names_one(self):
         self.pc.settings()
         self.pc.steps()
@@ -306,12 +320,15 @@ class JudgeTests(unittest.TestCase):
         base = {'settings': '/x/my-config.json', 'states': done, 'units': True, 'drives_named': True}
         same = self.judged(**base, unit_versions=[(0, 50, 0)])
         newer = self.judged(**base, unit_versions=[(0, 51, 0)])
-        older = self.judged(**base, unit_versions=[(0, 48, 2), (0, 49, 0)])
+        older = self.judged(**base, unit_versions=[(0, 48, 2), (0, 49, 0), (0, 49, 0)])
+        tied = self.judged(**base, unit_versions=[(0, 49, 0), (0, 50, 0)])
         unknown = self.judged(**base)
         self.assertEqual(same['choices'], [CHANGE, RESTORE])
         self.assertEqual(newer['choices'], [CHANGE, RESTORE])  # never an "update" to an older release
         self.assertEqual(older['choices'], [UPDATE, CHANGE, RESTORE])
         self.assertEqual(older['version'], '0.49.0')
+        # Half the services on each: the server is not on this release yet.
+        self.assertEqual((tied['version'], tied['choices']), ('0.49.0', [UPDATE, CHANGE, RESTORE]))
         self.assertEqual((unknown['version'], unknown['choices']), (None, [CHANGE, RESTORE]))
         for found in (same, newer, older, unknown):
             self.assertNotIn(CONTINUE, found['choices'])

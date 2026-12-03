@@ -43,6 +43,24 @@ Scheduled native jobs additionally compare both drive UUIDs/filesystems against 
 
 Reapply the affected modules after an OS replacement to restore OS-side services and the private backup guard. The preserved SSD release includes the executable, source, Cargo.lock and build metadata. Add a fresh acceptance baseline after deployment and verify real reboot, client permissions, photo deletion behavior and independently restored files/databases. Rust does not replace those checks.
 
+## The release's ready-built runtime
+
+From 1.2.8, every published release carries the static runtime that CI built from its tag (`.github/workflows/release-runtime.yml`), with its build record:
+
+- `nekoserver-runtime-x86_64-linux-musl`, the program;
+- `nekoserver-runtime-x86_64-linux-musl.build.json`, its record, as `build.py` writes it, plus `built_by`: the CI run and the commit it built.
+
+When the release folder has no runtime yet, `install.sh` (`native_runtime.py take-release-build`) downloads both and uses them only when every check passes:
+
+1. the record names this release and the static musl build;
+2. the program's SHA-256 is the record's;
+3. the record lists exactly the source files this folder has, and each file's SHA-256 is the record's (so the program was built from these very sources);
+4. the program starts here and names this release.
+
+Then the program and the record go in `runtime/bin/` and `runtime/build.json`, as a build of this PC would put them, and nothing is compiled. If the download fails or any check does not pass, setup says which in one line and compiles the runtime as before. A folder from `git pull` of a commit that is not a release has other sources than any release's record, so it is always compiled. The download is trusted as far as the release's own files are: both come from the project's GitHub. A release's files are never replaced: a second run of the job for the same tag fails at the upload.
+
+While the runtime is compiled as root (by an upgrade, say), `build.py` writes how far it is to `/run/nekoserver-upgrade-progress.json` (shared.json `upgrade_progress`): the crates compiled of those Cargo.lock holds for this build (`cargo metadata --filter-platform`). The dashboard's NekoServer tab shows it during an upgrade; a build without a terminal also says it in its log every tenth of the way. At a terminal, cargo's own progress bar says it.
+
 ## Test builds
 
 The workspace only maps UID/GID zero and cannot start an actual unprivileged service. HTTP tests and dashboard measurements therefore use a separately compiled test-fixtures executable that bypasses only the development server's root check and exposes a fixture metrics route. Production root refusal and absence of that route/marker are independently tested. The fixture executable is not shipped. The native collector, file copy and database job tests run the actual production binary with disposable files; system commands are mocked where hardware/Docker would be required. Real DynamicUser permissions, systemd isolation, SMART devices, external filesystem disconnects and full photo/database restoration remain hardware acceptance tasks.

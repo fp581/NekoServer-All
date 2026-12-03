@@ -7,6 +7,23 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Fedora, RHEL and openSUSE with SELinux enforcing.** Setup no longer stops while SELinux is enforcing: its first step adds the file labels, ports, switches and small policy module NekoServer's services need (SERVER-OS.md, "SELinux"), and the uninstaller takes them away again.
 - **Downloads through a VPN (optional, off unless switched on).** On setup's first page or the dashboard's *Your apps*, qBittorrent's whole traffic and Prowlarr's searches can go through any VPN provider's WireGuard or OpenVPN file, with a kill switch; the dashboard shows whether the VPN is up and its outside address, and *Needs attention* says when it is down. Everything else is unchanged. [DOWNLOAD-VPN.md](nekoserver/DOWNLOAD-VPN.md).
 
+## v2.0.0-rc.2
+
+The second release candidate: what 1.2.8 brought, and the two problems the rc.1 soak found. Nothing else new.
+
+### Added (as in 1.2.8)
+- **A progress bar for Upgrade NekoServer**: the step it is at, and how many parts of the background program are compiled.
+- **A ready-built background program with each release.** Setup takes it when it was built from exactly the files downloaded (every file checked), in seconds instead of about ten minutes of compiling; otherwise it compiles as before.
+
+### Fixed
+- **The host backup no longer fails on a server with nothing to share.** With no media apps setup writes no Samba settings, but the backup asked for them whenever Samba was installed, and failed every night (found by the rc.1 soak).
+- **The daily update check no longer fails on a server without apps.** It said "No maintenance applications selected" every day, and missed new NekoServer releases with it (found by the rc.1 soak).
+- **Setup names the release the server really runs**, and **an upgrade finishes a stuck monthly update first** (as in 1.2.8).
+- An upgrade no longer says "it builds the background program" when it takes the ready-built one.
+
+### Licence
+- **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
+
 ## v2.0.0-rc.1
 
 The first release candidate of 2.0.0: the four fixes still due, and nothing new.

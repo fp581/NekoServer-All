@@ -9,4 +9,4 @@ UMask=0022
 Environment=TZ=Asia/Jerusalem
 Environment=DEBIAN_FRONTEND=noninteractive
 TimeoutStartSec=6h
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.1/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.2/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json

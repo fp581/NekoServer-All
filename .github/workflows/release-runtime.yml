@@ -1,0 +1,75 @@
+# The runtime, ready-built, with each release (1.2.8). Compiling it took most of an
+# upgrade's 13 minutes on a real server. This job builds the static (musl) runtime from the
+# release's tag, the same way CI's "Build runtime (static release)" job does, and attaches
+# it to the release with its build record:
+#
+#   nekoserver-runtime-x86_64-linux-musl              the program
+#   nekoserver-runtime-x86_64-linux-musl.build.json   its build record (build.py writes it)
+#
+# Setup downloads both (native_runtime.take_release_build) and uses the program only when
+# the record names this release and the static build, the program's checksum is the
+# record's, and every source file's checksum in the record is the one in the folder setup
+# runs from. Otherwise it compiles the runtime as before. The record also names this run
+# and the commit it built, so anyone can see where a release's runtime came from.
+#
+# A release's files are never replaced: a second run for the same tag fails at the upload.
+name: Release runtime
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to build the runtime for (vX.Y.Z)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  runtime:
+    name: Static runtime for the release
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-linux-musl
+      - name: A musl C compiler for the static build (SQLite, in the runtime, is C)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build (writes bin/ and build.json)
+        working-directory: nekoserver/runtime
+        run: python3 build.py
+      - name: Check it is the static build of this tag, and add where it was built
+        working-directory: nekoserver/runtime
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          COMMIT=$(git rev-parse HEAD) python3 - <<'EOF'
+          import json, os, sys
+          record = json.load(open('build.json'))
+          tag = os.environ['TAG']
+          if not record.get('static') or record.get('target') != 'x86_64-unknown-linux-musl':
+              sys.exit('not the static build')
+          if 'v' + record['version'] != tag:
+              sys.exit(f"the runtime says it is {record['version']}, the tag is {tag}")
+          record['built_by'] = {'run': os.environ['RUN'], 'commit': os.environ['COMMIT'], 'tag': tag}
+          with open('build.json', 'w') as out:
+              json.dump(record, out, indent=2)
+              out.write('\n')
+          EOF
+          ./bin/nekoserver-runtime --version
+          mkdir -p "$RUNNER_TEMP/assets"
+          cp bin/nekoserver-runtime "$RUNNER_TEMP/assets/nekoserver-runtime-x86_64-linux-musl"
+          cp build.json "$RUNNER_TEMP/assets/nekoserver-runtime-x86_64-linux-musl.build.json"
+          sha256sum "$RUNNER_TEMP/assets/"*
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP/assets/"* --repo "${{ github.repository }}"

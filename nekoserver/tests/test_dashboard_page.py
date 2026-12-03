@@ -969,6 +969,36 @@ class CatCompanionTests(unittest.TestCase):
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn('if (upgradeAtWork(r, s, state.upgradeAsked))', source)
 
+    def test_an_upgrade_at_work_shows_its_stage_and_the_crates_compiled(self):
+        """1.2.8: an upgrade from here took about 13 minutes, most of it compiling, with no
+        word of how far it was."""
+
+        def at(phase, runtime=None):
+            return {'phase': phase, 'to': 'v1.2.9', 'runtime': runtime}
+
+        downloading, preparing, compiling, too_many, set_up, checking, going_back, none = page(
+            ('upgradeStage', at('downloading')),
+            ('upgradeStage', at('installing')),
+            ('upgradeStage', at('installing', {'state': 'building', 'crates_done': 20, 'crates_total': 40})),
+            ('upgradeStage', at('installing', {'state': 'building', 'crates_done': 45, 'crates_total': 40})),
+            ('upgradeStage', at('installing', {'state': 'ready', 'source': 'downloaded'})),
+            ('upgradeStage', at('verifying')),
+            ('upgradeStage', at('going_back')),
+            ('upgradeStage', None),
+        )
+        self.assertEqual([s['step'] for s in (downloading, preparing, compiling, set_up, checking)], [1, 2, 2, 3, 4])
+        self.assertIn('20 of 40 crates compiled', compiling['words'])
+        self.assertEqual(compiling['percent'], 5 + 65 // 2)
+        self.assertIn('40 of 40', too_many['words'])  # never past the whole
+        self.assertEqual(too_many['percent'], 70)
+        percents = [s['percent'] for s in (downloading, preparing, compiling, too_many, set_up, checking)]
+        self.assertEqual(percents, sorted(percents))
+        self.assertIsNone(going_back)  # the way back has no bar: the callout says it
+        self.assertIsNone(none)
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn('upgradeProgress(r.upgrade_progress)', source)
+        self.assertIn('shown["upgrade_progress"]', (ROOT / 'runtime/src/collect.rs').read_text())
+
     def test_the_nekoserver_tab_shows_the_channel_and_stable_when_none_is_read(self):
         # "stable" is the default channel; a reading with none says so, not "beta".
         def reading(release):

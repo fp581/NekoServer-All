@@ -3973,6 +3973,11 @@ pub fn run(a: &Args) -> Result<()> {
     result["nekoserver_release"] = if ok {
         let mut shown = crate::updates::release_for_dashboard(data);
         shown["upgrading"] = json!(Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists());
+        // How far it is, for the bar on the NekoServer tab (1.2.8).
+        shown["upgrade_progress"] = upgrade_progress(
+            Path::new(*crate::maintenance::UPGRADE_JOURNAL),
+            Path::new(common::shared_text("upgrade_progress")),
+        );
         // The update night upgrades to it by itself once it has waited this long.
         shown["auto_upgrade"] = json!(crate::updates::auto_upgrade(&cfg));
         shown["settle_days"] = json!(crate::updates::settle_days(&cfg));
@@ -4124,6 +4129,73 @@ fn unwritable(result: &mut Value, why: &str) {
     }
 }
 
+/// How far an upgrade at work is, for the bar on the Updates page's NekoServer tab: the
+/// stage upgrade.py's record is at, its release, and while the runtime is got ready, what
+/// runtime/build.py (or the download of the release's own build) last said: the crates
+/// compiled of those to compile. Null when no upgrade is at work. What the runtime said
+/// before this upgrade started (an earlier build) is left out.
+fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
+    let saved = common::json(journal, 64_000);
+    let Some(phase) = saved["phase"].as_str() else {
+        return Value::Null;
+    };
+    let started = saved["started_at"].as_f64().unwrap_or(f64::MAX);
+    let runtime = common::json(progress, 4_000);
+    let fresh = runtime["at"].as_f64().is_some_and(|at| at >= started);
+    json!({
+        "phase": phase,
+        "to": saved["to"],
+        "runtime": if fresh { json!({
+            "state": runtime["runtime"],
+            "source": runtime["source"],
+            "crates_done": runtime["crates_done"],
+            "crates_total": runtime["crates_total"],
+        }) } else { Value::Null },
+    })
+}
+#[cfg(test)]
+mod upgrade_progress_tests {
+    use super::*;
+
+    #[test]
+    fn the_stage_and_the_crates_compiled_of_this_upgrade_are_shown() {
+        let dir =
+            std::env::temp_dir().join(format!("neko-upgrade-progress-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (journal, progress) = (dir.join("upgrade.json"), dir.join("progress.json"));
+        // No upgrade at work: nothing to show, whatever an earlier build left.
+        fs::write(
+            &progress,
+            r#"{"runtime":"building","crates_done":3,"crates_total":9,"at":50}"#,
+        )
+        .unwrap();
+        assert_eq!(upgrade_progress(&journal, &progress), Value::Null);
+        fs::write(
+            &journal,
+            r#"{"phase":"installing","to":"v1.2.9","started_at":100}"#,
+        )
+        .unwrap();
+        // An earlier build's word is not this upgrade's.
+        assert_eq!(
+            upgrade_progress(&journal, &progress)["runtime"],
+            Value::Null
+        );
+        fs::write(
+            &progress,
+            r#"{"runtime":"building","crates_done":40,"crates_total":160,"at":200}"#,
+        )
+        .unwrap();
+        let shown = upgrade_progress(&journal, &progress);
+        assert_eq!(shown["phase"], "installing");
+        assert_eq!(shown["to"], "v1.2.9");
+        assert_eq!(shown["runtime"]["state"], "building");
+        assert_eq!(shown["runtime"]["crates_done"], 40);
+        assert_eq!(shown["runtime"]["crates_total"], 160);
+        // The file build.py and upgrade.py write is the one shared.json names.
+        assert!(common::shared_text("upgrade_progress").starts_with("/run/"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
 #[cfg(test)]
 mod vpn_tests {
     use super::*;

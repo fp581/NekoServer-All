@@ -401,9 +401,14 @@ fn managed_samba() -> Result<(bool, &'static str)> {
     if state == "absent" {
         return Ok((false, unit));
     }
-    if common::bytes(Path::new("/etc/samba/smb.conf"), 64000)?
-        != b"[global]\n   include = /etc/samba/nekoserver.conf\n"
-    {
+    // Installed but never set up: a server with nothing to share (no media apps) gets no
+    // smb.conf from setup, and every host snapshot failed on "smb.conf is missing" (the
+    // 2.0.0-rc.1 VMs). Not running and not set up: no Samba of NekoServer's to keep.
+    let main = Path::new("/etc/samba/smb.conf");
+    if never_set_up(&state, main.exists()) {
+        return Ok((false, unit));
+    }
+    if common::bytes(main, 64000)? != b"[global]\n   include = /etc/samba/nekoserver.conf\n" {
         return Err(Error::new("Unmanaged Samba refused"));
     }
     for parameter in ["state directory", "private dir"] {
@@ -417,6 +422,10 @@ fn managed_samba() -> Result<(bool, &'static str)> {
         return Err(Error::new("Unsupported Samba authentication backend"));
     }
     Ok((state == "active", unit))
+}
+/// Samba installed but never set up by NekoServer: no smb.conf, and not running.
+fn never_set_up(state: &str, settings_there: bool) -> bool {
+    !settings_there && state != "active"
 }
 /// Room on the HDD for every file and the reserve setup chose.
 fn room_for(cfg: &Value, root: &Path, files: &[Value], media: &Path) -> Result<()> {
@@ -955,6 +964,15 @@ mod split_tests {
 
     /// The reserve setup chose is taken from 1 GiB to 1 TiB; outside that it is refused
     /// before the drive is even looked at.
+    #[test]
+    fn samba_installed_but_never_set_up_has_nothing_to_keep() {
+        // The 2.0.0-rc.1 VMs: nothing to share, so no smb.conf, and every host snapshot
+        // failed on "smb.conf is missing".
+        assert!(never_set_up("inactive", false));
+        // Set up, or running without settings (not NekoServer's): the checks go on.
+        assert!(!never_set_up("inactive", true));
+        assert!(!never_set_up("active", false));
+    }
     #[test]
     fn the_reserve_is_taken_from_one_gib_to_one_tib() {
         let root = std::env::temp_dir();
