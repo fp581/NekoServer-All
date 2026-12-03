@@ -12,7 +12,8 @@ Why a list of the dangerous programs and not of the harmless ones: the tests sta
 harmless programs (interpreters, git, coreutils, stand-in scripts of their own), and a
 list of those would need to grow with every new test; the programs that change this
 computer are few and known. A stand-in in the temporary folder or in this repository is
-always let through, so a test can still have its own systemctl.
+always let through, so a test can still have its own systemctl. So is  docker compose
+config, which only reads and checks a compose file.
 
 TouchedTheRealComputer is a BaseException, so the code under test can't catch it with
 "except Exception" or "except OSError" and carry on: the test errors with its message.
@@ -95,6 +96,21 @@ def resolved(program, env=None, cwd=None):
     return os.path.abspath(found) if found else None
 
 
+# docker compose's options that take a value (-f FILE, -p NAME, ...).
+COMPOSE_VALUES = frozenset(('-f', '--file', '-p', '--project-name', '--project-directory', '--env-file', '--profile'))
+
+
+def only_reads_a_compose_file(words):
+    """True for  docker compose ... config: it reads and checks compose files, and never
+    talks to Docker itself or its containers."""
+    if os.path.basename(words[0]) != 'docker' or words[1:2] != ['compose']:
+        return False
+    rest = words[2:]
+    while rest and rest[0].startswith('-'):
+        rest = rest[2:] if rest[0] in COMPOSE_VALUES else rest[1:]
+    return rest[:1] == ['config']
+
+
 def check_words(words, env=None, cwd=None):
     """Stops a command line (a list of words) that would start a dangerous program for real."""
     words = [os.fspath(word) if isinstance(word, os.PathLike) else str(word) for word in words]
@@ -109,7 +125,7 @@ def check_words(words, env=None, cwd=None):
         if name in SHELLS and '-c' in words[1:-1]:
             check_script(words[words.index('-c', 1) + 1], env, cwd)
             return
-        if name in DANGEROUS:
+        if name in DANGEROUS and not only_reads_a_compose_file(words):
             path = resolved(words[0], env, cwd)
             if path is None or not own(path):
                 stop(f'run  {shlex.join(words)}')

@@ -88,6 +88,8 @@ class HardwareVideoMemoryTests(unittest.TestCase):
                 client_factory=lambda app: jellyfin,
                 check=check,
                 before=before,
+                # Its container is not running (this computer's own Docker is not the test's).
+                running=lambda project, service: '',
             )
         hv.outcome(mock.Mock(), report, self.CHIP, done, before)
         return done

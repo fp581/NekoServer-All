@@ -85,7 +85,8 @@ the whole run, the guard checks every program a test starts and every file it wr
   semodule, setsebool, apt, apt-get, dnf, pacman, zypper, sudo or doas stops the test at
   once, with the whole command in the message. The guard also looks past `env`, `nice` and
   `timeout`, and into `sh -c` and `bash -c` command lines. A stand-in of the same name in the
-  test's temporary folder or in this repository is let through.
+  test's temporary folder or in this repository is let through. So is `docker compose config`,
+  which only reads and checks a compose file and never talks to Docker itself.
 - Writing, creating, removing or renaming anything under `/etc`, `/srv`, `/mnt`, `/usr` or
   `/var/lib` stops the test at once, with the path in the message.
 - Everything else runs as usual: python3, node, git, `bash -n`, the coreutils, and reading

@@ -40,6 +40,10 @@ class GuardTests(unittest.TestCase):
     def test_harmless_programs_and_stand_ins_go_through(self):
         self.assertEqual(subprocess.run([sys.executable, '-c', 'print(1)'], capture_output=True).stdout, b'1\n')
         self.assertEqual(subprocess.run('echo systemctl', shell=True, capture_output=True).stdout, b'systemctl\n')
+        # Checking a compose file only reads it; anything else docker compose does is stopped.
+        self.assertTrue(real_computer_guard.only_reads_a_compose_file(['docker', 'compose', '-f', 'a.yaml', 'config']))
+        self.assertFalse(real_computer_guard.only_reads_a_compose_file(['docker', 'compose', '-p', 'config', 'up']))
+        self.assertFalse(real_computer_guard.only_reads_a_compose_file(['docker', 'config', 'ls']))
         with tempfile.TemporaryDirectory() as folder:
             stand_in = Path(folder, 'systemctl')
             stand_in.write_text('#!/bin/sh\necho "stand-in $*"\n')

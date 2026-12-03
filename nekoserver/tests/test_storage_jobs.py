@@ -587,6 +587,8 @@ class WhatTheToolReadsTests(unittest.TestCase):
                 mock.patch('neko_common.read_settings', return_value={}),
                 mock.patch('neko_common.take_places'),
                 mock.patch.object(storage_jobs, 'run_request', side_effect=RuntimeError('cut off')),
+                # The dashboard's readings are asked of a stand-in, not this computer's systemd.
+                mock.patch('neko_common.fresh_readings'),
                 self.assertRaises(RuntimeError),
             ):
                 storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)])
