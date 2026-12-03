@@ -87,10 +87,10 @@ sudo bash install.sh
 
 `git: command not found`? Ubuntu Desktop and some other systems don't come with git. Install it with `sudo apt update && sudo apt install git` (Fedora and RHEL: `sudo dnf install git`; openSUSE: `sudo zypper install git`; Arch: `sudo pacman -S git`), then run the three lines again.
 
-That's it: one command does everything. After the approval only these stop it: signing in to Tailscale, choosing the download sources once Prowlarr runs (the recommended ones are ticked, so Continue alone takes them), and, if you switched them on, Ask Neko's model and the addresses for phone alerts and outage warnings. Before its questions start, it works on its own for a while (usually 5 to 15 minutes, longer on a slow connection):
+Allow 5 to 15 minutes for preparation before the first setup questions, or longer on a slow connection. The review shows which steps still need you, such as signing in to Tailscale or testing your phone. Your choices determine which prompts appear.
 
 1. It **gets the system ready and installs the packages the apps need** (Docker, Tailscale, Caddy, Samba and a few tools), switched off until their own setup step. It needs 5 GB free on the system disk and stops before changing anything if there is less. How this works on each Linux is under *What setup does on your Linux* below.
-2. It **builds NekoServer's own background program** (the Rust runtime that runs the backups, the dashboard and the checks) on your PC: it installs Rust from your Linux's own packages and compiles the program, the first time and after each update. Nothing of it is downloaded ready-made.
+2. It **prepares NekoServer's background program** (the Rust runtime that runs the backups, dashboard and checks). Setup uses the verified prebuilt runtime if it matches your release and checkout. Otherwise it installs the tools it needs and builds the runtime locally. [How setup verifies the release build](RUST-RUNTIME.md#the-releases-ready-built-runtime)
 3. It **checks that this computer has what setup cannot do without** (such as systemd 247 or newer, or SELinux not enforcing) and, if not, stops and says what is missing.
 4. The **setup window** opens (on a PC with a desktop) and the wizard starts.
 
@@ -111,7 +111,13 @@ While it installs, a package source that does not answer is tried again a little
 
 </details>
 
-Then the setup wizard shows its first page, **What would you like this server to do?**: the apps (Photos and phone backup with Immich, Movies and shows with Jellyfin, Music with Navidrome, Personal files with Nextcloud) and the optional extras (a TV connected to this PC, alerts on your phone, a warning when the server stops checking in, a local AI assistant) and, under Storage, drives in a NAS and backup cards, each on a numbered line. Type a line's number to switch it on or off. Inside Movies and shows and inside Music there is one more line, **Also find and download new ones**: switched off, you get Jellyfin or Navidrome alone. Press Enter to go on: setup asks **where to store your apps and files** (below), then shows the review, **Ready to install NekoServer**: the apps that will be installed, where they and your files are kept, and what setup still stops to ask. Type `yes` to install (`back` returns to the first page; Enter alone approves nothing). Nothing is installed or mounted before that yes (a switch is written to `my-config.json` as you press it). No step asks "install this?" again afterwards: the switches are the answer.
+### Choose apps and review the plan
+
+On **What would you like this server to do?**, choose the apps and extras you want. In the terminal, type the number of a line to switch it on or off. **Movies and shows** and **Music** each have an **Also find and download new ones** switch. Turning it off leaves Jellyfin or Navidrome available for your own library.
+
+Continue through storage, backup times and app accounts, then review **Ready to install NekoServer**. It shows the selected apps, where they will keep files and which steps still need you. Select **Install selected apps** in the window or type `yes` in the terminal to apply the plan. Type `back` to return to the first page. Enter alone leaves the review unapproved. System packages are prepared earlier, and setup can save your choices in `my-config.json` as you go.
+
+After you approve, setup asks you to choose a model if you enabled Ask Neko.
 
 On a PC that already has NekoServer, setup first says what it found (the release that is set up, a setup that was cut off and where, or saved answers) and offers the choices that apply.
 
