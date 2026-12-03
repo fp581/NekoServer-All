@@ -1,5 +1,5 @@
 """Drives on a NAS, for the media HDD and the backup drive: over
-iSCSI (a disk of its own) or, since 0.50.0, NFS (a folder the NAS shares). Off unless
+iSCSI (a disk of its own) or NFS (a folder the NAS shares). Off unless
 switched on ("network_storage": {"wanted": true}). Setup looks at what the NAS offers at
 its address and asks when it offers both (chosen_kind); the NFS part is at the end of
 this file and in nfs_exports.py.
@@ -59,14 +59,14 @@ SESSION_EXISTS = 15
 # The NAS refused the login (ISCSI_ERR_LOGIN_AUTH_FAILED): not allowed, or a wrong CHAP login.
 AUTH_REFUSED = 24
 # How long this PC waits for a NAS that stopped answering before its writes fail (open-
-# iscsi's replacement timeout, 120 s by default). Tried in the lab: a break of up to two
-# minutes only paused the writes, but a longer one failed them and ext4 aborted its
-# journal, so the drive stayed read-only until it was checked. A NAS restarting after a
+# iscsi's replacement timeout, 120 s by default). A break of up to two minutes only pauses
+# the writes, but a longer one fails them and ext4 aborts its journal, so the drive stays
+# read-only until it is checked. A NAS restarting after a
 # firmware update takes longer than two minutes; for ten minutes the apps wait instead.
 REPLACEMENT_TIMEOUT = 600
 SESSIONS = Path('/sys/class/iscsi_session')
 # The disk driver gives up on one command after its timeout times six tries (30 s each:
-# 180 s, also seen in the lab, after which ext4 aborted too). 120 s each covers the ten
+# 180 s, after which ext4 aborts too). 120 s each covers the ten
 # minutes above. Only for disks on an iSCSI session (a NAS), at every start (udev).
 COMMAND_TIMEOUT = 120
 UDEV_RULE = Path('/etc/udev/rules.d/90-nekoserver-nas-disks.rules')
@@ -178,8 +178,8 @@ def kept_initiator(options, log, path=INITIATOR, run=subprocess.run):
 def discovered(portal, run=subprocess.run):
     """The targets the NAS offers at `portal`: [(target IQN, portal as the NAS gave it)].
     Only listed (`-o nonpersistent`): open-iscsi's plain discovery also rewrites the saved
-    record of every target it finds from the defaults, which took a target's CHAP login
-    away at a repeat setup (the 0.46.0 review, H05). Records are made only for the
+    record of every target it finds from the defaults, which would take a target's CHAP
+    login away at a repeat setup. Records are made only for the
     targets chosen (known_at), and never rewritten."""
     done = run_tool(['iscsiadm', '-m', 'discovery', '-t', 'sendtargets', '-p', portal, '-o', 'nonpersistent'], 60, run)
     if done.returncode:
@@ -215,7 +215,7 @@ def node_record(iqn, portal, roots=NODE_ROOTS):
 def record_in(entry, prefix):
     """The settings file a portal's entry holds (a folder with "default", or the file).
     Named <host>,<port>,<tpgt> when discovery made it, <host>,<port> when made by hand
-    (`-o new`, known_at: seen in the lab, where the first match missed it)."""
+    (`-o new`, known_at): both are matched."""
     if not (entry.name == prefix or entry.name.startswith(prefix + ',')) or entry.is_symlink():
         return None
     record = entry / 'default' if entry.is_dir() else entry
@@ -298,8 +298,8 @@ def last_said(done):
 
 def login_failed(iqn, done):
     """The error for a login iscsiadm refused: LoginRefused when the NAS said no (24;
-    iscsiadm's last line says only "Could not log into all portals", seen in the lab with
-    a wrong CHAP password)."""
+    iscsiadm's last line says only "Could not log into all portals", for a wrong CHAP
+    password too)."""
     said = ((done.stderr or '') + '\n' + (done.stdout or '')).strip()
     lines = [line for line in said.splitlines() if line.strip()]
     reason = lines[0][:200] if lines else f'exit {done.returncode}'
@@ -322,7 +322,7 @@ KEPT = {
 
 def saved_settings(iqn, portal, run=subprocess.run):
     """The settings read back from the target's saved record: an update that said it
-    worked but left another value would only show after a restart (H01)."""
+    worked but left another value would only show after a restart."""
     shown = run_tool(['iscsiadm', '-m', 'node', '-T', iqn, '-p', portal], 30, run)
     values = {k: v for k, _, v in (line.partition(' = ') for line in (shown.stdout or '').splitlines()) if _}
     wrong = [name for name, value in KEPT.items() if values.get(name, '').strip() != value]
@@ -491,7 +491,7 @@ def chosen_targets(found, saved, input_fn, out_fn):
     names = [iqn for iqn, _ in found]
     missing = [iqn for iqn in saved if iqn not in names]
     if missing:
-        # Never saved without them: the drive on it would be forgotten (H02).
+        # Never saved without them: the drive on it would be forgotten.
         raise RuntimeError(
             'The NAS does not offer ' + ', '.join(missing) + ' now, which NekoServer uses. Check on the NAS that the '
             'target is there and allows this PC, then run setup again. To stop using it on purpose, take it out of '
@@ -536,8 +536,8 @@ def chap_kept(iqn, portal, roots=NODE_ROOTS):
 
 def login_needed(iqn, input_fn, out_fn):
     """ "Does your NAS ask for a user name and password for this disk?": yes, or no (Enter
-    alone, as the question says). Any other answer is asked again: a typo ("yse") was
-    taken as no."""
+    alone, as the question says). Any other answer is asked again, so a typo ("yse") is
+    never taken as no."""
     while True:
         answer = asked_plainly('nas_login_needed', input_fn, iqn=iqn).lower()
         if answer in ('y', 'yes'):
@@ -570,7 +570,7 @@ def asked_chap(iqn, portal, input_fn, out_fn, secret_fn, again=False):
     raise RuntimeError('No usable CHAP login was given; run setup again. Nothing was changed.')
 
 
-# SUPPORT.md: drives on a NAS are experimental until they have run on real servers.
+# SUPPORT.md: drives on a NAS are experimental until they have run on many real NAS boxes.
 EXPERIMENTAL = (
     'Drives on a NAS are experimental (SUPPORT.md): tried in a test lab, not yet on many real NAS boxes. '
     'Keep a backup you have tried restoring before the NAS holds the only copy of anything.'
@@ -627,7 +627,7 @@ def connected(context, options, interactive):
     if 'chap' in options:
         had_chap = set(options['chap'])
     else:
-        # Settings from 0.46.0 don't say which target has a CHAP login: the ones whose
+        # Older settings don't say which target has a CHAP login: the ones whose
         # saved record holds one are noted now, so a login lost later is noticed.
         had_chap = {iqn for iqn in targets if iqn not in first_time and chap_kept(iqn, portal)}
     chap = [iqn for iqn in targets if logged_in(context, iqn, portal, iqn in first_time, iqn in had_chap, interactive)]
@@ -663,7 +663,7 @@ def logged_in(context, iqn, portal, first_time, had_chap, interactive):
     if first_time:
         chap = asked() or had_chap
     elif had_chap and not chap_kept(iqn, portal) and not asked('missing'):
-        # Taken away since (by hand, or a plain discovery of 0.46.0), and no one to ask.
+        # Taken away since (by hand, or by a plain discovery), and no one to ask.
         raise RuntimeError(
             f'The CHAP login of {iqn} is no longer in its iSCSI settings, so the NAS would refuse this PC '
             'after the next restart. Run  sudo bash install.sh  in a terminal to give it again.'
@@ -672,7 +672,7 @@ def logged_in(context, iqn, portal, first_time, had_chap, interactive):
         log_in(iqn, portal)
     except LoginRefused:
         # After Linux was installed again its iSCSI settings, CHAP logins included, are
-        # gone (settings from 0.46.0 don't say which target had one): asked, then once
+        # gone (older settings don't say which target had one): asked, then once
         # more. Refused again, or no one to ask: the message says what to check.
         if not asked('refused'):
             raise
@@ -755,8 +755,8 @@ def nfs_answers(host):
 
 def chosen_kind(options, interactive, log, input_fn=None):
     """How the NAS gives its drives to this PC: 'iscsi' or 'nfs', kept in the settings
-    ("kind"). A NAS chosen before 0.50.0 (its targets are saved), or nobody at the
-    terminal: iSCSI, as it always was. Otherwise setup looks at what answers at the
+    ("kind"). A NAS chosen before NFS was offered (its targets are saved, no "kind"), or
+    nobody at the terminal: iSCSI. Otherwise setup looks at what answers at the
     NAS's address, and asks when both do."""
     if options.get('kind') in KINDS:
         return options['kind']
@@ -943,8 +943,8 @@ def asked_folder(words, names, input_fn, out_fn):
 
 def folder_refused(answer):
     """What to say about a typed folder that cannot be used: a number or a name without
-    its starting / is asked again as before; a name with a space or an accent is told
-    why, as "without spaces" alone misled for "/volume1/Música" (deep check 478)."""
+    its starting / is asked again; a name with a space or an accent is told exactly why
+    ("without spaces" alone would mislead for "/volume1/Música")."""
     import nfs_exports
     from neko_common import printable
 

@@ -11,6 +11,10 @@ burglary that takes your server leaves a copy across town.
   their file folders. Their server keeps a key only to remove your old backups; using it
   would take their server's admin password and working by hand in a terminal. Choose a
   nest you trust.
+- **You can see what they can see.** Under **What <their name> can see** on your backup
+  card: your slot's size, how much of it is used and when your last backup came in. If
+  your backups stop for 3 days, their dashboard (and their phone alerts) tell them, so they
+  can ask you.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.
@@ -35,8 +39,8 @@ elsewhere before you rely on it.
 - NekoServer 2.0.0 or later on **both** servers, with Tailscale signed in (setup does it).
 - On the nest, free room on the media drive for the slot, plus 2 GB.
 - On setup's first page, under **Optional extras**, switch on **Family Nest - backups with
-  family** on both servers. Setup installs restic and OpenSSL. Family Nest needs restic 0.16.0 or newer; where the
-  system's own is older (Debian 12 has 0.14.0), setup installs restic 0.18.1 from restic's own
+  family** on both servers. Setup installs restic and OpenSSL. Family Nest needs restic 0.17.0 or newer; where the
+  system's own is older (Debian 12 has 0.14.0, Ubuntu 24.04 0.16.4), setup installs restic 0.18.1 from restic's own
   GitHub releases instead, after checking it is the published file. On the nest, setup also
   starts the backup service (rest-server), on its Tailscale address only.
 
@@ -46,83 +50,172 @@ Nextcloud's files, or any folder you name.
 
 ## Setting it up on two servers
 
-The two homes below are **Gran** (the nest) and **Dana** (who backs up): an example
-only. The dashboard uses your own names: the slot's **Who it is for** on the nest, and the
-household name in the invite on the other server. Each step is on the dashboard's
-**Family Nest** page, which asks for the dashboard PIN.
+Two servers take part: **the nest**, which keeps the backups, and **the family member's
+server**, which backs up to it. Steps 1 and 2 are done by the nest's owner, step 3 by the
+family member. The dashboard uses the names you give: the slot's **Who it is for** on the
+nest, and the household name in the invite on the other server. Each step is on the
+dashboard's **Family Nest** page, which asks for the dashboard PIN.
 
-### 1. Gran makes a slot
+### 1. The nest's owner makes a slot
 
-1. On Gran's dashboard, **Family Nest**, under **Family backups kept here**, find the
+1. On the nest's dashboard, **Family Nest**, under **Family backups kept here**, find the
    card **Keep a family member's backups here**.
-2. Fill in **Who it is for** (Dana's household name), **Size (GB)**, and optionally
+2. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
    **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
    media drive at once.
-3. Press **Show the invite**. It is shown **once**, then deleted from Gran's server.
-   **Copy** it and send it to Dana by a private way (a message app, a phone call). Not
-   by email: anyone with the line can read Dana's backups.
+3. Press **Show the invite**. It is shown **once**, then deleted from the nest.
+   **Copy** it and send it to the family member by a private way (a message app, a phone
+   call). Not by email: anyone with the line can read their backups.
 
-### 2. Gran shares the server with Dana over Tailscale
+### 2. The nest's owner shares the server over Tailscale
 
-Two homes usually have two Tailscale accounts. The slot's card on Gran's dashboard has
-these steps under **Let Dana reach this server (Tailscale)**, open until backups come in,
+Two homes usually have two Tailscale accounts. The slot's card on the nest's dashboard has
+these steps under **Let *name* reach this server (Tailscale)**, open until backups come in,
 with links to Tailscale's admin console:
 
-1. **Share this server with Dana.** **Open Machines**, find Gran's server, open its **⋯**
-   menu, choose **Share…**, and send the share to Dana's Tailscale login (the slot's
-   **Their Tailscale login**, if you gave one). **Dana must accept it** (next step), or
-   Dana's server cannot see Gran's. Dana's server then sees Gran's server, and nothing
-   else of Gran's.
-2. **Let only Dana reach the backup service.** **Open Access controls**, and add the rule
+1. **Share this server with the family member.** **Open Machines**, find this server,
+   open its **⋯** menu, choose **Share…**, and send the share to the family member's
+   Tailscale login (the slot's **Their Tailscale login**, if you gave one). **They must
+   accept it** (next step), or their server cannot see the nest. Their server then sees
+   the nest, and nothing else in your Tailscale.
+2. **Let only them reach the backup service.** **Open Access controls**, and add the rule
    shown (its **Copy** button copies it) to the policy file, inside its `grants` list, or
    as that list if there is none. Then save. It looks like this:
 
    ```json
-   {"grants": [{"src": ["dana@example.com"], "dst": ["100.101.102.103/32"], "ip": ["tcp:8765"]}]}
+   {"grants": [{"src": ["family-member@example.com"], "dst": ["100.101.102.103/32"], "ip": ["tcp:8765"]}]}
    ```
 
-   Dana reaches port 8765 (the backup service) only. With no login given for the slot,
-   the rule says `family-member@example.com`: put Dana's Tailscale email in its place.
+   The family member reaches port 8765 (the backup service) only. With no login given for
+   the slot, the rule says `family-member@example.com`: put their Tailscale email in its
+   place.
 
 If both servers are in one Tailscale account, skip the share and add the rule only.
 
-**On Dana's side: accept the share.** Tailscale emails Dana a link. Dana opens it,
-signed in to the Tailscale account Dana's server uses, and accepts. Gran's server is then
-in Dana's **Machines** list, among the machines shared with Dana. Dana's dashboard says
-this under **Reaching Gran over Tailscale** on the backup card, with an **Open Machines**
-link to check.
+**On the family member's side: accept the share.** Tailscale emails them a link. They
+open it, signed in to the Tailscale account their server uses, and accept. The nest is
+then in their **Machines** list, among the machines shared with them. Their dashboard
+says this under **Reaching *name* over Tailscale** on the backup card, with an **Open
+Machines** link to check.
 
-### 3. Dana pairs
+### 3. The family member pairs
 
-1. On Dana's dashboard, **Family Nest**, under **Back up this home to a family nest**,
+1. On the family member's dashboard, **Family Nest**, under **Back up this home to a family nest**,
    paste the invite into **Invite or Recovery Kit** and press **Pair with this nest**.
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
-   - **Step 1 is missing: Gran's server is not in your Tailscale**: Gran has not shared
-     the server with Dana's Tailscale login, or Dana has not accepted the share.
-   - **Step 2 is missing: Gran's server is in your Tailscale and online, but its backup
-     service does not let this home in**: the access rule is missing (or leaves Dana out),
-     or Family Nest is off on Gran's server.
-   - **The nest is offline**: Gran's server is off or not on the internet. Backups wait
+   - **Step 1 is missing: *name*'s server is not in your Tailscale**: the nest's owner
+     has not shared the server with your Tailscale login, or you have not accepted the
+     share.
+   - **Step 2 is missing: *name*'s server is in your Tailscale and online, but its backup
+     service does not let this home in**: the access rule is missing (or leaves you out),
+     or Family Nest is off on the nest.
+   - **The nest is offline**: the nest is switched off or not on the internet. Backups wait
      and try again by themselves.
    - **The nest refused this home's login** (or the repository key is wrong): the invite
      was mistyped, or the slot was removed.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
    a time (or **Only when I press Back up now**), and optionally an **Upload speed limit
-   (Mbps)** so the backup leaves room on Dana's internet. Save.
+   (Mbps)** so the backup leaves room on your internet. Save.
 4. **Save the Recovery Kit** (next section). Then press **Back up now** for the first one.
+
+## More than one nest
+
+A second family member can keep a copy too, in another house: if one nest is switched
+off or lost, the other still has your backups. Under **Back up to one more nest** (once
+the first is paired), paste their invite and press **Pair with this nest too**. Up to 4
+nests in all.
+
+Each nest has its own cards under **Also backing up to <their name>**: its folders and
+time, its restore points, and its own **Recovery Kit** (save each one: a kit opens the
+backups at its own nest only). The backups to each nest run on their own, so a slow or
+offline nest never holds up the others. **Needs attention** and your phone say when the
+backups to any nest failed, or have not worked for 3 days.
+
+**Stop backing up to <their name>** ends the backups to a nest added later; your backups
+there stay until its owner removes your slot. The first nest is changed by pairing with
+another invite, as before.
+
+## Share your library
+
+A server that keeps family backups can also share films, shows and music with family, by
+streaming: nothing is copied to them, no disk fills, new films are there at once, and
+taking access back is one click. It needs Jellyfin or Navidrome on your server. What you
+may share depends on where the films came from: share only what you have the right to.
+
+Setup gives the library a Tailscale machine of its own, named like `<your server>-library`,
+that offers only Jellyfin (port 8096), Navidrome (port 4533) and Seerr (port 5055, for
+asking for films), whichever of them you have. Shared with a family member, it lets them
+reach those and nothing else of your server: no SSH, no dashboard, no other app.
+
+On the Family Nest page, under **Share your library**:
+
+1. **Sign the library in to Tailscale**, once (as the nest's machine): open the link, sign
+   in with your server's Tailscale account and press Connect.
+2. **Add a family member**: their name (their login is made from it), their Tailscale
+   login (email), the libraries to share, which films and shows they see, how many of
+   their devices may be signed in at once (Jellyfin counts devices signed in, not films
+   playing; a Seerr sign-in counts too), the quality, and how many films and seasons they
+   may ask for each week. Press **Add the family member**. Their login and password are shown
+   **once**: send them now or write them down. NekoServer does not keep the password.
+3. Share the library machine with them: in Tailscale's **Machines** page, find
+   `<your server>-library`, open its ⋯ menu, choose **Share…** and send it to their
+   email. They accept it in their own Tailscale account.
+4. In the Jellyfin app they add the server `http://<your server>-library:8096` and sign
+   in. For music, a Subsonic app (Amperfy, Symfonium, Feishin) with
+   `http://<your server>-library:4533` and the same login. To ask for a film:
+   Seerr at `http://<your server>-library:5055` with the Jellyfin login, or Jellyfin's
+   search. You approve every request in Seerr.
+
+Each family member's card says all this in their own names, and what they see:
+
+| Which films and shows | What they see | On their card |
+| --- | --- | --- |
+| Only the ones I pick (the default) | Nothing until you pick titles on their card | "12 titles chosen" |
+| Everything except the ones I untick | The ticked libraries, without the titles you untick | "Films except 3" |
+| Everything | The ticked libraries, also what is added later | "Everything in Films" |
+
+To pick or untick titles, open **Choose their films and shows** (or **Hide films or
+shows from them**) on their card: filter by name, genre, years or rating, press **Show**,
+then tick titles one by one or press **Share all shown** (**Hide all shown**). A whole
+series counts as one title: its seasons and episodes follow it. NekoServer marks the
+titles with a Jellyfin tag of that family member's (`nekoserver-share-…` or
+`nekoserver-hide-…`), which their Jellyfin login requires or hides. Music is shared a
+whole Navidrome library at a time.
+
+Their logins have their own watch history and favourites, cannot download, delete or
+change anything, are hidden from your TVs' sign-in screens, and can be signed in on at
+most the number of devices you chose. Everyone shares a **Family picks** playlist in Jellyfin that
+any of them can add to. In Seerr they may only ask; nothing is downloaded until you
+approve.
+
+**Remove** on their card removes their Jellyfin login first (so they lose access at
+once), then the tags on your titles, their Seerr user and their Navidrome login. If an
+app does not answer, the card stays with what is left and says so: press Remove again
+once it answers. Stop sharing the machine with them in Tailscale too. If the library is
+switched off later (no Jellyfin or Navidrome any more, or no family backups kept here),
+the family members stay listed on the page, with only Remove, until you remove them.
+
+The limit is your home's upload speed: a film at 8 Mbps needs 8 Mbps of it. Jellyfin
+lowers the quality to the cap you chose by converting the film as it plays, which takes
+some of the server's power. Jellyfin applies a quality cap only to someone outside the
+home, and counts every private address as home, the library machine's too. So NekoServer
+writes Jellyfin's home networks out (Dashboard, Networking, LAN networks: the private
+ones, as Jellyfin had them) with the library machine's own address taken out, and allows
+remote connections; the library machine is then the only thing outside. Your own
+devices are not affected. Until that is in place, their card says "(not in force yet)".
 
 ## The Recovery Kit
 
-If Dana's server is ever lost, a new server needs the kit to get the backups back.
-Without it no new server can open them. Keep it **away from Dana's server**.
+If your server is ever lost, a new server needs the kit to get the backups back.
+Without it no new server can open them. Keep it **away from your server**.
 
 - **On a USB key** (recommended). Under **Recovery Kit**, plug in a USB key, press
   **Look for USB keys**, choose it, and type a **passphrase** twice: 12 characters or more,
   a few words you'll remember, **not** the dashboard PIN. The kit is saved as
   `nekoserver-recovery.kit` on the key, encrypted with that passphrase, and read back to
-  check it. Keep the key in a drawer away from the server, or with Gran.
+  check it. Keep the key in a drawer away from the server, or with the nest's owner.
 - **On paper or in a password manager.** Press **Show the Recovery Kit** and keep a copy.
   It is the same line as the invite, not encrypted: anyone with it can read the backups.
 
@@ -142,9 +235,9 @@ It asks for the passphrase and prints the `NEST1-` line.
 Every 10 minutes the server looks whether a backup is due. A backup:
 
 - shows **Looking at files**, then **Uploading** with how much is done;
-- saves a *restore point* (a restic snapshot) at Gran's;
-- shows **Backed up** once the restore point is confirmed there (asked back from Gran's
-  server). **Last successful backup** changes only then;
+- saves a *restore point* (a restic snapshot) on the nest;
+- shows **Backed up** once the restore point is confirmed there (asked back from the
+  nest). **Last successful backup** changes only then;
 - shows **Backed up, some files skipped** when files could not be read (open in another
   program, no permission). The restore point holds everything else, and the page lists
   the files skipped.
@@ -153,7 +246,7 @@ Every 10 minutes the server looks whether a backup is due. A backup:
 60 minutes, 9 tries in all (about four hours), also across a restart of the server. Each try runs the same
 backup again; it never runs twice at once. The page says **Waiting to retry** and when.
 
-A cut-off upload loses little: restic saves the list of what reached Gran (its index)
+A cut-off upload loses little: restic saves the list of what reached the nest (its index)
 every 10 minutes, and the next try sends only what is not on that list. At most the last
 10 minutes or so of upload is sent again.
 
@@ -161,9 +254,9 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The nest is full: this backup did not fit in the slot … Your earlier backups are safe.** | Ask Gran for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already at Gran's is touched. |
-| **The nest refused this home's login or key.** | The slot was removed or the invite changed. Ask Gran for a new invite. |
-| **The nest has no backups for this home any more.** | The slot was removed. Ask Gran for a new one. |
+| **The nest is full: this backup did not fit in the slot … Your earlier backups are safe.** | Ask the nest's owner for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already on the nest is touched. |
+| **The nest refused this home's login or key.** | The slot was removed or the invite changed. Ask the nest's owner for a new invite. |
+| **The nest has no backups for this home any more.** | The slot was removed. Ask the nest's owner for a new one. |
 
 At **95%** of the slot the page says **Nearly full**, on both servers.
 
@@ -182,7 +275,7 @@ On the nest, under the slot, open **Change size or remove**:
 
 ## Old backups (on the nest)
 
-Gran's server, not Dana's, removes old restore points: Dana's server can't remove anything.
+The nest, not the family member's server, removes old restore points: the family member's server can't remove anything.
 
 - Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
   restore points.
@@ -203,10 +296,19 @@ Gran's server, not Dana's, removes old restore points: Dana's server can't remov
 restore**, and choose **Into this new folder**. Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
 
+
+**Bring back one file.** Under **Bring back one file** on the same card, press **Look
+inside**: the restore point opens at the folder that was backed up. Click a folder to
+go into it (**Up** goes back), and press **Bring back** next to a file. Each file comes
+back into a new folder of its own, next to the restore's folder (the file's name added),
+under its full path, so nothing is overwritten. Folders are listed one at a time, so even
+a very big backup opens quickly; a folder with more than 2,000 entries shows the first
+2,000 (restore the whole folder for the rest).
+
 ### On a new server, after the old one is lost
 
 You need: **the Recovery Kit** (the USB key and its passphrase, or the `NEST1-` line), and
-Gran's server reachable (shared with your new server's Tailscale account, step 2 above).
+the nest reachable (shared with your new server's Tailscale account, step 2 above).
 
 1. Install NekoServer and switch on **Family Nest** on the first page.
 2. Right after Tailscale and the drives, before the apps, setup asks **Restore your
@@ -217,7 +319,7 @@ Gran's server reachable (shared with your new server's Tailscale account, step 2
 3. **Where is your Recovery Kit?** Plug in the USB key and choose it from the list (press
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
-4. Setup pairs with Gran's slot, tests the connection, and lists the restore points,
+4. Setup pairs with your slot on the nest, tests the connection, and lists the restore points,
    newest first. Choose one.
 5. The restore runs in the background while setup goes on. Folders that are missing or
    empty on the new server are restored in their places; a folder that already has files
@@ -236,7 +338,7 @@ Recovery Kit**, pair, then **Restore files**.
 | --- | --- | --- |
 | The Recovery Kit (USB key) **and** its passphrase | Away from the server | Opens the backups. Without both, nobody can. |
 | Or the `NEST1-` line | Password manager or paper, away from the server | The same, without a passphrase. |
-| Gran's Tailscale share | Gran's admin console | So the new server can reach Gran's. |
+| The nest's Tailscale share | The nest owner's admin console | So the new server can reach the nest. |
 
 ## Security notes
 
@@ -270,6 +372,9 @@ can't show those.
 
 ### restic versions
 
-restic 0.16 (Debian 12, Ubuntu 24.04) works. restic 0.17 and later stop at once on a full
-slot or a refused login; 0.16 tries again for about 15 minutes before it gives up, so on
-0.16 those failures show after that wait.
+Family Nest needs restic 0.17.0 or newer: a restore leaves the SELinux label of each file
+to the computer it lands on (`--exclude-xattr security.selinux`), which older restic can't.
+Without it, a Debian server's backup restored onto Fedora (restic 0.19) reported every file
+as an error, though every byte was in place. Debian 12 (0.14) and Ubuntu 24.04 (0.16)
+get restic 0.18.1 from setup; Fedora's own (0.19) is used as it is. restic 0.17 and later
+stop at once on a full slot or a refused login.

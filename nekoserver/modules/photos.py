@@ -81,7 +81,7 @@ MARKER_MODE = 0o600
 
 
 def immich_folders_back(upload, db, log):
-    """Immich's folders that a new drive lacks, made again (T1-R6). After a dead HDD with
+    """Immich's folders that a new drive lacks, made again. After a dead HDD with
     the photos on it, the database on the SSD still knows every folder, but a photo restore
     brings back only `upload` and `library`: Immich then never starts. Each missing folder
     is made empty, with its marker, owned and with the mode of the first of Immich's folders
@@ -145,7 +145,7 @@ def checked_env(env, upload, db):
 def follow_drives_move(env, upload, cfg, log):
     """The photos moved from the Drives page (storage_jobs.moved_here): Immich's .env
     still names the folder they left, and setup run again for that move writes the new one
-    instead of refusing (T1-9). Only that line, only from exactly that folder, only in a
+    instead of refusing. Only that line, only from exactly that folder, only in a
     .env checked_env takes; anything else is still refused there. True when written."""
     import storage_jobs
 
@@ -166,10 +166,10 @@ def follow_drives_move(env, upload, cfg, log):
 
 def follow_timezone(env, content, zone, log):
     """Immich's time zone (TZ in its .env, which its containers are started with) brought
-    to the one the rest of the server uses now. It was written once, at the first setup:
-    after this PC's zone was set right (or "timezone" changed in the settings) the media
-    apps and every schedule followed, and Immich kept the old one, which it uses for the
-    time of photos that carry none of their own. Only that line is changed; the next
+    to the one the rest of the server uses now. It is written at the first setup, so when
+    this PC's zone is set right later (or "timezone" changes in the settings) Immich would
+    otherwise keep the old one, which it uses for the time of photos that carry none of
+    their own. Only that line is changed; the next
     start (compose up) gives it to the containers. True when it changed."""
     if env_value(content, 'TZ') == zone:
         return False
@@ -190,6 +190,19 @@ def localize_manifest(content):
 
 
 GPU_DEVICE = Path('/dev/dri')
+# Immich's own Compose file is used as downloaded; this addition, read with it everywhere
+# (neko_common.compose_image_override, the runtime's update), gives each of its services
+# the setting every other app has: no program in it can gain rights after it starts.
+HARDENING = 'security.yaml'
+IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', 'database')
+
+
+def hardening():
+    """The text of Immich's security.yaml."""
+    lines = ['services:']
+    for service in IMMICH_SERVICES:
+        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges:true']
+    return '\n'.join(lines) + '\n'
 
 
 def usable_additions(compose, log=print, gpu=None):
@@ -234,7 +247,7 @@ def checked_model(model, upload, db, config, ask=None):
         settings, models = Path(work) / 'settings.json', Path(work) / 'model.json'
         # The drives as the runtime's jobs read them, with the folders setup decided
         # (`paths`): a folder on an Extra drive is only allowed with that drive named in
-        # "storage" (T1-11: paths.library of films moved to an Extra drive was refused).
+        # "storage" (so films moved to an Extra drive are accepted).
         settings.write_text(json.dumps(native_runtime.storage_config(config)))
         models.write_text(json.dumps(model))
         args = ['check-compose', '--config', str(settings), '--app', 'immich', '--model', str(models)]
@@ -313,9 +326,9 @@ IMMICH_LEFT_OUT = (
 
 
 def start_cut_off_setup_again(ctx, compose, db):
-    """Setup stopped between Immich's two files (releases up to 0.24.1 wrote compose.yaml
-    first). Without a database there is nothing the missing .env could unlock, so this
-    step starts again; with one, its password is unknown and a person must look."""
+    """Setup stopped between Immich's two files (old releases wrote compose.yaml first).
+    Without a database there is nothing the missing .env could unlock, so this step
+    starts again; with one, its password is unknown and a person must look."""
     if has_files(db):
         raise RuntimeError('Immich has a database but its .env file is missing; files preserved for inspection')
     ctx.log('Finishing an Immich setup that was interrupted')
@@ -430,6 +443,7 @@ def _run(ctx):
         ensure_directory(target, 0o755)
     verify_storage(cfg)
     immich_folders_back(upload, db, ctx.log)
+    atomic_write(compose_dir / HARDENING, hardening(), 0o600)
     base = [
         'docker',
         'compose',

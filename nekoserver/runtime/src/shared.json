@@ -35,8 +35,9 @@
     "timer": "nekoserver-nas-watch.timer"
   },
   "compose": {
-    "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, cap_add, a new key Docker adds later) is refused until NekoServer knows what it gives the app. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
+    "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, a new key Docker adds later) is refused until NekoServer knows what it gives the app. `cap_add` may name only capabilities of `cap_add` (the ones Docker gives every container anyway, which the linuxserver images need back after `cap_drop: [ALL]`: their start-up, run as root, sets up the app's user and files, then runs the app as that user, and KILL lets it stop the app again); `cap_drop` and `read_only` only take rights away. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
     "security_opt": ["no-new-privileges:true", "no-new-privileges"],
+    "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"],
     "file_keys": ["name", "services", "volumes", "networks"],
     "service_keys": [
       "image",
@@ -63,8 +64,35 @@
       "expose",
       "tmpfs",
       "ulimits",
-      "pull_policy"
-    ]
+      "pull_policy",
+      "cap_drop",
+      "cap_add",
+      "read_only"
+    ],
+    "vpn": {
+      "_about": "The one exception to the rules above: the download VPN (DOWNLOAD-VPN.md). In qBittorrent's own Compose project only, the service `service` may add the capabilities `cap_add` (none of the others) and have the device `devices` (gluetun needs them for its VPN tunnel and its firewall), bind the files of the download VPN's folder read-only, and also be known on the apps' network by the app's name (`alias`), so Sonarr, Radarr and Lidarr reach qBittorrent where they always did. qBittorrent then has `network_mode` and no network or port of its own. Any other app or service asking for these is refused.",
+      "app": "qbittorrent",
+      "service": "gluetun",
+      "network_mode": "service:gluetun",
+      "alias": "qbittorrent",
+      "cap_add": ["NET_ADMIN"],
+      "devices": ["/dev/net/tun"]
+    }
+  },
+  "download_vpn": {
+    "_about": "Downloads through a VPN (DOWNLOAD-VPN.md). The VPN file, and the OpenVPN login when there is one, are kept root-only in `folder` on the app SSD, never in the settings file: `wireguard` or `openvpn`, `user` and `password`, and `control` (what gluetun's control server lets the dashboard ask). `choice` is the dashboard's switch, which wins over \"download_vpn\" under \"media\" in the settings. `report` is what was set up last (download_vpn.py writes it, the collector reads it). gluetun's control server is published on 127.0.0.1:`control_port`; its HTTP proxy, for Prowlarr's searches, is gluetun:`proxy_port` on the apps' network. The dashboard's changes are made by `service`.",
+    "folder": "secrets/download-vpn",
+    "wireguard": "wg0.conf",
+    "openvpn": "custom.ovpn",
+    "user": "openvpn_user",
+    "password": "openvpn_password",
+    "control": "control.toml",
+    "choice": "choice.json",
+    "report": "reports/download-vpn.json",
+    "control_port": 8190,
+    "proxy_port": 8888,
+    "max_file_bytes": 32768,
+    "service": "nekoserver-download-vpn.service"
   },
   "writers": ["docker.socket", "docker.service", "smbd.service", "smb.service", "nekoserver-gateway-lan.service"],
   "usb_keeps": {
@@ -182,6 +210,8 @@
     "images": "nekoserver-nest",
     "mounts": "/srv/nekoserver-nest",
     "settings": "/etc/nekoserver-nest/settings.json",
+    "library_settings": "/etc/nekoserver-nest/library.json",
+    "library_project": "nekoserver-library",
     "unit": "nekoserver-nest@",
     "timer": "nekoserver-nest-tick.timer",
     "mounts_unit": "nekoserver-nest-mount.service",
@@ -189,7 +219,7 @@
     "container": "nekoserver-nest",
     "port": 8765,
     "invite_prefix": "NEST1-",
-    "minimum_restic": "0.16.0",
+    "minimum_restic": "0.17.0",
     "restic_release": {
       "_about": "When the system's own restic is older than minimum_restic (Debian 12 has 0.14.0, with nothing newer in backports), setup installs restic's official release from GitHub at <path>, checked against <sha256> before it is used. The version CI's Family Nest tests run with.",
       "version": "0.18.1",

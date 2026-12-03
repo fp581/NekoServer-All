@@ -1,7 +1,7 @@
-"""Gate run C10: the app SSD was replaced and setup run again, while the Music group's
-settings stayed on a drive of their own. Setup made new logins for Navidrome and Lidarr,
-which the apps refused, and connecting the apps stopped. An app whose settings are kept
-is never given a login it does not know: its login comes from a list of app passwords
+"""The app SSD replaced and setup run again, while the Music group's settings stay on a
+drive of their own: new logins for Navidrome and Lidarr would be refused by the apps, and
+connecting the apps would stop. An app whose settings are kept is never given a login it
+does not know: its login comes from a list of app passwords
 the recovery menu restored, or is typed; and "not verified" says what to do."""
 
 import json
@@ -156,8 +156,8 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertIn("SEALED = 'secrets.tar.cms'", source)
 
     def test_an_app_that_stopped_answering_is_never_told_to_retype_its_login(self):
-        """1.1.0, seen with the apps on a slow hard disk: each account step timed out
-        part-way (HTTP 0), and every app was said to have "an account of its own"."""
+        """An account step that timed out part-way (HTTP 0, apps on a slow hard disk, say)
+        is said as an app that stopped answering, never as "an account of its own"."""
         self.keep('navidrome')  # even where a kept login would be the usual advice
         entry = {'username': 'neko-admin', 'allow_create': True}
         for code in (0, 502, 503):

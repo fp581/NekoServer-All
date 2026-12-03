@@ -257,7 +257,7 @@ class DesktopStepTests(unittest.TestCase):
 
         report = self.step(sign_in_all)
         self.assertEqual(set(report['apps'].values()), {'not_signed_in'})
-        # 1.0.1: during setup Firefox is open (the setup window is in it); a job finishes it.
+        # During setup Firefox is open (the setup window is in it); a job finishes it.
         self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
         self.assertEqual(report['tries'], 0)  # nothing was tried
 
@@ -335,7 +335,7 @@ class DesktopStepTests(unittest.TestCase):
                 mock.patch.object(browser_signin, 'tell', return_value=True) as told,
             ):
                 self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
-                # 1.1.0: the person is asked on the desktop to close Firefox, once a day.
+                # The person is asked on the desktop to close Firefox, once a day.
                 self.assertEqual(told.call_args.args[1:], browser_signin.WAITING_SAID)
                 self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
                 told.assert_called_once()
@@ -347,9 +347,8 @@ class DesktopStepTests(unittest.TestCase):
             later.assert_called_once()
 
     def test_firefox_closed_for_a_minute_is_noticed_and_the_person_is_told_when_it_is_done(self):
-        """1.1.0, a real PC: Firefox was open for days; the job looked every five minutes,
-        said nothing, and never signed in. It now watches while Firefox is open, signs in
-        when it is closed, and says on the desktop that Firefox can be opened again."""
+        """While Firefox is open the job watches; it signs in once Firefox is closed, then says on
+        the desktop that Firefox can be opened again."""
         looks = iter([True, True, True, False])
         clock = Clock()
         self.assertTrue(browser_signin.closed_within(USER, 60, lambda user: next(looks), clock, clock.sleep))
@@ -388,9 +387,8 @@ class DesktopStepTests(unittest.TestCase):
         self.assertIn('OnUnitInactiveSec=30s', desktop.signin_units(self.data, self.data)[desktop.SIGNIN_TIMER])
 
     def test_the_job_takes_itself_away_without_stopping_itself(self):
-        """Seen on a real PC: finishing, the job stopped its own service, which ended it
-        before its files were removed and before it had said that Firefox can be opened
-        again; it showed as failed each time."""
+        """Finishing, the job removes its files and says Firefox can be opened again before it
+        stops its own service, which ends it; it never shows as failed."""
         folder = self.data / 'units'
         folder.mkdir(parents=True)
         ran = []
@@ -419,9 +417,8 @@ class DesktopStepTests(unittest.TestCase):
         self.assertEqual(told.call_args.args[1:], browser_signin.DONE_SAID)
 
     def test_setup_run_with_firefox_open_keeps_what_was_signed_in_before(self):
-        """1.1.0, a real PC: every app was signed in; setup ran again while Firefox was
-        open, wrote "not signed in" for all of them, and the job asked the person to close
-        Firefox once more for nothing."""
+        """Setup run again while Firefox is open keeps the apps signed in before, so the person is
+        not asked to close Firefox once more for nothing."""
 
         def signed(logins, user, home, output):
             return {app: 'signed_in' for app, *_ in logins}

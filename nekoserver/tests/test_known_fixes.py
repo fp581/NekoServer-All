@@ -1,4 +1,4 @@
-"""0.50.0, item 7: a step that did not finish shows the fix setup knows for its reason
+"""A step that did not finish shows the fix setup knows for its reason
 (known_fixes.py) and can be tried again: at once, while it is the step under way, and
 from the list at the end of the run. The dashboard gets the fix and the command; it
 never runs setup."""

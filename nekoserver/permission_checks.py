@@ -61,7 +61,7 @@ def media_rows(config):
     gid = config.get('media', {}).get('gid', 1000)
     rows = []
     for app in media_services(config):
-        # Every app, Seerr included, runs as media.uid/gid (since v0.21.1).
+        # Every app, Seerr included, runs as media.uid/gid.
         rows.append(inspected(app + ':appdata', data / 'appdata' / app, uid, {gid}, True, bind_root=True))
     for category in ('movies', 'tv', 'music', 'downloads'):
         library = files_root(config, 'music' if category == 'music' else 'movies') / 'library' / category

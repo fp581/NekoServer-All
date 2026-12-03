@@ -11,7 +11,7 @@ import sys
 
 import native_runtime
 import outside_request
-from neko_common import SHARED, VERSION, atomic_json, safe_path, check_units, write_units
+from neko_common import SERVICE_SANDBOX, SHARED, VERSION, atomic_json, safe_path, check_units, write_units
 
 DEPENDENCIES = ['system', 'recovery']
 DESCRIPTION = 'Rust HTTPS heartbeat for independent missing-server alerts'
@@ -206,13 +206,17 @@ def definitions(config, binary, private):
     return {
         'nekoserver-heartbeat.service': (
             '[Unit]\nDescription=NekoServer independent availability heartbeat\nAfter=network-online.target\n'
-            '[Service]\nType=oneshot\nUser=root\nUMask=0077\n'
+            # A user of its own (it only sends one HTTPS request): systemd hands it a copy of
+            # the root-only settings file (LoadCredential), which the runtime reads.
+            '[Service]\nType=oneshot\nDynamicUser=yes\nUMask=0077\n'
             'RuntimeDirectory=nekoserver-heartbeat\nRuntimeDirectoryMode=0755\nRuntimeDirectoryPreserve=yes\n'
+            f'LoadCredential=config:{private}\n'
             f'ExecStart={binary} heartbeat --config {private}\n'
             'TimeoutStartSec=40\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n'
             'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
-            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n'
-            'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\n'
+            + SERVICE_SANDBOX
+            + 'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
         ),
         'nekoserver-heartbeat.timer': (
             '[Unit]\nDescription=NekoServer availability heartbeat schedule\n'
@@ -240,8 +244,8 @@ def run(context):
         raise RuntimeError('Heartbeat requires root')
     from modules._schedules import installed, switched_off
 
-    # Skipped at the question saves "wanted": false too: only a monitor that was set up has
-    # an outside check to pause (seen after an upgrade of a server that never had one).
+    # Skipping at the question saves "wanted": false too: only a monitor that was set up
+    # has an outside check to pause, and a server that never had one must not be asked to.
     was_set_up = installed('nekoserver-heartbeat')
     if switched_off(context.config, 'heartbeat', 'nekoserver-heartbeat', context.log):
         context.log(
@@ -303,7 +307,7 @@ def install(context, address):
         raise RuntimeError('Install curl and system CA certificates before enabling heartbeat')
     project = Path(__file__).resolve().parents[1]
     binary = native_runtime.deploy(
-        project, context.config, Path('/usr/local/lib/nekoserver-heartbeat') / ('v' + VERSION)
+        project, context.config, Path('/usr/local/lib/nekoserver-heartbeat') / ('v' + VERSION), any_user=True
     )
     units = definitions(context.config, binary, private)
     check_units(units, 'heartbeat')

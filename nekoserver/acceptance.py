@@ -4,6 +4,7 @@
 import argparse, hashlib, json, os, platform, re, shlex, subprocess, sys, time, uuid
 from pathlib import Path
 import status_checks as health
+import download_vpn
 import installer, recovery_tools
 import gateway_checks, native_runtime
 import guided_setup
@@ -56,6 +57,10 @@ def peer_bindings(peer, config):
     return {f'{peer}/tcp', f'{peer}/udp'}
 
 
+# The download VPN's container in qBittorrent's project, and the files it may read
+# (compose/gluetun.yaml, download_vpn.py).
+VPN_SERVICE = neko_common.SHARED['compose']['vpn']['service']
+VPN_FILES = [download_vpn.FACTS[key] for key in ('control', 'wireguard', 'openvpn', 'user', 'password')]
 # A container whose health check has not finished yet (Docker started it a moment ago).
 STARTING = 'Still starting: its health check has not finished yet.'
 # Where Immich's containers see the photo library and the database (shared.json, the list
@@ -155,8 +160,8 @@ def docker_info(config):
 def shown_units(value):
     """The unit names in a list `systemctl show` printed. A name with an escaped character
     (`mnt-nekoserver\\x2dmedia.mount`, the usual media drive's) is printed as it is by an
-    older systemd and quoted, with the backslash doubled, by a newer one (seen on the rig,
-    systemd 262: the Docker guard then failed this check on every such server)."""
+    older systemd and quoted, with the backslash doubled, by a newer one (systemd 262 and
+    later); both forms are read, or the Docker guard check fails on every such server."""
     try:
         return set(value.split()) | set(shlex.split(value))
     except ValueError:
@@ -210,10 +215,9 @@ DATA = '/data'
 def drive_problem(config, keys):
     """Why the drives under `keys` are not the ones setup chose, or None: the runtime's own
     check (check-drives: UUID, filesystem, Btrfs subvolume, the NAS disk's WWN, no copy
-    connected, two filesystems), the one every job makes. This compared the UUID and
-    filesystem only, so it passed a drive every backup refused (the review of 0.47.1).
-    The SSD and the HDD must also take new files: the right drive that Linux turned
-    read-only after write errors passed as mounted (deep check 431). The USB drive is
+    connected, two filesystems), the one every job makes, so this check never passes a
+    drive the backups refuse. The SSD and the HDD must also take new files: the right
+    drive, turned read-only by Linux after write errors, is not good enough. The USB drive is
     judged by its identity alone (the recovery menu leaves it mounted read-only)."""
     try:
         verify_storage(config, keys, writable='usb' not in keys)
@@ -225,9 +229,8 @@ def drive_problem(config, keys):
 def job_states(config, ask=None):
     """(states, None) or (None, why): the backups', the outage monitor's and the phone
     alerts' states as the dashboard shows them, worked out by the runtime
-    (`nekoserver-runtime job-states`, collect.rs). This kept a copy of those rules
-    (status_checks), which already disagreed: a worker systemd could not start, or a run
-    cut off part-way, passed here (the review of 0.47.1)."""
+    (`nekoserver-runtime job-states`, collect.rs). The rules live there only, so this check
+    and the dashboard never disagree."""
     import tempfile
 
     try:
@@ -264,6 +267,9 @@ def containers(config, photos=False):
         specs = [('immich', s) for s in ('immich-server', 'database', 'redis', 'immich-machine-learning')]
     else:
         specs = [(a, a) for a in media_services(config) if a in health.APPS and a != 'immich']
+        if ('qbittorrent', 'qbittorrent') in specs and download_vpn.deployed(config['data_mount']):
+            # Downloads through a VPN: its container is qBittorrent's door (download_vpn.py).
+            specs.append(('qbittorrent', VPN_SERVICE))
     results = []
     for app, svc in specs:
         state, starting = container_state(config, app, svc, photos)
@@ -317,7 +323,10 @@ def inspected_state(config, app, svc, photos, v):
     mounts = mounts_ok(config, app, svc, binds)
     network = v.get('NetworkSettings', {})
     ports = ports_ok(config, app, svc, photos, v, network.get('Ports', {}))
-    if not photos:
+    if behind_vpn(v):
+        # qBittorrent runs in the VPN container's network (checked as its own row).
+        mounts = mounts and app == 'qbittorrent'
+    elif not photos:
         mounts = mounts and 'nekoserver-media' in network.get('Networks', {})
     state = 'pass' if exact and running and healthy and mounts and ports else 'fail'
     # Right after Docker (re)started it: everything in place, the health check
@@ -338,48 +347,77 @@ def bound(binds, source, targets, readonly=False, writable=False):
     )
 
 
-def mounts_ok(config, app, svc, binds):
-    """The container has its own data folder, and the libraries it uses, bound as needed."""
-    if app == 'immich':
-        # The same bindings the snapshot checks (shared.json "immich_targets").
-        targets = IMMICH_TARGETS.get(svc, ())
-        if svc == 'immich-server':
-            expected = str(photo_library(config))
-        elif svc == 'database':
-            expected = str(Path(config['data_mount']) / 'appdata/immich/postgres')
-        else:
-            expected = None
-        # Photos are uploaded and the database written there: read-only, the
-        # folder would be the right one and Immich still unusable (review of
-        # 0.51.2: only the paths were checked). The same for an app's own data.
-        return expected is None or bound(binds, expected, targets, writable=True)
-    destination = {'seerr': '/app/config', 'navidrome': DATA}.get(app, '/config')
-    mounts = bound(binds, str(Path(config['data_mount']) / 'appdata' / app), (destination,), writable=True)
-    if app not in ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'qbittorrent'):
-        return mounts
-    library = files_root(config, 'music' if app in ('navidrome', 'lidarr') else 'movies') / 'library'
-    # (folder, where the app sees it, whether the app only reads it)
-    if app == 'jellyfin':
-        # Writable since 1.2.3: films and shows are deleted from Jellyfin's apps.
-        needed = [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
-    elif app == 'navidrome':
-        needed = [('music', '/music', True)]
+def behind_vpn(inspect):
+    """The container runs in another one's network (qBittorrent behind the download VPN)."""
+    return str(inspect.get('HostConfig', {}).get('NetworkMode', '')).startswith('container:')
+
+
+def vpn_mounts_ok(config, binds):
+    """The download VPN's container has its own files only, and only to read them."""
+    allowed = {str(download_vpn.folder(config['data_mount']) / name) for name in VPN_FILES}
+    return bool(binds) and all(m.get('Source') in allowed and m.get('RW') is False for m in binds)
+
+
+def immich_mounts_ok(config, svc, binds):
+    """An Immich container has the same bindings the snapshot checks (shared.json "immich_targets")."""
+    targets = IMMICH_TARGETS.get(svc, ())
+    if svc == 'immich-server':
+        expected = str(photo_library(config))
+    elif svc == 'database':
+        expected = str(Path(config['data_mount']) / 'appdata/immich/postgres')
     else:
-        needed = [('', DATA, False)]
+        expected = None
+    # Photos are uploaded and the database written there: read-only, the
+    # folder would be the right one and Immich still unusable, so being writable
+    # is checked too, not only the path. The same for an app's own data.
+    return expected is None or bound(binds, expected, targets, writable=True)
+
+
+def library_mounts(app):
+    """The library folders an app uses, as (folder, where the app sees it, whether the app only reads it)."""
+    if app == 'jellyfin':
+        # Writable: films and shows can be deleted from Jellyfin's apps.
+        return [('movies', '/data/movies', False), ('tv', '/data/tv', False)]
+    if app == 'navidrome':
+        return [('music', '/music', True)]
+    if app == 'qbittorrent':
+        return [('downloads', DATA + '/downloads', False)]
+    return [('', DATA, False)]
+
+
+def library_mounts_ok(config, app, binds):
+    """The app has its library folders bound, writable where it changes them."""
+    library = files_root(config, 'music' if app in ('navidrome', 'lidarr') else 'movies') / 'library'
     # The others import, rename and download there: read-only (as a
     # monthly update checks them, and leaves them when it cannot open
     # them up again) they cannot work, though the folder is right.
-    mounts = mounts and all(
-        bound(binds, str(library / rel), (dest,), readonly=ro, writable=not ro) for rel, dest, ro in needed
+    mounts = all(
+        bound(binds, str(library / rel), (dest,), readonly=ro, writable=not ro) for rel, dest, ro in library_mounts(app)
     )
     if app == 'qbittorrent':
         mounts = mounts and bound(binds, str(music_downloads(config)), ('/data/downloads/music',), writable=True)
     return mounts
 
 
+def mounts_ok(config, app, svc, binds):
+    """The container has its own data folder, and the libraries it uses, bound as needed."""
+    if svc == VPN_SERVICE:
+        return vpn_mounts_ok(config, binds)
+    if app == 'immich':
+        return immich_mounts_ok(config, svc, binds)
+    destination = {'seerr': '/app/config', 'navidrome': DATA}.get(app, '/config')
+    mounts = bound(binds, str(Path(config['data_mount']) / 'appdata' / app), (destination,), writable=True)
+    if app not in ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'qbittorrent'):
+        return mounts
+    return mounts and library_mounts_ok(config, app, binds)
+
+
 def ports_ok(config, app, svc, photos, v, bindings):
     """Every port the container publishes is on 127.0.0.1 (qBittorrent's peer port aside),
-    and the app's own port is among them."""
+    and the app's own port is among them. Behind the download VPN, qBittorrent publishes
+    nothing itself: the VPN container publishes its page."""
+    if behind_vpn(v):
+        return not any(bindings.values())
     peer = peer_port(v) if app == 'qbittorrent' else None
     published = [p for key, rows in bindings.items() if rows and key not in peer_bindings(peer, config) for p in rows]
     ports = all(p.get('HostIp') == '127.0.0.1' for p in published)
@@ -410,10 +448,8 @@ def media_audit(state, detail):
 
 def media_checks(config, run=None):
     """The media apps' configuration as the runtime's own check finds it (media.rs, the one
-    the dashboard shows): it is run once now (it only reads), and its report is read. This
-    kept a check of its own before (media-health.py), which already disagreed with the
-    runtime's: a Prowlarr link or a root folder passed here and not there (the review of
-    0.47.0)."""
+    the dashboard shows): it is run once now (it only reads), and its report is read. There
+    is no second copy of those rules here, so this check and the dashboard never disagree."""
     run = run or subprocess.run  # looked up now, so a test's stand-in is the one used
     quiet = {'capture_output': True, 'text': True, 'check': False}
     if run(['systemctl', 'cat', MEDIA_CHECK], timeout=30, **quiet).returncode != 0:
@@ -429,7 +465,7 @@ def media_checks(config, run=None):
     if not written_since(report, started):
         # The check stopped before it wrote its report (a drive its guard refused, its
         # lock, broken settings): the report there is an older run's, and its PASS rows
-        # are not this check's (the review of 0.47.10). A check that found failing rows
+        # are not this check's. A check that found failing rows
         # also ends with an error, but after its report: that one is read.
         why = (getattr(ran, 'stderr', '') or getattr(ran, 'stdout', '') or '').strip()[:300]
         detail = 'The media check did not write a new report, so its last results are not shown as current'
@@ -518,8 +554,8 @@ def host_network():
 def control_check():
     """The control service (fans, lights, app controls) runs, on the computer's own
     network: after restarting an app it checks that the app answers on 127.0.0.1, which
-    only works there (in a private network of its own, as 0.39.6 to 0.40.0 set it up,
-    every restart from the dashboard ended as a failure)."""
+    only works there (in a private network of its own, every restart from the dashboard
+    would end as a failure)."""
     if not service(CONTROL_UNIT):
         return 'fail', 'The fan, light and app control service must be active and enabled.'
     own, host_net = network_of(CONTROL_UNIT), host_network()
@@ -1074,7 +1110,7 @@ def external_row(check):
     )
     state = external['status']
     # Mounted: also the NAS disk setup chose, as the weekly copy checks it (the
-    # UUID alone passed a restored or copied LUN).
+    # UUID alone would pass a restored or copied LUN).
     problem = drive_problem(config, ('usb',)) if state == 'mounted' else None
     check.add(
         'external:identity',
@@ -1089,8 +1125,8 @@ def backup_rows(check):
     """Each backup this server has: done recently, with its timer on."""
     if not any(step in check.modules for step in BACKUP_STEPS):
         return
-    # Their reports live on the drives: only read from the drives setup chose (the
-    # review of 0.47.2: a refused SSD still gave its reports, and they passed).
+    # Their reports live on the drives: only read from the drives setup chose, so a
+    # refused SSD's old reports never pass.
     states, why = check.states_now() if check.drives else (None, 'drive verification is required before reading them')
     rows = states['backups'] if states else []
     if not states:
@@ -1518,9 +1554,9 @@ def main(argv=None):
     if os.geteuid() != 0:
         print('Run with sudo for complete local inspection.', file=sys.stderr)
         return 2
-    # The settings file read with what is wrong with it named: through load_json a broken
-    # or missing file was read as no settings, and the check said only "Configuration or
-    # selected dependency profile is invalid".
+    # The settings file read with what is wrong with it named (load_json would read a
+    # broken or missing file as no settings, and the check could only say "Configuration or
+    # selected dependency profile is invalid").
     try:
         config = installer.read_json(a.config)
     except installer.InstallerError as exc:

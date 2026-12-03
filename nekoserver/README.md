@@ -1,4 +1,4 @@
-# NekoServer v2.0.0-rc.2
+# NekoServer v2.0.0-rc.3
 
 NekoServer turns a PC running **Arch Linux**, **Nyarch**, **Debian**, **Ubuntu**, **Fedora**, **RHEL** (and Rocky Linux, AlmaLinux) or **openSUSE** into a home media server: your own Netflix-style video library, photo backup from your phone, music streaming, and a private cloud drive. One command sets up the apps, creates their accounts, connects them together, sets up your phone, makes them reachable from anywhere through **Tailscale** (privately, only for your own devices) and schedules backups.
 
@@ -25,9 +25,9 @@ Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent come with **Also find an
 
 **Only want some of it?** Setup's first page has a switch for each app: Photos (Immich), Movies and shows (Jellyfin, with Seerr and the download apps when you want them), Music (Navidrome) and Personal files (Nextcloud). Any combination works, photos alone or none included; the dashboard, the backups and Tailscale are always set up, and the shared folders when there is something to share (photos, films and shows, or music). You can answer yes at a later run, and no later never deletes anything ([GUIDED-SETUP.md](GUIDED-SETUP.md#the-media-apps-three-groups-a-yes-or-no-each)).
 
-Also included: shared folders on your home network (Samba) and, if you want them, watching on a TV connected to the server (Steam Big Picture) and phone alerts when something fails (ntfy).
+Also included: shared folders on your home network (Samba) and, if you want them, Steam on a TV connected to the server and phone alerts when something fails (ntfy).
 
-**What you can switch on** (setup's first page): a TV connected to the server, phone alerts, outage alerts, the AI assistant, **Family Nest** (your chosen folders backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
+**What you can switch on** (setup's first page): **Steam on your TV** (for a TV plugged into the server: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut), phone alerts, outage alerts, the AI assistant, **Family Nest** (your chosen folders backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on.
 
 ---
 
@@ -35,6 +35,7 @@ Also included: shared folders on your home network (Samba) and, if you want them
 
 **A PC that stays on**, with:
 
+- **A 64-bit Intel or AMD PC** (x86_64). A Raspberry Pi or another ARM board will not do.
 - **Linux, 64-bit (x86_64)**, already installed, up to date, and connected to the internet. One of:
   - **Arch Linux** or **Nyarch**
   - **Debian 12** or newer, or **Ubuntu 24.04** or newer (also Linux Mint and other Ubuntu-based systems built on those)
@@ -58,13 +59,25 @@ The SSD and HDD can be ext4, XFS or Btrfs (a Btrfs pool over several drives coun
 
 > ⚠️ **Formatting erases everything on a drive.** NekoServer will never do it for you. Format the SSD, HDD and USB drive yourself (for example with GNOME Disks), and double-check which drive you are formatting.
 
-The TV extras (Steam Big Picture on a TV) come from your Linux's own repositories on Arch/Nyarch, Debian, Ubuntu, Fedora and openSUSE Tumbleweed; RHEL (and Rocky/AlmaLinux) and openSUSE Leap have no Steam package, so the step skips itself there. Steam lives in a part of the repositories that is off by default (Arch's **multilib**, Debian's contrib/non-free with 32-bit packages, Fedora's RPM Fusion Steam repository, openSUSE's non-OSS): setup never switches those on itself; it tells you the exact command and you run setup again. On Debian and Ubuntu, Steam's installer asks you to accept Valve's licence: since you chose the TV step, setup answers "I agree" for you (without an answer the install fails). See [TV-SETUP.md](TV-SETUP.md).
+Steam on your TV comes from your Linux's own repositories on Arch/Nyarch, Debian, Ubuntu, Fedora and openSUSE Tumbleweed; RHEL (and Rocky/AlmaLinux) and openSUSE Leap have no Steam package, so the step skips itself there. Steam lives in a part of the repositories that is off by default (Arch's **multilib**, Debian's contrib/non-free with 32-bit packages, Fedora's RPM Fusion Steam repository, openSUSE's non-OSS): setup never switches those on itself; it tells you the exact command and you run setup again. On Debian and Ubuntu, Steam's installer asks you to accept Valve's licence: since you chose Steam on your TV, setup answers "I agree" for you (without an answer the install fails). See [TV-SETUP.md](TV-SETUP.md).
 
 ---
 
 ## Install
 
-Open a **terminal** (Ctrl+Alt+T on most desktops), logged in as your normal user, and run:
+Open a **terminal** (Ctrl+Alt+T on most desktops), logged in as your normal user.
+
+**First, check that `sudo` works.** Type `sudo true` and press Enter. It asks for your own login password (nothing appears while you type it; that is normal). If it then says nothing, `sudo` works: go on below.
+
+If it says `command not found`, or that you are `not in the sudoers file` (Debian does this when a root password was set during its installation):
+
+- Become root: type `su -` and give the root password.
+- On Debian: `apt install sudo`, then `usermod -aG sudo yourname` (your own login name).
+- On Arch: `pacman -S sudo`, then `usermod -aG wheel yourname`, then `echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel`.
+- On another Linux: install sudo with its package manager and let your account use it.
+- Type `exit`, log out, log in again, and check `sudo true` again.
+
+Then run:
 
 ```bash
 git clone https://github.com/fp581/NekoServer-All.git
@@ -74,11 +87,11 @@ sudo bash install.sh
 
 `git: command not found`? Ubuntu Desktop and some other systems don't come with git. Install it with `sudo apt update && sudo apt install git` (Fedora and RHEL: `sudo dnf install git`; openSUSE: `sudo zypper install git`; Arch: `sudo pacman -S git`), then run the three lines again.
 
-That's it: one command does everything. Before its questions start, it works on its own for a while (usually 5 to 15 minutes, longer on a slow connection):
+Allow 5 to 15 minutes for preparation before the first setup questions, or longer on a slow connection. The review shows which steps still need you, such as signing in to Tailscale or testing your phone. Your choices determine which prompts appear.
 
-1. It **gets the system ready and installs the packages the apps need** (Docker, Tailscale, Caddy, Samba and a few tools), switched off until their own setup step. It needs 5 GB free on the system disk and stops before changing anything if there is less. How this works on each Linux is under *What setup does on your Linux* below.
-2. It **builds NekoServer's own background program** (the Rust runtime that runs the backups, the dashboard and the checks) on your PC: it installs Rust from your Linux's own packages and compiles the program, the first time and after each update. Nothing of it is downloaded ready-made.
-3. It **checks that this computer has what setup cannot do without** (such as systemd 247 or newer, or SELinux not enforcing) and, if not, stops and says what is missing.
+1. It **gets the system ready and installs the packages the apps need** (Docker, Tailscale and a few tools), switched off until their own setup step. Samba and Caddy are installed later, and only when you share folders or turn on the home gateway. It needs 5 GB free on the system disk and stops before changing anything if there is less. How this works on each Linux is under *What setup does on your Linux* below.
+2. It **prepares NekoServer's background program** (the Rust runtime that runs the backups, dashboard and checks). Setup uses the verified prebuilt runtime if it matches your release and checkout. Otherwise it installs the tools it needs and builds the runtime locally. [How setup verifies the release build](RUST-RUNTIME.md#the-releases-ready-built-runtime)
+3. It **checks that this computer has what setup cannot do without** (such as systemd 247 or newer) and, if not, stops and says what is missing.
 4. The **setup window** opens (on a PC with a desktop) and the wizard starts.
 
 **If a download fails.** A site that does not answer is tried up to three times in all, 20 seconds apart. If it still cannot be reached, setup names the site (`download.docker.com`, say) and the likely causes: something on your network blocking that site (a proxy, a router or parental filter, an ad-blocker such as Pi-hole, a VPN), the site being down for a while, or no internet right now. Check that the site opens in a browser on this PC, allow it if your network blocks it, and run `sudo bash install.sh` again. On a PC with a desktop the setup window opens to show this too.
@@ -90,7 +103,7 @@ That's it: one command does everything. Before its questions start, it works on 
 
 - **Debian / Ubuntu:** it only **refreshes the package lists** (`apt-get update`) and installs just what NekoServer needs. Updating the rest of your system stays your own routine. If an earlier update is waiting for a restart, it asks you to restart first. Docker comes from Docker's own repository and Tailscale from Tailscale's. If Debian's or Ubuntu's own Docker (`docker.io`) is installed, it stops and asks you to remove it first, because the two must not be mixed.
 - **Arch / Nyarch:** it **updates the system** (`pacman -Syu`, because Arch only supports full updates). If the update installed a new Linux kernel, it asks you to restart the PC and run the command again.
-- **Fedora:** like Debian, it only **refreshes the package lists** (`dnf makecache`) and installs just what NekoServer needs; Docker comes from Docker's own repository and Tailscale from Tailscale's. If Fedora's own Docker (`moby-engine`, `podman-docker`) is installed, it stops and asks you to remove it first. **SELinux:** NekoServer is not tested with SELinux yet, so setup stops while it is enforcing (Fedora's default) and explains how to try permissive mode and send what SELinux logged. Fedora's firewall (firewalld) needs the shared-folder and home-address ports opened; setup shows the command.
+- **Fedora:** like Debian, it only **refreshes the package lists** (`dnf makecache`) and installs just what NekoServer needs; Docker comes from Docker's own repository and Tailscale from Tailscale's. If Fedora's own Docker (`moby-engine`, `podman-docker`) is installed, it stops and asks you to remove it first. **SELinux** can stay enforcing (Fedora's default): setup's first step adds the file labels, ports and small policy module NekoServer needs, and the uninstaller takes them away again (SERVER-OS.md, "SELinux"). Fedora's firewall (firewalld) needs the shared-folder and home-address ports opened; setup shows the command.
 - **RHEL, Rocky Linux, AlmaLinux, CentOS Stream:** as on Fedora (package lists refreshed only, Docker and Tailscale from their makers' repositories, SELinux and firewalld the same). Caddy (the home gateway) and qrencode come from **EPEL**, Fedora's extra packages for these systems: setup adds it if it isn't there yet (from the system's own repositories, or from EPEL's site on RHEL itself). RHEL's own container tools that clash with Docker's (`runc`, `podman-docker`) must be removed first; setup says so. Podman itself can stay.
 - **openSUSE:** everything comes from openSUSE's own repositories (Docker, Compose, Caddy and Tailscale included), and only the package lists are refreshed (`zypper refresh`). One exception: when the freshly installed Python cannot load parts of itself because the system's libraries are older than it (seen on a Leap 16 that had not been updated for a while), setup brings the installed packages up to date (`zypper update`; on Tumbleweed and Slowroll, which are rolling, `zypper dist-upgrade`) and goes on. SELinux is handled as on Fedora (Leap 16 enforces it by default on new installs); firewalld needs the same ports opened.
 
@@ -98,7 +111,13 @@ While it installs, a package source that does not answer is tried again a little
 
 </details>
 
-Then the setup wizard shows its first page, **What would you like this server to do?**: the apps (Photos and phone backup with Immich, Movies and shows with Jellyfin, Music with Navidrome, Personal files with Nextcloud) and the optional extras (a TV connected to this PC, alerts on your phone, a warning when the server stops checking in, a local AI assistant, Family Nest) and, under Storage, drives in a NAS and backup cards, each on a numbered line. Type a line's number to switch it on or off. Inside Movies and shows and inside Music there is one more line, **Also find and download new ones**: switched off, you get Jellyfin or Navidrome alone. Press Enter to go on: setup asks **where to store your apps and files** (below), then shows the review, **Ready to install NekoServer**: the apps that will be installed, where they and your files are kept, and what setup still stops to ask. Type `yes` to install (`back` returns to the first page; Enter alone approves nothing). Nothing is installed or mounted before that yes (a switch is written to `my-config.json` as you press it). No step asks "install this?" again afterwards: the switches are the answer.
+### Choose apps and review the plan
+
+On **What would you like this server to do?**, choose the apps and extras you want. In the terminal, type the number of a line to switch it on or off. **Movies and shows** and **Music** each have an **Also find and download new ones** switch. Turning it off leaves Jellyfin or Navidrome available for your own library.
+
+Continue through storage, backup times and app accounts, then review **Ready to install NekoServer**. It shows the selected apps, where they will keep files and which steps still need you. Select **Install selected apps** in the window or type `yes` in the terminal to apply the plan. Type `back` to return to the first page. Enter alone leaves the review unapproved. System packages are prepared earlier, and setup can save your choices in `my-config.json` as you go.
+
+After you approve, setup asks you to choose a model if you enabled Ask Neko.
 
 On a PC that already has NekoServer, setup first says what it found (the release that is set up, a setup that was cut off and where, or saved answers) and offers the choices that apply.
 
@@ -238,7 +257,9 @@ Sign in with the username of the account that ran setup (`"samba_user"` under `"
 
 **Streamyfin, the phone app for watching.** Setup names [Streamyfin](https://github.com/streamyfin/streamyfin) (a free, open app for iPhone and Android, made by a community developer) for films and shows: it plays what Jellyfin has with the same address and login, and its search has **Discover**, which finds films and shows you don't have and asks Seerr for them. For that the app must know where Seerr is, so setup also installs Streamyfin's plugin in Jellyfin ([github.com/streamyfin/jellyfin-plugin-streamyfin](https://github.com/streamyfin/jellyfin-plugin-streamyfin)) and gives it Seerr's private address, which every phone then gets by itself when it signs in; nothing else of the plugin's settings is changed. The phone step of setup has a QR code for the app in the App Store and one for Google Play. Jellyfin's own phone app still works with the same address and login. To leave the plugin out, set `"streamyfin": false` under `"onboarding"`.
 
-**Stream what you don't have, in Jellyfin.** Jellyfin's search also finds films and shows the server doesn't have, in every Jellyfin app (the TV apps too). Press play and it starts in 10 to 60 seconds, while the rest comes in; nothing has to be downloaded first. It is the P2P Stream plugin (made by a community developer, [github.com/rejectedwaffle/jellyfin-plugin-p2pstream](https://github.com/rejectedwaffle/jellyfin-plugin-p2pstream)), which has a torrent engine of its own. Setup installs it and gives it every download source Prowlarr has, Torrentio among them, so it finds what to play the way Sonarr and Radarr do (no debrid account is needed). What you find appears in two libraries, **Streaming films** and **Streaming shows**. What is playing waits in `library/streaming` on the films' drive, at most 30 GB, and is gone once nobody watches it: to keep a film, ask for it in Seerr as before. It needs a free **TMDB API key** to look titles up (make an account at themoviedb.org, then *Settings* → *API*): setup asks for it once, in the terminal or the setup window, and Jellyfin keeps it in the plugin's settings. Good to know: the torrents go out from your home connection, as qBittorrent's do (the plugin's settings page, *Network*, can send them through a VPN only), and it needs Jellyfin 12.4 or later. To leave it out, set `"streaming": false` under `"onboarding"`.
+**Stream what you don't have, in Jellyfin.** Jellyfin's search also finds films and shows the server doesn't have, in every Jellyfin app (the TV apps too). Press play and it starts in 10 to 60 seconds, while the rest comes in; nothing has to be downloaded first. It is the P2P Stream plugin (made by a community developer, [github.com/rejectedwaffle/jellyfin-plugin-p2pstream](https://github.com/rejectedwaffle/jellyfin-plugin-p2pstream)), which has a torrent engine of its own. Setup installs it and gives it every download source Prowlarr has, Torrentio among them, so it finds what to play the way Sonarr and Radarr do (no debrid account is needed). What you find appears in two libraries, **Streaming films** and **Streaming shows**. What is playing waits in `library/streaming` on the films' drive, at most 30 GB, and is gone once nobody watches it: to keep a film, ask for it in Seerr as before. It needs a free **TMDB API key** to look titles up (make an account at themoviedb.org, then *Settings* → *API*): setup asks for it once, in the terminal or the setup window, and Jellyfin keeps it in the plugin's settings. Good to know: the torrents go out from your home connection, as qBittorrent's do without the download VPN; **Downloads through a VPN** does not cover them (the plugin's own settings page, *Network*, can send them through a VPN of its own), and it needs Jellyfin 12.4 or later. To leave it out, set `"streaming": false` under `"onboarding"`.
+
+**Downloads through a VPN (optional).** Switched on (setup's first page, under *More options*, or the **Downloads through a VPN** card on the dashboard's *Your apps*), everything qBittorrent downloads, and Prowlarr's searches, go through your VPN provider instead of your home address, with any provider's WireGuard (`.conf`) or OpenVPN (`.ovpn`) file. If the VPN goes down, qBittorrent stops too (a kill switch); the card and *Needs attention* say so. Your other apps are not changed. You need a plan that allows torrents: free plans usually forbid them. Streaming in Jellyfin (below) does not use it. [DOWNLOAD-VPN.md](DOWNLOAD-VPN.md) explains it all.
 
 **Firefox on the server is signed in to the apps.** On a server with a desktop, setup signs this PC's Firefox in to each app with the login it saved: it opens Firefox without a window, types the login into the app's own sign-in page at the address the shortcut opens (`http://127.0.0.1:<port>/`), and checks that the app answers as signed in. The shortcuts on the desktop open the apps in Firefox. What it did is in `reports/browser-signin.json` on the SSD (no password is in it). Firefox must be closed while this is done, and during setup it is open (the setup window is in it): setup then says so and leaves a small job (`nekoserver-browser-signin.timer`) that does it by itself: a message on the desktop asks you (once a day at most) to close Firefox for a minute, the job notices within seconds that it is closed, signs in, and a second message says that Firefox can be opened again. It also does it when the PC next starts, if Firefox is not open yet. The job takes itself away once every app is signed in. Another browser is not signed in: there an app asks for its login once. Phones and TVs are not signed in either: you sign in there yourself (the finishing page's Show login gives you the login). An app may ask again in Firefox too once its own sign-in ends: qBittorrent, for one, ends a sign-in nobody used for an hour. The finishing page says, for each app, whether Firefox was seen signed in during this run or only by an earlier one.
 
@@ -289,9 +310,11 @@ Everything works without editing anything. If you want to change something, edit
 | --- | --- | --- |
 | `"timezone"` | Timezone for the night-time backups and updates, e.g. `"Europe/London"` | `"auto"`: the PC's own timezone, as it was when setup last ran (change it later and the dashboard says so: run setup again) |
 | `"user"` under `"tv"` | Which account is the TV user (below) | `"auto"`: you |
+| `"big_picture"` under `"tv"` | Steam starts in Big Picture, its full-screen view for a TV and a controller, when the TV user logs in. Setup asks once, with Steam on your TV switched on. | asked once (off until answered) |
 | `"search_and_request_in_jellyfin"` under `"onboarding"` | Jellyfin's search also finds films and shows you don't have, with a button to ask for them (above). | on, with Jellyfin and Seerr |
 | `"streaming"` under `"onboarding"` | Jellyfin streams films and shows you don't have, through Prowlarr's download sources (above). | on, with Jellyfin |
-| `"torrent_port"` under `"media"` | Lets other peers connect to qBittorrent for faster downloads. Set a port such as `51413`, then forward it on your router. | off |
+| `"torrent_port"` under `"media"` | Lets other peers connect to qBittorrent for faster downloads. Set a port such as `51413`, then forward it on your router. Left out while downloads go through a VPN. | off |
+| `"download_vpn"` under `"media"` | qBittorrent's downloads and Prowlarr's searches go through your VPN provider, with a kill switch. Setup asks for the VPN file, which is kept apart from this file. The dashboard's switch wins over this setting. See [DOWNLOAD-VPN.md](DOWNLOAD-VPN.md). | `false` |
 | `"keep_snapshots"` and `"database_keep"` | How many backups to keep: `keep_snapshots` under `app_backup` and `host_backup` (nightly: 1 to 7, chosen on setup's backups page; a count from before 0.50.0 stays until you choose) and under `maintenance` (monthly), `database_keep` under `photos` (weekly database copies on the HDD; the USB drive always keeps 4) | 3 nightly, 4 weekly database copies, 3 monthly |
 | `"immich_major_update"`, `"nextcloud_major_update"` under `"maintenance"` | Approve a new major app version shown on the dashboard; an update night installs it once it has settled. See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#major-version-updates). | empty (not installed) |
 | `"settle_days"` under `"maintenance"` | How many days a new app version waits before an update night installs it (1 to 30). See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#weekly-app-updates). | `7` |
@@ -299,7 +322,7 @@ Everything works without editing anything. If you want to change something, edit
 | `"daily"`, `"weekly_day"`, `"weekly"` and `"monthly"` under `"backup_times"` | When the backups run, as setup asked at the drives step: the nightly jobs (the music copy 30 minutes before the daily time, the apps' snapshot at it, this PC's own settings an hour after it), the weekly USB copy (with Immich's database copy 45 minutes before it) and the monthly check (at night, before `night_end_hour`). Times as `HH:MM` on this PC's clock. A time the clocks skip when they go forward (02:00 to 02:59 in most of Europe and the US, 01:00 to 01:59 in London) would make that night's backup wait for its next run: setup says so and offers another time, and Enter keeps yours. Run `sudo bash install.sh` again and say yes to asking the optional questions again to change them. A server set up before 0.48.0 keeps the times its settings had until setup asks. | asked at setup: `04:15`, `Sun` `03:00`, `02:30` |
 | `"nekoserver_channel"` under `"maintenance"` | Which NekoServer releases the Updates page offers: `"stable"` (stable only) or `"beta"` (stable and beta). **Join the beta** on the Updates page's NekoServer tab changes it, and that choice wins over this setting. See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#upgrading-nekoserver-itself). | `"stable"` |
 | `"nekoserver_auto_upgrade"` under `"maintenance"` | Whether the weekly update night upgrades NekoServer itself to a new release once it has waited the settle days (`settle_days`), as app updates do. `false`: only **Upgrade NekoServer** on the dashboard does. See [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#upgrading-nekoserver-itself). | `true` |
-| `"wanted"` under `"tv"`, `"notifications"` or `"heartbeat"` | Your answer to the optional extras (TV, phone alerts, outage alerts). Change `false` to `true` to set one up later. | asked once |
+| `"wanted"` under `"tv"`, `"notifications"` or `"heartbeat"` | Your answer to the optional extras (Steam on your TV, phone alerts, outage alerts). Change `false` to `true` to set one up later. | asked once |
 | `"data_mount"`, `"media_mount"`, `"external_backup_mount"` | Where the SSD, HDD and USB drive are mounted. Anywhere under `/srv` or `/mnt`; not under `/home`, `/root` or `/run/user`, which NekoServer's services can't see. | `/srv/nekoserver`, `/mnt/nekoserver-media`, `/mnt/nekoserver-photos` |
 | `"enabled"` under `"nextcloud"` | Set to `false` if you don't want Nextcloud | on |
 | `"lan_ports"` under `"gateway"` | The home addresses' ports, written by setup only when the usual port (8442-8447) was taken by another program. Delete an entry to go back to the usual port once that program is gone. | none |
@@ -308,7 +331,7 @@ Everything works without editing anything. If you want to change something, edit
 
 ### Who is the TV user?
 
-The **TV user** is the account you log into on the server PC itself: the one whose desktop shows on a TV connected to it. NekoServer puts its shortcuts on that account's desktop (see "Desktop shortcuts" below). Nothing starts by itself when it logs in. Left as `"auto"`, it is the person who ran `sudo bash install.sh` the first time, and later runs keep that account; put a username under `"user"` in `"tv"` to choose another.
+The **TV user** is the account you log into on the server PC itself: the one whose desktop shows on a TV connected to it. NekoServer puts its shortcuts on that account's desktop (see "Desktop shortcuts" below). Nothing starts by itself when it logs in, except Steam in Big Picture when you said yes to it (`"big_picture"` under `"tv"`). Left as `"auto"`, it is the person who ran `sudo bash install.sh` the first time, and later runs keep that account; put a username under `"user"` in `"tv"` to choose another.
 
 ### Desktop shortcuts
 
@@ -316,7 +339,7 @@ At the end of setup, the server's desktop (and its app menu) gets a shortcut for
 
 - the **NekoServer Dashboard**, in its own window;
 - the **web browser**;
-- **Steam**, if it is installed (with the TV extras, also **Steam Big Picture** and **YouTube**);
+- **Steam**, if it is installed (with Steam on your TV, also **Steam Big Picture** and **YouTube**);
 - **each app** that was set up: Jellyfin, Immich, Seerr, Navidrome, Nextcloud and the others. Each opens in your browser.
 
 A shortcut you changed or made yourself with the same name is never replaced. To leave the desktop alone (the app menu still gets them), set `"desktop_shortcuts": false` under `"tv"`. On GNOME (Ubuntu's desktop), desktop icons need the desktop-icons extension; Ubuntu has it already.
@@ -366,7 +389,7 @@ What each choice means:
 - **Extra drives** (added on the Drives page, under `/mnt/nekoserver-drives`) are named in the plan, each with what of NekoServer's is on it and its size. Each choice deletes your files where they really are, on whichever drive, and the plan says which. The drive mounts take every Extra drive's `/etc/fstab` line and mount folder too. No drive is ever formatted or wiped, and a folder of your own on an Extra drive stays. So does a folder the Media folders page made there for your films or music (`<drive>/media/<kind>`): the plan names it under its drive, kept whatever you choose.
 - **Keeping your photos (or Nextcloud files) to install again later?** Keep the apps' data too: Immich's and Nextcloud's databases are in it. Without them, Immich or Nextcloud installed again starts empty and does not show the files you kept (they stay on the drive). The plan says so when you choose that.
 - **Then the plan**, every path with its size, and the first confirmation (`yes`). **Then the phrase** that names what goes, typed exactly, such as `remove NekoServer and delete my photos, backups`. Nothing listed can be brought back afterwards.
-- **What stays:** the drives and whatever you kept on them, this folder (delete it yourself), and the packages NekoServer installed (Docker, Samba, Caddy, Tailscale, Rust, OpenRGB, Steam if the TV step added it): remove any you do not want with your package manager (the package repositories NekoServer added for Docker and Tailscale stay with them). Samba's own example `smb.conf`, set aside by setup, is put back. A package installation setup left unfinished is finished first, as setup would (or, when that is not possible, the protection it kept is lifted: the masks on the new services and NekoServer's `/usr/sbin/policy-rc.d`), so no service stays unable to start. This PC stays logged in to Tailscale. Setup's own records on the system disk (`/root/.local/state/nekoserver`) are removed; `/etc/fstab.nekoserver.bak` stays: it is your fstab from before NekoServer; delete it yourself once you no longer need it.
+- **What stays:** the drives and whatever you kept on them, this folder (delete it yourself), and the packages NekoServer installed (Docker, Tailscale, Rust, Samba and Caddy if you shared folders or used the home gateway, OpenRGB, Steam if the TV step added it): remove any you do not want with your package manager (the package repositories NekoServer added for Docker and Tailscale stay with them). Samba's own example `smb.conf`, set aside by setup, is put back. A package installation setup left unfinished is finished first, as setup would (or, when that is not possible, the protection it kept is lifted: the masks on the new services and NekoServer's `/usr/sbin/policy-rc.d`), so no service stays unable to start. This PC stays logged in to Tailscale. Setup's own records on the system disk (`/root/.local/state/nekoserver`) are removed; `/etc/fstab.nekoserver.bak` stays: it is your fstab from before NekoServer; delete it yourself once you no longer need it.
 - **Samba is left as it was before NekoServer.** If NekoServer switched Samba on, it is switched off again (so the example `smb.conf` that comes back is not used). If Samba was already on before NekoServer, or your own `smb.conf` uses it, it stays on. The plan says which.
 
 Good to know:
@@ -412,8 +435,9 @@ Good to know:
 | App accounts and passwords | [ACCOUNT-SETUP.md](ACCOUNT-SETUP.md) |
 | Each guided step | [GUIDED-SETUP.md](GUIDED-SETUP.md) |
 | Home and remote access, certificates | [GATEWAY.md](GATEWAY.md) |
-| TV setup (Steam, controllers) | [TV-SETUP.md](TV-SETUP.md) |
+| Steam on your TV (Steam, controllers) | [TV-SETUP.md](TV-SETUP.md) |
 | Music | [MUSIC.md](MUSIC.md) |
+| Downloads through a VPN (optional) | [DOWNLOAD-VPN.md](DOWNLOAD-VPN.md) |
 | The AI assistant (optional) | [ASSISTANT.md](ASSISTANT.md) |
 | App updates and the monthly check | [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md) |
 | Hardware video (graphics chip) | [HARDWARE-VIDEO.md](HARDWARE-VIDEO.md) |

@@ -1,5 +1,5 @@
-"""1.0.1 storage from the dashboard: the one list of reasons a disk is never offered
-(plans/1.0.1-contract.md §5). Every code has a test; no test reads a real disk."""
+"""Storage from the dashboard: the one list of reasons a disk is never offered. Every code
+has a test; no test reads a real disk."""
 
 import sqlite3
 import sys

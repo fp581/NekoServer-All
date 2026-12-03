@@ -1,11 +1,10 @@
-"""0.50.0: the media apps can be left out (guided_setup.choose_media_apps). Yes keeps what
-every server had; no leaves out Jellyfin with Seerr, the apps that find and download,
-Immich, Navidrome, hardware video, the media monitor and the TV mode, and every step
+"""The media apps can be left out (guided_setup.choose_media_apps). Yes keeps them; no leaves out Jellyfin with Seerr, the apps that find and download,
+Immich, Navidrome, hardware video and the media monitor, and every step
 that depends on them handles it. No on a server that already has them stops them and
 keeps all their data.
 
-These tests are of every group off together, as the one yes/no this began as still
-reads ("wanted": false in a settings file); tests/test_media_groups.py has each group
+These tests are of every group off together, as "wanted": false in a settings file
+reads; tests/test_media_groups.py has each group
 on its own."""
 
 import json
@@ -38,7 +37,6 @@ from modules import (  # noqa: E402
     photos,
     samba,
     storage,
-    tv,
 )
 
 SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
@@ -71,7 +69,7 @@ def context(config, **more):
 
 class SettingTests(unittest.TestCase):
     def test_yes_unless_no(self):
-        # Every server set up before 0.50.0 has no answer: it keeps its apps.
+        # A server set up before the question existed has no answer: it keeps its apps.
         for wanted, expected in ((None, True), (True, True), (False, False)):
             with self.subTest(wanted=wanted):
                 config = settings(wanted)
@@ -331,11 +329,10 @@ class StepTests(unittest.TestCase):
             photos._run(ctx)
         off.assert_called_once()
 
-    def test_music_tv_onboarding_and_hardware_video_have_nothing_to_do(self):
+    def test_music_onboarding_and_hardware_video_have_nothing_to_do(self):
         config = settings(False)
         for step, words in (
             (music, 'Music: switched off (Music (Navidrome) in setup); no music player to set up'),
-            (tv, 'TV setup: left out, as Movies and shows is switched off (the TV mode opens Jellyfin)'),
             (
                 onboarding,
                 'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
@@ -362,7 +359,7 @@ class StepTests(unittest.TestCase):
                 self.assertIn(unit, [Path(p).name for p in retire.call_args.args[0]])
 
     def test_the_nightly_backup_stays_for_nextcloud(self):
-        """1.0.0 (C-01): Nextcloud is saved to the HDD each night, so the nightly job stays
+        """Nextcloud is saved to the HDD each night, so the nightly job stays
         on without the media apps, and is told to back it up."""
         config = settings(False)
 
@@ -421,9 +418,8 @@ class StepTests(unittest.TestCase):
         self.assertTrue(any(line.startswith('Shared folders: nothing to share') for line in ctx.logs))
 
     def test_folders_shared_before_stop_being_shared_when_none_is_left(self):
-        """Deep check 400: the last share taken out of the settings (or its app switched
-        off). Setup said "nothing to share" and never looked at the share file of the
-        earlier run: Samba went on sharing every folder in it."""
+        """With the last share taken out of the settings (or its app switched off), setup
+        still empties the share file of the earlier run, so Samba stops sharing its folders."""
         with tempfile.TemporaryDirectory() as hdd:
             share_file = Path(hdd) / 'nekoserver.conf'
             earlier = {'shares': {'Media': 'library', 'Mine': 'my files'}, 'tailnet_only': True}

@@ -1,4 +1,4 @@
-"""The apps review: health checks that match what setup writes, hardware video that
+"""Health checks that match what setup writes, hardware video that
 remembers your choice, and imports, Nextcloud and onboarding that say what is left."""
 
 import importlib.util
@@ -122,10 +122,9 @@ class HardwareVideoMemoryTests(unittest.TestCase):
 
 
 class ChipTakenOutTests(unittest.TestCase):
-    """Deep check 403: the graphics chip is gone between two setup runs (taken out,
-    switched off in the BIOS, the drives moved to another PC). The report said "software"
-    while Jellyfin was still set to the chip NekoServer had chosen: it does not fall back
-    by itself, and whatever had to be converted did not play."""
+    """The graphics chip is gone between two setup runs (taken out, switched off in the
+    BIOS, the drives moved to another PC): Jellyfin is moved off the chip too, since it does
+    not fall back by itself and whatever has to be converted would not play."""
 
     CHIP = HardwareVideoMemoryTests.CHIP
     CONFIG = {'media': {'services': ['jellyfin']}}
@@ -493,9 +492,9 @@ class OnboardingReasonTests(unittest.TestCase):
         self.assertIn('retry this step', result['reason'])
 
     def test_without_a_terminal_an_unfinished_step_is_not_passed_on_the_check_alone(self):
-        """Seen on a VM upgraded from 0.47.6 (an upgrade runs setup without a terminal): the
-        step passed on the check alone, with Lidarr's music folder still missing. Since
-        1.2.3 the connections are made there, as at a terminal, asking nothing."""
+        """An upgrade runs setup without a terminal: the step is not passed on the check
+        alone (Lidarr's music folder could still be missing); the connections are made
+        there, as at a terminal, asking nothing."""
         checks = [{'check': 'http:sonarr', 'status': 'pass'}]
         unfinished = {'onboarding': {'status': 'needs_setup'}}
         with tempfile.TemporaryDirectory() as d:
@@ -513,8 +512,8 @@ class OnboardingReasonTests(unittest.TestCase):
         self.assertFalse(any('--configure' in cmd for cmd in self.commands))
 
     def test_without_a_terminal_the_download_sources_are_set_up_too(self):
-        """The user, upgraded from 1.0.0 without a terminal: Byparr ran, and Prowlarr never
-        sent it anything, as the sources step was left for a terminal."""
+        """Without a terminal (as in an upgrade) the download sources are set up too, so
+        Prowlarr sends Byparr something."""
         from modules import onboarding
 
         ran, logs = [], []
@@ -645,7 +644,7 @@ class OptionalAnswersTests(unittest.TestCase):
         with (
             mock.patch.object(onboarding.sys.stdin, 'isatty', return_value=True),
             mock.patch.object(onboarding.account_store, 'enabled', return_value=False),
-            # The connecting program runs inside setup's process (0.50.0): its script and options.
+            # The connecting program runs inside setup's process: its script and options.
             mock.patch.object(onboarding.setup_progress, 'run_program', return_value=0) as run,
             mock.patch.object(onboarding.guided_setup, 'checkpoint', checkpoint),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
@@ -660,10 +659,10 @@ class OptionalAnswersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             # The first run: nothing kept, every question asked, nothing extra said.
             cmd, printed, asked, logs = self.gate(d, None, [])
-            # Media a person has is asked on the storage page (0.50.0), not here.
+            # Media a person has is asked on the storage page, not here.
             self.assertNotIn('--sources', cmd)
             self.assertIn('--indexers', cmd)
-            # The playback test is never asked during the run (1.1.0): noted as not tried yet.
+            # The playback test is never asked during the run: noted as not tried yet.
             self.assertEqual(asked, [])
             self.assertIn(onboarding_words().PLAYBACK_LATER, logs)
             self.assertFalse([line for line in printed if 'Last time' in line])
@@ -675,7 +674,7 @@ class OptionalAnswersTests(unittest.TestCase):
             cmd, printed, asked, logs = self.gate(d, kept, ['no'])
             self.assertNotIn('--sources', cmd)
             # The sources step still runs, asking nothing: it adds the recommended ones
-            # Prowlarr lacks (chosen sources were left to be added by hand, 2026-11-29).
+            # Prowlarr lacks.
             self.assertIn('--indexers', cmd)
             self.assertIn('--no-picker', cmd)
             self.assertIn('--libraries', cmd)  # not a question: still done
@@ -703,8 +702,8 @@ class OptionalAnswersTests(unittest.TestCase):
             self.assertFalse([line for line in printed if 'Playback test' in line])
 
     def test_the_connecting_program_takes_the_kept_sources_answer_and_hands_it_on(self):
-        # Seen on an upgrade from 1.1.0, answers kept: onboard.py refused --no-picker and
-        # connecting the apps ended unfinished.
+        # An upgrade with kept answers passes --no-picker: onboard.py must take it, or
+        # connecting the apps ends unfinished.
         onboard = load('onboard_no_picker', 'onboard.py')
         with mock.patch.object(onboard, 'checked_settings', str):  # no settings file read
             p = onboard.arguments()
@@ -814,11 +813,10 @@ class SourceWizardLevelTests(unittest.TestCase):
 
 
 class MusicOnTheMediaDriveTests(unittest.TestCase):
-    """Seen on a fresh Debian VM (0.47.6): setup put the music on the media drive (its
-    recommended choice when that drive has more room), but the library check, Lidarr's
-    music folder and the source import still looked for it on the SSD. Connecting the apps
-    never finished ("Host library directory missing"), and imported music went where
-    neither Navidrome nor Lidarr look."""
+    """Setup may put the music on the media drive (its recommended choice when that drive
+    has more room): the library check, Lidarr's music folder and the source import look
+    for it there, not on the SSD, so connecting the apps finishes and imported music goes
+    where Navidrome and Lidarr look."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -834,7 +832,7 @@ class MusicOnTheMediaDriveTests(unittest.TestCase):
 
         rows = {r['check']: r['status'] for r in onboard.report(self.ssd, self.media, False, (), self.music)}
         self.assertEqual(rows['library:music'], 'pass')
-        # Without being told, it still expects the SSD (where music was before 0.46.0).
+        # Without being told, it still expects the SSD (the default place for music).
         rows = {r['check']: r['status'] for r in onboard.report(self.ssd, self.media, False, ())}
         self.assertEqual(rows['library:music'], 'needs_setup')
 

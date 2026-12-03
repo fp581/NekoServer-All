@@ -31,14 +31,14 @@ SAMBA_SECTIONS = ('global', 'homes', 'printers')
 
 def validate_share(name, relative):
     if not name or not name.replace('_', '').isalnum():
-        # Named, with what a name may hold: "Invalid SMB share name" alone left a person who
-        # added "My Photos" or "Fotos-2024" guessing which one, and why (deep check 486).
+        # Named, with what a name may hold: "Invalid SMB share name" alone would leave a
+        # person who added "My Photos" or "Fotos-2024" guessing which one, and why.
         raise RuntimeError(
             f'The share name "{printable(name)}" cannot be used: a share name may hold only letters, digits and _ '
             '(no spaces or other marks, such as My_Photos). Rename it under "shares" in my-config.json'
         )
     if look_alike_letters(name):
-        # Shown with its letters' codes, so the odd ones can be found (deep check 239).
+        # Shown with its letters' codes, so the odd ones can be found.
         raise RuntimeError(
             f'The share name "{name}" ({ascii(name)}) mixes Latin letters with Cyrillic or Greek ones that look '
             'the same, so it could pass for another share on the network. Type it again in one alphabet under '
@@ -111,7 +111,12 @@ def share_config(settings, media, user, placed=None, apps=None):
         '   hosts deny = ALL',
         '   smb ports = 445',
         '   disable netbios = yes',
-        '   server min protocol = SMB2_10',
+        # SMB3 only (Windows 8, macOS and phones' file apps have it), every request signed,
+        # and the data encrypted for each device that can; no printers are shared.
+        '   server min protocol = SMB3',
+        '   server signing = mandatory',
+        '   server smb encrypt = desired',
+        '   load printers = no',
         '',
     ]
     folders = {name: media / validate_share(name, rel) for name, rel in shares.items()}
@@ -128,7 +133,7 @@ def share_config(settings, media, user, placed=None, apps=None):
         if writable(name, settings) and apps:
             # A film or an album copied in belongs to the apps' account, as the files they
             # make do: with the shares another account's ("samba_user"), Samba's own 0744
-            # left Radarr and Lidarr unable to rename, upgrade or delete what came in.
+            # would leave Radarr and Lidarr unable to rename, upgrade or delete what came in.
             out += [f'   force user = {apps[0]}', f'   force group = {apps[1]}']
         out.append('')
     return '\n'.join(out)
@@ -161,8 +166,8 @@ def media_share_drive(config):
 def music_share(config):
     """{'Music': the folder Navidrome plays} when the music is not in the library the
     Media share shows (the music is on the SSD by default), else {}. With the music
-    elsewhere the Media share held no music at all, and an album copied into it from
-    another computer never reached Navidrome (deep check 736). A share of yours named
+    elsewhere the Media share holds no music at all, and an album copied into it from
+    another computer would never reach Navidrome. A share of yours named
     Music stays the only one of that name."""
     if not media_group(config, 'music') or location(config, 'music') == media_share_drive(config):
         return {}
@@ -175,8 +180,8 @@ def films_share(config):
     """{'Media': the library Jellyfin shows} when the films and shows are placed on
     another drive than the media drive (the SSD, or a drive of their own: setup asks),
     else {}. The default Media share is "library" on the media drive: with the films
-    elsewhere it showed none of them, and a film copied into it never reached Jellyfin
-    (deep check 763). A Media share you pointed at another folder stays as you set it."""
+    elsewhere it would show none of them, and a film copied into it would never reach
+    Jellyfin. A Media share you pointed at another folder stays as you set it."""
     shares = config.get('networking', {}).get('shares', {})
     if shares.get('Media') != 'library' or not media_group(config, 'movies'):
         return {}
@@ -287,9 +292,8 @@ def stop_sharing(service, log, managed=None, run=None):
     """Nothing is to be shared any more (the last share taken out of the settings, or its
     app switched off), while NekoServer's share file still shares the folders of an
     earlier run. With several shares the one taken out goes when the file is written
-    again; with none left the file was not looked at, and Samba went on sharing them
-    all, whatever the settings said. They are taken out of the file and Samba reads it
-    again. Returns the names no longer shared."""
+    again; with none left the file is not written, so this takes them out of the file
+    and Samba reads it again. Returns the names no longer shared."""
     managed = safe_path(managed or SHARE_FILE)
     try:
         current = managed.read_text()
@@ -376,8 +380,7 @@ TOO_LONG = (
 def samba_password(user, run=subprocess.run, ask=None, output=print):
     """The shared folders' password: chosen through setup's own question (typed twice,
     hidden; in the setup window too), then handed to smbpasswd on its input (-s), never
-    on a command line and never kept. Until 0.50.0 smbpasswd asked for it itself, on the
-    terminal only. False when no password was chosen or Samba refused it (said)."""
+    on a command line and never kept. False when no password was chosen or Samba refused it (said)."""
     import guided_setup
 
     import account_store

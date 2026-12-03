@@ -16,6 +16,10 @@ account_store.py
 backup_secrets.py
     Backup password:
     Same backup password again:
+download_vpn.py
+    vpn_password
+    vpn_user
+    vpn_file
 drive_table.py
     Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
@@ -67,6 +71,7 @@ modules/samba.py
 modules/storage.py
     install_drive_lost
 modules/tv.py
+    tv_big_picture
     tv_worked
 music-setup.py
     Listener username:

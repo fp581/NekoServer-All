@@ -19,9 +19,9 @@ from neko_common import (
     write_units,
     job_times,
 )
-from neko_common import MAINTENANCE_JOURNAL, RECOVERY, maintenance_running, whole_number
+from neko_common import MAINTENANCE_JOURNAL, RECOVERY, SHARED, maintenance_running, whole_number
 
-# No photo_backup: since v0.21.1 the monthly snapshot stays on the HDD, so a missing
+# No photo_backup: the monthly snapshot stays on the HDD, so a missing
 # or unconfigured USB drive must not block monthly updates.
 DEPENDENCIES = ['docker', 'recovery', 'photos', 'nextcloud']
 DESCRIPTION = (
@@ -70,6 +70,11 @@ def options(config):
         raise RuntimeError('Invalid maintenance.nekoserver_channel: use "beta" or "stable"')
     if not isinstance(opts.get('nekoserver_auto_upgrade', True), bool):
         raise RuntimeError('Invalid maintenance.nekoserver_auto_upgrade: use true or false')
+    # The system's own updates (runtime system_update.rs): security updates on the weekly
+    # update night, the rest on the monthly night. On unless set to false.
+    for key in ('security_updates', 'system_updates_monthly'):
+        if not isinstance(opts.get(key, True), bool):
+            raise RuntimeError(f'Invalid maintenance.{key}: use true or false')
     if opts.get('update_day', 'Wed') not in DAYS:
         raise RuntimeError('Invalid maintenance.update_day: use Mon, Tue, Wed, Thu, Fri, Sat or Sun')
     if int(time[:2]) >= opts.get('night_end_hour', 6):
@@ -83,12 +88,14 @@ def options(config):
 def guard_settings(config):
     """What the monthly update's own settings file holds: the settings with the monthly
     time resolved (options) and the folders setup decided (`paths`): the update reads them
-    and never works them out again (the review of 0.47.0: this file had none)."""
+    and never works them out again."""
     return {**config, 'maintenance': options(config), 'paths': native_runtime.saved_paths(config)}
 
 
 # A one-off job that may take as long as it needs (finishing or undoing a run).
 ONESHOT = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+# A one-off job that is stopped when it takes more than half an hour.
+ONESHOT_HALF_HOUR = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
 
 
 def night_job(description, shared, zone, limit, start, finish):
@@ -164,11 +171,21 @@ def definitions(config, binary, guard):
         + shared
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py run --tag %i --config {bundle}/config.json\n',
+        # The system's own updates (%i: security, on the weekly update night; all, on the
+        # monthly night), started by those nights once their own work went well. Never
+        # a question from the package tools; never cut off part-way by a time limit
+        # shorter than an update needs. The system's usual file mode (UMask 0022): the
+        # stricter one of NekoServer's own jobs would leave installed files unreadable.
+        'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
+        + shared
+        + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
+        + 'TimeoutStartSec=6h\n'
+        + f'ExecStart={binary} system-update --kind %i --config {guard}\n',
         # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
         # download sources an update found Prowlarr lacking (media-connect.py).
         'nekoserver-recommended-sources@.service': '[Unit]\nDescription=NekoServer answer %i to the new recommended download sources\n'
         + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + ONESHOT_HALF_HOUR
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/media-connect.py --config {bundle}/config.json'
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # The TMDB key pasted on the dashboard (control.rs keeps it in the SSD's secrets),
@@ -177,6 +194,13 @@ def definitions(config, binary, guard):
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
+        # The download VPN switched on or off, or given a new file, on the dashboard
+        # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
+        # and Prowlarr set up for it (download_vpn.py).
+        SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
+        + shared
+        + ONESHOT_HALF_HOUR
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'
@@ -198,8 +222,8 @@ def definitions(config, binary, guard):
         # is needed: read-only, it never installs or refreshes a package.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/system_updates.py check --config {bundle}/config.json\n',
+        + ONESHOT_HALF_HOUR
+        + f'ExecStart={binary} system-check --config {guard}\n',
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
         f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'

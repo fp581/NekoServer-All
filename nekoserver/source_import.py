@@ -155,7 +155,7 @@ def stable_inodes(path):
 TEMPORARY = ('.neko-part', '.part', '.tmp', '.crdownload', '.!qB')
 # What a download program leaves beside its downloads for its own use, never media and
 # never finished: qBittorrent's ".<torrent>.parts" (pieces of the files you did not
-# choose). They were copied into the library as films or music.
+# choose). They must not be copied into the library as films or music.
 LEFTOVERS = ('.parts',)
 # How to copy what is new in a source copied before (it is skipped otherwise).
 AGAIN = 'sudo python3 source_import.py --config my-config.json --again --apply'
@@ -499,9 +499,8 @@ def already_copied(current, dest, apply=False):
     """True when `dest` is the copy of `current` an earlier run made; False when it is a
     different file (never replaced). Same size, the same three pieces (same_samples, a
     quick first look), then the whole contents: only reading both whole sees a difference
-    anywhere in them, a source changed after its copy was made (review of 0.51.3) or a copy
-    damaged on the library drive (review of 0.52), both taken for "already imported" when
-    only the pieces were compared. This is asked only when an import runs again (`--again`)
+    anywhere in them, such as a source changed after its copy was made or a copy damaged on
+    the library drive. This is asked only when an import runs again (`--again`)
     or carries on after being cut off. A match from before 0.39.5 (another date) takes its
     original's date."""
     if dest.is_symlink() or not dest.is_file():
@@ -557,8 +556,7 @@ def planned_copies(folder, target, apply=False, conflicts=None, downloading=None
     With `links` (a list), a file that has several names in the source (hard links, as
     download programs and the Arr apps make them) is planned once: each further name
     goes into `links` as (file, where it goes, its stat, where the first name goes), to
-    be made a hard link in the library. Before, each name was counted for room and
-    copied as a file of its own."""
+    be made a hard link in the library, so it is neither counted for room nor copied twice."""
     found = listed_files(folder, unfinished_files(folder, downloading, leftovers))
     entries, first, stable = [], {}, {}
     for found_path, _ in sorted(found):
@@ -703,8 +701,7 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
     conflicts, downloading, leftovers, links = [], [], [], []
     entries = planned_copies(folder, target, apply, conflicts, downloading, leftovers, links)
     # On a library drive that takes no hard links (exFAT, some NAS shares), each further
-    # name is copied as a file of its own, so its room is counted too (review of 0.51.3:
-    # it was counted once and said to take no room of its own).
+    # name is copied as a file of its own, so its room is counted too.
     linkable = not links or hard_links_work(target)
     required = sum(stat.st_size for _, _, stat in entries)
     if not linkable:
@@ -712,7 +709,7 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
     free = shutil.disk_usage(media).free
     if required > free:
         raise Said(
-            # With how much is missing: rounded, both sizes could read "1.5 GB" (deep check 483).
+            # Says how much is missing: rounded, both sizes could read "1.5 GB".
             f'Nothing was copied: it needs {size_words(required)} and the library drive has {size_words(free)} free '
             f'({size_words(required - free)} too little). Free some room or take this folder out of the source list'
         )
@@ -810,7 +807,7 @@ def first_ten(names):
 
 
 def counted(names, one, many):
-    """'1 file was ...' or '3 files were ...' (deep check 485: "1 files were")."""
+    """'1 file was ...' or '3 files were ...': the verb agrees with the count."""
     return neko_common.file_count(len(names)) + (f' {one}' if len(names) == 1 else f' {many}')
 
 
@@ -831,8 +828,8 @@ def with_skipped(result, skipped):
 
 def with_downloading(result, downloading):
     """The report row, naming the files left out because they were still being downloaded:
-    the source counts as imported, so without this the finished download was never copied
-    and nothing said so."""
+    the source counts as imported, so without this the finished download would never be
+    copied and nothing would say so."""
     if downloading:
         result['still_downloading'] = len(downloading)
         said = (
@@ -1018,8 +1015,8 @@ def run(config, sources, apply=False, verify=None, again=False, progress=None):
     finished = finished_imports(record_path)
     owner = (uid, gid) if apply else (None, None)
     # Music goes where setup put it (on the SSD or the media drive), where Navidrome and
-    # Lidarr look; it always went to the SSD before. Films and shows go to the drive
-    # their library is on (the media drive unless placed elsewhere, 0.50.0).
+    # Lidarr look. Films and shows go to the drive their library is on (the media drive
+    # unless placed elsewhere).
     music = neko_common.files_root(config, 'music')
     films = neko_common.files_root(config, 'movies')
     guards = {root: DriveGuard(root) for root in {data, media, music, films}} if apply else {}

@@ -135,7 +135,7 @@ pub fn save(invite: &Invite, passphrase: &str, mount: &Path, scratch: &Path) -> 
 /// Write `data` to `path` on a USB key, whole or not at all (a new file renamed into
 /// place). Not with common::atomic: most sticks are FAT or exFAT, where Linux refuses to
 /// change a file's permissions (EPERM) unless they match how the stick was mounted, so
-/// that write failed there. The kit is encrypted, so the permissions the stick gives it
+/// that write would fail there. The kit is encrypted, so the permissions the stick gives it
 /// are fine; 0600 is asked for where the filesystem keeps it.
 fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;

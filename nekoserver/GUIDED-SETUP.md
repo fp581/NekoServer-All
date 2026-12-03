@@ -45,7 +45,7 @@ How to answer:
 
 ### 1. Getting the PC ready (no questions, 5 to 15 minutes)
 
-Setup first installs the programs the apps need, and then builds NekoServer's own background program.
+Setup prepares the packages the apps need and checks for a prebuilt NekoServer runtime that matches this release. It builds the runtime locally if the prebuilt copy is unavailable or fails verification.
 
 - The terminal shows a lot of text. You don't need to read it.
 - On Arch, the whole system is updated first.
@@ -68,7 +68,7 @@ The window opens in the quiet **Professional** look, dark, like the dashboard. T
 - **Apps:** Photos and phone backup (Immich), Movies and shows (Jellyfin), Music (Navidrome), Personal files (Nextcloud).
 - **Also find and download new ones:** one more switch inside Movies and shows, and one inside Music. It is on unless you switch it off. Off leaves Jellyfin, or Navidrome, alone. See [the media groups](#the-media-apps-three-groups-a-yes-or-no-each) below.
 - **Optional extras**, off until you switch them on:
-  - A TV connected to this PC (Steam Big Picture). It needs **Movies and shows**, because its TV mode opens Jellyfin; its card is greyed while that is off.
+  - Steam on your TV, for a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut.
   - Alerts on your phone when something fails.
   - A warning from outside when the server stops checking in.
   - A local AI assistant for the dashboard ("Ask Neko"; see ASSISTANT.md).
@@ -83,13 +83,13 @@ These switches are your answer: no step asks "do you want this?" again. Where a 
 3. The app passwords ([step 6](#6-app-passwords)).
 4. The review, **Ready to install NekoServer**. It lists the apps that will be installed, the extras, what is left out, what is always set up, where your apps and files are kept, and what setup still stops to ask you.
 
-**Nothing is installed or mounted before you approve the review.** One button starts it, **Install selected apps**. In the terminal, type `yes`; `back` returns to the first page; Enter alone approves nothing.
+**The selected apps are set up after you approve the review.** The system packages were prepared before the questions began. Select **Install selected apps** in the window or type `yes` in the terminal. Type `back` to return to the first page. Enter alone leaves the review unapproved.
 
 On a PC that already has NekoServer, setup says so before this page: which release is set up and where, or that a setup was cut off and at which step. It then offers the choices that apply: continue, review this update, change apps or settings, or restore from a backup.
 
 ### 3. Your drives
 
-The drives are chosen right after the first page, before anything is installed. First, a word on the three media groups of the first page, because they decide which places setup asks for.
+You choose the drives after selecting the apps and before approving the review. Your choices on the first page determine which folders setup asks about.
 
 #### The media apps: three groups, a yes or no each
 
@@ -231,9 +231,9 @@ The recommended sources are a short list NekoServer ships (`recommended-indexers
 
 The dashboard is a page that shows how your server is doing. Its **PIN** (6 to 8 digits) lets you change fans and lights from your phone, and restart an app from the dashboard. It is made or chosen on the accounts page (step 6), and this step only sets it, asking nothing. Left empty there (or typed wrong three times), the dashboard has no PIN and this step does not ask again; you can choose one later by running setup again. Only a run that did not show the accounts page asks for one here, typed twice (nothing appears while you type), and Enter skips it.
 
-### 10. The TV (optional)
+### 10. Steam on your TV (optional)
 
-Only if you switched on **A TV connected to this PC** on the first page: setup then sets up Steam Big Picture and walks you through a few tests on the TV. With the switch off, nothing is asked.
+Only if you switched on **Steam on your TV** on the first page: setup installs Steam and asks once `Start Steam in Big Picture when this PC starts?` (Big Picture is Steam's full-screen view for a TV and a controller; Enter alone means yes). Then it walks you through a few tests on the TV. With the switch off, nothing is asked.
 
 ### 11. Your phone
 
@@ -246,7 +246,7 @@ In the setup window the phone is **one page**: a card for each app, with a QR co
 3. **Signing in.** The terminal shows the app's username. To see its password, open a **second terminal** on the PC (Ctrl+Alt+T) and run the command the step shows, for example:
 
    ```bash
-   sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.2/account-setup.py show jellyfin
+   sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.3/account-setup.py show jellyfin
    ```
 
    It shows the username and password on the PC's screen, with a QR code you can scan with the phone to copy the password. Press Enter to hide it again. (Your server may keep its files somewhere other than `/srv/nekoserver`: copy the command exactly as the step shows it.)
@@ -330,7 +330,7 @@ Your app passwords are saved on the server, and only the administrator can read 
 **Any time later**, to see one app's login on the screen (with a QR code for your phone), run this in a terminal:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.2/account-setup.py show
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.3/account-setup.py show
 ```
 
 It lists the saved logins. Type a number to show one. Press Enter to hide it again (the screen is cleared), and press Enter on the list to stop. To go straight to one app, add its name: `show jellyfin`, `show immich`, `show seerr`, `show nextcloud`, or `show navidrome` for music (on a server set up before 0.50.0 the phones' music login is `show navidrome_listener`; the tool says which is which). Check that nobody else can see your screen first.

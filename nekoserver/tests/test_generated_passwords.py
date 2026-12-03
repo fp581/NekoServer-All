@@ -9,8 +9,8 @@ SAFE_FIRST = set(string.ascii_letters + string.digits)
 
 
 class GeneratedPasswordStartTests(unittest.TestCase):
-    """A made-up password never starts with '-' or '_' (T1-R12: a command line reads a
-    value starting with '-' as an option, and Nextcloud's install stopped on it)."""
+    """A made-up password never starts with '-' or '_': a command line reads a value starting
+    with '-' as an option (Nextcloud's install would stop on it)."""
 
     def test_the_first_character_is_never_drawn_from_dash_or_underscore(self):
         fill = itertools.cycle('aA1')

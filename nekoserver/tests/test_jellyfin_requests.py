@@ -119,11 +119,11 @@ class SearchAndRequestTests(unittest.TestCase):
         )
 
     def test_every_run_that_changes_things_has_browsers_fetch_jellyfins_page_again(self):
-        """1.0.1: a browser that opened Jellyfin before the plugin kept the page without it
-        (Jellyfin answered "not changed"), so its search found nothing new."""
+        """Jellyfin's page is refreshed after the plugin is installed: a browser that opened
+        Jellyfin before would keep the page without it (Jellyfin answers "not changed")."""
         jellyfin = Jellyfin()
         self.connect(jellyfin)
-        self.connect(jellyfin)  # already installed and connected: still done (a server from before 1.0.1)
+        self.connect(jellyfin)  # already installed and connected: the refresh is still done
         self.assertEqual(len(self.refreshed), 2)
         # A run that only checks, and one with it switched off, touch nothing.
         self.connect(Jellyfin(), apply=False)
@@ -228,8 +228,7 @@ class SearchAndRequestTests(unittest.TestCase):
         self.assertIn('jellyfin:search_and_request', media_readiness.REPORTED_ONLY)
 
     def test_a_download_github_turns_away_is_tried_again(self):
-        # 2 of 3 CI runs on 2026-12-01: Jellyfin answered 500 while GitHub refused the
-        # download, with the same Jellyfin and plugin as runs that passed.
+        # GitHub sometimes refuses the download for a while, and Jellyfin answers 500.
         jellyfin = Jellyfin()
         jellyfin.download_fails = 2
         rows = self.rows(jellyfin)
@@ -271,10 +270,9 @@ class SearchAndRequestTests(unittest.TestCase):
 
 
 class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
-    """T1-R7: after a rebuilt server's Jellyfin settings came back from a backup, Jellyfin
-    has the old server's ID and the Seerr setup made has the new one. Setup leaves Seerr's
-    choice as it is, and said only "custom server selection preserved"; now it says what
-    to do."""
+    """After a rebuilt server's Jellyfin settings come back from a backup, Jellyfin has the
+    old server's ID and the Seerr setup made has the new one. Setup leaves Seerr's choice as
+    it is and says what to do, not only "custom server selection preserved"."""
 
     class Seerr:
         def __init__(self, linked='new-server'):
@@ -316,7 +314,8 @@ class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
         )
 
     def test_a_seerr_not_linked_to_any_jellyfin_yet_is_told_to_finish_its_first_run(self):
-        # T5's review: a first-time Seerr has no ID; it was told to put settings back.
+        # A first-time Seerr has no ID: it is told to finish its first run, not to put
+        # settings back.
         for linked in ({'serverId': ''}, {}, {'serverId': None}, None, []):
             with self.subTest(linked=linked):
                 client = self.Seerr(linked)

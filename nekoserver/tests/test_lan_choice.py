@@ -26,8 +26,8 @@ class HomeBridgeTests(unittest.TestCase):
     network card; Docker's, libvirt's and the tunnels never are (startup.rs agrees)."""
 
     def test_a_restore_tests_own_network_is_never_a_home_network(self):
-        """The audit of 0.46.2: the restore test's bridge (neko-rt-<port>) has a private
-        address and was offered as the home network."""
+        """The restore test's bridge (neko-rt-<port>) has a private address but is never
+        offered as the home network."""
         self.assertTrue(network_access.internal_interface('neko-rt-2284'))
         self.assertFalse(network_access.internal_interface('enp3s0'))
 
@@ -63,8 +63,8 @@ class LanChoiceTests(unittest.TestCase):
         ctx.persist_config = lambda: saved.append(dict(ctx.config['gateway']))
         return ctx, saved
 
-    # The user, 2026-11-11: "There is no reason for the local home pc to not use the local
-    # network so I don't get the question." Setup chooses by itself and says which.
+    # A home PC always uses its home network: setup chooses the connection by itself, without
+    # a question, and says which.
     CABLE = {'interface': 'enp3s0', 'ip': '192.168.1.50', 'cidr': '192.168.1.0/24'}
     CABLE_2 = {'interface': 'enp4s0', 'ip': '192.168.7.9', 'cidr': '192.168.7.0/24'}
     WIFI = {'interface': 'wlp2s0', 'ip': '192.168.1.73', 'cidr': '192.168.1.0/24'}
@@ -131,7 +131,7 @@ class LanChoiceTests(unittest.TestCase):
         self.assertNotIn('def pick(', source)
 
     def test_a_pc_on_an_ipv6_only_home_network_is_not_told_to_plug_in_a_cable(self):
-        # Deep check 171, with the address list of an IPv6-only LAN (a stand-in for ip -j).
+        # The address list of an IPv6-only LAN (a stand-in for ip -j).
         import json
 
         rows = [
@@ -166,8 +166,8 @@ class LanChoiceTests(unittest.TestCase):
         routes = '[{"dst": "default", "gateway": "192.168.1.1", "dev": "enp3s0"}]'
         self.assertEqual(network_access.default_route(lambda argv: routes), 'enp3s0')
         self.assertIsNone(network_access.default_route(lambda argv: '[]'))
-        # No check of its own before the first download (the user: setup cannot start
-        # without the internet anyway): a download that fails says so, with Retry.
+        # No check of its own before the first download (setup cannot start without the
+        # internet anyway): a download that fails says so, with Retry.
         self.assertNotIn('network_access', (ROOT / 'modules/system.py').read_text())
 
     def test_samba_chooses_the_lan_itself_instead_of_waiting_for_the_gateway(self):
@@ -402,8 +402,8 @@ class SambaPasswordTests(unittest.TestCase):
         self.assertEqual(said, ['Samba did not take that password: smbpasswd gave no answer within a minute'])
 
     def test_a_password_too_long_for_smbpasswd_is_said_before_it_runs(self):
-        # Deep check 172 with the real smbpasswd: 254 bytes are taken, 255 (or 128
-        # letters with accents) end in "Mismatch - password unchanged".
+        # The real smbpasswd takes 254 bytes; 255 (or 128 letters with accents) end in
+        # "Mismatch - password unchanged", so setup says so before running it.
         import account_store
 
         fits = 'a' * 254
@@ -483,9 +483,9 @@ class SambaSharesTests(unittest.TestCase):
 
 
 class SambaMusicShareTests(unittest.TestCase):
-    """Deep check 736: the music is on the SSD by default, and the Media share is the
-    media drive's library, so no share held the folder Navidrome plays. README said
-    *Media* had the music; an album copied into it never reached Navidrome."""
+    """The music is on the SSD by default, while the Media share is the media drive's
+    library: a share must hold the folder Navidrome plays, so an album copied into it
+    reaches Navidrome."""
 
     def config(self, **more):
         import json
@@ -558,10 +558,9 @@ class SambaMusicShareTests(unittest.TestCase):
 
 
 class SambaHowToOpenTests(unittest.TestCase):
-    """Deep check 558-560: Windows never lists the shares under "Network" by itself
-    (Windows finds servers there through WS-Discovery or NetBIOS, both of which this Samba
-    leaves out), and no guide or line of setup said what to type instead, on Windows, a
-    Mac or Linux: a person who looked under Network found nothing."""
+    """Windows never lists the shares under "Network" by itself (it finds servers there
+    through WS-Discovery or NetBIOS, both of which this Samba leaves out), so setup says
+    what to type instead, on Windows, a Mac and Linux."""
 
     def run_to_the_end(self, mode='lan', write=False, **more):
         """What setup said; the share file it wrote is kept in self.written. `write`:
@@ -623,10 +622,10 @@ class SambaHowToOpenTests(unittest.TestCase):
         self.assertIn('\\\\192.168.1.20\\Media', said)  # Windows
         self.assertEqual(said.count('smb://192.168.1.20/Media'), 2)  # Mac, Linux
         self.assertIn('Sign in as neko', said)
-        self.assertIn('"SMB file share"', said)  # deep check 567: a Chromebook
+        self.assertIn('"SMB file share"', said)  # a Chromebook
 
     def test_a_whole_run_shares_the_music_navidrome_plays(self):
-        """Deep check 736, through the whole step: the music on the SSD (the default)."""
+        """Through the whole step: the music on the SSD (the default)."""
         said = self.run_to_the_end(media_apps={'movies': True, 'music': True})
         self.assertIn('[Music]\n   path = <tmp>/ssd/library/music\n', self.written)
         self.assertIn('Shares: Media, Music.', said)
@@ -648,10 +647,9 @@ class SambaHowToOpenTests(unittest.TestCase):
 
 
 class SambaFilmsElsewhereTests(unittest.TestCase):
-    """Deep check 763: setup asks where the films and shows go (the SSD, the media drive
-    or a drive of their own), but the Media share was always the media drive's library.
-    With the films on the SSD it showed an empty folder, and a film copied into its
-    movies folder landed on the media drive, where Jellyfin never looked."""
+    """Setup asks where the films and shows go (the SSD, the media drive or a drive of
+    their own), and the Media share follows: a film copied into its movies folder lands
+    where Jellyfin looks, not in an empty folder on the media drive."""
 
     config = SambaMusicShareTests.config
     shared = SambaMusicShareTests.shared
@@ -687,11 +685,10 @@ class SambaFilmsElsewhereTests(unittest.TestCase):
 
 
 class SambaFilesOfTheAppsTests(unittest.TestCase):
-    """Deep check 794, seen with a real smbd: with the shares another account's than the
-    apps' ("samba_user"), a film copied into the writable Media share was that account's,
-    0744 in a 2755 folder (Samba's own masks), and Radarr, as the apps' user, got
-    "Permission denied" renaming it; without that account in the apps' group the copy
-    itself was refused. Files that come in now belong to the apps' account."""
+    """Files copied into the writable Media share belong to the apps' account, even when
+    the shares are another account's ("samba_user"). Otherwise a film would be that
+    account's, 0744 in a 2755 folder (Samba's own masks), and Radarr, as the apps' user,
+    would get "Permission denied" renaming it."""
 
     run_to_the_end = SambaHowToOpenTests.run_to_the_end
 
@@ -714,8 +711,8 @@ if __name__ == '__main__':
 
 
 class SambaTailnetStartTests(unittest.TestCase):
-    """With "bind interfaces only", smbd started before tailscale0 had its address never
-    listened on the tailnet until it was restarted (Samba after a reboot)."""
+    """With "bind interfaces only", smbd started before tailscale0 has its address never
+    listens on the tailnet until it is restarted, so Samba waits for it after a reboot."""
 
     def test_tailnet_mode_waits_for_the_address_and_never_fails_the_start(self):
         from modules import samba

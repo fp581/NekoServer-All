@@ -44,8 +44,8 @@ fn folder(data: &Path) -> PathBuf {
 }
 /// One writer at a time for pending.json and approved.json: an approval from the
 /// dashboard and the check's cleanup after an update each read a file and write it back
-/// whole, so two at once kept only one's change while both said it was saved (the review
-/// of 0.47.9). The check's own read-modify-write of pending.json runs under the monthly
+/// whole, so two at once would keep only one's change while both said it was saved. The
+/// check's own read-modify-write of pending.json runs under the monthly
 /// lock, which the update night holds too, so it is not raced by those.
 const LOCK: &str = "updates.lock";
 pub(crate) fn hold(data: &Path) -> Result<fs::File> {
@@ -318,9 +318,9 @@ pub(crate) const RELEASES: &str =
     "https://api.github.com/repos/fp581/NekoServer-All/releases?per_page=30";
 const RELEASE_FILE: &str = "nekoserver.json";
 /// "v0.43.0" (stable) or "v0.43.0Beta" (beta), as MONTHLY-MAINTENANCE.md says: the
-/// numbers, and whether it is a beta. The ways a release was really tagged are read too
-/// ("v0.46.1-beta", "v0.47.0-Beta", "0.47.4-beta" without the v: the last two were
-/// offered to no server). Any other tag (a typo) is no release. The rule is setup's too
+/// numbers, and whether it is a beta. Other spellings real releases were published with
+/// are read too ("v0.46.1-beta", "v0.47.0-Beta", "0.47.4-beta" without the v), so they
+/// are still recognised. Any other tag (a typo) is no release. The rule is setup's too
 /// (shared.json "release_tag", upgrade.py TAG).
 pub(crate) fn release_version(tag: &str) -> Option<((u64, u64, u64), bool)> {
     let rule = format!("^(?:{})$", common::SHARED["release_tag"].as_str()?);
@@ -331,8 +331,8 @@ pub(crate) fn release_version(tag: &str) -> Option<((u64, u64, u64), bool)> {
 /// A release's rank: its numbers, its stage (0 a beta, 1 a release candidate, 2 the
 /// release itself) and the pre-release's own number, so ranks sort as SemVer does:
 /// 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-rc.1 < 2.0.0. From a tag or a number ("v2.0.0-beta.2",
-/// "1.2.1"); the tags of the betas before 2.0.0 ("v0.46.1-beta") rank as the release of
-/// their numbers, as they always did. setup's rule too (neko_common.tag_rank).
+/// "1.2.1"); the unnumbered beta tags before 2.0.0 ("v0.46.1-beta") rank as the release
+/// of their numbers. setup's rule too (neko_common.tag_rank).
 pub(crate) type Rank = (u64, u64, u64, u8, u64);
 pub(crate) fn release_rank(text: &str) -> Option<Rank> {
     let rule = format!("^v?(?:{})$", common::SHARED["release_number"].as_str()?);
@@ -358,8 +358,8 @@ pub(crate) fn release_rank(text: &str) -> Option<Rank> {
     };
     Some((major, minor, patch, stage, 0))
 }
-/// The release channel (maintenance.nekoserver_channel): "stable" (the default since
-/// 1.0.0) offers stable releases only, "beta" stable and beta releases.
+/// The release channel (maintenance.nekoserver_channel): "stable" (the default) offers
+/// stable releases only, "beta" stable and beta releases.
 pub(crate) fn channel(cfg: &Value) -> &'static str {
     match cfg["maintenance"]["nekoserver_channel"].as_str() {
         Some("beta") => "beta",
@@ -398,7 +398,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.2`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.3`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -486,14 +486,13 @@ pub(crate) fn release_for_dashboard(data: &Path) -> Value {
     release_shown(data, crate::VERSION)
 }
 /// The same, for a server running `current`: a release is offered only while it is newer.
-/// The daily check's note stays until its next run, so right after an upgrade it still
-/// named the release now running (seen on a VM upgraded from 0.47.6 to 0.47.8: "This
-/// server runs NekoServer 0.47.8", then "Available: v0.47.8-beta" and the Upgrade button).
+/// The daily check's note stays until its next run, so right after an upgrade it may
+/// still name the release now running; that one must not be offered again.
 fn release_shown(data: &Path, current: &str) -> Value {
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
     if saved["format"] != "neko-release-check-v1" {
         // No release check yet (a new server, one offline): the channel chosen is said all
-        // the same, or the button said "Join the beta" after joining, until a check ran.
+        // the same, so the button never offers "Join the beta" to a server that joined.
         return chosen(data).map_or_else(|| json!({}), |c| json!({"channel": c}));
     }
     let notes = saved["available"]["notes"]
@@ -660,7 +659,7 @@ mod tests {
         assert!(hold_for(&data, std::time::Duration::from_millis(50)).is_err());
         drop(held);
         hold_for(&data, std::time::Duration::from_millis(50)).unwrap();
-        // Every writer of approved.json takes the lock (the review of 0.47.9).
+        // Every writer of approved.json takes the lock.
         let source = include_str!("updates.rs");
         for name in ["pub(crate) fn approve(", "pub(crate) fn installed("] {
             let body = &source[source.find(name).unwrap()..];
@@ -696,8 +695,8 @@ mod tests {
         assert!(candidate_folder(&data, "immich", "cccc").exists());
         assert!(approved(&data)["apps"]["immich"].is_null());
         // A new build every day (most images): the one waiting longest is kept until it
-        // has settled, so an update night always finds one (0.45.0 kept the newest four,
-        // all younger than the settling days, and never installed anything).
+        // has settled, so an update night always finds one (keeping only the newest few,
+        // all younger than the settling days, would never install anything).
         let mut found = pending(&data);
         let mut due_on = None;
         for day in 0..12 {
@@ -742,7 +741,7 @@ mod tests {
             release("v1.0.2-beta", true),
             release("v1.0.0", false),
         ]);
-        // A 0.52.3 server whose settings say "beta" (every one: the template said so) is
+        // A 0.52.3 server whose settings say "beta" (as older templates set it) is
         // offered 1.0.0, the stable release.
         let beta = json!({"maintenance": {"nekoserver_channel": "beta"}});
         assert_eq!(
@@ -776,11 +775,10 @@ mod tests {
             {"tag_name": "v0.41.0Beta", "prerelease": true},
             {"tag_name": "v0.42.0-beta", "prerelease": false},
         ]);
-        // The 0.46.1 release was tagged "v0.46.1-beta" (and GitHub left it unmarked): a
-        // beta all the same, so the stable channel never gets it.
+        // A tag like "v0.46.1-beta" is a beta even when GitHub does not mark it as a
+        // pre-release, so the stable channel never gets it.
         assert_eq!(release_version("v0.46.1-beta"), Some(((0, 46, 1), true)));
-        // Seen after 0.47.4: it was published as "0.47.4-beta" (and 0.47.0 as
-        // "v0.47.0-Beta"), which no server was offered.
+        // Tags without the v, or with a capital "Beta", are read too.
         assert_eq!(release_version("0.47.4-beta"), Some(((0, 47, 4), true)));
         assert_eq!(release_version("v0.47.0-Beta"), Some(((0, 47, 0), true)));
         assert_eq!(release_version("0.48.0"), Some(((0, 48, 0), false)));
@@ -816,8 +814,8 @@ mod tests {
         );
         assert!(newest_release(&listed, "beta", "2.0.0-beta.2").is_none());
         assert!(newest_release(&listed, "stable", "1.2.1").unwrap()["tag"] == "v1.2.3");
-        // 1.2.4 reads them (1.2.3 and older read "v2.0.0-beta.2" as no release at all): a
-        // server on the beta channel is offered the beta, one on the stable channel is not.
+        // A numbered beta is read as a release: a server on the beta channel is offered
+        // it, one on the stable channel is not.
         let released =
             json!([{"tag_name": "v2.0.0-beta.2", "prerelease": true}, {"tag_name": "v1.2.4"}]);
         assert_eq!(

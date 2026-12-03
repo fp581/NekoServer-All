@@ -98,7 +98,7 @@ OURS = {'com.docker.compose.project': 'neko-immich', 'com.docker.compose.volume'
 
 @unittest.skipUnless(BINARY.is_file(), 'the runtime is not built (python3 runtime/build.py)')
 class ImmichComposeTests(unittest.TestCase):
-    """0.46.1: the rules live once, in the runtime (check-compose); these run the real one."""
+    """The rules live once, in the runtime (check-compose); these tests run the real one."""
 
     def check(self, change, volumes=()):
         model = copy.deepcopy(MODEL)
@@ -110,8 +110,8 @@ class ImmichComposeTests(unittest.TestCase):
             self.check(change, volumes)
 
     def test_keys_that_give_more_access_are_refused(self):
-        """The 0.46.0 review, P1: Docker's own socket, lifecycle hooks with every right, and
-        secrets or configs read from this PC's files all passed both checks."""
+        """Docker's own socket, lifecycle hooks with every right, and secrets or configs read
+        from this PC's files are refused by both checks."""
         server = lambda **kw: lambda m: m['services']['immich-server'].update(**kw)  # noqa: E731
         for change in (
             server(use_api_socket=True),
@@ -124,8 +124,8 @@ class ImmichComposeTests(unittest.TestCase):
             self.refused(change)
 
     def test_only_a_volume_compose_made_for_immich_is_used(self):
-        """The 0.46.0 review: any volume name passed, and Compose uses an existing volume of
-        that name as it is (another app's files, or a bind of this PC's folders)."""
+        """Compose uses an existing volume of a given name as it is (another app's files, or a
+        bind of this PC's folders), so only a volume Compose made for Immich passes."""
         self.check(lambda m: None)  # not there yet: Compose makes it
         self.check(lambda m: None, [volume(**OURS)])
         self.refused(lambda m: None, [volume()])  # made by hand
@@ -134,8 +134,8 @@ class ImmichComposeTests(unittest.TestCase):
         self.refused(lambda m: m['volumes']['model-cache'].update(name='someone-elses-files'))
 
     def test_photos_moved_to_an_extra_drive_pass(self):
-        """T1-11: photos moved to an Extra drive from the Drives page; the runtime refused
-        their folder as on no drive the settings name."""
+        """Photos moved to an Extra drive from the Drives page are on a drive the settings
+        name, so their folder passes."""
         upload = Path('/mnt/nekoserver-drives/d3/photos/immich-library')
         config = copy.deepcopy(CONFIG)
         config['storage']['d3'] = {'uuid': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'fstype': 'ext4', 'added': True}
@@ -155,9 +155,12 @@ class ImmichComposeTests(unittest.TestCase):
             )
         )
         self.check(lambda m: m['services']['redis'].update(security_opt=['no-new-privileges:true']))
+        # Rights taken away pass, and the linuxserver images' own given back after that.
+        self.check(lambda m: m['services']['redis'].update(cap_drop=['ALL'], read_only=True))
+        self.check(lambda m: m['services']['redis'].update(cap_drop=['ALL'], cap_add=['CHOWN', 'SETUID']))
 
     def test_a_volume_bound_to_this_pcs_files_is_refused(self):
-        """0.45.8, the owner's review: a named volume defined as a bind of / passed."""
+        """A named volume defined as a bind of this PC's folders (such as /) is refused."""
         for definition in (
             {'driver_opts': {'type': 'none', 'o': 'bind', 'device': '/'}},
             {'driver': 'local', 'driver_opts': {'device': '/etc', 'o': 'bind'}},
@@ -174,6 +177,8 @@ class ImmichComposeTests(unittest.TestCase):
             server(devices=['/dev/kmsg']),
             server(device_cgroup_rules=['a *:* rwm']),
             server(cap_add=['SYS_ADMIN']),
+            server(cap_add=['NET_ADMIN']),
+            server(cap_add=['CHOWN', 'NET_RAW']),
             server(security_opt=['apparmor:unconfined']),
             server(runtime='nvidia'),
             server(gpus='all'),
@@ -187,9 +192,8 @@ class ImmichComposeTests(unittest.TestCase):
             self.refused(change)
 
     def test_a_file_the_update_takes_is_one_the_snapshot_takes(self):
-        """The review of 0.47.0: setup kept its own copy of the snapshot rules, which refused
-        `privileged: false` (what Docker does anyway) while the update installed such a file.
-        Both are the runtime's now (check-compose, snapshot_ok)."""
+        """Setup and the update share the runtime's rules (check-compose, snapshot_ok), so a
+        file such as one with `privileged: false` is taken by both or by neither."""
         import recovery_tools
 
         plain = copy.deepcopy(MODEL)
@@ -201,8 +205,8 @@ class ImmichComposeTests(unittest.TestCase):
             recovery_tools.validate_model(moved, UPLOAD, DB)
 
     def test_the_snapshot_check_and_the_runtime_agree(self):
-        """The 0.46.1 audit: the update took files the snapshot check refused (and the
-        other way round), so a later setup run or snapshot failed."""
+        """The update and the snapshot check take the same files; otherwise a later setup
+        run or snapshot fails."""
         import recovery_tools
 
         unconfined = copy.deepcopy(MODEL)
@@ -221,8 +225,8 @@ class ImmichComposeTests(unittest.TestCase):
         self.check(cache)
 
     def test_a_restore_tests_left_network_is_cleared_before_the_next(self):
-        """The audit of 0.46.2: a failed test left its network (neko-rt-<port>), and Docker
-        refused the next test's network of the same bridge name."""
+        """A network a failed restore test left (neko-rt-<port>) is cleared first, since Docker
+        refuses a second network of the same bridge name."""
         import recovery_tools
 
         calls = []
@@ -246,8 +250,8 @@ class ImmichComposeTests(unittest.TestCase):
             recovery_tools.clear_left_bridge(2284, run)
 
     def test_a_restore_test_clears_a_left_network_only_while_it_holds_the_lock(self):
-        """The review of 0.46.3: the clearing ran before the lock, so a second test started at
-        the same moment removed the first one's new network and containers (made, not yet
+        """Clearing happens only under the lock: otherwise a second test started at the same
+        moment could remove the first one's new network and containers (made, not yet
         started) as if a stopped test had left them."""
         import contextlib
         import socket
@@ -300,7 +304,7 @@ class ImmichComposeTests(unittest.TestCase):
 
 
 class ImmichReleaseTests(unittest.TestCase):
-    """Deep check 175, against a stand-in for GitHub's API: what setup does with each
+    """Against a stand-in for GitHub's API: what setup does with each
     answer its "latest release" lookup can get."""
 
     def answer(self, body):
@@ -312,9 +316,9 @@ class ImmichReleaseTests(unittest.TestCase):
         for body in (
             json.dumps({'tag_name': 'v2.4.0', 'prerelease': True}),  # as the monthly update refuses it
             json.dumps({'tag_name': 'v2.4.0', 'draft': True}),
-            json.dumps([{'tag_name': 'v2.3.1'}]),  # a list (the releases page) was a traceback
+            json.dumps([{'tag_name': 'v2.3.1'}]),  # a list (the releases page), not one release
             'null',
-            '<html>sign in to the network</html>',  # was "Expecting value: line 1 column 1"
+            '<html>sign in to the network</html>',  # a captive portal's page, not JSON
             '',
         ):
             with self.subTest(body=body[:30]), self.assertRaises(RuntimeError) as said:
@@ -325,9 +329,9 @@ class ImmichReleaseTests(unittest.TestCase):
 
 
 class ImmichFoldersAfterANewDriveTests(unittest.TestCase):
-    """T1-R6: after a dead HDD with the photos on it, Immich's database (on the SSD) still
-    knows its folders, but a photo restore brings back only `upload` and `library`, and
-    Immich never started again ("Failed to read (/data/encoded-video/.immich)")."""
+    """After a dead HDD with the photos on it, Immich's database (on the SSD) still knows
+    its folders, but a photo restore brings back only `upload` and `library`: setup makes
+    the others again, or Immich does not start ("Failed to read (/data/encoded-video/.immich)")."""
 
     OTHERS = ('thumbs', 'encoded-video', 'profile', 'backups')
 
@@ -358,7 +362,7 @@ class ImmichFoldersAfterANewDriveTests(unittest.TestCase):
                 self.assertTrue(folder.is_dir() and marker.is_file())
                 self.assertEqual(marker.read_bytes(), b'')
                 self.assertEqual(oct(folder.stat().st_mode & 0o7777), oct(0o750))  # as upload
-                # Its owner alone (Immich reads it as root); others get no access (SonarCloud S2612).
+                # Its owner alone (Immich reads it as root); others get no access.
                 self.assertEqual(oct(marker.stat().st_mode & 0o7777), oct(0o600))
                 for item in (folder, marker):
                     self.assertEqual((item.stat().st_uid, item.stat().st_gid), (upload.st_uid, upload.st_gid))

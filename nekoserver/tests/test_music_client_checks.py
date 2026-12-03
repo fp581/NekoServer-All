@@ -1,6 +1,6 @@
 """music_client: the music check reads its credential only from the SSD, and only talks to
-Navidrome on this server. SonarCloud asked (0.52.2) for both to be proved where they are
-used; these tests hold what a person sees to what it was before."""
+Navidrome on this server; both are proved where they are used, and what a person sees
+stays the same."""
 
 import json
 import os

@@ -186,8 +186,8 @@ def context_for(shown, fresh):
     """What to show with the question `shown`, given what the terminal said since the last
     answer (`fresh`). Asked again after a wrong answer, only the error is new, and the
     list to choose from was printed before the first ask: it is kept, with the error after
-    it (seen in the window on a VM: "Choose another one from the list" with no list). The
-    same words asking a new question come with a list of their own, and stand alone."""
+    it, so "Choose another one from the list" never shows without the list. The same
+    words asking a new question come with a list of their own, and stand alone."""
     if shown == _asked['text'] and len(fresh) <= RETRY_LINES:
         fresh = (_asked['context'] + [line for line in fresh if line not in _asked['context']])[-CONTEXT_LINES:]
     _asked.update(text=shown, context=fresh)
@@ -397,8 +397,7 @@ def run_program(script, args=()):
     """One of NekoServer's own programs (onboard.py, media-connect.py, music-setup.py)
     run inside this process, as `python3 script args` would run it. What it prints is
     the terminal's, and every question it asks goes the way setup's own do, so the
-    window asks it too. (Until 0.50.0 these ran as programs of their own, whose
-    questions reached only the terminal, and the window said "answer in the terminal".)
+    window asks it too (a separate process's questions would reach only the terminal).
     Returns its exit code: what it ended with, 1 for an error it did not handle (said
     in the terminal, as Python says it)."""
     import runpy
@@ -573,8 +572,7 @@ def own_prompts():
     before any other of NekoServer's files is loaded: input() and getpass() are the two
     functions above from then on. A function that takes `input` as a default when its
     file is loaded (`def ask(prompt=input)`) then holds this one, so its question
-    reaches the window whenever its file was loaded: before 0.50.0 that depended on the
-    file being loaded after the window started watching. Without a window watching
+    reaches the window no matter when its file was loaded. Without a window watching
     they ask the plain way."""
     builtins.input, getpass.getpass = asking_input, asking_getpass
 

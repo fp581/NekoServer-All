@@ -71,7 +71,7 @@ def checked_file(root, row, seen):
     with source.open('rb') as stream:
         if source.stat().st_size != row['size'] or hashlib.file_digest(stream, 'sha256').hexdigest() != checksum:
             raise RuntimeError('Music backup checksum mismatch')
-    # The file's date, in lists made since 0.51.3 (older ones restore with today's).
+    # The file's date, when the list has one (a file from an older list gets today's).
     mtime = row.get('mtime')
     if mtime is not None and type(mtime) is not int:
         raise RuntimeError('Invalid music date')
@@ -86,9 +86,9 @@ def restore_into(root, destination, verified):
     dest.mkdir(mode=0o700)
     # Every file is written through the folder made just now, opened once (its parent
     # may be writable by others): a folder swapped in at its path meanwhile gets no
-    # part of the copy, where writing each file by its path split the files between
-    # the two folders while the count said all were restored (the review of 0.47.9;
-    # monthly-recovery.py stages a snapshot the same way).
+    # part of the copy. Writing each file by its path could split the files between the
+    # two folders while the count said all were restored (monthly-recovery.py stages a
+    # snapshot the same way).
     folder = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         refused = copied_into(folder, verified)
@@ -142,8 +142,8 @@ def write_copy(folder, source, rel, checksum, mtime=None):
             except FileExistsError:
                 pass
     # Written out to the drive and read back from the drive itself, as every other restore
-    # does (review of 0.51.2: read straight after the write, Linux answered from its
-    # memory, so a drive that did not keep the bytes passed).
+    # does: read straight after the write, Linux would answer from its memory, and a drive
+    # that did not keep the bytes would pass.
     with source.open('rb') as inp:
         if copy_checked_into(inp, folder, str(rel), what=str(rel)) != checksum:
             os.unlink(str(rel), dir_fd=folder)
@@ -166,8 +166,8 @@ def main(argv=None):
     try:
         count = restore(args.backup, args.snapshot, args.destination)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        # Said in plain words, never as a traceback (seen on the loop drives of 0.51.2: a
-        # missing folder above the destination, and a name an exFAT drive refused).
+        # Said in plain words, never as a traceback (a missing folder above the destination,
+        # or a name an exFAT drive refused).
         print('The music backup was not fully restored: ' + failure_reason(exc), file=sys.stderr)
         if args.destination and not existed and os.path.lexists(args.destination):
             print(

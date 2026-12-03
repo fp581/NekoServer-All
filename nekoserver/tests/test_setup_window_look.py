@@ -1,4 +1,4 @@
-"""The setup window's look (0.50.0): nothing on the page moves when something is chosen
+"""The setup window's look: nothing on the page moves when something is chosen
 or a question comes and goes, measured in a real browser (headless Chrome, Chromium or
 Edge; skipped where none is installed), its Night / Lamplight switch, and the contrast
 of its text in both themes."""
@@ -55,7 +55,7 @@ CHOOSE = {
     'extras': [
         extra('media_movies', 'Movies and shows - Jellyfin', installs=0),
         extra('nextcloud', 'Personal files - Nextcloud'),
-        extra('tv', 'A TV connected to this PC', part='Optional extras', installs=6),
+        extra('tv', 'Steam on your TV', part='Optional extras', installs=6),
         extra('notifications', 'Send alerts to my phone', part='Optional extras'),
         extra(
             'network_storage',
@@ -231,21 +231,20 @@ class NothingMovesTests(unittest.TestCase):
         return json.loads(found.group(1).replace('&quot;', '"').replace('&amp;', '&'))
 
     def test_choosing_moves_nothing_on_the_choose_screen(self):
-        # 0.49.0: a card's title shared its row with the switch's caption, which went from
-        # "asked later" to "yes" (or from nothing to "no"), so the title rewrapped.
+        # A card's title must not share its row with the switch's caption, which changes
+        # from "asked later" to "yes" (or from nothing to "no") and would rewrap the title.
         for size in ('1180,480', '700,620'):
             with self.subTest(size=size):
                 measured = self.measure(CHOOSE, [], size)
-                # The setup review (S3): a description moved 22.5 px when its option was
-                # toggled. Each title, description, caption and switch is measured before and
-                # after every press, both ways.
+                # Each title, description, caption and switch is measured before and after
+                # every press, both ways: none may move when its option is toggled.
                 self.assertEqual(len(measured['presses']), 2 * len(CHOOSE['extras']))
                 self.assertTrue(all(measured['presses']), measured['presses'])
                 # The captions did change under the measuring (it measured a real toggle).
                 self.assertEqual(measured['captions'], ['yes', 'yes', 'yes', 'yes', 'no'])
 
     def test_sliding_a_steps_yes_moves_nothing_and_works_from_the_keyboard(self):
-        """0.50.0, item 13: the phone part's steps each have a sliding yes."""
+        """The phone part's steps each have a sliding yes."""
         part = {
             'form': 'part', 'fields': {'answer': '', 'done': ''}, 'asking': 'answer', 'title': 'Set up your phone',
             'question': 'Is your phone set up, and did an app open on mobile data?',
@@ -279,9 +278,8 @@ class NothingMovesTests(unittest.TestCase):
                     self.assertIn(['neko-part:Set up your phone:tailscale', 'yes'], measured['kept'])
 
     def test_the_finishing_page_keeps_to_a_narrow_window(self):
-        """Deep check plan 7: in a window 390 pixels wide each app's card on the finishing
-        page grew to its widest line, and its states, its address and its test's buttons
-        were cut off at the right edge."""
+        """In a window 390 pixels wide each app's card on the finishing page fits: its
+        states, its address and its test's buttons are not cut off at the right edge."""
         import finish_page
         import wizard
         from test_finish_window import CONFIG, SUMMARY
@@ -294,8 +292,8 @@ class NothingMovesTests(unittest.TestCase):
         self.assertEqual(measured['too_wide'], [])
 
     def test_a_second_run_says_nothing_changes_not_nothing_is_installed(self):
-        """1.0-rc T3-2: on a server set up already the window kept the page's first-install
-        words ("Nothing is installed yet") beside Continue and under the review's title."""
+        """On a server set up already the window replaces the first-install words ("Nothing
+        is installed yet") beside Continue and under the review's title."""
         import explanations
 
         review = {
@@ -311,8 +309,8 @@ class NothingMovesTests(unittest.TestCase):
         )
 
     def test_a_question_coming_and_going_moves_nothing(self):
-        # 0.49.0: the "needs an answer" strip pushed the page down when a question came, and
-        # the badge's words ("Working…", "Waiting for you") slid the progress bar sideways.
+        # The "needs an answer" strip must not push the page down when a question comes, nor
+        # the badge's words ("Working…", "Waiting for you") slide the progress bar sideways.
         for size in ('1180,480', '700,620'):
             with self.subTest(size=size):
                 states = self.measure(RUNNING, [RUNNING, QUESTION, RUNNING], size)['states']
@@ -329,7 +327,7 @@ class NothingMovesTests(unittest.TestCase):
 def colours(theme, look='neko'):
     """theme.css's colours in one theme of one look: light-dark(light, dark).
     Moonlit Neko's are the first block, Professional's (the look the window starts
-    with since 1.1.0) the block named for it."""
+    with) the block named for it."""
     css = (ROOT / 'dashboard/theme.css').read_text(encoding='utf-8')
     moonlit, professional = css.split(":root[data-neko-look='professional']")
     css = professional if look == 'professional' else moonlit
@@ -360,7 +358,7 @@ class ThemeTests(unittest.TestCase):
         html = (PAGE / 'index.html').read_text(encoding='utf-8')
         css = (PAGE / 'setup.css').read_text(encoding='utf-8')
         script = (PAGE / 'theme.js').read_text(encoding='utf-8')
-        # Dark, in the Professional look (1.1.0), named on the page itself: the first paint is its colours.
+        # Dark, in the Professional look, named on the page itself: the first paint is its colours.
         self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
         self.assertIn('id="theme-toggle"', html)
         self.assertIn('id="look-toggle"', html)  # the cat's colours are a press away
@@ -368,7 +366,7 @@ class ThemeTests(unittest.TestCase):
         # Set before the page is drawn: not deferred, and before setup.js.
         self.assertIn('<script src="static/theme.js"></script>', html)
         self.assertLess(html.index('static/theme.js'), html.index('static/setup.js'))
-        self.assertNotIn('light dark', css.split('}')[0])  # 0.49.0 followed the device only
+        self.assertNotIn('light dark', css.split('}')[0])  # not just the device's own light or dark
         self.assertIn("return theme === 'light' ? 'light' : 'dark';", script)  # anything else is Night
 
     def test_the_choice_is_remembered_only_where_the_browser_allows(self):
@@ -391,7 +389,7 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual(setup_gui.STATIC['theme.js'], ('theme.js', 'text/javascript; charset=utf-8'))
 
     def test_the_professional_look_reads_on_every_setup_surface_in_both_themes(self):
-        """1.1.0: the window starts in the Professional look. Its colours are the
+        """The window starts in the Professional look. Its colours are the
         dashboard's, promised at 4.5:1 there (theme.css); the window's own surfaces are
         held to the same."""
         for theme in ('light', 'dark'):

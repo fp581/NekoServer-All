@@ -4,6 +4,37 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.3
+
+The third release candidate: the family sharing features, system updates, the optional download VPN, SELinux support, tighter rights for every app, and a clean-up of code nothing needs any more.
+
+### Added
+- **Family Nest: the nest as its own Tailscale machine.** The backup service runs in a Tailscale machine of its own (`<server>-nest`), so a family member is shared that machine and reaches the backup service and nothing else of the server.
+- **Family Nest: more than one nest.** Your backups can go to up to four family members' servers, each with its own folders, times, restore points and Recovery Kit.
+- **Family Nest: bring back one file.** Look inside a restore point, folder by folder, and bring back a single file.
+- **Family Nest: "What *name* can see"** on the backup card, and **the person keeping the backups is told** on their dashboard and phone when a family member's backups stop for three days.
+- **The family library.** Films, shows and music shared with family members through a second Tailscale machine (`<server>-library`): their own logins, only the titles you choose (one by one, everything, or everything except some), requests through Seerr that you approve, a quality limit and a *Family picks* playlist.
+- **System updates.** Linux's own updates are installed by NekoServer: security fixes every week on the update night, everything else on the monthly night, never a new Linux version by itself. On Arch and other systems that update as a whole, only after a snapshot you can start from the boot menu.
+- **Downloads through a VPN (optional, off unless switched on).** qBittorrent's whole traffic and Prowlarr's searches can go through any provider's WireGuard or OpenVPN file, with a kill switch. See DOWNLOAD-VPN.md.
+- **Fedora, RHEL and openSUSE with SELinux enforcing.** Setup adds the file labels, ports, switches and small policy module NekoServer needs, instead of asking you to switch SELinux off; the uninstaller removes them again.
+
+### Changed
+- **Every app runs with the fewest rights it needs.** Containers drop their Linux capabilities (the few apps that need some get only those), Nextcloud and Immich run with no-new-privileges, qBittorrent sees only the downloads folders, Byparr sits on a network with Prowlarr alone, NekoServer's own services run sandboxed, and the alerts run as their own user.
+- Shared folders require SMB3 with signing; qBittorrent's UPnP is off; Samba and Caddy are installed only when they are used.
+- The home-address check (every five minutes) and the System tab's daily update check run in the background program, no longer in Python.
+- Clearer words in setup and on the dashboard, and the guides call the two sides of Family Nest by their role.
+- Release downloads leave out the tests, lab tools and documentation pictures (14.6 MB to 10.2 MB), and the dashboard's cat animations are a fifth of their size (6.3 MB to 1.1 MB).
+- The TV option is now called "Steam on your TV", no longer needs Movies and shows, and asks whether Steam starts in Big Picture.
+
+### Fixed
+- **Family Nest starts on a server upgraded from rc.2.** Setup took the nest's own older container for another program on its port and refused to start it.
+- **A settings file without a photo backup schedule gets the weekly one everywhere.** The dashboard's settings, the setup window and the job check took it for the old daily schedule.
+- A Family Nest restore onto a system with SELinux no longer reports every file as an error.
+- Image downloads are tried again when the registry drops the connection.
+
+### Removed
+- Code that only helped servers older than 1.2.0, three background-program commands nothing started (`archive`, `copy`, `database`), and backup-card code nothing used.
+
 ## v2.0.0-rc.2
 
 The second release candidate: what 1.2.8 brought, and the two problems the rc.1 soak found. Nothing else new.

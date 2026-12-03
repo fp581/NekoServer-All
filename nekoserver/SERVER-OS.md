@@ -75,6 +75,32 @@ Linux uses spare RAM for page cache and reclaims it when needed. Low *free* RAM 
 
 The module does not install a cache-flushing timer, arbitrary swappiness tuning, automatic app restarts or guessed per-container RAM caps. Existing swap/zram settings remain intact. A genuinely leaking application, too many workloads or large app databases can still exhaust RAM: inspect process/container usage and swap activity, then fix or limit the specific workload. Cache flushing does not repair an application leak and can cause unnecessary I/O.
 
+### SELinux (Fedora, RHEL, openSUSE)
+
+SELinux may stay enforcing. Where it is on (enforcing or permissive), setup's first step (`system`, in `selinux_policy.py`) adds what NekoServer's services need, before any of them starts. It installs `checkpolicy` and `policycoreutils-python-utils` for the tools, and adds only what is not there yet, so later runs take a second or two. Everything it adds is recorded in `/etc/nekoserver-os/selinux.json`; the uninstaller removes exactly that (`semodule -r`, `semanage ... -d`, the switches back off) and leaves SELinux itself as it was.
+
+- **File labels.** NekoServer's runtime copies (`<apps drive>/installer/guards/v<release>/`, `<apps drive>/installer/runtime/v<release>/` and `/usr/local/lib/nekoserver-*/v<release>/`) are labelled `bin_t`, like any program in `/usr/local/bin`. systemd then starts them as `unconfined_service_t`, the domain Fedora gives every service that has no policy of its own (NekoServer's Python services run that way already). On the apps drive they would otherwise be `var_lib_t`, which systemd may not run. The home gateway's state folder (`<apps drive>/gateway/caddy-state`) gets Caddy's own label, `httpd_var_lib_t`, as `/var/lib/caddy` has. When the apps drive is a folder of the system disk (`/var/lib/nekoserver/apps`), its labels are given for that path too, so a relabel of the whole disk keeps them. A copy written later (a new release) gets its label at once (`restorecon`).
+- **Port labels.** The home gateway's ports, 8442-8447 and 8450-8499 (and any chosen in `"lan_ports"`), are `http_port_t`, so Caddy may listen on them. OpenRGB's port, 6742, is `systemd_socket_proxyd_port_t`, so the lighting link (systemd-socket-proxyd) may connect to it. A port that already has another label is left as it is, and the setup log says so.
+- **Switches**, each only when its step is set up: `httpd_can_network_connect` for the home gateway (Caddy passes each request on to the app's own port; the standard switch for a reverse proxy) and `samba_export_all_rw` for the shared folders (Samba shares folders it did not create: your media, photos and files). A switch that was on already stays yours: the uninstaller does not turn it off.
+- **A policy module, `nekoserver`**, for what no label or switch covers. It is built on this PC from the text in `selinux_policy.MODULE_TE` (`checkmodule`, `semodule_package`) and installed with `semodule -i`. Its rules: systemd may start the lighting link in its own domain with `NoNewPrivileges=yes`, and the link may write to the journal and look at its own process and namespace files; systemd may mount over Docker's socket (`InaccessiblePaths=/run/docker.sock` in NekoServer's services and the home gateway's); and, for a runtime copy that still runs as `init_t` (one whose label is not `bin_t` yet), the lighting control service may connect to the link's socket, the `ip` and `docker` commands it runs keep their own domains under `NoNewPrivileges=yes`, and the Family Nest client may reach its backup server's port (8765, `lirc_port_t`). Rules whose types come from a package that may be missing (container-selinux) are optional blocks.
+
+**Docker and the apps' folders.** Docker is left as Docker CE installs it: it does not label containers for SELinux (`"selinux-enabled"` is off unless someone turns it on), so the apps read their folders through plain bind mounts, as on every other Linux. NekoServer does not add `:z` to its binds: that would relabel your media, photos and shared folders each time a container starts, and take them away from Samba, which shares the same folders. When Docker has been told to label containers (`"selinux-enabled": true` in `/etc/docker/daemon.json`, or `--selinux-enabled` on its command line), setup stops and says so, because the apps could not read their folders.
+
+To look:
+
+```bash
+getenforce
+sudo semodule -l | grep nekoserver
+sudo semanage fcontext -l -C
+sudo semanage port -l -C
+getsebool httpd_can_network_connect samba_export_all_rw
+ls -Z /srv/nekoserver/installer/runtime/v*/nekoserver-runtime    # system_u:object_r:bin_t:s0
+ps -eZ | grep nekoserver-runtime                                 # unconfined_service_t
+sudo ausearch -m AVC -ts boot                                    # what SELinux refused since the start
+```
+
+SELinux on any other family (Debian with SELinux, say) is not set up: setup stops while it is enforcing there.
+
 ### Acceptance and reversal
 
 ```bash

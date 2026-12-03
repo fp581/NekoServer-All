@@ -1,4 +1,4 @@
-"""1.1.0, the Themes page: the colours of every theme added for the Professional layout are
+"""The Themes page: the colours of every theme added for the Professional layout are
 measured as Professional's own are (tests/test_professional_theme.py), in both schemes, and
 each theme the page offers has its colours and a picture of itself."""
 
@@ -99,8 +99,8 @@ class ThemeListTests(unittest.TestCase):
 
 class ServiceTests(unittest.TestCase):
     def test_the_dashboards_service_is_started_with_options_its_program_takes(self):
-        """Seen on a real server while this was made: the service was given --prefs, the
-        program did not know the option, and the dashboard did not come up at all."""
+        """Every option the service is given (such as --prefs) is one the program knows;
+        otherwise the dashboard does not come up at all."""
         import sys
 
         sys.path.insert(0, str(ROOT))
@@ -140,10 +140,9 @@ class RememberedTests(unittest.TestCase):
         self.assertFalse(unknown)  # a theme this release does not have is left alone
 
     def test_only_the_choice_made_is_sent_and_one_not_sent_is_sent_later(self):
-        """From a review of 1.1.0: every request sent all four choices, so a second device
-        that only switched to light sent its own theme over the one chosen on the first;
-        and a choice made while the server could not be reached was undone at the next
-        load, by what the server still had."""
+        """Only the choice made is sent, so a second device that only switches to light does
+        not send its own theme over the one chosen on the first; and a choice made while
+        the server cannot be reached is sent later, not undone at the next load."""
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("void keepPreferences(['theme']);", source)  # the switch at the top
         self.assertIn('void keepPreferences([key]);', source)  # a choice in Settings

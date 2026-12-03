@@ -291,8 +291,8 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(said.count('Type a number from 0 to 2, or press Enter.'), 2)
 
     def test_enter_is_said_to_do_one_thing(self):
-        """Hyper-V check K2: with the first page's switch on, the list said "0) No assistant
-        (press Enter)" and the line under it "Enter alone keeps qwen3.5:2b-q4_K_M"."""
+        """Enter is said to do one thing: with the first page's switch on it takes the recommended
+        model, and "0) No assistant" is not also marked "(press Enter)"."""
         for wanted, enter_takes in ((True, 'qwen3.5:2b-q4_K_M'), (False, 'no assistant')):
             said, asked = [], []
             with self.subTest(wanted=wanted):
@@ -406,9 +406,9 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(assistant.memory_now('/nonexistent/meminfo'), (0, 0))
 
     def test_the_trial_vm_has_no_room(self):
-        """The 0.49.0 trial: 6 GB with the other apps using 4.5 of it. Limits worked out
-        from the total memory added up to more than was free, and the server stalled
-        while the model loaded. Now there is no room, so no assistant."""
+        """6 GB with the other apps using 4.5 of it: no room, so no assistant. Limits worked out
+        from the total memory would add up to more than is free and stall the server while the
+        model loads."""
         room = assistant.memory_for_model(5.8, 1.5)
         self.assertEqual(assistant.fits(room), [])
         with self.assertRaises(assistant.NotHere):
@@ -419,8 +419,8 @@ class MemoryTests(unittest.TestCase):
         self.assertAlmostEqual(assistant.memory_for_model(8, 7), 7 - 2)
 
     def test_page_cache_counts_as_free(self):
-        """Gate run B: a 3 GB server said "0.0 GB free with your apps running". The figure
-        is MemAvailable (the page cache Linux gives back counts as free), never MemFree."""
+        """Free memory is MemAvailable (the page cache Linux gives back counts as free), never
+        MemFree, which reads "0.0 GB free" on a small server."""
         with tempfile.NamedTemporaryFile('w', suffix='meminfo') as f:
             f.write('MemTotal: 2936012 kB\nMemFree: 104857 kB\nMemAvailable: 1677721 kB\nCached: 1400000 kB\n')
             f.flush()
@@ -432,8 +432,8 @@ class MemoryTests(unittest.TestCase):
         self.assertNotIn('MemFree', source)
 
     def test_the_message_says_the_free_memory_and_the_reserve_apart(self):
-        """The same server: 1.6 GB free, 2 GB kept for the apps, so nothing is left. Each
-        number is said, so "0.0" no longer reads as a wrong measurement."""
+        """1.6 GB free, 2 GB kept for the apps, so nothing is left. Each number is said, so "0.0"
+        does not read as a wrong measurement."""
         total, available = 2.8, 1.6
         room = assistant.memory_for_model(total, available)
         said = assistant.not_enough(total, room, 3)
@@ -464,9 +464,8 @@ class MemoryTests(unittest.TestCase):
             self.assertEqual(assistant.own_use_gib(config, run=broken), 0)
 
     def test_on_a_first_install_the_memory_is_measured_once_the_apps_settle(self):
-        """Hyper-V check K7: on an 8 GB PC the first install measured 4.6 GB free right after
-        Immich started (2.6 GB left for a model of 3 GB: "not available"), and a minute later
-        5.4 GB was free. The review had promised "Which AI model to use"."""
+        """On a first install free memory is measured once it settles: right after Immich starts it
+        reads lower than a minute later, and a model that fits would be called not available."""
         readings = iter([(8, 4.6), (8, 4.9), (8, 5.4), (8, 5.2)])
         slept, said, now = [], [], [0]
 
@@ -498,9 +497,9 @@ class MemoryTests(unittest.TestCase):
         ready.install.assert_called_once()
 
     def test_a_later_run_measures_once_and_waits_for_nothing(self):
-        """Review of 22cf801: on a PC where the apps have run for days (Photos set up by an
-        earlier run), nothing settles, so the step must not wait 3 minutes to say the same.
-        Music left as needs_setup (its listener not finished yet) is running too."""
+        """On a PC where the apps have run for days, nothing settles, so the step does not wait 3
+        minutes to say the same. Music left as needs_setup (its listener not finished yet) is
+        running too."""
         for step, status in (('photos', 'success'), ('music', 'needs_setup')):
             with self.subTest(step=step, status=status):
                 ctx = context({'assistant': {'wanted': True}})

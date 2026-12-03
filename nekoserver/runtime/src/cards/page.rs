@@ -117,7 +117,7 @@ pub fn judge(drive: &Drive, mount: &Path, cfg: &Value, set: Option<&(String, Str
         }
         // Every set has the same name, so the card's number and the day its set was made
         // tell it apart: most often this server's own card from before the server was set
-        // up again (T2b-04).
+        // up again.
         Ok(Some(id)) => {
             let made = id
                 .created_at
@@ -407,7 +407,7 @@ mod tests {
         let Verdict::Refused(why) = judge(&drive(&card), &card, &cfg, Some(&theirs)) else {
             panic!()
         };
-        // T2b-04: every set has the same name, so the words say which card it is, when
+        // Every set has the same name, so the words say which card it is, when
         // its set was made, and that its files can still be restored.
         let made = drives::identity_at(&card).unwrap().unwrap().created_at;
         assert!(why.starts_with("This is card 1 of a backup set "), "{why}");
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(too_small(32 << 30, 64 << 30, 4096), None);
     }
 
-    /// T2b-04 (0.52.3): a card of an earlier set is offered back ("older_set", with its
+    /// A card of an earlier set is offered back ("older_set", with its
     /// number and the day its set was made) only while the server's own set has no card.
     #[test]
     fn a_card_of_an_earlier_set_is_offered_back_only_while_the_server_has_no_card() {

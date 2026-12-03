@@ -214,7 +214,7 @@ impl Nest {
 }
 
 fn common_write_invite(place: &Place, invite: &Invite) {
-    crate::common::atomic_json(&place.private().join("client.json"), &invite.to_value()).unwrap();
+    crate::common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
 }
 
 fn client_can_open(place: &Place, invite: &Invite) -> bool {

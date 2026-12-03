@@ -2,8 +2,8 @@
 //!
 //! Before anything: reconcile, and refuse a source root that lies on the card. Then each
 //! candidate in order: a normal run trusts size, modification time and status-change time
-//! against the newest archived version with a healthy copy (the user's decision of
-//! 2026-11-11, Q5); a file that looks new or changed is hashed first, and copied only when
+//! against the newest archived version with a healthy copy (a deliberate choice: an
+//! unchanged-looking file is not read); a file that looks new or changed is hashed first, and copied only when
 //! its content is not already archived with a healthy copy. Whole files only: a file that
 //! does not fit now waits for the next card while smaller ones go on; one that no card
 //! like this can hold is named as needing larger media.
@@ -251,7 +251,7 @@ impl Run<'_> {
         };
         for attempt in 1..=ATTEMPTS {
             match commit::commit_file(self.vol, self.cat, &job, self.hook) {
-                Ok(Outcome::Committed { record, .. }) => {
+                Ok(Outcome::Committed { record }) => {
                     result.committed.push(record.txn().record_id.clone());
                     return Flow::Go;
                 }

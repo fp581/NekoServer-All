@@ -1,6 +1,5 @@
-"""0.50.0, item 9: "If the user asks you to make the password, then you ask him to log in
-afterwards, how will the user know the passwords?" Every step that asks the person to sign
-in to an app offers "Show login": in the terminal on the screen alone, in the setup window
+"""A person whose passwords were made for them must still be able to sign in: every step
+that asks the person to sign in to an app offers "Show login": in the terminal on the screen alone, in the setup window
 as a button that fetches the login when pressed. A login shown this way is in no log, no
 event and no report."""
 
@@ -220,7 +219,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(
             login, {'ok': True, 'username': 'neko_ab12', 'password': PLANTED}
-        )  # no QR code of the password (1.0.1)
+        )  # no QR code of the password
         # Asked for and gone: it is in no event, and not in what the window polls.
         events = json.dumps([{k: v for k, v in e.items() if k != 'at'} for e in setup_progress.events()])
         with self.browser.open(self.window.url + 'api/state', timeout=5) as response:
@@ -295,20 +294,19 @@ class StepTests(unittest.TestCase):
         self.assertNotIn('pending with Ctrl+C', by_title['Finish Jellyfin administrator'][1])
         self.assertIn('for later with Ctrl+D', by_title['Finish Jellyfin administrator'][1])
         self.assertIn('choose c when it asks about this app', by_title['Finish Jellyfin administrator'][1])
-        # The phone is one part (0.50.0): each of its steps names the login it means.
+        # The phone is one part: each of its steps names the login it means.
         [(title, steps)] = parts
         self.assertEqual(title, 'Use your apps away from home')
         logins = {step['title']: step.get('logins', []) for step in steps}
         self.assertEqual(logins['Jellyfin: movies and shows'], ['jellyfin'])
-        # Navidrome's login on the phone is the one this server gives the person (item 11).
+        # Navidrome's login on the phone is the one this server gives the person.
         self.assertEqual(logins['Navidrome: music'], ['navidrome_listener'])
         self.assertEqual(logins['Tailscale on the phone'], [])
 
     def test_an_app_that_never_started_is_not_sent_to_the_browser(self):
-        # The films' step failed (a port another program holds, a download cut off), and
-        # the accounts step then said "identity check did not match" of Jellyfin and asked
-        # the person to finish it in the browser, at an address where nothing ran, until
-        # Ctrl+D: seen in the Ubuntu 24.04 lab, for each of eleven apps.
+        # An app whose own step failed (a port another program holds, a download cut off) is
+        # not running: the accounts step does not say "identity check did not match" of it
+        # or send the person to a browser address where nothing runs.
         import account_setup
         from modules import accounts
 
@@ -333,7 +331,7 @@ class StepTests(unittest.TestCase):
             self.assertNotIn('identity', line)
             self.assertIn('once Jellyfin administrator answers', line)
             # Nothing was refused: the next run does not ask "did not take the saved login.
-            # What now?" of an app that never ran (seen for eleven apps in the lab).
+            # What now?" of an app that never ran.
             self.assertNotIn(mock.call(config, 'jellyfin', state='needs_setup'), updated.call_args_list)
             # Immich's step stopped before its Compose file was written (its release could
             # not be looked up): not running either, not "identity check did not match".

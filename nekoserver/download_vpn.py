@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Downloads through a VPN (DOWNLOAD-VPN.md).
+
+Off unless switched on: on setup's first page ("Downloads through a VPN", offered with the
+download apps), or on the dashboard's Apps page. Switched on, qBittorrent runs inside the
+network of gluetun, a VPN container beside it in qBittorrent's own Compose project
+(compose/gluetun.yaml, put there by modules/media.py): all of qBittorrent's traffic goes
+through the VPN, and while the VPN is down gluetun's firewall lets none of it out (the
+kill switch). Prowlarr's searches go through gluetun's HTTP proxy (Prowlarr's own proxy
+setting, set here). Jellyfin, Immich, Nextcloud, Seerr, Sonarr, Radarr, Lidarr and the
+dashboard are left as they are.
+
+Any provider's standard WireGuard (.conf) or OpenVPN (.ovpn) file works. It is checked and
+kept by the runtime (download_vpn.rs, `nekoserver-runtime download-vpn`, the same rules
+as the dashboard's), root-only, in the app SSD's secrets; never in my-config.json.
+
+Where it stands: "download_vpn" under "media" in the settings is setup's answer; the
+dashboard's switch (choice.json beside the file) wins over it, as the release channel's
+does, until the first page is answered again.
+
+`download_vpn.py apply --config <settings>`: run by nekoserver-download-vpn.service once
+the dashboard changed something: qBittorrent's Compose project set up again with or
+without the VPN, Prowlarr's proxy set or taken away, and what was done written down
+(reports/download-vpn.json) for the dashboard.
+"""
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from neko_common import (
+    SHARED,
+    app_port,
+    atomic_json,
+    checked_settings,
+    default_settings,
+    local_opener,
+    media_group,
+    media_services,
+    read_settings,
+    safe_path,
+)
+
+FACTS = SHARED['download_vpn']
+SECTION, KEY = 'media', 'download_vpn'
+# The VPN file's name in the secrets, by kind (modules/media.py binds it for gluetun).
+KINDS = {'wireguard': FACTS['wireguard'], 'openvpn': FACTS['openvpn']}
+PROXY_PORT = FACTS['proxy_port']
+# Prowlarr reaches gluetun by its service name on the apps' network.
+PROXY_HOST = 'gluetun'
+# What Prowlarr asks without the proxy: the apps it talks to on this server (by their
+# names on the apps' network), and this PC itself.
+PROXY_BYPASS = 'localhost,127.0.0.1,byparr,sonarr,radarr,lidarr,qbittorrent'
+
+
+def folder(data):
+    return safe_path(Path(data) / FACTS['folder'])
+
+
+def kept(data):
+    """The kind of VPN file kept ('wireguard' or 'openvpn'), or None."""
+    for kind, name in KINDS.items():
+        path = folder(data) / name
+        if path.is_file() and not path.is_symlink():
+            return kind
+    return None
+
+
+def has_login(data):
+    """An OpenVPN login is kept beside the file."""
+    return all((folder(data) / FACTS[key]).is_file() for key in ('user', 'password'))
+
+
+def dashboard_choice(data):
+    """The dashboard's switch (True or False), or None when it was never used."""
+    try:
+        value = json.loads((folder(data) / FACTS['choice']).read_text(encoding='utf-8'))
+    except (OSError, ValueError, RuntimeError):
+        return None
+    on = value.get('on') if isinstance(value, dict) else None
+    return on if isinstance(on, bool) else None
+
+
+def setting(config):
+    """Setup's answer: "download_vpn" under "media" (off unless true)."""
+    section = config.get(SECTION)
+    return isinstance(section, dict) and section.get(KEY) is True
+
+
+def wanted(config, data=None):
+    """Downloads through a VPN is switched on (the dashboard's switch first), and there is
+    something to download with: the download apps are on and qBittorrent is one of them."""
+    if not media_group(config, 'downloads') or 'qbittorrent' not in media_services(config):
+        return False
+    choice = dashboard_choice(data) if data is not None else None
+    return choice if choice is not None else setting(config)
+
+
+def forget_dashboard_choice(config):
+    """The first page answered again: setup's answer counts from now on, so the dashboard's
+    switch is taken away (when the app SSD is there to hold one)."""
+    try:
+        (folder(config['data_mount']) / FACTS['choice']).unlink(missing_ok=True)
+    except (OSError, KeyError, RuntimeError, TypeError):
+        pass
+
+
+def choose(data, on):
+    """The switch kept as the dashboard keeps it (download_vpn.rs choose)."""
+    target = folder(data)
+    for made in (target.parent, target):  # the SSD's secrets, root's only, as the runtime makes them
+        made.mkdir(mode=0o700, exist_ok=True)
+    atomic_json(target / FACTS['choice'], {'format': 'neko-download-vpn-choice-v1', 'on': on, 'chosen_at': time.time()})
+
+
+# ---- setup's question --------------------------------------------------------------------
+
+
+def keep_file(config, path, login=None, ask_runtime=None):
+    """The VPN file at `path` (and its login: (user, password)) checked and kept by the
+    runtime, with the dashboard's own rules: (kind, None) or (None, why it was refused)."""
+    import native_runtime
+
+    project = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(prefix='neko-vpn-') as work:
+        settings = Path(work) / 'settings.json'
+        settings.write_text(json.dumps(native_runtime.storage_config(config)))
+        args = ['download-vpn', '--config', str(settings), '--file', str(path)]
+        if login is not None:
+            both = Path(work) / 'login'
+            both.touch(mode=0o600)
+            both.write_text(f'{login[0]}\n{login[1]}\n')
+            args += ['--login', str(both)]
+        code, said = (ask_runtime or native_runtime.ask_runtime)(project, config, args)
+    if code != 0:
+        return None, native_runtime.reason_of(said, 'the file could not be kept')
+    return said.strip().splitlines()[-1], None
+
+
+def needs_login(path):
+    """The OpenVPN file asks for a username and password (auth-user-pass)."""
+    try:
+        lines = Path(path).read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return False
+    return any(line.split()[:1] == ['auth-user-pass'] for line in lines)
+
+
+def ask_login(path, ask):
+    """The OpenVPN login the file at path needs, asked for, or None when it needs none."""
+    if not needs_login(path):
+        return None
+    return ((ask('vpn_user') or '').strip(), ask('vpn_password', secret=True) or '')
+
+
+def offer_file(config, log, keep, path, login):
+    """Keeps the file at path when it is a usable VPN file, and returns its kind, or None when it is not taken."""
+    kind, why = keep(config, path, login)
+    if kind:
+        log(f'Downloads through a VPN: your {"WireGuard" if kind == "wireguard" else "OpenVPN"} file is kept')
+        return kind
+    log(f'Downloads through a VPN: that file was not taken. {why}')
+    return None
+
+
+def ask_for_file(config, log, ask=None, keep=None):
+    """Asked during setup's media step while the VPN is on and no file is kept yet: the
+    file's place (and an OpenVPN login), until one is kept or the question is skipped.
+    Returns the kind kept, or None (skipped)."""
+    import getpass
+
+    import questions
+
+    ask = ask or (lambda key, secret=False: questions.ask(key, getpass.getpass if secret else input))
+    keep = keep or keep_file
+    while True:
+        try:
+            answer = (ask('vpn_file') or '').strip()
+            if not answer:
+                return None
+            path = Path(answer).expanduser()
+            if not path.is_file():
+                log(f'Downloads through a VPN: there is no file at {path}. Give the place of the file you downloaded.')
+                continue
+            login = ask_login(path, ask)
+        except EOFError:
+            return None
+        kind = offer_file(config, log, keep, path, login)
+        if kind:
+            return kind
+
+
+def for_setup(config, log, interactive=None, asked=None):
+    """The VPN for setup's media step: the kind of file qBittorrent's project is set up
+    with, or None (off). Switched on without a file, the file is asked for at a terminal;
+    left without one, the VPN is switched off (the dashboard's switch says so too) rather
+    than left waiting with qBittorrent stopped."""
+    data = config['data_mount']
+    if not wanted(config, data):
+        return None
+    have = kept(data)
+    if have is None and (sys.stdin.isatty() if interactive is None else interactive):
+        have = (asked or ask_for_file)(config, log)
+    if have is None:
+        choose(data, False)
+        log(
+            'Downloads through a VPN: no VPN file was given, so it stays off and qBittorrent downloads from your '
+            "home address. Add the file on the dashboard's Apps page (the Downloads through a VPN card) to switch it on."
+        )
+        return None
+    return have
+
+
+# ---- Prowlarr's proxy ---------------------------------------------------------------------
+
+
+def prowlarr_key(data):
+    import p2p_stream
+
+    return p2p_stream.prowlarr_key(data)
+
+
+def host_settings(key, method='GET', body=None, opener=None):
+    """Prowlarr's General settings (its API's config/host), read or saved whole."""
+    url = f'http://127.0.0.1:{app_port("prowlarr")}/api/v1/config/host'
+    if method == 'PUT':
+        url += f'/{body["id"]}'
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode() if body is not None else None,
+        method=method,
+        headers={'X-Api-Key': key, 'Content-Type': 'application/json', 'Accept': 'application/json'},
+    )
+    with (opener or local_opener(seconds=30)).open(request, timeout=30) as response:
+        return json.loads(response.read(1_000_000) or b'{}')
+
+
+def ours(current):
+    """Prowlarr's proxy is the one NekoServer sets: gluetun's."""
+    return current.get('proxyHostname') == PROXY_HOST and current.get('proxyPort') == PROXY_PORT
+
+
+def proxy_settings(current, on):
+    """Prowlarr's settings with the VPN's proxy put in (`on`), or taken out again; None when
+    nothing is to change (a proxy of your own is never replaced or taken away)."""
+    if on:
+        if current.get('proxyEnabled') and not ours(current):
+            return None
+        wanted_values = {
+            'proxyEnabled': True,
+            'proxyType': 'http',
+            'proxyHostname': PROXY_HOST,
+            'proxyPort': PROXY_PORT,
+            'proxyUsername': '',
+            'proxyPassword': '',
+            'proxyBypassFilter': PROXY_BYPASS,
+            'proxyBypassLocalAddresses': True,
+        }
+    else:
+        if not ours(current):
+            return None
+        wanted_values = {'proxyEnabled': False, 'proxyHostname': '', 'proxyBypassFilter': ''}
+    if all(current.get(k) == v for k, v in wanted_values.items()):
+        return None
+    return {**current, **wanted_values}
+
+
+def prowlarr_proxy(config, on, log=print, opener=None):
+    """Prowlarr's searches sent through the VPN's proxy (on) or not (off). Returns what
+    to say about it; nothing is raised: downloads go through the VPN either way."""
+    if 'prowlarr' not in media_services(config):
+        return ''
+    key = prowlarr_key(config['data_mount'])
+    if not key:
+        return 'Prowlarr is not set up yet, so its searches are sent through the VPN once setup has connected it'
+    try:
+        current = host_settings(key, opener=opener)
+        changed = proxy_settings(current, on)
+        if changed is None:
+            if on and current.get('proxyEnabled') and not ours(current):
+                return 'Prowlarr has a proxy of your own, which is left as it is: its searches do not use the VPN'
+            return ''
+        host_settings(key, 'PUT', changed, opener=opener)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+        return 'Prowlarr could not be changed now; setup tries again when it next runs'
+    log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
+    return ''
+
+
+# ---- what was set up ----------------------------------------------------------------------
+
+
+def streaming_on(config):
+    """Streaming in Jellyfin (P2P Stream) is part of this server (p2p_stream.py)."""
+    onboarding = config.get('onboarding') if isinstance(config.get('onboarding'), dict) else {}
+    return 'jellyfin' in media_services(config) and onboarding.get('streaming', True) is not False
+
+
+def deployed(data):
+    """qBittorrent was last set up behind the VPN (the report below says so)."""
+    try:
+        value = json.loads(safe_path(Path(data) / FACTS['report']).read_text(encoding='utf-8'))
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return isinstance(value, dict) and value.get('on') is True
+
+
+def report(config, on, message=''):
+    """What was set up, for the dashboard's card (download_vpn.rs reading)."""
+    data = config['data_mount']
+    atomic_json(
+        safe_path(Path(data) / FACTS['report']),
+        {
+            'format': 'neko-download-vpn-v1',
+            'on': on,
+            'wanted': wanted(config, data),
+            'kind': kept(data) if on else None,
+            'applied_at': time.time(),
+            'streaming': streaming_on(config),
+            'message': message,
+        },
+    )
+
+
+class Step:
+    """What modules/media.py's deploy needs of setup's step context."""
+
+    def __init__(self, config, log):
+        self.config, self.log, self.apply = config, log, True
+
+
+def apply(config, log=print):
+    """The dashboard's change set up: qBittorrent's project again, with the VPN when it is
+    switched on and a file is kept (or without it), then Prowlarr's proxy. Returns 0, or 1
+    when qBittorrent could not be set up (said in the report)."""
+    from modules import media
+    from recovery_tools import lock
+
+    data = config['data_mount']
+    if 'qbittorrent' not in media_services(config):
+        report(config, False, 'qBittorrent is not one of the apps on this server.')
+        return 0
+    vpn = kept(data) if wanted(config, data) else None
+    with lock(config):
+        try:
+            media.redeploy(Step(config, log), 'qbittorrent', vpn)
+        except RuntimeError as exc:
+            report(config, False, f'qBittorrent could not be set up: {exc}')
+            log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+            return 1
+    said = prowlarr_proxy(config, vpn is not None, log)
+    report(config, vpn is not None, said)
+    log('Downloads through a VPN: ' + ('on' if vpn else 'off'))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Downloads through a VPN (DOWNLOAD-VPN.md)')
+    parser.add_argument('action', choices=['apply'])
+    parser.add_argument('--config', type=checked_settings, default=default_settings(Path(__file__).resolve().parent))
+    args = parser.parse_args(argv)
+    return apply(read_settings(args.config))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

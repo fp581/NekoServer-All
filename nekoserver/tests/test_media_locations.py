@@ -250,7 +250,7 @@ def tree(folder):
 
 
 class CopyProgressTests(unittest.TestCase):
-    """The owner's decision 3 on PR 89: "Copy into the library" shows how far it is."""
+    """The page's "Copy into the library" shows how far the copy has got."""
 
     def test_the_import_says_files_and_bytes_done_after_each_file(self):
         with tempfile.TemporaryDirectory() as top:
@@ -315,8 +315,8 @@ class GuideTests(unittest.TestCase):
 
 class RequestPathTests(unittest.TestCase):
     def test_only_a_json_request_is_read_and_its_folder_is_where_it_really_is(self):
-        """SonarCloud on PR 89: the request's path comes from the command line, and the
-        lock and the result are written beside it."""
+        """The request's path comes from the command line, and the lock and the result are
+        written beside it."""
         with self.assertRaises(SystemExit) as caught:
             media_locations.run('/nowhere/my-config.json', '/etc/passwd')
         self.assertIn('must be a .json file', str(caught.exception))
@@ -406,9 +406,9 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('full path', odd['message'])
 
     def test_settings_that_could_not_be_saved_in_one_copy_are_changed_in_neither(self):
-        """Review of 0.52: setup's own copy was saved first; when the copy on the SSD then
-        could not be, the page said "nothing was changed", and the next setup run made the
-        change from the copy that had it."""
+        """When the copy of the settings on the SSD cannot be saved, neither copy changes:
+        otherwise the page says "nothing was changed" and the next setup run makes the
+        change anyway from the copy that has it."""
         import installer
 
         saved = installer.atomic_json
@@ -427,8 +427,8 @@ class MediaFoldersTests(unittest.TestCase):
             self.assertEqual(which.read_bytes(), content, which)
 
     def test_a_folder_inside_or_around_a_connected_one_is_refused(self):
-        # Deep check 836: the NAS share connected after its films folder (or a film's
-        # folder after the films) was bound on its own too, so every film showed twice.
+        # A folder inside one already connected (or around it) is refused: bound on its
+        # own too, every film in it would show twice.
         self.add(downloads=False)
         before = self.pc.settings()
         words = {'other': str(self.pc.films), 'other_words': 'films'}
@@ -446,10 +446,9 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(self.add(self.pc.shows, kind='tv', downloads=False)['state'], 'done')
 
     def test_a_share_that_does_not_answer_is_refused_without_waiting_for_it(self):
-        # A share that stopped answering holds every look at its folders. Seen for real
-        # (a FUSE share whose server never answered): the run waited in the kernel for
-        # good, holding the lock the nightly backups take, and the page said "Working on
-        # it" until the PC was restarted. Each look is asked of a child with a time limit.
+        # A share that stopped answering holds every look at its folders, so the run would
+        # wait in the kernel for good, holding the lock the nightly backups take. Each look
+        # is asked of a child with a time limit.
         self.add(downloads=False)
         looked = []
 
@@ -488,8 +487,8 @@ class MediaFoldersTests(unittest.TestCase):
         return [big / name for name in names]
 
     def settings_of_0_51_3(self):
-        """The films used in place (read-only) and a folder only for new films, saved as
-        0.51.3 saved them (no "slot"), and connected. Returns that folder."""
+        """The films used in place (read-only) and a folder only for new films, saved in
+        the older form without a "slot", and connected. Returns that folder."""
         (new,) = self.big_drive('new-films')
         self.add(downloads=False)
         old = {'mount': str(self.pc.top / 'big'), 'share': '/dev/sdd1', 'fstype': 'ext4'}
@@ -502,8 +501,8 @@ class MediaFoldersTests(unittest.TestCase):
         return new
 
     def test_settings_saved_by_0_51_3_are_shown_and_kept_as_they_were(self):
-        # 0.51.3 saved one folder used where it is and one only for new downloads, with no
-        # "slot": they are where 0.51.3 put them, and a third folder changes neither.
+        # Settings in the older form, with no "slot": both folders keep the place they
+        # have, and a third folder changes neither.
         new = self.settings_of_0_51_3()
         before = self.pc.settings()
         look = self.pc.ask(change='look')
@@ -525,10 +524,10 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn(f'{new} {self.pc.point(slot="movies-new")} none bind,rw,nofail', fstab)
 
     def test_a_folder_only_for_new_downloads_stays_connected_when_they_go_elsewhere(self):
-        # The owner's decision 2 on PR 89: 0.51 disconnected it, so the films the apps had
-        # saved there left the library. It stays, used where it is and read-only.
+        # The folder for new downloads stays connected, used where it is and read-only:
+        # disconnecting it would take the films the apps saved there out of the library.
         new = self.settings_of_0_51_3()
-        self.pc.load_state()['bound'][self.pc.point(slot='movies-new')] = str(new)  # connected by 0.51.3
+        self.pc.load_state()['bound'][self.pc.point(slot='movies-new')] = str(new)  # connected by an older version
         self.pc.save_state()
         to_library = self.pc.ask(change='target', kind='movies', target='library')
         self.assertEqual(to_library['state'], 'done', to_library)
@@ -565,8 +564,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual([f['new_files'] for f in self.kind(added)['folders']], [False, False, True])
 
     def test_music_on_a_nas_is_asked_about_the_backup_as_setup_asks_and_saved_the_same(self):
-        # The owner's decision 4 on PR 89: before, music added on the page was never
-        # backed up, and setup's question was not asked.
+        # Music added on the page is offered the nightly backup, as setup offers it.
         music = self.pc.nas / 'music'
         look = self.pc.ask(change='look')
         self.assertEqual(self.kind(look, 'music')['backup_question'], existing_page.backup_question())
@@ -625,9 +623,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('Backups: settings brought up to date', out['log'])
 
     def test_the_hourly_media_check_gets_the_new_folders_at_once(self):
-        """Review of 0.52: the hourly check of the apps kept its own copy of the settings
-        until setup ran again, so a download folder changed on the page (Seerr's, say)
-        was reported as wrong though it was right."""
+        """The hourly check of the apps gets the new settings at once; with its own old copy
+        it would report a download folder changed on the page (Seerr's, say) as wrong."""
         import native_runtime
         from modules import app_backup, host_backup, server_os
 
@@ -652,10 +649,9 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('Media monitor: settings brought up to date', out['log'])
 
     def test_a_drive_holding_only_a_made_folder_is_one_the_jobs_and_the_dashboard_watch(self):
-        """1.1.0, a real server: an Extra drive with only the films' folder on it was pulled
-        and plugged in again. It was not mounted again, its apps were not restarted, and the
-        dashboard said nothing: the runtime knew how to watch such a drive (common.rs
-        drives_watched reads "placement"), and no settings file it reads named the folder."""
+        """An Extra drive with only a films folder on it is watched: pulled and plugged in
+        again, it is mounted again and its apps restarted. The runtime watches the drives
+        named in "placement" (common.rs drives_watched), so the folder must be named there."""
         import native_runtime
         import neko_common
         from modules import dashboard
@@ -710,8 +706,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('entry["made"]', rust)
 
     def test_the_apps_restarted_are_waited_for_before_they_are_told(self):
-        """1.1.0, a real server: Jellyfin was asked for its libraries while it was still
-        starting after the restart, and the change ended "Partly done"."""
+        """Each app is waited for after its restart before it is asked anything: Jellyfin
+        asked while still starting refuses, and the change would end "Partly done"."""
         waited = []
         wait = lambda apps, seconds: waited.append((apps, seconds))
         media_locations.answering_again({'restarted': ['jellyfin', 'navidrome']}, ['jellyfin'], wait)
@@ -751,9 +747,8 @@ class MediaFoldersTests(unittest.TestCase):
             self.assertIn(f'answering_again(out, {asked})', source)
 
     def test_the_nightly_music_copy_is_switched_on_with_the_folders_answer(self):
-        """1.1.0, a real server with the music backup off: "Yes, back it up" for a music
-        folder made on an Extra drive, and the page said "copied each night" while nothing
-        was scheduled until setup ran again."""
+        """With the music backup off, "Yes, back it up" for a music folder switches the
+        backup on at once, so the page's "copied each night" is true."""
         config = json.loads(json.dumps(self.pc.config))
         config.setdefault('music', {})['backup_enabled'] = False
         asked = {**config, 'placement': {'music': {'extra': [{'backup': True}]}}}
@@ -776,8 +771,8 @@ class MediaFoldersTests(unittest.TestCase):
             self.assertFalse(media_locations.timer_on('x.timer', run=said(out, code)))
 
     def test_a_change_that_half_fails_names_the_step_and_what_to_do(self):
-        # The owner's decision 5 on PR 89: it said only "Run setup again" (in a note), and
-        # a mount step that failed after the settings were saved said "Not changed".
+        # A mount step that fails after the settings are saved says what was done and what
+        # was not, never "Not changed".
         def broken(why):
             def step(*args):
                 raise RuntimeError(why)
@@ -897,9 +892,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('already go there', same['message'])
 
     def test_downloads_sent_elsewhere_say_what_the_apps_already_have_keeps_its_folder(self):
-        # Deep checks 831-832: downloads moved to a new HDD because the old one was full.
-        # The page said "New shows are saved in ... now", and Sonarr went on saving each
-        # new episode of a show it had into the show's old folder.
+        # Downloads moved to a new drive (the old one is full): Sonarr must be told too, or
+        # it goes on saving each new episode of a show it has into the show's old folder.
         added = self.add(self.pc.shows, kind='tv', downloads=True)
         self.assertEqual(added['state'], 'done', added)
         moved = [n for n in added['notes'] if n.startswith('Sonarr keeps')]
@@ -922,9 +916,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertFalse([n for n in films['notes'] if 'keeps the' in n], films['notes'])
 
     def test_a_page_left_open_on_another_device_never_changes_the_folder_added_since(self):
-        # Deep check 842: the films folder was taken away on a phone and a new drive's
-        # films added, which got the same slot; the laptop, still showing the old one,
-        # pressed "Take away" on it and disconnected the new drive's films instead.
+        # A page showing an old list (another device changed it since) must not act on a
+        # different folder that now has the same slot: the path is checked too.
         self.add(downloads=False)
         self.pc.ask(change='remove', kind='movies', slot='movies')
         (new,) = self.big_drive('films')
@@ -1008,7 +1001,7 @@ class MediaFoldersTests(unittest.TestCase):
                 }
             )
         )
-        path.chmod(0o600)  # the control service's own file (with umask 002 it was group-writable)
+        path.chmod(0o600)  # the control service's own file, never group-writable
         media_locations.run(self.pc.kept, path, self.pc.own, steps=self.pc.steps(), lock=busy)
         said = json.loads((self.pc.control / 'result.json').read_text())
         self.assertEqual(said['message'], media_locations.BACKUP_RUNNING)
@@ -1032,9 +1025,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(self.pc.told, [])  # nothing changed, so no app is told anything
 
     def test_the_apps_are_restarted_only_when_a_folder_they_see_changed(self):
-        # Seen with real mounts: shows copied into the library restarted every media app
-        # (Jellyfin in the middle of a film), because the films folder, left as it was,
-        # was remounted as it already was and that counted as a change.
+        # A folder left as it was is not a change: remounting it would restart every media
+        # app (Jellyfin in the middle of a film).
         self.add(downloads=True)
         restarts = [c for c in self.pc.calls() if c.startswith('docker compose')]
         self.assertTrue(restarts, 'connecting a folder restarts the apps that see it')
@@ -1048,9 +1040,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertGreater(len([c for c in self.pc.calls() if c.startswith('docker compose')]), len(restarts))
 
     def test_an_app_that_could_not_be_restarted_is_said_not_done(self):
-        """Review of 0.52: a folder switched to read-only stays writable for an app that
-        runs until it is restarted; a restart that failed was only a line in the log, and
-        the page said Done."""
+        """A folder switched to read-only stays writable for an app until it is restarted,
+        so a restart that fails is said on the page, never only in the log."""
         from modules import media
 
         def refused(command, **_):
@@ -1101,7 +1092,7 @@ class MediaFoldersTests(unittest.TestCase):
 
 
 class DriveFolderTests(unittest.TestCase):
-    """Part C (1.0.1): "a folder on this Extra drive for films/shows/music". NekoServer
+    """The page's "a folder on this Extra drive for films/shows/music". NekoServer
     makes <drive>/media/<kind>, the apps' own, and connects it as a folder used where it
     is, recorded as NekoServer's folder on that drive."""
 
@@ -1175,7 +1166,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(self.pc.settings(), before)
 
     def test_extra_room_takes_new_films_only_once_their_drive_is_full(self):
-        """1.1.0, "Add as extra room": the drive new films go to is filled first, then they
+        """With "Add as extra room", the drive new films go to is filled first, then they
         go to the folder on the Extra drive, by themselves."""
         answer = self.make(downloads=False, when_full=True)
         self.assertEqual(answer['state'], 'done', answer)
@@ -1212,9 +1203,9 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(media_locations.overflow_due(self.pc.settings(), free), [])  # done once
 
     def test_a_folder_nekoserver_made_stays_open_to_the_apps_when_new_films_go_elsewhere(self):
-        """1.1.0, a real server: after "Continue on this drive" on a second Extra drive the
-        first one's folder was made read-only, so Sonarr could save no new episode of a
-        show it kept there. A folder of the person's own is read-only as before."""
+        """Choosing "Continue on this drive" on a second Extra drive keeps the first one's
+        made folder writable, so Sonarr can still save new episodes of shows it keeps there. A folder of
+        the person's own goes read-only as before."""
         self.assertEqual(self.make(downloads=True)['state'], 'done')
         (line,) = existing_media.fstab_lines(self.pc.settings())
         self.assertIn('bind,rw,nofail', line)
@@ -1250,9 +1241,8 @@ class DriveFolderTests(unittest.TestCase):
         self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
 
     def test_the_timers_run_refused_leaves_the_persons_last_answer_on_the_page(self):
-        """1.1.0's review: the timer's switch, refused while a backup ran, wrote its
-        "Try again once it has finished" over the person's own last answer every ten
-        minutes, for a change they never asked for."""
+        """The timer's switch, refused while a backup runs, never writes its "Try again once
+        it has finished" over the person's own last answer: they did not ask for it."""
         self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
         shown = (self.pc.control / 'result.json').read_bytes()
 
@@ -1270,10 +1260,9 @@ class DriveFolderTests(unittest.TestCase):
         self.assertFalse(self.pc.settings()['placement']['movies']['extra'][0]['new_files'])
 
     def test_a_folder_on_a_drive_that_is_gone_can_still_be_taken_away(self):
-        """1.1.0, on a real server: with the drive dead, "Take away" was refused by the drive
-        check ("nothing is mounted there"), and the drive could not be given up while the
-        folder was on it: no way out. The check is now made with the settings as they
-        will be without the folder; every other change checks the drive as before."""
+        """The page's "Take away" works with the drive dead: the drive check is made with the settings
+        as they will be without the folder, or there would be no way out (the drive cannot
+        be given up while the folder is on it). Every other change checks the drive."""
         from neko_common import drives_watched
 
         self.make()
@@ -1309,12 +1298,12 @@ class DriveFolderTests(unittest.TestCase):
         again = self.make(downloads=False)
         self.assertEqual(again['state'], 'done', again)
         self.assertTrue((made / 'Alien (1979)').is_dir())
-        # It has files now: connected as the person's, never counted as NekoServer's (T3-101-3).
+        # It has files now: connected as the person's, never counted as NekoServer's.
         self.assertNotIn('made', self.pc.settings()['placement']['movies']['extra'][0])
 
     def test_a_folder_of_the_persons_already_there_is_connected_as_theirs_not_as_made(self):
-        # T3-101-3: a taken-over drive's own media/movies, full of the person's films, was
-        # saved as NekoServer's ("Made by NekoServer"), so later jobs could count it as ours.
+        # A taken-over drive's own media/movies, full of the person's films, is never saved
+        # as NekoServer's ("Made by NekoServer"): later jobs could treat it as ours.
         made = self.d4 / 'media' / 'movies'
         (made / 'Alien (1979)').mkdir(parents=True)
         made.chmod(0o750)
@@ -1327,9 +1316,8 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(made.stat().st_mode), 0o750, "the person's folder keeps its modes")
 
     def test_extra_room_on_a_drive_with_the_persons_films_on_it_is_still_extra_room(self):
-        """1.1.0's review: "Add as extra room" on a drive whose media/movies had films in it
-        connected the folder as theirs and dropped the choice, so new films never went
-        there once the drive they were saved on was full."""
+        """Choosing "Add as extra room" on a drive whose media/movies has films in it keeps
+        the choice, so new films go there once the drive they are saved on is full."""
         made = self.d4 / 'media' / 'movies'
         (made / 'Alien (1979)').mkdir(parents=True)
         answer = self.make(downloads=False, when_full=True)
@@ -1351,8 +1339,8 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(self.make('music', downloads=False)['state'], 'done')  # its own music there: as before
 
     def test_nekoservers_own_folders_on_an_extra_drive_are_never_media_folders(self):
-        # T3-101-2: a drive the Drives page moved photos to (or left an old copy on) was
-        # accepted as a films folder, so the apps listed NekoServer's own files twice.
+        # A drive the Drives page moved photos to (or left an old copy on) is refused as a
+        # films folder: the apps would list NekoServer's own files twice.
         self.pc.config['locations'] = {'photos': 'd4'}
         for path in (self.pc.kept, self.pc.own):
             path.write_text(json.dumps(self.pc.config))
@@ -1413,7 +1401,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertNotIn('backup', self.pc.settings()['placement']['movies']['extra'][0])
 
     def test_new_music_is_saved_there_not_are(self):
-        # T4-101-3's wording, in the message of a folder made for music with downloads.
+        # The wording of the message for a folder made for music with downloads.
         answer = self.make('music', downloads=True)
         self.assertEqual(answer['state'], 'done', answer)
         self.assertIn('New music is saved there from now on', answer['message'])
@@ -1424,7 +1412,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertIn(f'Your music in {made} is connected, used where it is.', theirs['message'])
 
     def test_a_folder_on_d4_with_another_disk_in_its_place_is_refused(self):
-        # T1-18 (review of cb25447): drive_away's "other" covered for part C too.
+        # drive_away's "other" covers a folder made on an Extra drive too.
         answer = self.make('music', downloads=True)
         self.assertEqual(answer['state'], 'done', answer)
         made = self.d4 / 'media' / 'music'

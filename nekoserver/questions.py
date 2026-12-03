@@ -8,9 +8,9 @@ The window never says "type", "Enter", "number" or "yes/no": a choice is a butto
 password is a password box, and something that can wait has a "Skip for now" button. The
 terminal's last line says how to answer there.
 
-A question is asked through `ask` (or `yes_no`, `confirm`): the code keeps reading the
-answer as it always did ("yes", "2", an address), so nothing about what an answer does is
-decided here. Only the words are.
+A question is asked through `ask` (or `yes_no`, `confirm`): the calling code reads the
+answer itself ("yes", "2", an address), so nothing about what an answer does is decided
+here. Only the words are.
 
 The golden file tests/golden/questions.txt lists every question read from the source, so
 a change to one shows in review.
@@ -41,6 +41,8 @@ CONNECTING = 'Connecting your apps'
 ALERTS = 'Alerts on your phone'
 YOUR_MEDIA = 'Media you already have'
 NEST = 'Family Nest'
+VPN = 'Downloads through a VPN'
+STEAM = 'Steam on your TV'
 
 # The questions. For each:
 #   title   the question itself
@@ -121,7 +123,7 @@ Q = {
     'nas_address': {
         'screen': NAS,
         'title': 'What is the address of your NAS?',
-        'hint': 'It is what you open in a browser to reach it, such as 192.168.1.20.',
+        'hint': 'Use its IP address or network name, such as 192.168.1.20 or nas.home. Leave out http://, https:// and any path.',
         'kind': 'text',
         'send': 'Find my NAS',
     },
@@ -312,6 +314,34 @@ Q = {
         'skip': '',
         'skip_label': 'Later',
     },
+    # ---- downloads through a VPN (download_vpn.py)
+    'vpn_file': {
+        'screen': VPN,
+        'title': 'Where is the file from your VPN provider?',
+        'hint': 'On your VPN provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) '
+        'for one server, save it on this PC, and give where it is, for example /home/you/Downloads/vpn.conf. '
+        'Setup keeps a copy that only the system can read. Skipped, the VPN stays off; you can add the file '
+        'on the dashboard later.',
+        'kind': 'text',
+        'send': 'Use this file',
+        'skip': '',
+        'skip_label': 'Later',
+    },
+    'vpn_user': {
+        'screen': VPN,
+        'title': 'What is the username for this VPN file?',
+        'hint': 'Your OpenVPN file asks for a username and password. Many providers give special ones for this '
+        '(called "service credentials" or "manual setup"), not the ones you sign in to their website with.',
+        'kind': 'text',
+        'send': 'Next',
+    },
+    'vpn_password': {
+        'screen': VPN,
+        'title': 'And its password?',
+        'hint': 'Kept with the VPN file, readable only by the system.',
+        'kind': 'secret',
+        'send': 'Save',
+    },
     # ---- alerts
     'alert_arrived': {
         'screen': ALERTS,
@@ -432,9 +462,18 @@ Q = {
         'how': 'Type its number, then press Enter. Enter alone chooses {default}.',
         'example': {'default': 'no assistant'},
     },
-    # ---- the TV
+    # ---- Steam on your TV
+    'tv_big_picture': {
+        'screen': STEAM,
+        'title': 'Start Steam in Big Picture when this PC starts?',
+        'hint': "Big Picture is Steam's full-screen view, made for a TV and a controller.",
+        'kind': 'yesno',
+        'yes': 'Yes, start in Big Picture',
+        'no': 'No, I open Steam myself',
+        'how': 'Type yes or no, then press Enter. Enter alone means yes.',
+    },
     'tv_worked': {
-        'screen': 'A TV connected to this PC',
+        'screen': STEAM,
         'title': 'Did everything work on the TV?',
         'hint': 'Steam, the controller, and the picture and sound.',
         'kind': 'yesno',
@@ -504,8 +543,8 @@ Q = {
         'how': 'Type yes to restore, or no to go back, then press Enter. Enter alone does nothing.',
         'above': True,
     },
-    # Asked only when a monthly snapshot's app versions are not all on this PC (what the
-    # snapshot holds and what Docker has was looked at; "Is this a new server?" is gone).
+    # Asked only when a monthly snapshot's app versions are not all on this PC (worked
+    # out from what the snapshot holds and what Docker has, never asked).
     'restore_app_versions': {
         'screen': 'Recovery',
         'title': 'Put the app versions saved in this snapshot back on this PC too?',
@@ -595,8 +634,8 @@ def window(key, choices=None, **values):
         'skip_label': asked['skip_label'] or SKIP,
         # Enter alone takes the first in the terminal: the window shows it as the main button.
         'first': asked['how'] == FIRST_OF_TWO,
-        # The answer shown as the main button: the window highlighted "yes" for every
-        # yes/no, also where the terminal's default (or the safe answer) is no.
+        # The answer shown as the main button: "yes" unless the question names another
+        # (where the terminal's default, or the safe answer, is no).
         'main': Q[key].get('main', 'yes' if asked['kind'] == 'yesno' else None),
     }
     if asked['kind'] == 'yesno':
@@ -618,8 +657,8 @@ def shown(key, choices=None, leave=False, extra=None, **values):
 def ask(key, prompt=None, choices=None, **values):
     """Ask the question in both places and return what was answered, as typed: the window's
     buttons give the same answers the terminal takes. `choices`: [(answer, label)] for a
-    list made at run time (the connections of this PC, the drives). EOFError as ever when
-    the question was left (Ctrl+D, or the window's Skip on a step that can be left)."""
+    list made at run time (the connections of this PC, the drives). EOFError when the
+    question was left (Ctrl+D, or the window's Skip on a step that can be left)."""
     prompt = prompt or input
     with shown(key, choices, **values):
         return prompt(terminal(key, choices, **values))

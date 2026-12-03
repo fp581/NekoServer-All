@@ -10,32 +10,32 @@ DEPENDENCIES = ['storage', 'recovery']
 DESCRIPTION = 'Install LAN HTTPS gateway for selected apps; no Tailscale needed'
 
 
-# The job that follows this server to a new address on the home network (home_address.py).
+# The job that follows this server to a new address on the home network: the runtime's
+# home-address look (runtime/src/home_address.rs), which has home_address.py run setup
+# again when the address really changed.
 MOVE = 'nekoserver-home-address'
 MOVE_UNITS = (MOVE + '.service', MOVE + '.timer')
+# The runtime the home gateway's own start check runs (gateway_tools.apply_lan deploys it).
+GATEWAY_CODE = Path('/usr/local/lib/nekoserver-gateway')
 
 
-def move_units(data, settings=None):
-    """{name: text} of the job and its timer. `settings`: the file setup was run from, named as
-    the dashboard's jobs name it (the job itself runs setup from the settings kept with the release)."""
-    from modules.dashboard import CONFIG_FLAG, unit_word
+def move_units(data):
+    """{name: text} of the job and its timer. It reads the settings kept with the release,
+    and home_address.py beside them runs setup again from them."""
+    import native_runtime
 
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    configs = f'--config {bundle}/config.json' + (
-        CONFIG_FLAG + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
-    )
+    runtime = GATEWAY_CODE / ('v' + VERSION) / native_runtime.NAME
     said = '[Unit]\nDescription=NekoServer follows this server to a new address on the home network\n'
     return {
         MOVE_UNITS[0]: said
         + f'RequiresMountsFor={data}\nAfter=network-online.target docker.service\n'
         # Setup run again takes minutes, longer when an app's new version is downloaded.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/home_address.py run {configs}\n',
+        + f'ExecStart={runtime} home-address --config {bundle}/config.json\n',
         # Two minutes after the start, then every five: a router that is still starting has
         # given no address yet (nothing is done then), and a new address is followed only
-        # once it is still there a minute later (home_address.py).
+        # once it is still there a minute later.
         MOVE_UNITS[1]: said
         + f'[Timer]\nOnBootSec=2min\nOnUnitInactiveSec=5min\nUnit={MOVE_UNITS[0]}\n'
         + '[Install]\nWantedBy=timers.target\n',
@@ -43,10 +43,10 @@ def move_units(data, settings=None):
 
 
 def follow_moves(ctx, run=subprocess.run):
-    """The job switched on (1.1.0): a home-network address that changes is followed without
+    """The job switched on: a home-network address that changes is followed without
     anyone running setup."""
     data = safe_path(ctx.config['data_mount'])
-    units = move_units(data, getattr(ctx, 'original_config_path', None))
+    units = move_units(data)
     check_units(units, 'home address')
     write_units(units)
     for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', MOVE_UNITS[1]]):

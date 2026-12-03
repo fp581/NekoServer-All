@@ -214,9 +214,8 @@ class FakeSystem:
 
 
 class OptionTests(unittest.TestCase):
-    """Seen on a fresh Ubuntu 24.04: `uninstaller.py --help` (and `uninstall.sh --help`)
-    started the real removal menu. Only --dry-run was read; any other word, a typo such as
-    --dryrun included, ran the real thing."""
+    """Only the words the uninstaller knows are taken: --help answers and stops, and any
+    other word (a typo such as --dryrun included) is refused, never the real removal."""
 
     def run_main(self, argv):
         """(exit code, what was said) for these words; never the removal itself."""
@@ -307,9 +306,9 @@ class PlanTests(unittest.TestCase):
         self.plan = self.system.plan()
 
     def test_a_trap_named_like_a_shortcut_on_a_desktop_is_not_read(self):
-        """Deep check 240: a person's Desktop is theirs. A pipe named like NekoServer's
-        shortcut kept the plan (the dry run too) waiting for good, and a link to /dev/zero
-        filled the memory; a link to a real shortcut elsewhere was taken as one to remove."""
+        """A person's Desktop is theirs: a pipe named like NekoServer's shortcut must not keep
+        the plan (or the dry run) waiting for good, a link to /dev/zero must not fill the
+        memory, and a link to a real shortcut elsewhere is not one to remove."""
         import threading
 
         desktop = self.system.root / 'home/neko/Desktop'
@@ -329,8 +328,8 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(names & {'nekoserver-pipe.desktop', 'nekoserver-zero.desktop', 'nekoserver-elsewhere.desktop'})
 
     def test_a_pipe_in_place_of_the_desktop_folders_list_is_not_read(self):
-        """~/.config/user-dirs.dirs is its owner's file too: a pipe there kept the plan
-        waiting for good. A link to a real list is still followed (dotfile managers)."""
+        """~/.config/user-dirs.dirs is its owner's file too: a pipe there must not keep the
+        plan waiting for good. A link to a real list is still followed (dotfile managers)."""
         import threading
 
         config = self.system.root / 'home/neko/.config'
@@ -352,8 +351,8 @@ class PlanTests(unittest.TestCase):
         )
 
     def test_a_desktop_leading_out_of_the_home_loses_nothing(self):
-        """Deep check 240, in a chroot copy: ~/Desktop made a link to /opt/elsewhere (and
-        another account's user-dirs.dirs naming it) had root delete the
+        """A ~/Desktop that links outside the home (to /opt/elsewhere, or named so by
+        another account's user-dirs.dirs) is not looked in, so root never deletes a
         nekoserver-*.desktop file there. A Desktop inside the home, through a link, is
         still looked in."""
         root = self.system.root
@@ -371,6 +370,17 @@ class PlanTests(unittest.TestCase):
         self.assertFalse([name for name in names if 'nekoserver-a.desktop' in name], names)
         self.assertIn('home/carol/Desktop/nekoserver-b.desktop', names)
         self.assertIn('home/neko/Desktop/nekoserver-steam.desktop', names)
+
+    def test_the_big_picture_autostart_entry_is_taken_away_but_not_someone_elses(self):
+        autostart = self.system.root / 'home/neko/.config/autostart'
+        autostart.mkdir(parents=True)
+        (autostart / 'nekoserver-steam.desktop').write_text(
+            '[Desktop Entry]\nName=NekoServer Steam Big Picture\nX-NekoServer-Managed=true\n'
+        )
+        (autostart / 'nekoserver-mine.desktop').write_text('[Desktop Entry]\nName=My own\n')
+        names = {str(p.relative_to(self.system.root)) for p in self.plan.shortcuts()}
+        self.assertIn('home/neko/.config/autostart/nekoserver-steam.desktop', names)
+        self.assertNotIn('home/neko/.config/autostart/nekoserver-mine.desktop', names)
 
     def test_the_server_choice_lists_only_nekoservers_own_things(self):
         group = self.plan.groups['server']
@@ -407,7 +417,7 @@ class PlanTests(unittest.TestCase):
         )
         notes = '\n'.join(group['notes'])
         self.assertIn('4 services and timers', notes)
-        # Seen in a dry run on a fresh Ubuntu: "Stop and remove 1 services and timers".
+        # One unit is counted in the singular, not "1 services and timers".
         with mock.patch.object(type(self.plan), 'units', lambda plan: ['nekoserver-dashboard.service']):
             one = '\n'.join(self.plan._server_group()['notes'])
         self.assertIn('Stop and remove 1 service or timer: nekoserver-dashboard.service', one)
@@ -451,8 +461,8 @@ class PlanTests(unittest.TestCase):
         )
 
     def test_your_own_folders_on_the_drives_stay_whatever_is_chosen(self):
-        """The reported case: a folder of your own at the top of the SSD or the USB drive was
-        taken for the apps' data (or the backups) and deleted."""
+        """A folder of your own at the top of the SSD or the USB drive is never taken for the
+        apps' data (or the backups) and deleted."""
         for path in (
             '/srv/nekoserver/PersonalDocuments/taxes.pdf',
             '/mnt/nekoserver-photos/Holiday 2019/a.jpg',
@@ -516,7 +526,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(self.plan.fstab_lines()), 3)
 
     def test_a_role_on_the_system_disk_never_costs_the_systems_own_fstab_line(self):
-        """0.50.0: the apps kept in a folder of the disk Linux runs from carry that disk's
+        """The apps kept in a folder of the disk Linux runs from carry that disk's
         UUID in the settings. Its line in /etc/fstab is the system's: taking it out would
         leave a PC that does not start. Only the role's own bind line goes."""
         apps = '/var/lib/nekoserver/apps'
@@ -551,9 +561,8 @@ class PlanTests(unittest.TestCase):
         )
 
     def test_photos_kept_without_their_database_are_said_before_the_yes(self):
-        """0.51.2 user check (in a chroot copy): photos kept, the apps' data removed. Immich's
-        database goes with the apps' data, so setup again starts Immich empty beside the
-        kept photos; nothing said so."""
+        """Photos kept with the apps' data removed: Immich's database goes with the apps'
+        data, so setup again starts Immich empty beside the kept photos, and the plan says so."""
         photos = str(self.system.root / 'srv/nekoserver/photos')
         text = self.plan.describe({'server', 'apps', 'data'})
         warned = [line for line in text.splitlines() if line.startswith('!! Your photos and videos stay')]
@@ -567,7 +576,8 @@ class PlanTests(unittest.TestCase):
             self.assertNotIn('Your photos and videos stay', self.plan.describe(chosen))
 
     def test_without_sudo_a_size_it_cannot_count_is_said_not_understated(self):
-        """IT-07: as the user, du counts only the private installer folder itself (4.0K)."""
+        """As the user, du cannot read into the private installer folder, so its size is not
+        taken from du alone (it would say 4.0K)."""
         installer = self.system.root / 'srv/nekoserver/installer'
 
         def run(argv, timeout=0):
@@ -606,7 +616,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn('!! Could not look in', plan.describe({'server'}))
 
     def test_permission_denied_is_not_taken_for_no_folder(self):
-        # Since Python 3.14 Path.is_dir() says False for "permission denied" too; the plan
+        # Path.is_dir() says False for "permission denied" too (Python 3.14 and later); the plan
         # must still notice the folder it could not look into (this runs as root as well).
         folder = mock.Mock()
         folder.stat.side_effect = PermissionError(13, 'Permission denied')
@@ -786,9 +796,9 @@ class RemoveTests(unittest.TestCase):
         self.assertFalse(self.exists('/var/lib/nekoserver-host'))
 
     def test_nextclouds_files_on_the_ssd_and_the_usb_password_lists_go_with_their_group(self):
-        """The review of 0.47.9: two of NekoServer's own places were only listed as staying.
-        Nextcloud's files can live on the SSD since 0.46.0, and the weekly USB copy keeps
-        the encrypted app password lists in passwords/."""
+        """Two of NekoServer's own places are removable, not only listed as staying:
+        Nextcloud's files on the SSD, and the encrypted app password lists the weekly USB copy
+        keeps in passwords/."""
         self.system.write('/srv/nekoserver/cloud/files/neko/doc.txt')
         self.system.write('/mnt/nekoserver-photos/passwords/app-passwords-20261108.age')
         self.plan = self.system.plan()
@@ -814,7 +824,7 @@ class RemoveTests(unittest.TestCase):
         self.assertFalse(any('unfinished' in line for line in self.shown))
 
     def test_setups_records_on_the_system_disk_go_and_the_fstab_copy_is_said_to_stay(self):
-        """IT-09: setup's state from a run without the SSD, and its first copy of /etc/fstab."""
+        """Setup's state from a run without the SSD, and its first copy of /etc/fstab."""
         for name in ('install.log', 'state.json', 'state.json.moved-to-ssd'):
             self.system.write('/root/.local/state/nekoserver/' + name, '{}')
         self.system.write('/etc/fstab.nekoserver.bak', '# static\n')
@@ -831,7 +841,7 @@ class RemoveTests(unittest.TestCase):
         self.assertTrue(self.exists('/etc/fstab.nekoserver.bak'))
 
     def test_a_socket_unit_is_stopped_before_its_service_and_removed(self):
-        # 0.40.1's OpenRGB proxy starts from a socket: left on, it would start the service again.
+        # The OpenRGB proxy starts from a socket: left on, it would start the service again.
         for unit in ('nekoserver-openrgb-proxy.socket', 'nekoserver-openrgb-proxy.service'):
             self.system.write('/etc/systemd/system/' + unit, '[Unit]\n')
         self.plan = self.system.plan()
@@ -899,8 +909,8 @@ class RemoveTests(unittest.TestCase):
         self.assertFalse(self.exists('/etc/samba/nekoserver-accounts'))
 
     def test_a_samba_account_that_was_there_before_stays(self):
-        """The reported case: setup reused an existing Samba account, and uninstall deleted it
-        (shares of your own that use it would then refuse you)."""
+        """A Samba account setup reused (not created) is kept: shares of your own that use it
+        would otherwise refuse you."""
         (self.system.root / 'etc/samba/nekoserver-accounts').unlink()  # setup reused 'neko', so it never wrote it down
         self.plan = self.system.plan()
         notes = '\n'.join(self.plan.groups['server']['notes'])
@@ -910,8 +920,8 @@ class RemoveTests(unittest.TestCase):
         self.assertFalse(self.exists('/etc/samba/nekoserver.conf'))  # NekoServer's shares still go
 
     def test_tailscale_is_left_alone_without_a_record_of_nekoservers_routes(self):
-        """The reported case: home-network access only (no Tailscale routes of NekoServer's), and
-        uninstall cleared every Serve route with  tailscale serve reset."""
+        """With home-network access only (no Tailscale routes of NekoServer's), the uninstall
+        never clears every Serve route with  tailscale serve reset."""
         (self.system.root / 'srv/nekoserver/gateway/tailnet-owned.json').unlink()
         self.plan = self.system.plan()
         self.remove({'server'})
@@ -927,8 +937,8 @@ class RemoveTests(unittest.TestCase):
         self.assertEqual(self.plan.served, ['8448'])
 
     def test_the_pc_may_sleep_again_but_masks_from_before_stay(self):
-        """The reported case: after uninstall the PC still could not suspend or hibernate, with
-        NekoServer's log limits still on."""
+        """After uninstall the PC can suspend and hibernate again, and NekoServer's log limits
+        are gone."""
         notes = '\n'.join(self.plan.groups['server']['notes'])
         self.assertIn('The PC may sleep again', notes)
         self.assertIn(
@@ -970,8 +980,8 @@ class RemoveTests(unittest.TestCase):
             self.assertTrue(self.exists(kept), kept)
 
     def test_a_service_that_does_not_stop_ends_the_uninstall_before_any_deletion(self):
-        """The reported case: the control service failed to stop and the uninstall went on to
-        delete its definition and the fan records."""
+        """When the control service fails to stop, the uninstall does not go on to delete its
+        definition and the fan records."""
         self.system.failing[('systemctl', 'disable', '--now', 'nekoserver-control.service')] = (
             1,
             'Job for nekoserver-control.service failed',
@@ -1061,7 +1071,7 @@ class RemoveTests(unittest.TestCase):
 
 
 class ReviewFixTests(unittest.TestCase):
-    """The uninstaller review of 0.39.5: a stopped uninstall puts the services back, system
+    """A stopped uninstall puts the services back, system
     files are replaced in one step, it waits for a monthly update or a setup, and it says
     what it could not remove."""
 
@@ -1085,8 +1095,8 @@ class ReviewFixTests(unittest.TestCase):
             )
 
     def test_a_stopped_uninstall_switches_the_services_back_on(self):
-        """The reported case: every service and timer was disabled, then the containers could
-        not be removed, and the message said nothing had been changed."""
+        """When the containers cannot be removed after the services and timers were disabled,
+        the services go back on and the message says what was changed."""
         for unit in ('nekoserver-dashboard.service', 'nekoserver-maintenance.timer'):
             self.system.failing[('systemctl', 'is-enabled', unit)] = (0, 'enabled')
         self.system.failing[('systemctl', 'is-active', 'nekoserver-dashboard.service')] = (0, 'active')
@@ -1250,7 +1260,7 @@ class EntryTests(unittest.TestCase):
 
 
 class FollowUpTests(unittest.TestCase):
-    """0.39.6: Samba is left as it was before NekoServer, failures are said and listed, and
+    """Samba is left as it was before NekoServer, failures are said and listed, and
     a fresh download finds the drives setup recorded."""
 
     def setUp(self):
@@ -1279,10 +1289,10 @@ class FollowUpTests(unittest.TestCase):
     def notes(self):
         return '\n'.join(self.system.plan().groups['server']['notes'])
 
-    # ---- C2: Samba
+    # ---- Samba
     def test_samba_that_nekoserver_switched_on_is_switched_off(self):
-        """The reported case: Samba stayed on after the uninstall, on Debian with the package's
-        example smb.conf back, which shares on every network."""
+        """Samba that NekoServer switched on is switched off: on Debian the package's example
+        smb.conf comes back, which shares on every network."""
         self.assertIn('Samba (smbd.service) is switched off: NekoServer switched it on', self.notes())
         self.remove({'server'})
         self.assertIn(['systemctl', 'disable', '--now', 'smbd.service'], self.system.calls)
@@ -1321,7 +1331,7 @@ class FollowUpTests(unittest.TestCase):
         self.remove({'server'})
         self.assertFalse(any(c[:3] == ['systemctl', 'disable', '--now'] and 'smb' in c[-1] for c in self.system.calls))
 
-    # ---- C3: failures said and listed
+    # ---- failures said and listed
     def exists(self, path):
         return (self.system.root / path.lstrip('/')).exists()
 
@@ -1375,7 +1385,7 @@ class FollowUpTests(unittest.TestCase):
         self.assertIn('Finished, but not everything went', text)
         self.assertNotIn('Done.', text)
 
-    # ---- C4: settings from a fresh download
+    # ---- settings from a fresh download
     def test_a_fresh_download_uses_the_drives_setup_recorded(self):
         template = {
             'data_mount': '/srv/nekoserver',
@@ -1428,7 +1438,7 @@ class FollowUpTests(unittest.TestCase):
 
 
 class ExclusionTests(unittest.TestCase):
-    """The review of 3130211: the drives are checked again right before anything on them is
+    """The drives are checked again right before anything on them is
     deleted, and deleted only through their checked folders; Samba must really be off
     first; and nothing may be running or unfinished, with the jobs' lock held, while
     anything is deleted."""
@@ -1470,7 +1480,7 @@ class ExclusionTests(unittest.TestCase):
             self.assertTrue(self.at(kept).exists(), kept)
         self.assertFalse(any(argv[0] == 'smbpasswd' for argv in self.system.calls))
 
-    # ---- 2: the drive replaced after the plan was made
+    # ---- the drive replaced after the plan was made
     def test_a_drive_replaced_after_the_plan_loses_nothing(self):
         self.system.drives['/mnt/nekoserver-media'] = 'ffff-9999'  # someone else's HDD mounted there now
         self.remove()
@@ -1485,7 +1495,7 @@ class ExclusionTests(unittest.TestCase):
         self.assertFalse(self.at('/srv/nekoserver/appdata').exists())  # the SSD is still the right one
 
     def test_the_paths_of_a_replaced_drive_are_never_left_to_delete_by_hand(self):
-        """IT-06: the swapped drive's planned folders are listed apart, with a warning not to
+        """The swapped drive's planned folders are listed apart, with a warning not to
         delete them by hand (they would be the other drive's), and the reason is said once."""
         self.system.drives['/mnt/nekoserver-media'] = 'ffff-9999'
         left = self.remove({'server', 'media', 'backups'})
@@ -1547,7 +1557,7 @@ class ExclusionTests(unittest.TestCase):
         self.assertFalse((tree / 'movies').exists())
         self.assertTrue(any(uninstaller.OTHER_DRIVE in line for line in failed), failed)
 
-    # ---- QA-05: a Btrfs subvolume inside a folder that goes is part of the same drive
+    # ---- a Btrfs subvolume inside a folder that goes is part of the same drive
     def delete_with_subvolume(self, same_mount=True, read_only=False):
         """docker/btrfs/subvolumes/abc123 made a Btrfs subvolume (its own device number, inode
         256, on the folder's mount unless same_mount is False), then docker deleted."""
@@ -1599,7 +1609,7 @@ class ExclusionTests(unittest.TestCase):
         )
         self.assertNotIn(uninstaller.OTHER_DRIVE, failed[0])
 
-    # ---- 3: Samba must be off before its accounts, its shares or any file go
+    # ---- Samba must be off before its accounts, its shares or any file go
     def test_samba_that_does_not_switch_off_stops_everything(self):
         for unit, setup in (('smbd.service', None), ('smb.service', 'arch')):
             for case, answer in (
@@ -1629,7 +1639,7 @@ class ExclusionTests(unittest.TestCase):
                     self.assert_nothing_deleted()
                     self.assertIn(['systemctl', 'enable', unit], self.system.calls)  # back on, as it was
 
-    # ---- 4: nothing running or unfinished, the jobs' lock held, the locks kept
+    # ---- nothing running or unfinished, the jobs' lock held, the locks kept
     def test_unfinished_maintenance_found_after_the_confirmation_stops_it(self):
         def confirmed(*_args):
             self.system.write(
@@ -1720,8 +1730,8 @@ class ExclusionTests(unittest.TestCase):
                 self.remove()
         self.assert_nothing_deleted()
 
-    # Owner review of 0.40.2: the apps' containers were removed before the jobs' lock was
-    # taken, so a job holding it stopped the uninstall only after they were gone.
+    # The jobs' lock is taken before the apps' containers are removed, so a job holding it
+    # stops the uninstall before anything is gone.
     def assert_docker_untouched(self):
         calls = self.system.calls
         self.assertFalse(any(c[:2] == ['docker', 'rm'] or c[:3] == ['docker', 'network', 'rm'] for c in calls), calls)
@@ -1765,8 +1775,8 @@ class ExclusionTests(unittest.TestCase):
         self.remove(call=call)
         self.assertEqual(seen, ['held'])
 
-    # Owner review of 0.40.2: a setup lock file that was not there was skipped, so a setup
-    # started during the uninstall made it and went ahead.
+    # A setup lock file that is not there is made and held, so a setup started during the
+    # uninstall cannot make it and go ahead.
     def test_absent_setup_locks_are_made_and_held_so_a_setup_started_meanwhile_waits(self):
         import shutil
         import stat
@@ -1840,10 +1850,10 @@ class ExclusionTests(unittest.TestCase):
         with setup.open() as installer, self.assertRaises(BlockingIOError):  # install.sh started now: it must wait
             fcntl.flock(installer, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-    # ---- D6: what an uninstall left behind on a real PC
+    # ---- nothing left behind on a real PC
     def test_overrides_made_with_systemctl_edit_go_with_the_units(self):
-        # `sudo systemctl edit nekoserver-app-backup.service` writes this folder. It stayed,
-        # naming a unit that was gone (and a later setup's unit would have run with it).
+        # `sudo systemctl edit nekoserver-app-backup.service` writes this folder. Left behind,
+        # it names a unit that is gone (and a later setup's unit would run with it).
         mine = self.system.write('/etc/systemd/system/nekoserver-app-backup.service.d/override.conf', '[Service]\n')
         timer = self.system.write('/etc/systemd/system/nekoserver-maintenance.timer.d/override.conf', '[Timer]\n')
         other = self.system.write('/etc/systemd/system/other.service.d/override.conf', '[Service]\n')
@@ -1881,7 +1891,7 @@ class ExclusionTests(unittest.TestCase):
 
 
 class NoContainersHintTests(unittest.TestCase):
-    """IT-08: "run with sudo" only when it could help."""
+    """Says "run with sudo" only when it could help."""
 
     def test_the_hint_fits_why_no_container_was_listed(self):
         why = uninstaller.no_containers_why
@@ -1891,11 +1901,9 @@ class NoContainersHintTests(unittest.TestCase):
 
 
 class DockerDownTests(unittest.TestCase):
-    """T4-u1 and T4-u2 of the 1.0 round, seen on the rig: the HDD gone, Docker unable to
-    start, a nightly snapshot cut off earlier. The uninstaller sat silent for two minutes,
-    asked everything, took the typed phrase, and only then refused over the cut-off job,
-    with a fix (start its resume service) that cannot work without Docker; set aside, it
-    stopped again at "Job for docker.service canceled" (its socket started it again)."""
+    """The HDD gone, Docker unable to start, a nightly snapshot cut off earlier. The
+    uninstaller refuses before asking anything, and says how to go on instead of offering
+    a fix (start the resume service) that cannot work without Docker."""
 
     RECORD = '/etc/nekoserver-backups/app-resume.json'
 
@@ -1964,9 +1972,9 @@ class DockerDownTests(unittest.TestCase):
         self.assertNotIn('Docker cannot start now', shown)
 
     def test_with_docker_never_started_for_a_missing_drive_it_says_how_to_go_on(self):
-        """T1-R17 (drill E on Debian): docker.service has RequiresMountsFor= the NekoServer
-        drives, so with the HDD gone it is never started and never fails: "inactive". Only
-        "Run sudo systemctl start nekoserver-app-resume.service" was said, which fails with
+        """docker.service has RequiresMountsFor= the NekoServer drives, so with the HDD gone
+        it is never started and never fails: "inactive". The uninstaller does not then offer
+        "Run sudo systemctl start nekoserver-app-resume.service", which would fail with
         "A dependency job ... failed"."""
         self.system.write(self.RECORD, '{}')
         self.assertNotIn('docker.service', self.system.running)  # systemctl is-active: inactive

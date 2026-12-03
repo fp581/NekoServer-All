@@ -58,17 +58,17 @@ class PhoneGuideTests(unittest.TestCase):
         self.assertIn('Immich (App Store)', text)
         self.assertNotIn('SECRET-PW', text)
         self.assertIn('account-setup.py show immich', text)
-        # A server set up before 0.50.0: phones use Navidrome's listener, and the guide
-        # names both logins (test_the_person_is_the_administrator_in_navidrome_too).
+        # An older server whose phones use Navidrome's listener: the guide names both logins
+        # (test_the_person_is_the_administrator_in_navidrome_too).
         music = '\n'.join(phone_guide.instructions({}, 'navidrome', LINKS['navidrome']))
         self.assertIn('show navidrome_listener', music)
         # Not provisioned yet: still tells you how to see it.
         self.assertIn('account-setup.py show seerr', '\n'.join(phone_guide.instructions({}, 'seerr', LINKS['seerr'])))
 
     def test_the_first_photo_backup_is_not_left_to_the_background(self):
-        """Deep check 551-552: "turn backup on" was the last step, so a phone with thousands
-        of photos was put away and left to the background, where iPhones run it rarely and a
-        battery-saving Android never: the backup crawled or stopped and nobody was told."""
+        """A first backup of thousands of photos left to the background crawls or stops: iPhones
+        run it rarely and a battery-saving Android never. The guide says to keep Immich open and
+        how to let it run."""
         text = '\n'.join(phone_guide.instructions({}, 'immich', LINKS['immich']))
         self.assertIn('Keep Immich open', text)
         self.assertIn('Background App Refresh', text)  # iPhone
@@ -76,9 +76,8 @@ class PhoneGuideTests(unittest.TestCase):
         self.assertIn('Keep Immich open', phone_guide.page_html({}, {'immich': LINKS['immich']}, qr=lambda u: ''))
 
     def test_the_person_is_the_administrator_in_navidrome_too(self):
-        """0.50.0, item 11: Navidrome was the one app where the login the person was given
-        was no administrator (the "listener"). On a server whose Navidrome logins are made
-        by 0.50.0 or later it is the administrator, as in every other app."""
+        """On a server whose Navidrome logins are made the current way, the person's login is
+        the administrator, as in every other app, not the "listener"."""
         new = {'music': {'your_login': 'administrator'}}
         self.assertEqual(phone_guide.login_of(new, 'navidrome'), 'navidrome')
         music = '\n'.join(phone_guide.instructions(new, 'navidrome', LINKS['navidrome']))
@@ -107,8 +106,8 @@ class PhoneGuideTests(unittest.TestCase):
             self.assertEqual(phone_guide.login_of({'music': {'your_login': 'administrator'}}, app), app)
 
     def test_the_login_comes_before_the_sign_in_step(self):
-        """D16: the username and how to see the password were the last lines, after
-        "Sign in with your ... password"; they now come just before it."""
+        """The username and how to see the password come just before "Sign in with your ...
+        password", not after it."""
         for app in phone_guide.LOGIN:
             with self.subTest(app=app):
                 steps = phone_guide.instructions({}, app, LINKS[app])
@@ -128,7 +127,7 @@ class PhoneGuideTests(unittest.TestCase):
         self.assertTrue((ROOT / phone_guide.SHOW_TOOL).is_file())
 
     def test_every_phone_app_has_its_page_in_both_stores_for_a_code(self):
-        """1.0.1: the codes are for the phone's apps. An app used in the phone's browser has none."""
+        """The codes are for the phone's apps. An app used in the phone's browser has none."""
         for app, info in phone_guide.APPS.items():
             shown = phone_guide.stores_shown(info.get('stores'))
             if 'No app needed' in info['iphone'] or 'no app needed' in info['iphone']:
@@ -153,7 +152,7 @@ class PhoneGuideTests(unittest.TestCase):
     def test_page_lists_phone_apps_apart_from_the_numbered_steps(self):
         page = phone_guide.page_html({}, {'jellyfin': LINKS['jellyfin']}, qr=lambda text: '')
         self.assertNotIn('<li>iPhone:', page)
-        # 1.0.1: Streamyfin is the app for watching, with a link to it in each phone store.
+        # Streamyfin is the app for watching, with a link to it in each phone store.
         self.assertIn('<p>Phone app: iPhone: Streamyfin (App Store)', page)
         self.assertIn('href="https://apps.apple.com/app/streamyfin/id6593660679"', page)
         self.assertIn('href="https://play.google.com/store/apps/details?id=com.fredrikburmester.streamyfin"', page)

@@ -1,6 +1,6 @@
-"""0.50.0, the wizard (P00): when something of NekoServer is on this PC already, setup
-says what it found and offers the choices that apply. It replaces "This PC already has a
-NekoServer server. Keep its settings?". A PC with nothing on it never sees the page (T01).
+"""The wizard's first page: when something of NekoServer is on this PC already, setup
+says what it found and offers the choices that apply. A PC with nothing on it never sees
+the page.
 
 What is found, and which choices apply, is install_state's (tests/test_install_state.py);
 here: the words, the choosing, and what setup does with the choice."""
@@ -45,11 +45,11 @@ class WordsTests(unittest.TestCase):
             wizard.found_said(here),
             [
                 'NekoServer 0.49.0 is set up on this PC. Its apps and files are on /srv/nekoserver.',
-                '2 things still wait for you: TV setup, Server heartbeat.',
+                '2 things still wait for you: Steam on your TV, Server heartbeat.',
             ],
         )
         here_one = {**here, 'waiting': ['tv']}
-        self.assertEqual(wizard.found_said(here_one)[1], '1 thing still waits for you: TV setup.')
+        self.assertEqual(wizard.found_said(here_one)[1], '1 thing still waits for you: Steam on your TV.')
         self.assertEqual(wizard.choice_said(here, 'update')[0], 'Review this NekoServer update')
         self.assertIn('From 0.49.0 to 0.50.0.', wizard.choice_said(here, 'update')[1])
         self.assertEqual(wizard.choice_said(here, 'change')[0], 'Change apps or settings')
@@ -61,8 +61,8 @@ class WordsTests(unittest.TestCase):
             wizard.found_said(setup), ['Setup stopped at Docker. Continue picks up there.']
         )  # (what it says of a run cut off by a restart: tests/test_resume_checks.py)
         self.assertEqual(wizard.choice_said(setup, 'continue')[0], 'Continue unfinished setup')
-        # Deep check plan 198: it said 'Goes on at "Docker"', and then showed the first page,
-        # the drives and the review again (a cut-off run goes the usual way).
+        # A cut-off run goes the usual way (first page, drives, review), so it does not
+        # promise 'Goes on at "Docker"'.
         self.assertFalse(wizard.goes_straight_on(setup, 'continue'))
         line = wizard.choice_said(setup, 'continue')[1]
         self.assertIn('Shows your saved answers again first', line)
@@ -103,8 +103,7 @@ class ChoosingTests(unittest.TestCase):
         choice, said = self.choose('7', '2')
         self.assertEqual(choice, 'change')
         self.assertIn('Type a number from 1 to 3, or no.', said)
-        # Three answers off the list stop setup, and say why (it ended with only "Nothing
-        # was changed" before, seen with 4, yse and 0 typed in a real run).
+        # Three answers off the list stop setup, and say why, not only "Nothing was changed".
         choice, said = self.choose('4', 'yse', '0')
         self.assertIsNone(choice)
         self.assertEqual(said[-1], 'None of the 3 answers was a number from the list, so setup stops here.')
@@ -145,8 +144,8 @@ class RunTests(unittest.TestCase):
 
 
 class ContinueTests(unittest.TestCase):
-    """Gate runs B7 and J03: "Continue unfinished setup" still showed the first page, the
-    USB question and "Change any of these answers?" before going on."""
+    """Continue unfinished setup goes on without showing the first page, the USB question
+    or "Change any of these answers?" again."""
 
     def go(self, here):
         execute = mock.Mock(return_value=0)

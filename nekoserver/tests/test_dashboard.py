@@ -89,16 +89,18 @@ class DashboardFilesTests(unittest.TestCase):
             'desktop': 'apps',
             'update': 'updates',
             'upgrade': 'updates',
-            'release': 'updates',  # Join the beta / Leave the beta (1.2.4)
+            'release': 'updates',  # Join the beta / Leave the beta
             'ask': 'ask neko',
             'assist': 'ask neko',
             'media': 'media',
             'cards': 'cards',
-            # The Drives page (1.0.1).
+            # The Drives page.
             'storage': 'drives',
             'drive': 'drives',
             'data': 'drives',
             'mirror': 'drives',
+            # The Downloads through a VPN card on Your apps.
+            'download': 'apps',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()
@@ -168,8 +170,8 @@ class DashboardFilesTests(unittest.TestCase):
 
 class CollectorPlacesTests(unittest.TestCase):
     """The Drives page shows each kind of files where the settings put it (/api/status
-    data_kinds, storage.rs), read from the collector's settings: a server with two drives and
-    photos on the media drive showed them on the Apps drive (T1-1)."""
+    data_kinds, storage.rs), read from the collector's settings: with two drives and photos
+    on the media drive, they show on the media drive, not the Apps drive."""
 
     def settings(self):
         return {
@@ -204,7 +206,7 @@ class ReadingFreshnessTests(unittest.TestCase):
     def test_late_readings_use_the_configured_interval_everywhere(self):
         import neko_common
 
-        # The review of 0.47.0: the collector decides once and writes it into the readings
+        # The collector decides once and writes it into the readings
         # (collect.rs late_after); acceptance, the page and the phone alerts read it.
         self.assertEqual(neko_common.reading_max_age({'late_after': 180}), 180)
         self.assertEqual(neko_common.reading_max_age({'late_after': 630}), 630)
@@ -335,8 +337,9 @@ class DashboardInstallTests(unittest.TestCase):
 
 class DashboardSocketTests(unittest.TestCase):
     def test_the_dashboards_port_is_held_by_systemd_from_the_start(self):
-        """The audit of 0.46.2: any account could take 127.0.0.1:8787 before the dashboard
-        started (it waits for the collector at boot) and read the PIN the phones type."""
+        """systemd holds 127.0.0.1:8787 from the start: otherwise any account could take the
+        port before the dashboard starts (it waits for the collector at boot) and read the
+        PIN the phones type."""
         found = dashboard.units(Path('/srv/n'), Path('/usr/local/lib/x'), Path('/etc/c.json'), 8787, 60)
         self.assertIn('ListenStream=127.0.0.1:8787', found[dashboard.SOCKET])
         self.assertIn('WantedBy=sockets.target', found[dashboard.SOCKET])
@@ -380,8 +383,8 @@ class FanAndLightControlTests(unittest.TestCase):
 
     def test_the_control_service_stays_on_the_computers_own_network(self):
         """It checks that a restarted app answers on 127.0.0.1, where Docker publishes
-        the apps: a private network of its own (0.39.6 to 0.40.0) has its own 127.0.0.1,
-        where no app ever answers, so every restart from the dashboard failed."""
+        the apps: a private network of its own has its own 127.0.0.1, where no app ever
+        answers, so every restart from the dashboard would fail."""
         for lighting in (True, False):
             control = dashboard.control_units(self.code, lighting)[dashboard.CONTROL]
             self.assertNotIn('PrivateNetwork', control)
@@ -566,13 +569,13 @@ class FanAndLightControlTests(unittest.TestCase):
         self.assertNotIn('--no-fans', control)
         # App controls: closing a desktop app (CAP_KILL) and the shared backup lock, nothing more.
         self.assertIn('CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL\n', control)
-        # Found in the lab: "Install at the next update night" failed with "Read-only file
-        # system" (it writes backups/updates/approved.json, which was not writable here).
+        # "Install at the next update night" writes backups/updates/approved.json, so that
+        # folder must be writable or it fails with "Read-only file system".
         self.assertIn(
             'ReadWritePaths=' + str(dashboard.CONTROL_CONFIG) + ' -/srv/n/installer -/srv/n/backups/updates\n', control
         )
         self.assertIn(f'FOLDER: &str = "{dashboard.UPDATES_FOLDER}"', (ROOT / 'runtime/src/updates.rs').read_text())
-        # The audit of 0.45.6: "-" leaves out a folder that is not there when the service
+        # "-" leaves out a folder that is not there when the service
         # starts, and on a new server the daily check makes it only later. Setup makes it
         # before the service starts.
         source = (ROOT / 'modules/dashboard.py').read_text()
@@ -793,7 +796,7 @@ class HostBackupUserTests(unittest.TestCase):
             # Installed for nekofan: another administrator running setup changes nothing.
             target.write_text('{"host_backup": {"user": "nekofan"}}')
             self.assertIs(host_backup.choose_user({}, {'user': 'auto'}, host_backup.previous_user(target)), first)
-            # Lists from before 0.27.4 only kept the Steam account's number.
+            # Older lists only kept the Steam account's number.
             target.write_text('{"host_backup": {"steam_uid": 1000}}')
             self.assertIs(host_backup.previous_user(target), first)
             # A user named in the settings always wins.
@@ -907,7 +910,7 @@ class BackupWordingTests(unittest.TestCase):
         self.assertIn('newest 3', app_backup.retention(app_backup.keep_snapshots({})))
         self.assertIn('deleted', app_backup.retention(14))
         self.assertIn('none is deleted to keep to a number', app_backup.retention(0))
-        # A full HDD removes the oldest whatever the count: said with both (deep check 411).
+        # A full HDD removes the oldest whatever the count: said with both.
         self.assertIn('One exception: when the HDD is too full', app_backup.retention(0))
         self.assertNotIn('No automatic backup deletion', (Path(app_backup.__file__)).read_text())
 
@@ -1042,9 +1045,9 @@ class DashboardPortTests(unittest.TestCase):
         self.assertIsNone(dashboard.own_port(None))
 
     def test_the_dashboards_own_socket_keeps_its_port_while_the_service_is_down(self):
-        """The review of 0.46.3: with the service down and its socket on, setup took the
-        socket's hold on the port for another program's and moved the dashboard to a spare
-        port (or failed with none free)."""
+        """With the service down and its socket on, setup knows the socket's hold on the port
+        is the dashboard's own, and does not move the dashboard to a spare port (or fail
+        with none free)."""
         import subprocess
 
         from modules import dashboard
@@ -1107,7 +1110,7 @@ class DashboardPortTests(unittest.TestCase):
 
 
 class TvChoiceTests(unittest.TestCase):
-    """NP-2: the collector's own settings carry the TV choice, so a set-up TV keeps its
+    """The collector's own settings carry the TV choice, so a set-up TV keeps its
     Steam Big Picture card (the collector reads these settings, not my-config.json)."""
 
     def test_the_collector_settings_carry_the_tv_choice(self):
@@ -1125,7 +1128,7 @@ class TvChoiceTests(unittest.TestCase):
         self.assertEqual(dashboard.collector_settings(cfg, 1800)['tv'], {'wanted': None})
 
     def test_the_collector_settings_say_the_schedules_zone_and_whether_it_is_this_pcs(self):
-        """Deep check 216: the collector says when this PC's zone was changed since setup
+        """The collector says when this PC's zone was changed since setup
         (collect.rs zone_moved), which it can only tell from the zone setup used."""
         from modules import dashboard
 

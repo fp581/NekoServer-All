@@ -1,4 +1,4 @@
-//! Family Nest (2.0.0): this home's chosen folders backed up to a family member's
+//! Family Nest: this home's chosen folders backed up to a family member's
 //! NekoServer, in another house, over Tailscale; and room on this server for theirs.
 //!
 //! Two sides, either or both on one server:
@@ -37,6 +37,8 @@ pub mod connect;
 pub mod host;
 pub mod invite;
 pub mod kit;
+pub mod library;
+pub mod machine;
 pub mod page;
 pub mod restic;
 #[cfg(test)]
@@ -69,6 +71,32 @@ pub struct Place {
     pub restic: PathBuf,
     /// The settings themselves.
     pub settings: Value,
+    /// Which nest this home backs up to: "" for the first one (its files where they
+    /// always were), "n2", "n3" ... for each nest added.
+    pub nest: String,
+}
+
+/// The most nests one home backs up to.
+pub const MOST_NESTS: usize = 4;
+
+/// A nest's id as the page or a job names it: "" (the first), or "n2" to "n4".
+pub fn nest_id(word: &str) -> Option<String> {
+    match word {
+        "" => Some(String::new()),
+        w if w.len() == 2
+            && w.starts_with('n')
+            && ('2'..='4').contains(&w.chars().nth(1).unwrap_or('0')) =>
+        {
+            Some(w.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// "backup" or "backup.n2": the job and the nest it is for.
+pub fn job_and_nest(word: &str) -> Option<(&str, String)> {
+    let (job, nest) = word.split_once('.').unwrap_or((word, ""));
+    Some((job, nest_id(nest)?))
 }
 
 impl Place {
@@ -86,13 +114,41 @@ impl Place {
             mounts,
             restic: PathBuf::from(settings["restic"].as_str().unwrap_or("/usr/bin/restic")),
             settings: settings.clone(),
+            nest: String::new(),
         })
+    }
+    /// The same place, for nest `nest` ("" the first).
+    pub fn for_nest(&self, nest: &str) -> Place {
+        Place {
+            nest: nest.to_string(),
+            ..self.clone()
+        }
+    }
+    /// The nests this home is paired with, the first ("") always listed first.
+    pub fn nests(&self) -> Vec<String> {
+        let mut found = vec![String::new()];
+        found.extend(
+            (2..=MOST_NESTS)
+                .map(|n| format!("n{n}"))
+                .filter(|id| self.for_nest(id).pairing_file().exists()),
+        );
+        found
+    }
+    /// This nest's pairing (the invite, private).
+    pub fn pairing_file(&self) -> PathBuf {
+        match self.nest.as_str() {
+            "" => self.private().join("client.json"),
+            id => self.private().join(format!("client-{id}.json")),
+        }
     }
     pub fn private(&self) -> PathBuf {
         self.folder.join("private")
     }
     pub fn client(&self) -> PathBuf {
-        self.folder.join("client")
+        match self.nest.as_str() {
+            "" => self.folder.join("client"),
+            id => self.folder.join(format!("client-{id}")),
+        }
     }
     pub fn host(&self) -> PathBuf {
         self.folder.join("host")
@@ -147,15 +203,18 @@ pub fn run(args: &Args) -> Result<()> {
             "Family Nest's settings are missing. Run setup again",
         ));
     }
-    let place = Place::from_settings(&settings)?;
+    let (job, nest) =
+        job_and_nest(args.get("job")?).ok_or_else(|| Error::new("Unknown Family Nest job"))?;
+    let place = Place::from_settings(&settings)?.for_nest(&nest);
     place.prepare()?;
-    match args.get("job")? {
+    match job {
         "tick" => tick(&place),
         "client-tick" => client::tick(&place),
         "host-tick" => host::tick(&place),
         "backup" => client::backup_now(&place),
         "check" => client::check(&place),
         "snapshots" => client::snapshots(&place),
+        "browse" => client::browse(&place),
         "restore" => client::restore(&place),
         "slot" => host::slot_requested(&place),
         "preview" => host::preview_requested(&place),
@@ -172,10 +231,17 @@ pub fn run(args: &Args) -> Result<()> {
 /// the other way round), and one side failing never stops the other. A side whose job is
 /// still at work is left as it is.
 fn tick(place: &Place) -> Result<()> {
-    let sides = [
-        (place.client_enabled(), "client-tick"),
-        (place.host_enabled(), "host-tick"),
-    ];
+    // One job for each nest this home backs up to (a long backup to one never holds up
+    // another), and one for the nest's own side.
+    let mut sides: Vec<(bool, String)> = place
+        .nests()
+        .into_iter()
+        .map(|nest| match nest.as_str() {
+            "" => (place.client_enabled(), "client-tick".to_string()),
+            id => (place.client_enabled(), format!("client-tick.{id}")),
+        })
+        .collect();
+    sides.push((place.host_enabled(), "host-tick".to_string()));
     let mut failed = vec![];
     for (_, job) in sides.iter().filter(|(on, _)| *on) {
         let unit = format!("{}{job}.service", fact("unit"));
@@ -215,8 +281,8 @@ const LAST_TICK: u32 = 23 * 60 + 50;
 /// Whether a daily job at `time` is due: its time has come today, and it has not run
 /// today yet (`last_day`). A day the server was off is not caught up twice: the next
 /// tick runs it once. A time after the day's last tick (23:51 to 23:59) is run at that
-/// tick: no tick came after it, and the one at 00:00 is the next day's, so a backup set
-/// for 23:55 never ran.
+/// tick: no tick comes after it, and the one at 00:00 belongs to the next day, so
+/// otherwise a backup set for 23:55 would never run.
 pub fn daily_due(time: &str, last_day: &str, today: &(String, u32)) -> bool {
     match minutes(time) {
         Some(at) => today.1 >= at.min(LAST_TICK) && last_day != today.0,
@@ -246,6 +312,45 @@ pub fn size_words(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_job_names_the_nest_it_is_for() {
+        assert_eq!(job_and_nest("backup"), Some(("backup", String::new())));
+        assert_eq!(
+            job_and_nest("backup.n2"),
+            Some(("backup", "n2".to_string()))
+        );
+        assert_eq!(
+            job_and_nest("client-tick.n4"),
+            Some(("client-tick", "n4".to_string()))
+        );
+        for bad in [
+            "backup.n5",
+            "backup.n1",
+            "backup.x",
+            "backup.n2.n3",
+            "backup.../x",
+        ] {
+            assert_eq!(job_and_nest(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn each_nest_keeps_its_own_files_and_the_first_keeps_where_they_were() {
+        let place =
+            Place::from_settings(&serde_json::json!({"data_mount": "/srv/nekoserver"})).unwrap();
+        assert_eq!(
+            place.client(),
+            Path::new("/srv/nekoserver")
+                .join(fact("folder"))
+                .join("client")
+        );
+        assert!(place.pairing_file().ends_with("private/client.json"));
+        let second = place.for_nest("n2");
+        assert!(second.client().ends_with("client-n2"));
+        assert!(second.pairing_file().ends_with("private/client-n2.json"));
+        assert_eq!(place.nests(), [""]); // nothing paired on this machine
+    }
     use super::*;
 
     #[test]

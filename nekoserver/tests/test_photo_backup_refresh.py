@@ -114,8 +114,8 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(any('Password list: not made (Drive check failed)' in line for line in self.logged))
 
     def test_switched_off_then_an_app_set_up_again_switches_it_on_again(self):
-        """The 0.46.0 review: with the copy itself unchanged, refresh never switched the
-        timer on again after it was switched off for having nothing to copy."""
+        """With the copy itself unchanged, a refresh switches the timer on again after it was
+        switched off for having nothing to copy."""
         self.install()
         self.config['photos']['deploy_immich'] = False
         self.refresh()  # switched off
@@ -126,10 +126,10 @@ class RefreshTests(unittest.TestCase):
         self.assertIn(['systemctl', 'enable', '--now', self.timer.name], [c.args[0] for c in self.calls.call_args_list])
 
     def test_a_new_day_or_time_is_installed(self):
-        """The 0.46.0 review: a schedule changed in the settings left the old day and time."""
+        """A schedule changed in the settings replaces the old day and time."""
         self.install()
         self.assertIn('OnCalendar=Sun *-*-* 03:00:00', self.timer.read_text())
-        self.config['backup_times']['weekly_day'] = 'Wed'  # the weekly day setup asked for (0.48.0)
+        self.config['backup_times']['weekly_day'] = 'Wed'  # the weekly day setup asked for
         day, when = photo_backup.schedule(self.config)
         self.assertTrue(self.refresh())
         self.assertIn(f'OnCalendar={day} *-*-* {when}:00', self.timer.read_text())
@@ -147,8 +147,8 @@ class RefreshTests(unittest.TestCase):
         commands = [c.args[0] for c in self.calls.call_args_list]
         self.assertIn(['systemctl', 'disable', '--now', self.timer.name], commands)
         self.assertIn(['systemctl', 'stop', self.unit.name], commands)
-        # Kept (the dashboard shows it switched off), naming this release's folder since 1.2.3:
-        # left naming an older one, an upgrade's last check put the old release back.
+        # Kept (the dashboard shows it switched off), naming this release's folder: left naming
+        # an older one, an upgrade's last check would put the old release back.
         self.assertEqual(self.unit.read_text(), RELEASE_IN_PATH.sub(f'/v{VERSION}/', before))
         self.assertIn('switched off', self.logged[-1])
 

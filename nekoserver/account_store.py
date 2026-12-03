@@ -40,7 +40,7 @@ APPS = {
 CREDENTIALS = 'credentials.json'  # the private store of every login, in the accounts folder on the SSD
 EMAIL_LOGINS = {'immich', 'seerr'}
 STATES = {'planned', 'started', 'verified', 'needs_setup'}
-# Secrets of the server itself, chosen on the accounts page with the app logins (0.50.0):
+# Secrets of the server itself, chosen on the accounts page with the app logins:
 # made for you, or typed, and shown again with "Show login". {key: what it is}.
 # smbpasswd -s reads each line into 255 bytes: a longer password is cut, the two halves
 # differ, and it says only "Mismatch - password unchanged" (tried with Samba 4.19).
@@ -51,8 +51,8 @@ OTHERS = {'dashboard_pin': 'Dashboard PIN', 'shared_folders': 'Shared folders pa
 # password}. Written to the store once the app drive is mounted (collect), never before;
 # the backup password never: it is kept in memory for the monthly backups step only.
 AHEAD = {}
-# The backup password's row on the accounts page (0.53.x; it was asked at the very end
-# of the run). It is always chosen by the person, also with passwords made for you: it
+# The backup password's row on the accounts page. It is always chosen by the person,
+# also with passwords made for you: it
 # is the one thing needed to open the saved app logins in a backup on a new or rebuilt
 # server, so one made for you, kept only on this server, would be lost with it.
 BACKUP_KEY = 'backup_password'
@@ -190,7 +190,7 @@ def generate(app):
     alphabet = first + '-_'
     while True:
         # Never '-' or '_' first: a command line reads a value starting with '-' as an
-        # option (Nextcloud's install stopped on one, T1-R12).
+        # option (Nextcloud's install would stop on one).
         password = secrets.choice(first) + ''.join(secrets.choice(alphabet) for _ in range(31))
         if all(
             any(ch in group for ch in password)
@@ -395,10 +395,10 @@ EXISTING = 'This app has data already: enter its current login. The account in t
 def fresh(config, app):
     """The app has no data yet, so its first account is made by setup. With data there
     already, the login of the account it has is entered instead. Its data is looked for
-    on the SSD and, for an app installed on a drive of its own (placement, 0.50.0), on
-    that drive too: the accounts page is asked before setup mounts that drive's folder at
-    the SSD's place, and an app whose settings were kept there (the SSD replaced, gate
-    run C10) must never be given a login it does not know."""
+    on the SSD and, for an app installed on a drive of its own (placement), on that drive
+    too: the accounts page is asked before setup mounts that drive's folder at the SSD's
+    place, and an app whose settings were kept there (the SSD replaced, say) must never be
+    given a login it does not know."""
     actual_app = 'navidrome' if app == 'navidrome_listener' else app
     data = safe_path(Path(config['data_mount']) / 'appdata' / actual_app)
     # Looked at only once it is proved to lie on the SSD (its path comes from the settings).
@@ -620,7 +620,7 @@ def new_login(config, app, value, asking, on_page):
     prompt, password_prompt, output = asking
     output(APPS[app][0])
     is_fresh = fresh(config, app)
-    # One choice for all of them ("per-app", asked app by app until 0.50.0, reads as your own).
+    # One choice for all of them ("per-app", an older answer that asked app by app, reads as your own).
     mode = 'generate' if value['mode'] == 'generate' else 'custom'
     if not is_fresh:
         output('  Existing app data: enter the current login; it will not be reset.')
@@ -642,9 +642,9 @@ def shares_account(config):
     """The account the shared folders belong to, worked out as the shared folders step
     does (samba.samba_account): the one named in the settings, else the one the shares
     already have, else the person who ran sudo. Asking Samba about the person at the
-    keyboard instead found no password whenever the shares were someone else's (a second
-    administrator, "samba_user" in the settings): every run then made a new password that
-    "Show login" showed and Samba never got."""
+    keyboard instead would find no password whenever the shares are someone else's (a
+    second administrator, "samba_user" in the settings), and every run would make a new
+    password that "Show login" shows and Samba never gets."""
     from modules import samba
 
     settings = config.get('networking')
@@ -710,8 +710,8 @@ LEFT_FOR_LATER = {
 
 
 def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=print):
-    """The accounts page, asked before the one approval (the user: nothing typed after it
-    but what needs the running server): the choice, each new app's login and the server's
+    """The accounts page, asked before the one approval (nothing is typed after it but
+    what needs the running server): the choice, each new app's login and the server's
     own secrets, kept in AHEAD for collect(). Nothing is written. A server whose apps all
     have their logins asks only for a secret it lacks."""
     if not enabled(config):
@@ -787,7 +787,7 @@ def asked_mode(prompt, output):
     """The one choice of the accounts page: strong passwords made for you, or your own."""
     while True:
         answer = setup_progress.page_field('mode', prompt, questions.terminal('logins_who')).strip()
-        # Enter alone takes the first, the recommended one (gate run B1).
+        # Enter alone takes the first, the recommended one.
         if answer in ('', '1', '2'):
             return 'custom' if answer == '2' else 'generate'
         output('Type 1 or 2.')

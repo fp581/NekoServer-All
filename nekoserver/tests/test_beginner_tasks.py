@@ -1,5 +1,5 @@
-"""Deep checks 241-260: whole tasks a beginner does, followed only by the docs and the
-product's own messages ("I deleted a movie by mistake", "I forgot the backup password")."""
+"""Whole tasks a beginner does, followed only by the docs and the product's own messages
+("I deleted a movie by mistake", "I forgot the backup password")."""
 
 import json
 import shutil
@@ -30,10 +30,9 @@ def answers(*values):
 
 
 class DeletedPhotoTests(unittest.TestCase):
-    """Deep check 501 (week 4 of a household): a photo taken on Tuesday, deleted on Thursday.
-    The guide and the recovery menu went straight to the weekly backups, which do not hold it
-    yet (the photo archive runs on Sundays): the person found nothing, and was never told that
-    Immich keeps it in its Trash for 30 days."""
+    """A photo taken on Tuesday and deleted on Thursday is not in the weekly backups yet (the
+    photo archive runs on Sundays): the guide and the recovery menu first point to Immich's
+    Trash, which keeps it for 30 days."""
 
     def said(self, config):
         out = []
@@ -64,10 +63,9 @@ class DeletedPhotoTests(unittest.TestCase):
 
 
 class FamilyLoginTests(unittest.TestCase):
-    """Deep checks 492 and 507: a second person's phone added to Immich, a child's tablet
-    with a Jellyfin login. No guide said how to give someone an Immich login of their own
-    (the second phone signed in as the owner, and every photo landed in one library), nor how
-    to keep a child to what they may see."""
+    """The guides say how to give each person an Immich login of their own (so their photos
+    are not all in the owner's library) and how to keep a child's Jellyfin login to what
+    they may see."""
 
     def test_the_readme_says_how_to_add_someone_in_each_app(self):
         part = doc('README.md').split('**Someone else in the family.**')[1].split('\n**')[0]
@@ -78,9 +76,8 @@ class FamilyLoginTests(unittest.TestCase):
         self.assertIn('Seerr', part)
 
     def test_the_readme_says_what_to_do_when_someone_forgot_their_password(self):
-        """Deep check 856: a child forgot their Immich password, a grandparent their
-        Jellyfin one. Neither app sends a reset email from a home server, and no guide said
-        that the administrator sets a new one, nor where."""
+        """A forgotten Immich or Jellyfin password: neither app sends a reset email from a
+        home server, so the guide says the administrator sets a new one, and where."""
         part = doc('README.md').split('**Someone forgot their password.**')[1].split('\n**')[0]
         for app, where in (
             ('Immich', '**Reset password**'),
@@ -92,9 +89,8 @@ class FamilyLoginTests(unittest.TestCase):
         self.assertIn('account-setup.py show', part)
 
     def test_the_readme_says_what_to_remove_when_a_phone_is_lost(self):
-        """Deep check 864: a family member's phone lost, with Tailscale and the apps signed
-        in. No guide said what to remove: the phone kept the server's addresses (and an
-        unlocked dashboard) until someone thought of the Tailscale console."""
+        """A lost phone with Tailscale and the apps signed in: the guide says what to remove,
+        starting with the Tailscale console, so the phone loses the server's addresses."""
         part = doc('README.md').split('**A phone was lost or stolen.**')[1].split('\n**')[0]
         self.assertIn('Tailscale admin console', part)
         self.assertIn('**Remove**', part)
@@ -104,11 +100,9 @@ class FamilyLoginTests(unittest.TestCase):
 
 
 class LoginsAfterARestoreTests(unittest.TestCase):
-    """Deep checks 865 and 870: after a new SSD, setup makes new logins for the new, empty
-    apps; putting Immich's or Nextcloud's database copy back (or an app's settings from a
-    night) brings back the accounts from before, with their old passwords. The guides then
-    said only "start it and check": the login "Show login" gave was refused, and the next
-    setup run stopped at the account check with nothing in the guide about it."""
+    """After a new SSD, setup makes new logins for the new, empty apps; putting a database
+    copy (or an app's settings from a night) back brings back the old accounts and passwords.
+    The guides say so, and what to answer when setup's account check then fails."""
 
     def test_immich_s_rebuild_says_which_login_to_use_and_to_tell_setup(self):
         part = doc('RECOVERY.md').split('### Rebuild Immich from the USB drive')[1].split('\n### ')[0]
@@ -121,7 +115,7 @@ class LoginsAfterARestoreTests(unittest.TestCase):
     def test_nextcloud_s_database_restore_says_setup_asks_for_the_old_login(self):
         part = doc('RECOVERY.md').split("### Nextcloud's database")[1].split('\n### ')[0]
         step = part[part.index('5. Start Nextcloud') :]
-        # The words of setup's own question (questions.py login_retry, 1.0.0 wording).
+        # The words of setup's own question (questions.py login_retry).
         self.assertIn("couldn't sign in to {app} with the saved credentials", doc('questions.py'))
         self.assertIn("couldn't sign in to Nextcloud with the saved credentials", step)
         self.assertIn('choose **c** at Nextcloud', step)
@@ -133,9 +127,9 @@ class LoginsAfterARestoreTests(unittest.TestCase):
 
 
 class DeletedFilmTests(unittest.TestCase):
-    """Deep check 253: a film deleted by mistake. The recovery menu listed photos, Nextcloud
-    files, passwords and settings, and said nothing about films: the beginner looked for a
-    line that is never there, and RECOVERY.md's "Which situation are you in?" had no row."""
+    """A film deleted by mistake: the recovery menu and RECOVERY.md's "Which situation are
+    you in?" say plainly that films are not in the backups, so nobody looks for a line that
+    is never there."""
 
     def said(self, config):
         out = []
@@ -165,9 +159,8 @@ class DeletedFilmTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('openssl'), 'the openssl command is not installed')
 class ForgottenBackupPasswordTests(unittest.TestCase):
-    """Deep check 243: the backup password forgotten. A wrong one got "Wrong password for this
-    backup" and nothing else, no doc said what to do, and no command could choose a new one
-    (--setup says "already set up")."""
+    """A forgotten backup password: a wrong one says what to do next, the docs explain it,
+    and a command chooses a new one."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -196,8 +189,8 @@ class ForgottenBackupPasswordTests(unittest.TestCase):
         self.assertIn('sudo bash install.sh', self.out[-1])
 
     def test_the_key_in_use_stays_in_place_while_the_new_password_is_asked(self):
-        """Review of 0.51.2 (P2): the key was moved aside before the question, so a backup
-        running while the person typed found no key and kept the passwords unencrypted."""
+        """The key stays in place while the new password is typed: a backup running meanwhile
+        must still find it, or it keeps the passwords unencrypted."""
         old = (self.keys / backup_secrets.KEY_NAME).read_bytes()
         seen = []
 
@@ -213,9 +206,8 @@ class ForgottenBackupPasswordTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.keys.iterdir() if p.name.startswith('.new-key')], [])
 
     def test_without_a_usb_copy_setup_is_not_said_to_make_a_new_list(self):
-        """Deep check 360: only the weekly USB copy's step seals a list at setup, so on a
-        server without one "run sudo bash install.sh: it makes a new password list" made
-        none, and every list in the backups still needed the forgotten password."""
+        """Only the weekly USB copy's step seals a password list at setup, so a server without
+        one is sent to the next monthly backup, not to setup."""
         typed = answers('second password', 'second password')
         backup_secrets.new_password(typed, self.out.append, self.keys, 'T', usb_copy=lambda: False)
         self.assertNotIn('install.sh', self.out[-1])
@@ -238,9 +230,8 @@ class ForgottenBackupPasswordTests(unittest.TestCase):
 
 
 class WhereTheDocsSayItTests(unittest.TestCase):
-    """Tasks the docs had no word for: a new PC (244: RECOVERY.md spoke only of replacing
-    Linux on the same PC), a friend watching your films (245) and a new name for the server
-    (257: its name is in every app address)."""
+    """The docs cover a move to a new PC, a friend watching your films and a new name for the
+    server (its name is in every app address)."""
 
     def situations(self):
         return doc('RECOVERY.md').split('## Which situation are you in?')[1].split('\n## ')[0]
@@ -260,10 +251,9 @@ class WhereTheDocsSayItTests(unittest.TestCase):
 
 
 class AlertsStoppedTests(unittest.TestCase):
-    """Deep check 250: the phone stopped getting alerts (the access token was taken back in
-    ntfy). The dashboard said "check its address and access token (setup can change them)",
-    but setup again kept both without a word and called the step done: the alerts kept
-    failing. Now a rerun tests them, and asks again when the alert server refuses them."""
+    """The phone stopped getting alerts (the access token was taken back in ntfy). Setup run
+    again tests the address and token, and asks again when the alert server refuses them,
+    rather than keeping both without a word."""
 
     # The faked system parts of the finishing screen's retry tests, borrowed as they are.
     save = test_outside_tests.FinishRetryTests.save
@@ -318,10 +308,9 @@ class AlertsStoppedTests(unittest.TestCase):
 
 
 class NextcloudOffTests(unittest.TestCase):
-    """Deep check 246: "Turn off Nextcloud, I don't use it". Setup said "your files and
-    database are kept" but not where, nor that the weekly USB copy stops taking them, and
-    the recovery menu then dropped "Nextcloud files": the copies on the USB drive could no
-    longer be restored without switching Nextcloud on again."""
+    """Nextcloud switched off: setup says where its files and database are kept and that the
+    weekly USB copy stops taking them, and the recovery menu still offers "Nextcloud files"
+    so the copies on the USB drive can be restored."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -360,10 +349,9 @@ class NextcloudOffTests(unittest.TestCase):
 
 
 class NoDesktopTests(unittest.TestCase):
-    """Deep check 259: Ubuntu Server set up over SSH. Setup said "open it in a browser on
-    this PC", which has no browser. Tried with a stand-in for sshd's forwarding (a
-    forwarder running as the account that ran sudo): the window lets that account in, so
-    an SSH tunnel works, and another account is still refused."""
+    """A server set up over SSH has no browser. With a stand-in for sshd's forwarding (a
+    forwarder running as the account that ran sudo), the setup window lets that account in,
+    so an SSH tunnel works, and another account is still refused."""
 
     def test_no_window_says_the_terminal_is_enough_and_how_to_tunnel(self):
         import wizard
@@ -378,9 +366,8 @@ class NoDesktopTests(unittest.TestCase):
 
 
 class SecondDriveTests(unittest.TestCase):
-    """Deep check 241: "I want to add a second HDD for movies". STORAGE.md said setup asks
-    where three things go (it asks four, the films too) and that films always stay on the
-    media drive, and nothing said what to do once the server is set up."""
+    """Adding a second HDD for movies: STORAGE.md matches what setup asks (four
+    places, the films too) and says what to do once the server is set up."""
 
     def test_storage_md_says_what_setup_asks_and_what_to_do_later(self):
         import importlib
@@ -395,8 +382,8 @@ class SecondDriveTests(unittest.TestCase):
 
 
 class SlowServerTests(unittest.TestCase):
-    """Deep check 256: "The PC got slow". Help had guides for readings, apps, fans and
-    more, but none for this, and the Processes page alone does not say what is normal."""
+    """A PC that got slow has a Help guide: the Processes page alone does not say what is
+    normal."""
 
     def test_help_has_a_guide_for_a_slow_server(self):
         page = (ROOT / 'dashboard/app.js').read_text()

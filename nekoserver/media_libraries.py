@@ -30,7 +30,7 @@ class SetupRequired(RuntimeError):
 
 # Seerr knows one Jellyfin by its ID; setup never changes that choice. A Jellyfin whose
 # settings came back from a backup has the old server's ID, a Seerr made since a new one
-# (T1-R7, after a rebuild): the two match again once their settings are from the same night.
+# (after a rebuild): the two match again once their settings are from the same night.
 SEERR_OTHER_JELLYFIN = (
     'Seerr is linked to another Jellyfin server than this one, which setup leaves as it is. '
     "After putting app settings back from a backup, put Seerr's, Sonarr's and Radarr's back too, from the same "
@@ -142,15 +142,15 @@ def matching(values, category, name, kind):
 # Jellyfin sees a new file at once only with its library's "real time monitoring" on. A
 # library made through Jellyfin's API has it off (LibraryOptions' own default, unlike
 # Jellyfin's Add Library page), and its library scan runs every 12 hours: a film Radarr
-# had put in the library stayed out of Jellyfin, and "requested" in Seerr, for up to half
-# a day (deep check 691). Libraries setup makes get it on; one made by an earlier setup
-# is switched on (said in the log).
+# puts in the library would stay out of Jellyfin, and "requested" in Seerr, for up to half
+# a day. Libraries setup makes get it on; one made by an earlier setup is switched on
+# (said in the log).
 WATCHED = {'EnableRealtimeMonitor': True}
 
 # Real time monitoring waits for the kernel's notices of new files, which a network share
 # (NETWORK_FILESYSTEMS) does not give for files another computer puts on the NAS
-# (Jellyfin's own troubleshooting page says so); review of 0.51.3: setup promised "as soon
-# as they arrive" for a library on an NFS share all the same.
+# (Jellyfin's own troubleshooting page says so). So setup never promises "as soon as they
+# arrive" for a library on a share.
 # How often Jellyfin's "Scan Media Library" runs when a library is on a share (Jellyfin's
 # own is every 12 hours), in its ticks of 100 ns.
 HOURLY_TICKS = 60 * 60 * 10_000_000
@@ -197,7 +197,7 @@ ADDING_WAIT = 120
 
 def added(client, category, name, kind):
     """The library once Jellyfin has added it, else None. Listed while still being added,
-    it has no ID yet ("Jellyfin library ID missing", seen with Jellyfin 12.4)."""
+    it has no ID yet."""
     try:
         return matching(folders(client), category, name, kind)
     except RuntimeError:
@@ -207,7 +207,7 @@ def added(client, category, name, kind):
 def add_library(client, category, name, kind):
     """Add the library and return it as Jellyfin lists it. While Jellyfin scans the
     library made just before (many films), adding the next one can take longer than a
-    call is waited for (12 seconds; seen with Jellyfin 12.4 and 40 films, lab/real_apps.py).
+    call is waited for (12 seconds).
     Jellyfin goes on adding it, so its list of libraries is looked at until it has it."""
     query = urllib.parse.urlencode(
         {'name': name, 'collectionType': kind, 'paths': '/data/' + category, 'refreshLibrary': 'true'}
@@ -580,7 +580,7 @@ def configure(
             finally:
                 sr.close()
             results += search_and_request_rows(jf, root, apply, search_and_request)
-        # Streamyfin's plugin (1.0.1) needs Jellyfin alone; Seerr's address only with Seerr.
+        # Streamyfin's plugin needs Jellyfin alone; Seerr's address only with Seerr.
         results += streamyfin_rows(jf, root, apply, streamyfin, 'seerr' in apps)
         results += streaming_rows(jf, root, apply, streaming)
         return results

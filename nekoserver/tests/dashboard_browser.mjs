@@ -163,8 +163,8 @@ const CHECKS = {
         .map(n => n.tagName.toLowerCase() + '.' + String(n.className).replaceAll(' ', '.'))
         .slice(-6)
     }));
-    // Pressed and read in one go: the PIN field holds the focus as the dialog opens, not a
-    // frame later (GitHub CI found the close button focused).
+    // Pressed and read in one go: the PIN field must hold the focus as the dialog opens, not
+    // a frame later, when the close button may have taken it.
     const dialog = await page.evaluate(() => {
       [...document.querySelectorAll('.media-outcome button')].find(b => b.textContent === 'Give it up').click();
       return {
@@ -178,11 +178,11 @@ const CHECKS = {
     await page.waitForTimeout(500);
     return { shown, dialog, errors: page.errorsSeen };
   },
-  /* Every button of the Drives page pressed in turn (1.1.0: none of them was pressed by a
-     test in a browser): Use this drive, Erase and prepare (its typed words and PIN), Stop
-     using this drive, Move back, Delete the old copy, and an Extra drive's "Use for films,
-     shows or music", which must land on the Media folders form for that drive. What each
-     dialog said and whether its button waited for the words. */
+  /* Every button of the Drives page pressed in turn in a real browser: Use this drive,
+     Erase and prepare (its typed words and PIN), Stop using this drive, Move back, Delete
+     the old copy, and an Extra drive's "Use for films, shows or music", which must land on
+     the Media folders form for that drive. What each dialog said and whether its button
+     waited for the words. */
   async drivesButtons(browser, { width, look }) {
     const page = await open(browser, 'drives', width, [], look);
     await page.waitForSelector('.drive-disk button');
@@ -257,7 +257,7 @@ const CHECKS = {
     }));
     return { ...seen, errors: page.errorsSeen };
   },
-  /* "Use for films, shows or music" on an Extra drive (the Drives page's button, part C):
+  /* "Use for films, shows or music" on an Extra drive (the Drives page's button):
      the Media folders form with "A new folder on an Extra drive" chosen for that drive, new
      downloads ticked and the form sent. What the form showed, and focus left on the drive. */
   async mediaMake(browser, { width }) {
@@ -273,7 +273,7 @@ const CHECKS = {
       note: document.querySelector('.media-how .hint').textContent,
       button: document.querySelector('.media-form button[type=submit]').textContent
     }));
-    // The three ways to use the drive (1.1.0), each with its (i): pressed, it says what the
+    // The three ways to use the drive, each with its (i): pressed, it says what the
     // choice means and leaves the choice as it was.
     const ways = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('#media-ways .media-way')];

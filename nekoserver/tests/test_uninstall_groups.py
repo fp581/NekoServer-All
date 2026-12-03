@@ -1,7 +1,6 @@
-"""Gate run C18 (VM3): with "all" chosen, the uninstaller never named a group's own drive
-(/mnt/nekoserver-drives/d3) and left that group's settings and library on it. Now every
-drive and folder NekoServer uses is listed with what is on it; a group's drive is cleaned
-like the SSD and the HDD, and the person's own folders and shares are kept."""
+"""The uninstaller and a group's own drive (/mnt/nekoserver-drives/d3): every drive and
+folder NekoServer uses is listed with what is on it; with "all" chosen, a group's drive is
+cleaned like the SSD and the HDD, and the person's own folders and shares are kept."""
 
 import sys
 import tempfile

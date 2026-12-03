@@ -1,16 +1,15 @@
-"""Setup brings this server's own Nextcloud back from its backup on the HDD (the user's
-design for blocker T1-R5 of the 1.0 round).
+"""Setup brings this server's own Nextcloud back from its backup on the HDD.
 
 The case: only the SSD broke and was replaced. Nextcloud's settings, its program folder
 and its database were on the SSD and are gone; its files are still on the HDD, and so is
 its backup: the monthly snapshots (backups/monthly: appdata/nextcloud and
 compose/nextcloud, the password files sealed for the backup key) and the weekly copies of
-its database (backups/nextcloud-database), and since row C-01 of the 1.0 round the
-nightly backup (backups/nextcloud-nightly: its program folder, settings and database, from
-the first night on). The newest of them is used. Setup refused ("already holds files") and no
-path was left for a first-time user.
+its database (backups/nextcloud-database), and the nightly backup
+(backups/nextcloud-nightly: its program folder, settings and database, from the first
+night on). The newest of them is used. Without this, setup would refuse ("already holds
+files") and leave a first-time user with no way forward.
 
-Now setup, at the terminal or in the setup window only (never unattended: a dashboard
+Setup, at the terminal or in the setup window only (never unattended: a dashboard
 upgrade, a timer), says what it found and asks one yes/no question. The backup must be
 this server's: the files folder keeps Nextcloud's own folder appdata_<instance id>, and
 the backup must name that id (in its config.php, and in its database). Everything is put
@@ -36,7 +35,7 @@ import guided_setup
 from neko_common import checked_run, cloud_files, compose_up, safe_path
 
 MONTHLY_DIR = 'backups/monthly'  # on the HDD (recovery_wizard.MONTHLY_DIR)
-# The nightly backup of Nextcloud (row C-01, made by the nightly app backup, app_snapshot.rs):
+# The nightly backup of Nextcloud (made by the nightly app backup, app_snapshot.rs):
 # snapshot-<time>-<number> folders (named as the nightly app snapshots), with its program folder and settings in
 # data.tar (never the database's folder), its database as nextcloud.sql, and the password
 # files sealed in secrets.tar.cms as a monthly snapshot's.
@@ -553,8 +552,8 @@ def prepared(backup, ids, stage, app):
     problem, admin = app.settings_problem(owned)
     if problem:
         raise RuntimeError(f'its settings differ from my-config.json ({problem})')
-    # Nextcloud (www-data) writes its own config.php: root-owned, it said "Cannot write
-    # into config directory". The .env holds passwords: root's alone.
+    # Nextcloud (www-data) writes its own config.php: root-owned, it fails with "Cannot
+    # write into config directory". The .env holds passwords: root's alone.
     os.chown(stage / CONFIG_PHP, WWW_DATA, WWW_DATA, follow_symlinks=False)
     os.chmod(stage / CONFIG_PHP, 0o640)
     os.chown(stage / ENV, 0, 0, follow_symlinks=False)
@@ -633,7 +632,7 @@ def pins_kept(data, base, run, log):
     """The monthly update's pins (maintenance-images.json) kept only when Docker on this PC
     has every image they name. Docker keeps its images on the SSD: on a new SSD they went
     with the old one, and Docker cannot download an image by its ID ("pull access denied
-    for sha256"), so Nextcloud never started (T1-R9). The pins are taken out then: the
+    for sha256"), so Nextcloud would never start. The pins are taken out then: the
     versions compose.yaml names are downloaded, and the monthly update pins them again
     before its next download, as it pins every app that runs unpinned. Returns whether
     the pins are kept."""

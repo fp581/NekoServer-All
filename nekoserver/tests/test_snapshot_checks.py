@@ -1,5 +1,5 @@
 """The checks a photo snapshot passes before the restore rehearsal uses it, and how the
-rehearsal lays out its copy (recovery_tools.py; mutation test T6 found them untested).
+rehearsal lays out its copy (recovery_tools.py).
 
 A snapshot is a folder: the photos (upload/), the database dump (database.sql), Immich's
 Compose settings as they were (compose-resolved.json) and its record (snapshot.json) with

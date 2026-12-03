@@ -1,6 +1,6 @@
-"""Setup's first page, "What would you like this server to do?", and the review after it
-(the wizard of 0.50.0): every part chosen once, the downloads a switch of their own, one
-approval. The same in the window (setup_gui) and in the terminal (wizard)."""
+"""Setup's first page, "What would you like this server to do?", and the review after it:
+every part chosen once, the downloads a switch of their own, one approval. The same in
+the window (setup_gui) and in the terminal (wizard)."""
 
 import json
 import sys
@@ -49,10 +49,11 @@ class PageTests(Base):
                 ('apps', 'Music - Navidrome'),
                 ('apps', 'Also find and download new ones'),
                 ('apps', 'Personal files - Nextcloud'),
-                ('extras', 'A TV connected to this PC'),
+                ('extras', 'Steam on your TV'),
                 ('extras', 'Send alerts to my phone'),
                 ('extras', 'Warn me if the server stops checking in'),
                 ('extras', 'Add a local AI assistant'),
+                ('extras', 'Downloads through a VPN'),
                 ('extras', 'Family Nest - backups with family'),
                 ('storage', 'My media and backup drives are in a NAS (a storage device on my home network)'),
                 ('storage', 'Backup cards'),
@@ -73,7 +74,7 @@ class PageTests(Base):
         words = ' '.join(extra['explanation'] for extra in explanations.EXTRAS)
         for gone in ('never slows', 'slower', 'nothing you ask leaves', 'asked later', 'ASSISTANT.md'):
             self.assertNotIn(gone, words)
-        # The word TV is the TV connected to this PC, nothing else.
+        # The word TV is Steam on your TV, nothing else.
         self.assertEqual([e['id'] for e in explanations.EXTRAS if 'TV' in e['title']], ['tv'])
 
     def test_a_new_server_is_offered_the_apps_on_and_the_extras_off(self):
@@ -90,6 +91,7 @@ class PageTests(Base):
                 'notifications': False,
                 'heartbeat': False,
                 'assistant': False,
+                'download_vpn': False,
                 'family_nest': False,
                 'network_storage': False,
                 'backup_cards': False,
@@ -168,12 +170,12 @@ class PageTests(Base):
         self.assertEqual(dict(explanations.review(none))['Apps to install'], ['None: only what is always set up'])
 
     def test_every_combination_of_switches_installs_what_the_review_says(self):
-        """Plan 95: each of the 256 combinations of the cards, the switches inside them and
-        the extras, settled as Install settles them; the review's apps are the apps the
-        steps set up (the photos step's immich_wanted, the media step's media_services,
-        Nextcloud's switch), and its extras the extras that are asked for. A settings
-        file without "deploy_immich" (taken out by hand) sets no Immich up, and the TV
-        step sets no TV up without Movies and shows: the review promised both."""
+        """Each of the 256 combinations of the cards, the switches inside them and the extras,
+        settled as Install settles them: the review's apps are the apps the steps set up (the
+        photos step's immich_wanted, the media step's media_services, Nextcloud's switch), and
+        its extras the extras that are asked for. That holds too for a settings file without
+        "deploy_immich" (no Immich is set up) and for the TV without Movies and shows (no TV
+        is set up), so the review never promises either."""
         import itertools
 
         switches = ['media_photos', 'media_movies', 'media_music', 'nextcloud']
@@ -192,9 +194,8 @@ class PageTests(Base):
                 installed += [neko_common.APPS[app][0] for app in neko_common.media_services(config)]
                 installed += ['Nextcloud'] if config['nextcloud']['enabled'] else []
                 self.assertEqual(apps, installed, (deploy, combination))
-                # The TV step leaves the TV out without Movies and shows (it opens Jellyfin).
-                tv = config['tv']['wanted'] and neko_common.media_group(config, 'movies')
-                extras = {by_id('tv')['title']} if tv else set()
+                # Steam on your TV needs none of the apps.
+                extras = {by_id('tv')['title']} if config['tv']['wanted'] else set()
                 extras |= {by_id('assistant')['title']} if config['assistant']['wanted'] else set()
                 self.assertEqual(extras, set(review.get('Extras', [])), combination)
                 # The review shown before Install (nothing settled yet) says the same.
@@ -210,8 +211,8 @@ class ExistingServerTests(Base):
     exists = True
 
     def test_a_server_set_up_before_keeps_what_it_has_where_nothing_was_saved(self):
-        # No answers at all (every server before 0.50.0): the download apps, the TV, the
-        # alerts and the outage warning are what it has; the assistant was always an opt-in.
+        # No answers saved at all (an older server): the download apps, the TV, the alerts and
+        # the outage warning are what it has; the assistant is always an opt-in.
         now = explanations.states(settings())
         self.assertEqual(
             {key: now[key] for key in ('movies_downloads', 'tv', 'notifications', 'heartbeat', 'assistant')},
@@ -251,10 +252,12 @@ class TerminalTests(Base):
         self.assertIn('=== What would you like this server to do? ===', said)
         self.assertIn(' [x]  2. Movies and shows - Jellyfin', said)
         self.assertIn('      [x]  3. Also find and download new ones', said)  # set in, under its card
-        # The extras after the apps are one line until they are asked for (1.1.0: twelve
-        # switches with a paragraph each filled two screens before the first question).
-        self.assertNotIn(' [ ]  7. A TV connected to this PC', said)
-        self.assertTrue(any(line.startswith('More options (7 to 13): a TV, phone alerts') for line in said), said)
+        # The extras after the apps are one line until they are asked for, so the first
+        # question is not pushed two screens down.
+        self.assertNotIn(' [ ]  7. Steam on your TV', said)
+        self.assertTrue(
+            any(line.startswith('More options (7 to 14): Steam on your TV, phone alerts') for line in said), said
+        )
         self.assertIn('  Switched on: none.', said)
         self.assertIn('=== Ready to install NekoServer ===', said)
         self.assertIn('  - Jellyfin: movies & shows', said)
@@ -268,9 +271,7 @@ class TerminalTests(Base):
     def test_m_shows_the_folded_options_and_m_again_folds_them(self):
         started, asked, said, saved = self.run_page('m', 'm', '', 'yes')
         self.assertTrue(started)
-        self.assertEqual(
-            sum(line == ' [ ]  7. A TV connected to this PC' for line in said), 1
-        )  # shown once, then folded
+        self.assertEqual(sum(line == ' [ ]  7. Steam on your TV' for line in said), 1)  # shown once, then folded
         self.assertEqual(saved['tv'], {'wanted': False})  # looking changes nothing
 
     def test_a_number_switches_its_line_and_the_page_is_shown_again(self):
@@ -285,9 +286,9 @@ class TerminalTests(Base):
         self.assertEqual(saved['notifications'], {'wanted': True})
 
     def test_no_stops_and_a_wrong_line_is_said(self):
-        started, asked, said, saved = self.run_page('14', 'no')
+        started, asked, said, saved = self.run_page('15', 'no')
         self.assertFalse(started)
-        self.assertIn('Type the number of a line (1 to 13), press Enter to go on, or type no to stop.', said)
+        self.assertIn('Type the number of a line (1 to 14), press Enter to go on, or type no to stop.', said)
         self.assertNotIn('=== Ready to install NekoServer ===', said)
         self.assertEqual(saved, settings())  # nothing was saved
         # On the review, Enter alone approves nothing, and no stops with nothing saved.

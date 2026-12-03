@@ -1,12 +1,11 @@
-"""S03 for the Tailscale addresses: routes in place and HTTPS switched on for the tailnet
-do not mean the addresses open. Without the certificate Tailscale fetches from Let's
-Encrypt, every https://<name>.ts.net:<port>/ hangs at the TLS handshake and the phone
-shows a blank page (found on the 0.48.2 release gate, where Let's Encrypt refused the
-certificate: five already issued that week). Setup and the acceptance check then say so,
-with Tailscale's own reason when it gives one, instead of ending as if all were well.
+"""The Tailscale addresses: routes in place and HTTPS switched on for the tailnet do not
+mean the addresses open. Without the certificate Tailscale fetches from Let's Encrypt
+(which may refuse it, for example when too many were issued that week), every
+https://<name>.ts.net:<port>/ hangs at the TLS handshake and the phone shows a blank page.
+Setup and the acceptance check then say so, with Tailscale's own reason when it gives one,
+instead of ending as if all were well.
 
-The status and log shapes below are those of the NekoDebian VM (Tailscale 1.104.5) while
-the certificate was refused."""
+The status and log shapes below are Tailscale 1.104.5's while the certificate is refused."""
 
 import datetime as dt
 import socket
@@ -37,7 +36,7 @@ STATUS = {
     'Self': {'DNSName': NAME + '.', 'TailscaleIPs': ['100.67.0.21', 'fd7a:115c:a1e0::433:17'], 'Online': True},
 }
 FETCHING = {**STATUS, 'Health': ['Fetching TLS certificate via ACME for: ' + NAME]}
-# journalctl -u tailscaled.service -o cat, as on the VM (two refusals, the later one last).
+# journalctl -u tailscaled.service -o cat (two refusals, the later one last).
 LOG = '\n'.join(
     [
         'cert("' + NAME + '"): getCertPEM: 429 urn:ietf:params:acme:error:rateLimited: too many certificates (5) '
@@ -175,9 +174,9 @@ class SetupStepTests(unittest.TestCase):
             return SECURE(self.ctx), check
 
     def test_without_anyone_to_answer_magicdns_or_https_off_is_said_with_where_to_switch_them_on(self):
-        # Deep check 179/182 (the dashboard's Run setup again, an upgrade): with MagicDNS
-        # or HTTPS certificates off, the routes were tried anyway, and  tailscale serve
-        # only waits for HTTPS to be switched on: the step ended with the command's error.
+        # With MagicDNS or HTTPS certificates off (the dashboard's Run setup again, an
+        # upgrade), the routes are not tried: tailscale serve would only wait for HTTPS to
+        # be switched on. The step says which switch is off and where to turn it on.
         magic_off = {**STATUS, 'CurrentTailnet': {**STATUS['CurrentTailnet'], 'MagicDNSEnabled': False}}
         https_off = {**STATUS, 'CertDomains': None}
         for name, status in (('MagicDNS off', magic_off), ('HTTPS off', https_off)):

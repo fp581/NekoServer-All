@@ -1,7 +1,7 @@
 """The dashboard's list() keeps rows (objects) only; a list of words given to it comes
-back empty. On a beta.2 VM the Family Nest page showed its Folders box empty after a
-save (a second Save then backed up nothing) and restore points with no folder to
-restore. Folder names and paths are read with words()."""
+back empty, so the Family Nest page would show its Folders box empty after a save (and a
+second Save would back up nothing) and restore points with no folder to restore. Folder
+names and paths are read with words()."""
 
 import re
 import unittest
@@ -20,9 +20,8 @@ class WordListsTests(unittest.TestCase):
         self.assertEqual(wrong, [])
 
     def test_no_function_hides_words_and_then_calls_it(self):
-        # nestRestoreCard named its badge text "words" and then called words() for the
-        # folders: the card failed to draw and the page stayed on "Asking the server..."
-        # (beta.2 VM, after the fix above).
+        # nestRestoreCard must not name a variable "words" and then call words() for the
+        # folders: the card would fail to draw and the page stay on "Asking the server...".
         hiding = re.compile(r'(?:const|let|var)\s*(?:\[[^\]]*\bwords\b[^\]]*\]|words\b)')
         for body in APP.split('\nfunction ')[1:]:
             name = body.split('(', 1)[0]

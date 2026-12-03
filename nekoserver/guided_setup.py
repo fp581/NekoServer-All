@@ -290,11 +290,11 @@ def open_targets(ctx, targets, output):
 
 # ----- what setup already launched, so a step does not launch it again
 #
-# Before 1.1.0 a step opened its page again on every "Not yet", every "Retry this step"
-# and every rerun of setup: a new tab of the Tailscale sign-in each time, and the
-# person lost track of which one to use. Now each page (or desktop app) is launched
-# once per setup, and "Open again" launches it once more on request. The record says
-# only that setup launched it; nobody knows whether its tab is still open.
+# Each page (or desktop app) is launched once per setup, and "Open again" launches it
+# once more on request. Opening it again on every "Not yet", every "Retry this step" and
+# every rerun would leave a new Tailscale sign-in tab each time, and the person would
+# lose track of which one to use. The record says only that setup launched it; nobody
+# knows whether its tab is still open.
 #
 # In memory it is kept by the full address. In the file (for a rerun) each one is kept
 # as its site and a fingerprint of the full address, never the address itself: its
@@ -512,7 +512,7 @@ def terminal_qr(text):
 
 
 # Between a username and its password on the screen: far enough apart for a phone's
-# camera to copy one without the other (1.0.1).
+# camera to copy one without the other.
 APART = '\n' * 6
 
 
@@ -532,11 +532,11 @@ def show_one_login(login, entry, screen, wait, qr):
 
 
 def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, qr=terminal_qr, paged=None):
-    """At a step that asks the person to sign in to apps whose logins setup made or saved
-    (0.50.0): says that they are saved, and offers to show one. In the terminal the
-    username, the password and a QR code of it go to the screen alone (`screen`), until
-    Enter, and the screen is cleared after; nothing of it reaches the log, a report or
-    the window's events. In the setup window the same step is a page with a "Show login"
+    """At a step that asks the person to sign in to apps whose logins setup made or saved:
+    says that they are saved, and offers to show one. In the terminal the username, the
+    password and a QR code of it go to the screen alone (`screen`), until Enter, and
+    the screen is cleared after; nothing of it reaches the log, a report or the window's
+    events. In the setup window the same step is a page with a "Show login"
     button for each app, which fetches the login when pressed (setup_gui.Window.login).
     Does nothing when none of the apps has a saved login. `paged`: the field this
     question is on a page the caller has open (a part's), instead of a page of its own."""
@@ -730,17 +730,17 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
     part_said(title, intro, steps, confirmed, output)
     if not setup_progress.has_window():
         # With the setup window open, its one page has every code and login of the part:
-        # no other page is opened beside it (1.0.1; a browser page of QR codes and
-        # Tailscale's download page opened as well, for a phone that is not this PC).
+        # no other page is opened beside it. The phone is not this PC, so a browser page of
+        # QR codes or Tailscale's download page here would only be in the way.
         open_targets(ctx, list(targets), output)
     shown = [window_step(step, step['id'] in confirmed) for step in steps]
     import questions
 
     asked = questions.words(question)  # the part's one question, by its key in questions.py
-    # One page in the window from the first question of the part to its last (1.0.1):
-    # the terminal's "Show a login now?" came as a page of its own before, with the
-    # steps' own Show login buttons on the page after it. The window's Continue
-    # answers both at once ('show' with nothing, as Enter alone does in the terminal).
+    # One page in the window from the first question of the part to its last: the
+    # terminal's "Show a login now?" and the steps' own Show login buttons are on the same
+    # page. The window's Continue answers both at once ('show' with nothing, as Enter
+    # alone does in the terminal).
     with setup_progress.page(
         'part',
         {'show': '', 'answer': '', 'done': ''},
@@ -759,8 +759,8 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
                 raise EOFError
         except EOFError:
             # Ctrl+D (or the window's Skip for now) at "Show a login now?" leaves the part
-            # for the next run, as at its own question: it escaped before, and the phone
-            # step failed ("Stopped at a question") with every step after it held up.
+            # for the next run, as at its own question. It must not escape: the step would
+            # fail ("Stopped at a question") and hold up every step after it.
             output('')
             left_for_later(steps, confirmed, output)
             return confirmed
@@ -793,7 +793,7 @@ def window_step(step, done):
         shown['qr'] = qr_image(own['address'])
     if own.get('login'):
         shown['login'] = own['login']
-    # The phone's app in its store, with a QR code for each kind of phone (1.0.1).
+    # The phone's app in its store, with a QR code for each kind of phone.
     stores = [{**store, 'qr': qr_image(store['url'])} for store in own.get('stores', ())]
     if stores:
         shown['stores'] = stores
@@ -988,7 +988,7 @@ def optional_kept(ctx, asked, prompt=None, output=None):
     """Setup run again: shows the last answer to every optional question (the backup
     times, the download sources, the indexers, the playback test) and asks once in the
     run whether to ask them again. Returns the questions in `asked` not to ask: none
-    when no answer was kept yet (the first run, or 0.47.8 and before) or on yes; the
+    when no answer was kept yet (the first run, or an older release) or on yes; the
     ones with a kept answer on no (Ctrl+D counts as no). A question with no kept answer
     is asked either way. The decision is kept on `ctx` for the later steps of the run."""
     from neko_common import OPTIONAL_QUESTIONS, optional_answers
@@ -998,7 +998,7 @@ def optional_kept(ctx, asked, prompt=None, output=None):
     if not shown:
         return []
     # Asked once in the run: the pages before the approval and the steps after it have
-    # contexts of their own (gate run D asked it twice), so the answer is kept here too.
+    # contexts of their own, so the answer is kept here too, or it would be asked twice.
     again = getattr(ctx, 'ask_optional_again', OPTIONAL_AGAIN.get('again'))
     if again is None:
         prompt = prompt or input
@@ -1017,8 +1017,8 @@ def optional_kept(ctx, asked, prompt=None, output=None):
     return [] if again else shown
 
 
-# The media apps, asked group by group (the user, 2026-11-11): what each adds, in plain
-# words. The sizes are measured on a fresh install with all three (TESTING.md, the 0.50.0 gate).
+# The media apps, asked group by group: what each adds, in plain words. The sizes are
+# measured on a fresh install with all three (TESTING.md).
 MEDIA_QUESTION = 'Which media apps to install?'
 MEDIA_EXPLAINED = (
     'The media apps come in groups, and each can be left out: answer yes or no for each one.',
@@ -1223,8 +1223,8 @@ def choose_backup_times(ctx, prompt=None, output=None):
     """Ask when the backups run (the daily jobs, the weekly USB copy, the monthly check)
     and save the answers as "backup_times" in the settings file; every timer is written
     from them (neko_common.job_times). Enter keeps the time shown: the server's current
-    times, so a server set up before 0.48.0 keeps its schedule (its settings untouched
-    when every answer is Enter and its other jobs had times of their own). Asked once; a run after
+    times, so an older server keeps its schedule (its settings untouched when every
+    answer is Enter and its other jobs had times of their own). Asked once; a run after
     that shows the answer and asks again only on request (optional_kept). Setup without
     a person at the terminal (an upgrade), or a run that would not write every timer
     again (revisits_every_job), changes nothing. The setup window shows the
@@ -1276,7 +1276,7 @@ def choose_backup_times(ctx, prompt=None, output=None):
         chosen = ask_backup_times(ctx, now, night_end, asking, saying)
         kept = ask_backup_counts(counts, asking, saying)
     keep_counts(ctx, kept, output)
-    # Settings from before 0.48.0 (no "backup_times" yet) gave each job a time of its own.
+    # Older settings (no "backup_times" yet) gave each job a time of its own.
     moved = jobs_moved(ctx.config, now, chosen) if backup_times(ctx.config) is None else []
     if moved and chosen == own:
         # Every answer kept the time shown, yet saved as "backup_times" they would move
@@ -1291,11 +1291,10 @@ def choose_backup_times(ctx, prompt=None, output=None):
     times_settled(ctx, output, 'chosen')
 
 
-# How many nightly backups are kept (0.50.0, the user: "7 backups is insane do max 7
-# default 3"): a number from 1 to 7 for the app backups and one for the settings backups,
-# on the same page as the times. The numbers, their limits and what a change does are
-# backup_plan's; a count from before that setup no longer offers stays as it is, and
-# nothing is removed, until a number is chosen here.
+# How many nightly backups are kept: a number from 1 to 7 for the app backups and one for
+# the settings backups, on the same page as the times. The numbers, their limits and what
+# a change does are backup_plan's; an older count that setup no longer offers stays as it
+# is, and nothing is removed, until a number is chosen here.
 KEEP_FIELD = 'keep_'
 
 
@@ -1384,15 +1383,14 @@ def times_settled(ctx, output, how):
 
 
 def jobs_moved(config, now, chosen):
-    """On a server set up before 0.48.0 the music copy, the copy of this PC's own settings
+    """On a server set up by an older release the music copy, the copy of this PC's own settings
     and Immich's database copy had times of their own; from "backup_times" they keep a
     fixed distance from the daily and weekly times (job_times). Each one `chosen` moves,
     in words ("the music copy moves from 03:45 to 22:30"), so nothing changes unsaid."""
-    from neko_common import BACKUP_TIMES, job_times
+    from neko_common import BACKUP_TIMES, job_times, photo_schedule
 
     after = job_times({**config, BACKUP_TIMES: chosen})
-    photos = config.get('photos', {})
-    weekly = isinstance(photos, dict) and photos.get('backup_schedule', 'legacy') == 'weekly'
+    weekly = photo_schedule(config) == 'weekly'
     database = 'photo_database_weekly' if weekly else 'photo_database'
     moved = []
     for job, words in (
@@ -1424,8 +1422,8 @@ def monthly_offered(current, night_end):
 
 
 def daily_words(config):
-    """What runs at the daily time, for this server only (gate run B2: the music copy was
-    named with Music off)."""
+    """What runs at the daily time, for this server only (the music copy only with Music on,
+    say)."""
     from neko_common import media_group
 
     parts = []
@@ -1435,8 +1433,8 @@ def daily_words(config):
 
     if music_backed_up(config):
         parts.append('the music copy 30 minutes before it')
-    # The settings copy runs an hour after the daily time on every server (job_times;
-    # gate run J06 said "at the time you choose" with no media apps).
+    # The settings copy runs an hour after the daily time on every server (job_times),
+    # with or without media apps.
     parts.append(
         "the copy of this PC's own settings " + ('an hour after it' if parts else 'an hour after the time you choose')
     )
@@ -1453,8 +1451,8 @@ def as_a_list(parts):
 
 def weekly_copy(config):
     """The weekly USB copy runs on this server: there are photos or Nextcloud files to
-    copy, and the offline drive was not left out (gate run B4: its day and time were asked
-    with neither)."""
+    copy, and the offline drive was not left out. Otherwise its day and time are not
+    asked."""
     from modules import photo_backup
 
     return any(photo_backup.copies(config)) and config.get('photos', {}).get('external_backup_wanted') is not False
@@ -1607,23 +1605,23 @@ def backups_as_shown(ctx, shown, counts):
 
 
 def one_backup_question(ctx, shown, counts, prompt, output):
-    """One question in the terminal where there were five (1.1.0: a first install asked the
-    daily time, the weekly day, its time, the monthly time and how many backups to keep,
-    one after another, and Enter was the answer to each). It says the times and counts
-    offered and asks once: Enter keeps them all, "change" asks each as before. Returns the
+    """One question in the terminal instead of five (the daily time, the weekly day, its
+    time, the monthly time and how many backups to keep, where Enter is the usual answer
+    to each). It says the times and counts offered and asks once: Enter keeps them all,
+    "change" asks each one. Returns the
     (prompt, output) the questions after it are asked with: for "keep them all" a prompt
     that answers Enter and an output that says nothing.
 
     The setup window is not asked this: its page shows every field at once, and what it
-    sends for the first field answers this question, so the rest is taken from it as
-    before. A count that needs a look (one from an earlier release, outside the limits) is
-    never passed over: each question is then asked."""
+    sends for the first field answers this question, and the rest is taken from it. A
+    count that needs a look (one from an earlier release, outside the limits) is never
+    passed over: each question is then asked."""
     import setup_progress
 
     if any(field['review'] or field['earlier'] for field in counts):
         return prompt, output
     # A time the clocks skip once a year is said, with another time offered
-    # (ask_past_clock_change): with Enter to keep them all, that warning was not shown.
+    # (ask_past_clock_change), so such a time is never kept by one Enter for them all.
     offered = {key: shown[key] for key in ('daily', 'weekly_day', 'weekly', 'monthly')}
     asked = ('daily', 'weekly', 'monthly') if weekly_copy(ctx.config) else ('daily', 'monthly')
     if any(clock_change_misses(ctx.config, which, offered) for which in asked):
@@ -1635,7 +1633,7 @@ def one_backup_question(ctx, shown, counts, prompt, output):
             'daily', prompt, 'Press Enter to keep these (recommended), or type change to choose your own: '
         )
     except EOFError:
-        first = ''  # Ctrl+D, or the window's "Skip for now": what is shown is kept, as before
+        first = ''  # Ctrl+D, or the window's "Skip for now": what is shown is kept
     typed = (first or '').strip()
     if not typed:
         return (lambda _question='': ''), (lambda _line='': None)

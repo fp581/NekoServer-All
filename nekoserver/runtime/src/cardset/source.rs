@@ -1,5 +1,5 @@
 //! The sources: reading a file through descriptors, noticing a change, and listing the
-//! candidates of a source root (V2 section 7, format document section 7).
+//! candidates of a source root.
 use super::error::{CardError, Kind, Res};
 use super::format::check_relative_path;
 use super::fsat::{self, Dir, Stat};

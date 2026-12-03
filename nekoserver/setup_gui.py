@@ -103,14 +103,14 @@ APP_BROWSERS = (
     'microsoft-edge',
 )
 WINDOW = ('1180', '480')  # the smallest the window is opened at; it is placed low on the screen
-# As tall as this where the screen has room (1.1.0 review: at 480 rows, after the header,
-# the stages and the notice, a page was a box of 150 to 270 rows to scroll in). The window
-# still leaves the top of the screen, and the terminal there, in sight.
+# As tall as this where the screen has room: at 480 rows, after the header, the stages and
+# the notice, a page is a small box to scroll in. The window still leaves the top of the
+# screen, and the terminal there, in sight.
 TALLEST = 820
 LARGEST_BODY = 40_000  # a page of fields, each up to setup_progress.LONGEST_ANSWER
 # Seconds a connection may stay silent while its request comes in. Without a limit, a
-# connection that sent half a request held a thread of setup's own process for good,
-# and enough of them (another account on this PC can open them) left none to start.
+# connection that sent half a request would hold a thread of setup's own process for good,
+# and enough of them (another account on this PC can open them) would leave none to start.
 REQUEST_WAIT = 10
 
 
@@ -140,6 +140,11 @@ def save_choices(path, config, changes, settle=False):
     by_id = {e['id']: e for e in explanations.EXTRAS}
     for key, value in changes.items():
         explanations.set_extra(config, by_id[key], value)
+    if 'download_vpn' in changes:
+        # Answered here, the first page's answer counts again over the dashboard's switch.
+        import download_vpn
+
+        download_vpn.forget_dashboard_choice(config)
     if settle:
         explanations.settle(config)
     path = Path(path)
@@ -427,6 +432,7 @@ class Window:
                     'on': explanations.extra_state(self.config, e),
                     'part': dict(explanations.PARTS)[e['part']],
                     'needs': list(e.get('needs', ())),
+                    'needs_said': e.get('needs_said', ''),
                     'under': e.get('under', ''),
                     'small': e.get('small', ''),
                 }
@@ -444,7 +450,7 @@ class Window:
                 'intro': explanations.REVIEW_INTRO_AGAIN if again else explanations.REVIEW_INTRO,
                 'note': explanations.CHOOSE_NOTE_AGAIN if again else explanations.CHOOSE_NOTE,
                 # Where the files go first: the one choice on the review that is about the
-                # person's own drives (1.1.0 review: it was the last card, below the fold).
+                # person's own drives, so it comes first rather than below the fold.
                 'sections': (
                     [{'title': explanations.STORAGE_HEADING, 'lines': self.storage_lines, 'wide': True}]
                     if self.storage_lines
@@ -709,7 +715,7 @@ class Window:
             entry = None
         if not entry:
             return 404, b'{"ok": false, "reason": "That login is not saved on this server."}', JSON
-        # No QR code of the password (1.0.1): the codes on the page are for the phone's
+        # No QR code of the password: the codes on the page are for the phone's
         # apps and the server's address; the name and the password are shown far apart,
         # for the phone's camera to copy one at a time.
         shown = {'ok': True, 'username': entry['username'], 'password': entry['password']}
@@ -813,8 +819,8 @@ class Window:
                     return self.reply(NOT_FOUND)
                 # A change comes from this window's own page only: the browser sends the
                 # window's cookie to a page on another port of this PC too (the same site
-                # for a cookie), so the cookie alone let such a page press Start (deep
-                # check 236). Browsers always send Origin with a POST.
+                # for a cookie), so the cookie alone would let such a page press Start.
+                # Browsers always send Origin with a POST.
                 if not own_origin(self.headers.get_all('Origin'), self.headers.get('Host')):
                     return self.reply(ANOTHER_PAGE)
                 if not self.admitted(route):
@@ -937,7 +943,7 @@ def session(title, config, output=print, opener=None):
     has the setup window too, when there is a desktop: it shows what the terminal says
     and asks every question the menu asks, and either place answers. Without a desktop,
     or when the window cannot be served or opened, the menu runs in the terminal alone,
-    exactly as before: recovery is used when things are broken, so nothing here may
+    exactly as without it: recovery is used when things are broken, so nothing here may
     stop it. Yields the window, or None."""
     setup_progress.enable()
     window = None

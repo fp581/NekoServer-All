@@ -1,4 +1,4 @@
-"""Wizard specification T25: setup and the runtime never switch on Tailscale Funnel
+"""Setup and the runtime never switch on Tailscale Funnel
 (apps open to the whole internet), an exit node, or port forwarding.
 
 Every Tailscale command NekoServer can run is read from its own source, in the two ways

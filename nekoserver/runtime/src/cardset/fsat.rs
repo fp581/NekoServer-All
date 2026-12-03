@@ -1,4 +1,4 @@
-//! Folder-relative file operations (conflict C1 of the integration report).
+//! Folder-relative file operations.
 //!
 //! A `Dir` is an open folder. Every open, create, rename, unlink and fsync the engine
 //! does is relative to one, one name at a time, with the kernel's `openat2` refusing a

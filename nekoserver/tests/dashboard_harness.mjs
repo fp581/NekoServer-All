@@ -74,7 +74,7 @@ const CALLS = new Set([
   'stuckWords',
   'drivesReach',
   'isOrAre',
-  // Fans & lights (1.1.0): curve points, several temperatures, groups, Copy to…, names.
+  // Fans & lights: curve points, several temperatures, groups, Copy to…, names.
   'insertPoint',
   'withoutPoint',
   'curveTemperature',
@@ -86,7 +86,9 @@ const CALLS = new Set([
   'fanTargets',
   'groupState',
   'fanRows',
-  'groupableOutputs'
+  'groupableOutputs',
+  // Family Nest: the folder a file brought back goes into.
+  'withoutTrailingSlashes'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -106,7 +108,17 @@ const DETAILED = new Set([
   'wordsIn',
   'nekoserverWords',
   'nestReach',
-  'nestShare'
+  'nestShare',
+  'nestLast',
+  'nestVisible',
+  'nestMachine',
+  'nestBrowse',
+  'libraryMachine',
+  'libraryMember',
+  'libraryAdd',
+  'libraryAdded',
+  'libraryPick',
+  'vpnCard'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -126,7 +138,21 @@ const ASK_PAGE = [
   'mediaState',
   // Family Nest's Tailscale help (nestReach, nestShare below).
   'nestReachHelp',
-  'nestShareHelp'
+  'nestShareHelp',
+  'nestLastBackup',
+  'nestVisibleHelp',
+  'nestMachineCard',
+  'nestBrowseBox',
+  // The family library (libraryMachine ... below).
+  'NEST',
+  'libraryMachineCard',
+  'libraryMemberCard',
+  'libraryAddCard',
+  'libraryAddedCard',
+  'libraryShares',
+  'fileTarget',
+  // The Downloads through a VPN card (vpnCard below).
+  'vpnCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -338,6 +364,11 @@ function keptPage() {
       parentElement: null,
       children: [],
       clicked: null,
+      dataset: {}, // keyed() names a control here
+      prepend(given) {
+        given.parentElement = node;
+        node.children.unshift(given);
+      },
       append(...added) {
         for (const given of added) {
           // A string is a text node (longText puts one between its parts).
@@ -676,6 +707,119 @@ SPECIAL.nestReach = ({ host, slot }) => {
 SPECIAL.nestShare = ({ nest, check }) => {
   keptPage();
   return helpShown(app.nestShareHelp(nest, check));
+};
+
+// The slot card's last-backup lines: { host, slot } as the page gets them.
+SPECIAL.nestLast = ({ host, slot }) => {
+  keptPage();
+  return app.nestLastBackup(host, slot).map(shown);
+};
+
+// The backing-up card's "What <name> can see": the nest as the page gets it.
+SPECIAL.nestVisible = nest => {
+  keptPage();
+  return shown(app.nestVisibleHelp(nest));
+};
+
+// The nest machine's card: the host part of the page's state.
+SPECIAL.nestMachine = host => {
+  keptPage();
+  return helpShown(app.nestMachineCard(host));
+};
+
+// "Bring back one file": { browse, point, target } as the page has them, and what a
+// click on each button sends.
+SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true }));
+  const box = app.nestBrowseBox({ browse, id }, point, { value: target });
+  const words = shown(box);
+  if (click) {
+    await find(box, n => n.tag === 'button' && n.textContent === click).clicked();
+    await settle();
+  }
+  return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
+};
+
+/* The family library's cards (docs/family-sharing-design.md idea 6). */
+// The library machine's card: the library part of the page's state.
+SPECIAL.libraryMachine = lib => {
+  keptPage();
+  return helpShown(app.libraryMachineCard(lib));
+};
+// A family member's card: its words, its links, and the few words of what they see.
+SPECIAL.libraryMember = ({ lib, member }) => {
+  keptPage();
+  const card = app.libraryMemberCard(lib, member);
+  return { ...helpShown(card), shares: app.libraryShares(member) };
+};
+const labelled = (node, label) => find(node, n => n.tag === 'label' && n.textContent === label)?.children[0];
+// "Add a family member" filled in and pressed: what it sends, and the login card after.
+SPECIAL.libraryAdd = async ({ lib, name, email, tick, answer }) => {
+  keptPage();
+  const sent = server(path => (path === '/api/control/nest-library-add' ? answer : { ok: true, library: lib }));
+  const card = app.libraryAddCard(lib);
+  labelled(card, 'Their name').value = name;
+  labelled(card, 'Their Tailscale login (email)').value = email;
+  for (const label of tick) labelled(card, label).checked = true;
+  await buttonNamed(card, 'Add the family member').clicked();
+  await settle();
+  const added = app.NEST.added;
+  app.NEST.added = null;
+  return { sent: sent.filter(([path]) => path === '/api/control/nest-library-add'), added };
+};
+// The card that shows a new member's login once.
+SPECIAL.libraryAdded = added => {
+  keptPage();
+  return shown(app.libraryAddedCard(added));
+};
+// A member's titles as found, and what ticking one sends.
+SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true, library: lib, ...found }));
+  app.NEST.found = { [member.id]: found };
+  const card = app.libraryMemberCard(lib, member);
+  const words = shown(card);
+  const tick = labelled(card, untick);
+  tick.checked = !tick.checked;
+  await tick.clicked();
+  await settle();
+  app.NEST.found = {};
+  return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
+};
+
+/* The Downloads through a VPN card on the Apps page, for a reading: every word it shows,
+   then (when asked) a button pressed or a VPN file given, and what that sent.
+   argument: {status, press: a button's words, file: {text, size}, user, password}. */
+SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true, message: 'Done.' }));
+  // The page's look at the control service after a change never answers here: it would
+  // draw the whole page, which this stand-in does not have.
+  const answered = globalThis.fetch;
+  globalThis.fetch = (path, options) => (path === '/api/control' ? new Promise(() => {}) : answered(path, options));
+  const card = app.vpnCard(status);
+  if (!card) return null;
+  const words = shown(card);
+  if (press) await buttonNamed(card, press).clicked();
+  if (file) {
+    const form = find(card, n => n.tag === 'form');
+    const input = type => find(form, n => n.tag === 'input' && n.type === type);
+    input('file').files =
+      file.text === undefined ? [] : [{ size: file.size ?? file.text.length, text: async () => file.text }];
+    input('text').value = user ?? '';
+    input('password').value = password ?? '';
+    await form.clicked({ preventDefault() {} });
+    await settle();
+    return {
+      words,
+      sent,
+      password: input('password').value,
+      said: globalThis.document.getElementById('toast').textContent
+    };
+  }
+  await settle();
+  return { words, sent };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

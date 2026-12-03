@@ -361,8 +361,8 @@ fn short_of_space(media: &Path, have: u128, needed: u128, reserve: u64) -> Strin
         reserve >> 30
     )
 }
-/// The journal's line for a snapshot that was written (a successful night said nothing
-/// of its own before: only systemd's "Finished").
+/// The journal's line for a snapshot that was written, so a successful night says more
+/// than systemd's "Finished".
 fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> String {
     let copied = files.iter().filter(|r| r["kind"] != "directory");
     let (count, bytes) = copied.fold((0u64, 0u64), |(n, b), r| {
@@ -540,7 +540,7 @@ fn host_manifest(
 /// How many snapshots are kept, and the one that is never retired: a run that left
 /// Steam out keeps the last complete snapshot, which has it.
 fn host_keep(cfg: &Value, root: &Path, left_out: &[String]) -> (u64, Option<String>) {
-    // 1 to 7 (0.50.0), or the earlier count setup marked; a count that is neither
+    // 1 to 7, or the older count setup recorded under "earlier"; any other count
     // removes nothing, and the journal says so.
     let (keep, refused) = backup::keep_count(
         &cfg["host_backup"]["keep_snapshots"],
@@ -819,8 +819,8 @@ mod tests {
         assert!(sources(&cfg, Path::new("/media")).is_err());
     }
 }
-/// The short functions 0.52.2 split out of `snapshot` (Sonar S3776): those that need no
-/// root, Samba or Docker.
+/// Tests of the helpers `snapshot` is built from: those that need no root, Samba or
+/// Docker.
 #[cfg(test)]
 mod split_helpers {
     use super::*;
@@ -955,7 +955,7 @@ mod split_helpers {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the free-space reserve's bounds.
+/// Tests of the free-space reserve's bounds.
 #[cfg(test)]
 mod split_tests {
     use super::*;

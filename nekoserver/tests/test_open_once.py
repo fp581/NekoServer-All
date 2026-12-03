@@ -1,8 +1,8 @@
-"""1.1.0: a step's page is opened in the browser once per setup.
+"""A step's page is opened in the browser once per setup.
 
-Before, guided_setup.checkpoint opened its page again on every "Not yet", on every "Retry
-this step" and on every rerun of setup: a new tab of the Tailscale sign-in each time, and
-with `tailscale up` run again, sometimes a new sign-in link among old ones. Now setup keeps
+guided_setup.checkpoint does not open its page again on every "Not yet", "Retry this
+step" or rerun of setup: that would give a new tab of the Tailscale sign-in each time,
+and with `tailscale up` run again, a new sign-in link among old ones. Setup keeps
 a record of what it launched (in memory, and in a small file beside its state on the apps
 drive), launches a new address only, and "Open again" (open, in the terminal) launches it
 once more on request. The record holds no address, only its site and a fingerprint: a
@@ -205,8 +205,7 @@ class OpenOnceTests(unittest.TestCase):
 
 
 class SignInPageLoginTests(unittest.TestCase):
-    """The app sign-in check's page said "Show login" gives the login, and had no such
-    button: the login was on the page before it alone. Its page has the button now."""
+    """The app sign-in check's page says "Show login" gives the login, so it has that button."""
 
     def test_the_question_page_offers_its_steps_login(self):
         window = setup_gui.Window.__new__(setup_gui.Window)
@@ -283,7 +282,7 @@ class WindowHandoffTests(unittest.TestCase):
         self.assertFalse(seen['handoff']['hidden'])
         tags = [part[0] for part in seen['handoff']['parts']]
         self.assertEqual(tags, ['p', 'ol', 'div', 'div'])
-        # The address as text to copy, never a link made from setup's answer (SonarCloud S5696).
+        # The address as text to copy, never a link made from setup's answer.
         self.assertEqual(seen['handoff']['parts'][2][2:], ['', SIGN_IN])
         self.assertIn('Open again | Check again', seen['handoff']['parts'][3][1])
 

@@ -19,9 +19,9 @@ pub(crate) const CHECKS: [(&str, &str); 3] = [
 ];
 /// What the last checksum checks of each backup tree found. `away` names the drive that
 /// is missing (None while both are there): the HDD archive can't be checked or kept up to
-/// date without the HDD, so its row says so instead of an old "matches".
-/// The checksum checks' results. A USB copy's are shown only when they were made on the USB
-/// drive the settings name now (`usb`): a new drive has had no check of its own yet.
+/// date without the HDD, so its row says so instead of an old "matches". A USB copy's
+/// results are shown only when they were made on the USB drive the settings name now
+/// (`usb`): a new drive has had no check of its own yet.
 fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
     let all = if ok {
         common::json(&data.join("reports/integrity.json"), 20_000_000)
@@ -39,7 +39,7 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
         // names of the person's own files stay in the root-only integrity report (the
         // repair menu lists them).
         // When every copy was last compared with its checksum: a quick run (size and
-        // dates) proves nothing about copies already there. None before 0.39.6.
+        // dates) proves nothing about copies already there. None when no full check is recorded.
         let full_at = s["full_at"].as_f64().filter(|t| t.is_finite() && *t > 0.0);
         rows.push(json!({"id": id, "name": name, "at": s["at"], "full_at": full_at,
             "check": if s["check"] == "quick" { "quick" } else if s["check"] == "full" { "full" } else { "unknown" },
@@ -59,9 +59,9 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
 }
 /// A tree's check result belongs to the drive the settings name now. A USB copy's
 /// result counts only when it names that drive: one without a drive id was written
-/// before ids were kept and may be any drive's, the same rule save_integrity_on keeps
-/// (the review of 0.47.10: a replaced drive showed the old one's full check). With no
-/// USB drive set, and for the HDD archive, only a result that names another drive is left out.
+/// before ids were kept and may be any drive's (save_integrity_on keeps the same rule),
+/// so a replaced drive never shows the old one's full check. With no USB drive set, and
+/// for the HDD archive, only a result that names another drive is left out.
 fn made_on_this_drive(id: &str, s: &Value, usb: &str) -> bool {
     let drive = s["drive"].as_str();
     if id.starts_with("usb_") && !usb.is_empty() {
@@ -70,7 +70,7 @@ fn made_on_this_drive(id: &str, s: &Value, usb: &str) -> bool {
     drive.is_none_or(|drive| drive == usb)
 }
 /// Every monitored job; notify.rs names an alert for each (checked by a test).
-pub(crate) const JOBS: [(&str, &str, &str, f64); 10] = [
+pub(crate) const JOBS: [(&str, &str, &str, f64); 11] = [
     (
         "music",
         "Music library backup",
@@ -130,6 +130,14 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 10] = [
         "upgrade",
         "NekoServer upgrade",
         "nekoserver-upgrade",
+        f64::MAX,
+    ),
+    // Started by the update nights (system_update.rs), with no schedule of its own, and
+    // only when updates are waiting: never overdue.
+    (
+        "system_updates",
+        "System updates",
+        "nekoserver-system-update",
         f64::MAX,
     ),
 ];
@@ -281,9 +289,8 @@ fn sensor_temperature(chip: &Path, sensor: &fs::DirEntry) -> Option<(f64, Option
 }
 /// mount_info for drive `key`; the app SSD and the media HDD also pass the check every job
 /// makes (UUID, filesystem, Btrfs subvolume, the NAS disk's WWN), or they count as the
-/// wrong drive: nothing is read from them or written to them. With the UUID and filesystem
-/// alone, the page showed the reports of a drive every backup refused as current (the
-/// review of 0.47.2).
+/// wrong drive: nothing is read from them or written to them. UUID and filesystem alone
+/// are not enough: the page would show the reports of a drive every backup refuses.
 fn app_drive(cfg: &Value, key: &str, path: &Path, expected: Option<&str>, fstype: &str) -> Value {
     let info = mount_info(path, expected, fstype);
     let checked = key == "os" || crate::backup::checked_drive(cfg, key, path).is_ok();
@@ -299,10 +306,9 @@ fn mount_info(path: &Path, expected: Option<&str>, fstype: &str) -> Value {
     }
     let s = match common::drive_at(path, 8) {
         Ok(found) => found.unwrap_or_default(),
-        // findmnt killed after its 8 s: it reads the filesystem's label block, which a
-        // drive saturated by a backup can hold back. The kernel's mount table says the
-        // same without touching the drive (the 0.47.10 round: the page called the HDD
-        // missing, and every backup blocked, each time a copy kept the drive busy).
+        // findmnt is killed after 8 s: it reads the filesystem's label block, which a drive
+        // saturated by a backup can hold back. The kernel's mount table says the same without
+        // touching the drive, so a busy drive is not called missing.
         Err(_) => common::mount_table_entry(path).unwrap_or_default(),
     };
     if dead_mount(&s, &Path::exists) {
@@ -310,9 +316,9 @@ fn mount_info(path: &Path, expected: Option<&str>, fstype: &str) -> Value {
     }
     mount_status(&s, expected, fstype)
 }
-/// T1-19: a drive pulled while the server runs leaves its mount behind, on a device that
-/// is gone. findmnt then has no UUID for it, and the page said another drive was mounted
-/// in its place; it is away. `found`: findmnt's "UUID FSTYPE SOURCE" line.
+/// A drive pulled while the server runs leaves its mount behind, on a device that is
+/// gone. findmnt then has no UUID for it, which would read as another drive mounted in
+/// its place; it is away instead. `found`: findmnt's "UUID FSTYPE SOURCE" line.
 fn dead_mount(found: &str, exists: &dyn Fn(&Path) -> bool) -> bool {
     mount_fields(found).is_some_and(|(_, _, source)| {
         let device = source.split('[').next().unwrap_or("");
@@ -321,7 +327,7 @@ fn dead_mount(found: &str, exists: &dyn Fn(&Path) -> bool) -> bool {
 }
 /// The apps with files or settings on the drive of storage row `key` (the media drive or
 /// a drive of its own): the kinds of data placed there (photos, films and shows, music,
-/// Nextcloud's files) and the apps installed there. Named while it is away (T1-19).
+/// Nextcloud's files) and the apps installed there. Named while the drive is away.
 fn apps_on_drive(cfg: &Value, key: &str) -> Vec<String> {
     let place = match key {
         "data_ssd" => "ssd",
@@ -368,8 +374,8 @@ fn mount_status(found: &str, expected: Option<&str>, fstype: &str) -> Value {
 }
 /// findmnt's "UUID FSTYPE SOURCE" line as (uuid, fstype, source). A filesystem without a
 /// UUID (a ZFS root, an overlay or tmpfs root, a disk no udev link names) leaves the first
-/// column blank, so the line has two words: its UUID is "" then. Before 0.51.2 such a
-/// root counted as missing, and the dashboard said "OS SSD unavailable" on a working PC.
+/// column blank, so the line has two words: its UUID is "" then, and such a root still
+/// counts as mounted.
 fn mount_fields(found: &str) -> Option<(&str, &str, &str)> {
     match found.split_whitespace().collect::<Vec<_>>()[..] {
         [fstype, source] => Some(("", fstype, source)),
@@ -404,9 +410,8 @@ fn mapped(source: &str) -> bool {
         .is_ok_and(|plain| plain.is_match(source))
 }
 /// The one disk under an encrypted or LVM volume, from lsblk's list of what it lies on
-/// (-s: the volume, then its partition, then its disk). It said "Physical disk mapping
-/// unavailable" for good, and no SMART check was made (deep check plan 193). A volume
-/// over several disks has no one disk: None.
+/// (-s: the volume, then its partition, then its disk), so its SMART health can be read.
+/// A volume over several disks has no one disk: None.
 fn disk_under(lsblk: &str) -> Option<String> {
     let disks = crate::backup::parse_disks(lsblk);
     let [disk] = disks.iter().collect::<Vec<_>>()[..] else {
@@ -423,9 +428,8 @@ const NO_ONE_DISK: &str = "Its health (SMART) is not read: no one disk was found
 /// Said of a SATA SSD whose rated writes are nearly used up.
 const SSD_WORN: &str = "SSD wear is high: it has used 90% or more of the writes it is made for. Plan to replace it, and keep the backups going";
 /// How much of a SATA SSD's rated writes are used, in percent (the standard "Percentage
-/// Used Endurance Indicator" of its device statistics, page 7), or Null. Only NVMe's own
-/// figure was read, so a SATA SSD (a common app SSD) wearing out was never said (deep
-/// check 518).
+/// Used Endurance Indicator" of its device statistics, page 7), or Null. NVMe drives
+/// report wear in their own health log; this covers SATA SSDs (a common app SSD).
 fn sata_wear(v: &Value) -> Value {
     let pages = v["ata_device_statistics"]["pages"].as_array();
     let row = pages
@@ -451,7 +455,7 @@ fn smart_summary(v: &Value, code: i32) -> Value {
         return r;
     }
     // A drive with no sensor (a virtual disk, some USB and SAS drives) says 0: that is no
-    // reading, and the page showed "0 °C" for it.
+    // reading, not "0 °C".
     r["temperature"] = num(&v["temperature"]["current"], 1.0, 150.0);
     r["wear_percent"] = num(
         &v["nvme_smart_health_information_log"]["percentage_used"],
@@ -500,9 +504,9 @@ fn smart_summary(v: &Value, code: i32) -> Value {
 }
 /// SMART readings kept from the last collection, one per drive.
 const SMART_KEPT: usize = 20;
-/// The `keep` newest SMART readings (by when each drive was checked). Taking the ones
-/// that sort last by name kept a drive long gone and dropped a drive in use, which was
-/// then asked again on every collection (deep check 303).
+/// The `keep` newest SMART readings (by when each drive was checked). Keeping by name
+/// instead would keep a drive long gone and drop one in use, which would then be asked
+/// again on every collection.
 fn smart_kept(saved: &Value, keep: usize) -> Value {
     let mut rows: Vec<(&String, &Value)> = saved.as_object().into_iter().flatten().collect();
     let checked = |row: &Value| row["checked_at"].as_f64().unwrap_or(0.0);
@@ -626,7 +630,7 @@ fn on_nas(cfg: &Value, key: &str) -> bool {
 /// A drive on a NAS: marked so, and what the NAS check (nas_watch.rs) found when it last
 /// ran: it runs as its own service (this collector sees the drives read-only), and one
 /// older than three minutes says nothing. Linux still shows an aborted ext4 as mounted
-/// "rw" (statvfs says so too, seen in the lab): only a write tells.
+/// "rw" (statvfs says so too): only a write tells.
 fn nas_drive(r: &mut Value, key: &str, now: f64) {
     let seen = common::json(Path::new(*crate::nas_watch::STATE), 64000);
     nas_drive_as_seen(r, &seen, nas_verdict(&seen, key, now, nas_check_busy));
@@ -634,8 +638,8 @@ fn nas_drive(r: &mut Value, key: &str, now: f64) {
 /// `nas_drive` with the NAS check's record (`seen`) and its verdict for this drive. A
 /// drive mounted where it should be whose space got no answer (UNANSWERED) is, on a NAS,
 /// what a NAS that stopped answering looks like (a shared folder's space is asked of the
-/// NAS itself): with the check's "waits" it is the drive waiting, not a drive gone. It was
-/// "unavailable", said as not connected with its apps stopped (seen in 0.51.1).
+/// NAS itself): with the check's "waits" it is the drive waiting, not a drive gone, so it
+/// is not said as disconnected with its apps stopped.
 fn nas_drive_as_seen(r: &mut Value, seen: &Value, verdict: Option<&str>) {
     r["network"] = json!(true);
     let unanswered = r["status"] == UNANSWERED;
@@ -663,7 +667,7 @@ pub(crate) fn late_after(interval: u64) -> u64 {
 pub(crate) const LATE_AHEAD: f64 = 60.0;
 /// What the NAS check found for drive `key`: its record when recent; with an old record and
 /// a check still at work (`busy`), "waits": its test write hangs, as on a NAS that does not
-/// answer (the review of 0.47.0: "waiting" went, and the phone was told the drive was back).
+/// answer. An old record alone must not read as the drive being back.
 fn nas_verdict<'a>(
     seen: &'a Value,
     key: &str,
@@ -793,8 +797,8 @@ fn extra_drive_name(cfg: &Value, drive: &str) -> String {
     if !apps.is_empty() {
         holds.push(format!("apps: {}", apps.join(", ")));
     }
-    // A drive that holds only a folder the Media folders page made (1.1.0: it read
-    // "Drive d10 ()", seen on a real server with such a drive pulled out).
+    // A drive that holds only a folder the Media folders page made: named by that folder,
+    // never as an empty "Drive d10 ()".
     let folders = common::made_on(cfg, drive);
     if !folders.is_empty() {
         holds.push(format!(
@@ -817,8 +821,8 @@ fn extra_drive_name(cfg: &Value, drive: &str) -> String {
     format!("Drive {drive} ({})", holds.join("; "))
 }
 /// The drives the cards show: the disk Linux runs from, the two every server has, and
-/// every other drive something is placed on (0.50.0), each as (id, name, where it is
-/// mounted, the UUID it must have, its filesystem).
+/// every other drive something is placed on, each as (id, name, where it is mounted, the
+/// UUID it must have, its filesystem).
 type DriveCard = (String, String, PathBuf, Option<String>, String);
 fn storage_rows(cfg: &Value) -> Result<Vec<DriveCard>> {
     let saved = |key: &str, field: &str| text(&cfg["storage"][key][field]).to_string();
@@ -1072,8 +1076,8 @@ fn applications(
         }
         let (state, health, up_for) = app_state(&records, app, (code, data), (&starts, now));
         let (cpu, memory) = app_load(&containers, &usage, app);
-        // Its name, description and ports from the shared list: the page shows these
-        // (it kept a copy of its own, already worded differently).
+        // Its name, description and ports from the shared list, so the page and the
+        // collector word them the same way.
         out.push(json!({"id":app,"name":name,"description":description,"state":state,"health":health,"responding":responding(report,app,up_for),"url":format!("http://127.0.0.1:{port}/"),"port":port,"tailnet":common::tailnet_port(app),"cpu_percent":cpu,"memory_used":memory}));
     }
     (
@@ -1401,8 +1405,8 @@ pub(crate) fn stays_running(unit: &str) -> bool {
         && !unit.ends_with("-resume.service")
         && unit != "nekoserver-hdd-policy.service"
 }
-/// The sockets that start a listed service when it is asked for (the dashboard's, since
-/// 0.46.3): asked about too, so a service resting until then is not taken for stopped.
+/// The sockets that start a listed service when it is asked for (the dashboard's): asked
+/// about too, so a service resting until then is not taken for stopped.
 const STARTUP_SOCKETS: &[&str] = &["nekoserver-dashboard.socket"];
 fn startup() -> Value {
     let mut args = vec![
@@ -1426,9 +1430,9 @@ fn parse_startup(out: &str) -> Vec<Value> {
         .split("\n\n")
         .map(|block| block.lines().filter_map(|l| l.split_once('=')).collect())
         .collect();
-    // Seen on a fresh Debian server: the dashboard rests until its socket starts it, and
-    // read while nobody had it open it was "inactive", so Home said, as urgent, that the
-    // very dashboard showing it was not running. A listening socket stands for it.
+    // A service that rests until its socket starts it (the dashboard does) reads as
+    // "inactive" while nobody has it open; a listening socket stands for it, so the page
+    // never says the very dashboard showing it is not running.
     let listening = |name: &str| {
         blocks
             .iter()
@@ -1459,19 +1463,16 @@ fn parse_startup(out: &str) -> Vec<Value> {
 }
 /// What to do about a service that failed. The home gateway gives up after six tries
 /// (gateway_tools.unit: StartLimitBurst) and then stays stopped until a drive comes
-/// back, the NAS check or setup starts it: said, with the command that starts it now
-/// (deep check 301).
+/// back, the NAS check or setup starts it: said, with the command that starts it now.
 fn failed_advice(unit: &str) -> &'static str {
     match unit {
         "nekoserver-gateway-lan.service" => "It gave up after several failed starts and stays stopped until a drive comes back, the NAS check runs or setup runs. Once the drives are connected, start it now: sudo systemctl reset-failed nekoserver-gateway-lan.service && sudo systemctl start nekoserver-gateway-lan.service (the first command clears its give-up: a plain start is refused for up to 30 minutes after it; if it stops again, sudo journalctl -u nekoserver-gateway-lan.service says why). Until then the apps' home addresses don't answer; the Tailscale addresses keep working.",
         _ => "Its last start or run failed. The guide shows how to read its log; setup can start it again.",
     }
 }
-/// Why a job is intentionally not part of this server now (its app or backup switched
-/// off), or None when its schedule is expected.
-/// The backup cards' job (0.52.0), listed only while they are switched on: a server
-/// without them shows the jobs it always had. Never overdue: it writes only when a card
-/// is plugged in, and a set left unwritten has its own reminder (alerts).
+/// The backup cards' job, listed only while they are switched on: a server without them
+/// shows the jobs it always had. Never overdue: it writes only when a card is plugged in,
+/// and a set left unwritten has its own reminder (alerts).
 pub(crate) const CARDS_JOB: (&str, &str, &str, f64) =
     ("cards", "Backup cards", "nekoserver-cards", f64::MAX);
 /// Every monitored job of this server: JOBS, and the cards' job when it is on.
@@ -1482,11 +1483,13 @@ pub(crate) fn jobs_of(cfg: &Value) -> Vec<(&'static str, &'static str, &'static 
     }
     all
 }
+/// Why a job is intentionally not part of this server now (its app or backup switched
+/// off), or None when its schedule is expected.
 fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
     let immich = common::immich_wanted(cfg);
     match key {
-        // Music on a drive of its own is copied whatever the switch says (gate run C7,
-        // neko_common.music_backed_up).
+        // Music on a drive of its own is copied whatever the switch says
+        // (neko_common.music_backed_up).
         "music"
             if cfg["music"]["backup_enabled"] == false
                 && !cfg["locations"]["music"]
@@ -1498,9 +1501,9 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
         "music" if !common::media_group(cfg, "music") => {
             Some("Switched off: Music (Navidrome) is left out")
         }
-        // The nightly app backup is of the media apps and, since 1.0.0, of Nextcloud: off
-        // when none of the media apps is set up (their groups off, or a list of apps that
-        // is empty) and Nextcloud is switched off (on unless "enabled" is false, as
+        // The nightly app backup covers the media apps and Nextcloud: off when none of the
+        // media apps is set up (their groups off, or a list of apps that is empty) and
+        // Nextcloud is switched off (on unless "enabled" is false, as
         // neko_common.nextcloud_enabled reads it).
         "applications"
             if (cfg["media"]["services"].is_array() && common::media_services(cfg).is_empty()
@@ -1582,11 +1585,10 @@ fn utc_seconds(shown: &str) -> Option<f64> {
         .ok()
         .map(|t| t.and_utc().timestamp() as f64)
 }
-/// Whether this job runs on a schedule of its own. The upgrade is started by you only:
-/// without this, every upgrade that worked was shown as "needs attention: its schedule is
-/// gone" (seen on the rig).
+/// Whether this job runs on a schedule of its own. The upgrade is started by you only,
+/// so a missing schedule is no fault for it.
 fn scheduled(key: &str) -> bool {
-    key != "upgrade"
+    !matches!(key, "upgrade" | "system_updates")
 }
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).
@@ -1642,9 +1644,9 @@ fn job_row(
 /// calls it stuck: a night that goes well closes it within a few hours.
 const NIGHT_RECORD_STUCK: f64 = 4.0 * 3600.0;
 /// Why the row of `key` ("maintenance" or "updates") fails when that night's record has
-/// stood for hours. A monthly check stuck this way (a health check that never passed)
-/// was tried every hour all day while every nightly backup and setup waited for it, and
-/// the dashboard said nothing (1.2.4, on a real server).
+/// stood for hours. A monthly check stuck this way (a health check that never passes)
+/// is retried every hour while every nightly backup and setup waits for it, so the
+/// dashboard must say so.
 fn unfinished_night(journal: &Path, key: &str, now: f64) -> Option<String> {
     let since = modified_at(journal)?;
     if now - since < NIGHT_RECORD_STUCK {
@@ -1781,8 +1783,8 @@ impl JobSeen {
         if key == "external" && state == "fail" && usb_was_away(&self.saved) {
             row["usb_away"] = json!(true);
         }
-        // Said to the page too: it kept its own rule, and listed "NekoServer upgrade
-        // schedule is off" after every upgrade that worked.
+        // Said to the page too, so the page needs no rule of its own (it would list the
+        // upgrade's schedule as off after every upgrade that worked).
         if !scheduled(key) {
             row["scheduled"] = json!(false);
         }
@@ -1867,8 +1869,7 @@ fn job_reason(
     }
 }
 /// What job `key` says while a drive it needs (`drive`, its name) is missing. Not every
-/// job in the list is a backup: the upgrade's row said "so this backup can't run" too
-/// (deep check, D14).
+/// job in the list is a backup, so only the backup jobs say "so this backup can't run".
 fn blocked_words(key: &str, drive: &str) -> String {
     let what = match key {
         "upgrade" => "NekoServer can't be upgraded",
@@ -1882,8 +1883,8 @@ fn blocked_words(key: &str, drive: &str) -> String {
 /// Why job `key` is overdue (`said`), with what to do for the night-only ones. The monthly
 /// check and the update nights run only at night and never make up a missed night in the
 /// daytime (maintenance.py), so on a server switched off at night (at the wall, to save
-/// power) they never run, and "overdue" alone did not say why (deep check 890). The
-/// nightly backups do catch up when the PC is switched on.
+/// power) they never run, and "overdue" alone would not say why. The nightly backups do
+/// catch up when the PC is switched on.
 fn overdue_reason(key: &str, said: &str) -> String {
     if ["maintenance", "updates"].contains(&key) {
         format!("{said}. It runs only at night and never makes up a missed night in the daytime, so it does not run while the server is switched off at night. Leave the server on overnight, at least on the 1st of the month and on the update night.")
@@ -1934,9 +1935,7 @@ const WEEK: f64 = 7.0 * 86400.0;
 /// doing: the app updates never run on the 1st (that night is the monthly check's), and a
 /// weekly job that gave way to a long monthly run is skipped, with no alert. Two weeks
 /// between successes are then normal, and it is overdue only once its next run is more
-/// than a week later than usual (seen over a season: the update night on Wed 1 July went
-/// to the monthly check, and "Weekly app updates: Last success is overdue" reached the
-/// phone on the 3rd, five days before its next night).
+/// than a week later than usual.
 fn week_left_out(success: Option<f64>, next_run: Option<f64>, now: f64, max: f64) -> bool {
     match (success, next_run) {
         (Some(last), Some(next)) => next > now && next - last <= max + WEEK,
@@ -1966,9 +1965,6 @@ fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f6
         None => installed.is_some_and(|t| now - t > max + 86400.0),
     }
 }
-/// Why the backup service's latest run failed in systemd's own words, when it did. That
-/// covers a worker that never started (missing or unrunnable program: exit 203), which
-/// writes no report of its own and would otherwise look "unknown" for ever.
 /// The report still says "running" but its service is not: the run was cut off (a power
 /// cut or restart) before it could record how it ended. Runs started in the last two
 /// minutes are left alone, so one that is just finishing isn't misread.
@@ -1981,6 +1977,9 @@ fn cut_off(show: &str, started: Option<f64>, now: f64) -> bool {
         && !["active", "activating", "deactivating", "reloading"].contains(&state)
         && started.is_none_or(|t| now - t > 120.0)
 }
+/// Why the backup service's latest run failed in systemd's own words, when it did. That
+/// covers a worker that never started (missing or unrunnable program: exit 203), which
+/// writes no report of its own and would otherwise look "unknown" for ever.
 fn service_failure(unit: &str, show: &str) -> Option<String> {
     let fields = show
         .lines()
@@ -2010,8 +2009,8 @@ fn service_failure(unit: &str, show: &str) -> Option<String> {
 /// checked to answer. When putting them back failed too, the reason goes on with "; then: ".
 const UPDATED_APPS_STAGE: &str = "starting the updated apps";
 fn rolled_back(saved: &Value) -> bool {
-    // The monthly run says so itself since 0.40.2 ("rolled_back": true in its report);
-    // a report from before that is read by its stage and reason.
+    // The monthly run says so itself ("rolled_back": true in its report); an older report
+    // without that flag is read by its stage and reason.
     saved["status"] == "fail"
         && (saved["rolled_back"] == true
             || (saved["stage"] == UPDATED_APPS_STAGE
@@ -2075,8 +2074,8 @@ fn full_stop(said: &str) -> String {
         said.to_string()
     }
 }
-/// The recovery menu's check of a drive, as the menu names it (shared.json "recovery_menu"):
-/// 0.50.0 renamed it in the menu, and the alerts kept naming a choice no longer there.
+/// The recovery menu's check of a drive, as the menu names it (shared.json
+/// "recovery_menu"), so the alerts name a choice the menu really has.
 pub(crate) fn check_drive_choice() -> String {
     format!(
         "\"{}\", then \"{}\"",
@@ -2118,11 +2117,11 @@ fn failure_reason(saved: &Value) -> String {
 }
 /// Said after a USB copy that stopped because the drive is full. Making room by deleting
 /// copies on it does not help (the next run copies them again, and a Nextcloud file whose
-/// only copy it was is then lost): a bigger drive does (deep check 242).
+/// only copy it was is then lost): a bigger drive does.
 pub(crate) const USB_FULL: &str = "The USB drive is full. Don't delete anything on it to make room: the next copy puts it back, and the USB drive holds the only copy of older Nextcloud files. Use a bigger USB drive instead (STORAGE.md, \"Another USB drive\"), and keep this one as an older copy.";
 /// The weekly USB copy found its drive not plugged in. The USB drive is the one meant to
 /// be taken away, so this asks the person to plug it in: a warning, not an urgent failure
-/// that woke the phone at 3 am, every night, while it stayed away (deep check 496/497).
+/// that would wake the phone every night while the drive stays away.
 fn usb_was_away(saved: &Value) -> bool {
     text(&saved["reason"]) == common::sanitize(crate::backup::USB_MISSING)
 }
@@ -2213,14 +2212,16 @@ fn heartbeat_late(attempt: Option<f64>, now: f64, interval: u64, uptime: Option<
     }
 }
 /// The last check-in's time as the collector counts it: one dated ahead of the clock (made
-/// while the clock was ahead, then put right) counts as now, like its last success. Left
-/// out, it read as no check-in at all, so a working heartbeat was "stale" (a phone alert)
-/// until the next one (deep check 167, the clock a day ahead then right again).
+/// while the clock was ahead, then put right) counts as now, like its last success.
+/// Otherwise a working heartbeat would read as "stale" (a phone alert) until the next one.
 fn heartbeat_attempt(row: &Value, now: f64) -> Value {
     common::shown_time(&row["last_attempt"], now)
 }
 fn heartbeat(cfg: &Value, now: f64) -> Value {
-    let row = common::json(Path::new("/run/nekoserver-heartbeat/status.json"), 64000);
+    let row = common::json(
+        &common::unit_folder(Path::new(crate::heartbeat::RUNTIME)).join("status.json"),
+        64000,
+    );
     let attempt = heartbeat_attempt(&row, now);
     let (code, text) = probe(
         &[
@@ -2294,9 +2295,8 @@ fn media_report(cfg: &Value, now: f64, ok: bool) -> Option<MediaReport> {
         None => "unknown",
     };
     // A check that could not run (a drive refused, its lock, broken settings) writes no
-    // report, so the last PASS stayed "current" for up to two intervals while the check
-    // failed every hour (the review of 0.47.9): a failed run since the report makes it
-    // stale, and says why.
+    // report, so the last PASS would stay "current" for up to two intervals while the
+    // check fails every hour: a failed run since the report makes it stale, and says why.
     let (_, show) = probe(
         &[
             "systemctl",
@@ -2456,8 +2456,7 @@ fn recovery(cfg: &Value, data_ok: bool, media_ok: bool) -> Value {
 }
 /// The fingerprint of the settings an acceptance run must match: setup works it out
 /// (acceptance_summary.scope_digest) and writes it into these settings; "" when they have
-/// none, which no run matches. This also worked it out itself, a second copy of what it
-/// covers (the review of 0.47.1).
+/// none, which no run matches. Read from setup, never worked out a second time here.
 fn scope(cfg: &Value) -> &str {
     cfg["acceptance_scope"]
         .as_str()
@@ -2494,8 +2493,8 @@ fn manual(key: &str) -> Option<&'static str> {
 fn acceptance(saved: &Value, cfg: &Value, now: f64) -> Value {
     let mut r = json!({"status":"unknown","profile":null,"generated_at":null,"automatic":{},"manual":{},"manual_checks":[]});
     let profile = text(&saved["profile"]);
-    // The profiles are setup's (config.json), written into these settings: a list kept
-    // here missed "accounts" (the review of 0.47.1).
+    // The profiles are setup's (config.json), written into these settings: read from
+    // there, never kept as a second list here.
     let known = cfg["acceptance_profiles"]
         .as_array()
         .is_some_and(|names| names.iter().any(|n| n.as_str() == Some(profile)));
@@ -2597,7 +2596,7 @@ fn remote_apps(report: &Path) -> Value {
         .take(20)
         .collect::<Vec<_>>())
 }
-/// What the System tab shows (system_updates.py writes it daily, as root): names,
+/// What the System tab shows (system_check.rs writes it daily, as root): names,
 /// versions, counts and reasons only, each shortened.
 fn system_updates(path: &Path) -> Value {
     let saved = common::json(path, 4_000_000);
@@ -2658,9 +2657,8 @@ fn holds_photos(cfg: &Value, folder: &Path) -> bool {
         && common::files_root(cfg, "photos").is_ok_and(|root| root.as_path() == folder)
 }
 /// Added to a nearly full drive's advice when Immich's photos are on it. Photos grow on
-/// it every week, and a household deleting photos in Immich to make room saw nothing
-/// freed for 30 days: Immich keeps them in its Trash (trash.days, 30 by default), and
-/// the advice named the music and the films but never the photos (deep check 722).
+/// it every week, and deleting photos in Immich frees nothing for 30 days: Immich keeps
+/// them in its Trash (trash.days, 30 by default).
 const PHOTOS_HERE: &str = " Immich's photos and videos are kept here too: those you delete in Immich free their space only once they leave its Trash (after 30 days, or at once with Empty trash in Immich's Trash). A bigger drive: STORAGE.md, \"Moving to a bigger drive\".";
 /// A nearly full drive's advice, with what to know when Immich's photos are on it.
 fn drive_space_advice(id: &str, full: bool, photos: bool) -> String {
@@ -2683,10 +2681,7 @@ fn space_advice(id: &str, full: bool) -> &'static str {
     }
 }
 /// What a drive's health alert says: what its own health check (SMART) found, in plain
-/// words, and what to do. It said only the check's words ("Pending or uncorrectable
-/// sectors") under "health warning", and its guide was about connecting a drive and
-/// freeing space: nobody was told the drive may die and should be replaced while it
-/// still works (deep check 618).
+/// words, and what to do: the drive may fail and should be replaced while it still works.
 fn health_advice(id: &str, reason: &str, failing: bool) -> String {
     let found = match reason {
         "Pending or uncorrectable sectors" => "Its own health check (SMART) found places on it that can no longer be read",
@@ -2835,7 +2830,7 @@ fn shown_app(id: &str) -> &str {
     APPS.iter().find(|a| a.0 == id).map_or(id, |a| a.1)
 }
 /// The share answers, and only its place in the library is missing, because that place
-/// is on one of the drives that is away (gate run C9): that drive's alert says it.
+/// is on one of the drives that is away: that drive's alert says it.
 fn only_its_drive_away(s: &Value, row: &Value) -> bool {
     let point = text(&row["point"]);
     row["answers"] == true
@@ -2882,9 +2877,8 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
 const DOCKER_DOWN: &str = "docker_down";
 /// Docker is stopped or failed (its row of the startup list) and could not say how the
 /// apps are ("unknown"): none of them runs without it, so each is marked `docker_down`
-/// and held, and Docker's one alert names them. Before, the page showed every app as
-/// "Not checked yet", with ten "try opening it" items under the one thing to do (deep
-/// check 615).
+/// and held, and Docker's one alert names them instead of one "not checked yet" item
+/// per app.
 fn apps_without_docker(s: &mut Value) {
     let stopped = s["startup"].as_array().into_iter().flatten().any(|u| {
         u["unit"] == "docker.service" && ["failed", "inactive"].contains(&text(&u["active"]))
@@ -2992,12 +2986,10 @@ fn backup_place(cfg: &Value) -> Value {
         "offline": !text(&cfg["photos"]["external_backup_uuid"]).is_empty(),
     })
 }
-/// Said for as long as the backups are on the drive they copy and no copy goes anywhere
-/// else (the placement design's standing item; setup said it once, before choosing it).
 /// This PC's time zone changed since setup wrote the schedules in its zone (the settings'
 /// "timezone": "auto"): (the zone they still run in, this PC's now). Their night is then
-/// the old zone's: the backups and the monthly update could stop the apps in the day,
-/// and nothing said why (deep check 216). None while they agree, or can't be told.
+/// the old zone's, so the backups and the monthly update could stop the apps in the day.
+/// None while they agree, or can't be told.
 fn zone_moved(cfg: &Value, localtime: &Path, etc_timezone: &Path) -> Option<(String, String)> {
     let saved = &cfg["timezone"];
     let zone = saved["zone"]
@@ -3026,14 +3018,15 @@ fn this_pc_zone(localtime: &Path, etc_timezone: &Path) -> Option<String> {
             .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b));
     plain.then_some(name)
 }
+/// Said for as long as the backups are on the drive they copy and no copy goes anywhere
+/// else (setup says it once, before the choice is made).
 const SAME_DRIVE: &str = "One drive holds the apps, your files and their backups. The backups protect you from a mistake (a file deleted or changed), not from losing that drive. Add a second drive for the backups, or a USB drive for the weekly copy, and run setup again.";
 /// What a drive's "unavailable" alert says, by its status. `stopped`: the apps it
 /// stopped, named first so the page shows them before "Show more" ("" for none).
 /// A drive whose status is "wrong_drive" is connected and mounted, but is not the one
 /// setup chose: a reformat gives a drive a new identity, a replaced drive has another,
 /// or another part of the drive is mounted there. "Reconnect it" could not help there;
-/// running setup (after a reformat or replacement on purpose) does (seen in 0.51.2 with a
-/// reformatted HDD: the dashboard said to reconnect a drive that was connected).
+/// running setup (after a reformat or replacement on purpose) does.
 fn unavailable_detail(status: &str, stopped: &str) -> String {
     const WRONG_DRIVE_STEPS: &str = "If you reformatted or replaced this drive on purpose, run  sudo bash install.sh  so NekoServer learns the new one. Otherwise connect the drive chosen at setup and restart the PC.";
     match (status == "wrong_drive", stopped.is_empty()) {
@@ -3043,7 +3036,7 @@ fn unavailable_detail(status: &str, stopped: &str) -> String {
         (false, false) => format!("Not connected, or not the drive chosen at setup. Stopped until it is back, so nothing is written in its place: {stopped}. Reconnect it: the apps then start again by themselves within a minute. If they do not, restart the PC."),
     }
 }
-/// The quiet reminder of the backup cards (0.52.0): no card of the set written for
+/// The quiet reminder of the backup cards: no card of the set written for
 /// `reminder_days` (shared.json) while they are switched on. The phone gets it without a
 /// sound (notify.rs QUIET); a card plugged in overnight ends it.
 pub(crate) const CARDS_QUIET: &str = "cards:quiet";
@@ -3104,7 +3097,73 @@ pub(crate) fn alerts(s: &Value) -> Value {
     integrity_alerts(&mut out, s);
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
+    vpn_alerts(&mut out, s);
+    nest_alerts(&mut out, s);
+    nest_backup_alerts(&mut out, s);
     json!(out.0)
+}
+/// This home's backups to a nest that failed, or have not worked for the nest's limit
+/// (3 days): said on Needs attention and to the phone, not only on the Family Nest page.
+fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
+    let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
+    for nest in s["nest"]["backups"].as_array().into_iter().flatten() {
+        let who = match text(&nest["from"]) {
+            "" => "the family nest",
+            named => named,
+        };
+        let last = nest["last_success"].as_u64();
+        let failed = nest["state"] == "failed";
+        let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
+        if !failed && !stale {
+            continue;
+        }
+        let title = match (failed, last) {
+            (true, _) => format!("Backups to {who} failed"),
+            (false, Some(at)) => format!(
+                "No backup to {who} for {} days",
+                now.saturating_sub(at) / 86_400
+            ),
+            (false, None) => continue,
+        };
+        out.add(
+            format!(
+                "nest:backup:{}",
+                match text(&nest["id"]) {
+                    "" => "first",
+                    id => id,
+                }
+            ),
+            "warning",
+            title,
+            &match text(&nest["message"]) {
+                "" => "The Family Nest page says why, and has Test the connection.".to_string(),
+                said => format!("{said} The Family Nest page has Test the connection."),
+            },
+        );
+    }
+}
+/// A family member whose backups to this nest have stopped (nest::host::late_slots):
+/// the person keeping them hears it too, not only the person backing up.
+fn nest_alerts(out: &mut Alerts, s: &Value) {
+    let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
+    for slot in s["nest"]["late"].as_array().into_iter().flatten() {
+        let name = match text(&slot["name"]) {
+            "" => "a family member",
+            named => named,
+        };
+        let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
+        let title = if slot["never"] == true {
+            format!("No backup from {name} yet, {days} days after their slot was made")
+        } else {
+            format!("No backup from {name} for {days} days")
+        };
+        out.add(
+            format!("nest:late:{}", text(&slot["id"])),
+            "warning",
+            title,
+            &format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe."),
+        );
+    }
 }
 /// The alerts the dashboard shows, in the order they are raised.
 #[derive(Default)]
@@ -3156,7 +3215,7 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
     let on = |k: &str| s[k]["timer"]["active"] != false;
     // Alerts that fail to reach anyone are still said on the page.
     // The alert server not reached at all (the internet down for a day, say) is told
-    // apart: setup run then could only fail its downloads too (deep check 879).
+    // apart: running setup then could only fail its downloads too.
     let failed = on("notifications") && s["notifications"]["status"] == "fail";
     if failed && s["notifications"]["reason"] == "unreachable" {
         out.add(
@@ -3208,8 +3267,8 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
 /// Phone access through Tailscale.
 fn tailscale_alerts(out: &mut Alerts, s: &Value) {
     if s["tailscale"]["state"] == "NeedsLogin" && s["tailscale"]["signed_in_before"] == false {
-        // Seen on a fresh Debian server: it was told its sign-in "ran out", as urgent,
-        // before it had ever been signed in. That is a setup step still to do.
+        // Never signed in yet is a setup step still to do, not an urgent "sign-in ran
+        // out".
         out.add(
             "tailscale:login".into(),
             "warning",
@@ -3311,8 +3370,8 @@ fn drive_alerts(out: &mut Alerts, s: &Value, held: &[&str]) -> bool {
     }
     named
 }
-/// The apps still running with files on the away drive `d` (its "apps"), by name: pulled
-/// while the server ran, the apps on it kept running on what it left behind (T1-19).
+/// The apps still running with files on the away drive `d` (its "apps"), by name: a drive
+/// pulled while the server runs leaves the apps on it running on what it left behind.
 fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
     let on_it = |id: &Value| d["apps"].as_array().is_some_and(|apps| apps.contains(id));
     s["applications"]
@@ -3326,7 +3385,7 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
 const GONE_FOR_GOOD: &str = " If you no longer have this drive: take away what is on it on the Media folders page, then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
 /// `stopped`: the apps held while it is away, when its alert names them; `running`: the
-/// ones with files there that still run (T1-19), "" for none.
+/// ones with files there that still run, "" for none.
 fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
@@ -3337,8 +3396,8 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
                 " Without their files until it is back: {running}. They are restarted once it is."
             ));
         }
-        // An Extra drive that is gone for good can be let go (1.1.0: nothing said how, and
-        // the alert stayed for ever, seen on a real server with a drive taken out).
+        // An Extra drive that is gone for good can be let go: the alert says how, or it
+        // would stay for ever.
         if crate::drives::extra(id) && d["status"] != "wrong_drive" {
             detail.push_str(GONE_FOR_GOOD);
         }
@@ -3692,6 +3751,20 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
+/// none of qBittorrent's traffic out (the kill switch), so downloads wait.
+fn vpn_alerts(out: &mut Alerts, s: &Value) {
+    if s["download_vpn"]["state"] == "down" {
+        out.add(
+            VPN_DOWN.into(),
+            "warning",
+            "Downloads stopped: the download VPN is not connected".into(),
+            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
+        );
+    }
+}
+/// The alert of a download VPN that is down (notify.rs gives it its phone label).
+pub(crate) const VPN_DOWN: &str = "download-vpn:down";
 /// The phone alerts' last delivery check is overdue (over 3 minutes old, or dated ahead):
 /// only while their timer runs. A timer switched off by choice ("wanted": false) is not
 /// an overdue delivery check.
@@ -3700,7 +3773,7 @@ fn delivery_late(timer_active: bool, checked_at: Option<f64>, now: f64) -> bool 
 }
 fn notification_status(now: f64) -> Value {
     let saved = common::json(
-        Path::new("/run/nekoserver-notifications/delivery.json"),
+        &common::unit_folder(Path::new("/run/nekoserver-notifications")).join("delivery.json"),
         64000,
     );
     let (code, output) = probe(
@@ -3733,8 +3806,8 @@ fn notification_status(now: f64) -> Value {
     json!({"status":status,"reason":reason,"timer":timer,"last_success":common::shown_time(&saved["last_success"],now),"last_attempt":num(&saved["last_attempt"],0.0,now+30.0),"pending":num(&saved["pending"],0.0,100.0)})
 }
 /// A laptop running on its battery (the charger unplugged, or a power cut): when it runs
-/// out the PC goes off at once, in the middle of a backup if it comes to that, and nothing
-/// said so (deep check 260). Batteries of a mouse or a keyboard (scope "Device") don't count.
+/// out the PC goes off at once, in the middle of a backup if it comes to that.
+/// Batteries of a mouse or a keyboard (scope "Device") don't count.
 fn battery(root: &Path) -> Value {
     let mut found = json!({"discharging": false});
     for entry in fs::read_dir(root).into_iter().flatten().flatten().take(32) {
@@ -3757,8 +3830,8 @@ fn battery(root: &Path) -> Value {
 }
 /// Whether this PC still has the home-network address that the apps' home addresses and
 /// the shared folders use ("lan_ip" under "gateway"). With a new router, or one that gave
-/// the PC another address, both stop answering while every service still runs, so nothing
-/// else on the page said so (deep check 249).
+/// the PC another address, both stop answering while every service still runs, so
+/// nothing else on the page would say so.
 fn home_network(cfg: &Value) -> Value {
     let address = text(&cfg["gateway"]["lan_ip"]);
     if address.is_empty() || address == "auto" {
@@ -3791,17 +3864,14 @@ fn away_drive(data_ok: bool, media_ok: bool) -> Option<&'static str> {
 }
 /// The backups', the outage monitor's and the phone alerts' states, worked out as the
 /// dashboard shows them (the same functions), printed as one line of JSON. The acceptance
-/// check asks this instead of judging them itself: it kept a copy of these rules, which
-/// already disagreed (a worker systemd could not start, or a run cut off part-way, passed
-/// there; the review of 0.47.1).
+/// check asks this instead of judging them itself, so there is one copy of these rules.
 pub fn job_states(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfg = common::json(&a.path("config")?, 2_000_000);
     let now = common::now();
     // A drive counts only when it passes the check every job makes (UUID, filesystem,
     // Btrfs subvolume, the NAS disk's WWN), and the two are two filesystems: no report is
-    // read from a drive that is not the one setup chose (the review of 0.47.2: a drive
-    // the acceptance check refused still gave it the backups' reports).
+    // read from a drive that is not the one setup chose.
     let checked = |key: &str, mount: &str| -> Result<Option<String>> {
         let path = common::mount_path(text(&cfg[mount]))?;
         Ok(crate::backup::checked_drive(&cfg, key, &path).ok())
@@ -3830,8 +3900,8 @@ pub fn run(a: &Args) -> Result<()> {
     ))?;
     let internal = common::safe(&a.path("state")?)?;
     // Checked without a look at the folders themselves: a drive on a NAS that stopped
-    // answering holds every look at its folder, and the whole page stopped with it (seen
-    // in 0.51.1). Each drive's own reading below has a time limit.
+    // answering holds every look at its folder, which would stop the whole page. Each
+    // drive's own reading below has a time limit.
     for key in ["data_mount", "media_mount", "external_backup_mount"] {
         common::unlooked_mount_path(text(&cfg[key]))?;
     }
@@ -3886,7 +3956,7 @@ pub fn run(a: &Args) -> Result<()> {
     result["startup"] = startup();
     // How often readings are taken, and when they count as late: decided here once and
     // written into the readings, so the page, the acceptance check and the phone alerts
-    // read the same answer (the review of 0.47.0: three rules, which disagreed).
+    // read the same answer.
     let interval = cfg["dashboard"]["interval_seconds"]
         .as_u64()
         .filter(|s| (30..=300).contains(s))
@@ -3943,6 +4013,11 @@ pub fn run(a: &Args) -> Result<()> {
     result["streaming_key_needed"] = json!(
         ok && common::json(&data.join("reports/streaming-needs-key.json"), 4000)["needed"] == true
     );
+    // Downloads through a VPN: whether it is on and up, and the address it shows outside
+    // (the Apps page's card; Needs attention when it is on but down).
+    if let Some(vpn) = crate::download_vpn::reading(&cfg, ok.then_some(data)) {
+        result["download_vpn"] = vpn;
+    }
     result["tv"] = tv(&cfg, ok.then_some(data));
     result["assistant"] = assistant(&cfg, ok.then_some(data));
     // The apps the Tailscale gateway really publishes (its own report): only those get an
@@ -3954,10 +4029,32 @@ pub fn run(a: &Args) -> Result<()> {
     };
     result["integrity"] = integrity(data, ok, away, text(&cfg["photos"]["external_backup_uuid"]));
     if let Some(cards) = crate::cards::status::reading(&cfg, data, ok) {
-        result["cards"] = cards; // backup cards switched on (0.52.0)
+        result["cards"] = cards; // backup cards switched on
     }
     if cfg["nest"]["enabled"] == true {
-        result["nest"] = json!({"enabled": true}); // Family Nest switched on (2.0.0)
+        result["nest"] = json!({"enabled": true}); // Family Nest switched on
+                                                   // The slots kept here whose backups have stopped, for Needs attention and the phone.
+        let settings = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+        if let Ok(place) = crate::nest::Place::from_settings(&settings) {
+            if place.host_enabled() {
+                result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+            }
+            if place.client_enabled() {
+                // This home's backups to each nest, so Needs attention and the phone say when
+                // they failed or stopped, not only the Family Nest page.
+                result["nest"]["backups"] = json!(place
+                    .nests()
+                    .into_iter()
+                    .filter_map(|id| {
+                        let one = place.for_nest(&id);
+                        let invite = crate::nest::client::paired(&one)?;
+                        let status = crate::nest::read(&one.client_file("status.json"));
+                        Some(json!({"id": id, "from": invite.from, "state": status["state"],
+                            "message": status["message"], "last_success": status["last_success"]["at"]}))
+                    })
+                    .collect::<Vec<_>>());
+            }
+        }
     }
     result["backup_key"] = json!(backup_key_ready());
     result["backup_place"] = backup_place(&cfg);
@@ -3971,7 +4068,7 @@ pub fn run(a: &Args) -> Result<()> {
     result["battery"] = battery(Path::new("/sys/class/power_supply"));
     result["network_storage"] = network_storage(&cfg, Path::new("/sys/class/iscsi_session"));
     result["arrays"] = arrays;
-    // The Drives page (1.0.1): every disk and what it is to NekoServer.
+    // The Drives page: every disk and what it is to NekoServer.
     result["disks"] = json!(crate::drives::disks(&cfg));
     // Where each kind of data is, and the Drives page's job (storage.rs).
     let storage = crate::storage::Storage::default();
@@ -4100,10 +4197,47 @@ mod upgrade_progress_tests {
     }
 }
 #[cfg(test)]
+mod vpn_tests {
+    use super::*;
+    /// The download VPN on but down: downloads are stopped by its kill switch, which
+    /// Needs attention (and the phone) says. Up, starting, off or not known: nothing.
+    #[test]
+    fn a_download_vpn_that_is_on_but_down_needs_attention() {
+        let raised = |state: &str| {
+            alerts(&json!({"download_vpn": {"state": state}}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == VPN_DOWN)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let down = raised("down");
+        assert_eq!(down.len(), 1);
+        assert_eq!(down[0]["level"], "warning");
+        let detail = down[0]["detail"].as_str().unwrap();
+        assert!(detail.contains("Downloads through a VPN card"), "{detail}");
+        assert!(detail.contains("switch it off"), "{detail}");
+        for quiet in ["up", "starting", "off", "unknown"] {
+            assert!(raised(quiet).is_empty(), "{quiet}");
+        }
+        assert!(alerts(&json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["id"] != VPN_DOWN));
+        // Its phone label: an alert without one is never sent.
+        assert_eq!(
+            crate::notify::label_of(VPN_DOWN).as_deref(),
+            Some("Downloads stopped: the download VPN is not connected")
+        );
+    }
+}
+#[cfg(test)]
 mod os_tests {
     use super::*;
-    /// Deep check 216: the time zone changed with timedatectl after setup. The schedules
-    /// keep the zone setup wrote in them, so the nights moved into the day, said nowhere.
+    /// The time zone changed with timedatectl after setup. The schedules keep the zone
+    /// setup wrote in them, so the nights move into the day: this must be said.
     #[test]
     fn a_time_zone_changed_since_setup_is_said_with_what_to_do() {
         let dir = std::env::temp_dir().join(format!("neko-zone-{}", std::process::id()));
@@ -4155,9 +4289,8 @@ mod os_tests {
             .all(|a| a["id"] != "timezone:changed"));
         let _ = fs::remove_dir_all(&dir);
     }
-    /// Seen with the media HDD filled to 96%: "filling up" said only "Review free space
-    /// before uploads or backups". A warning says, like the urgent one, what stops when
-    /// the drive is full and what to do before then.
+    /// A drive filling up: the warning says, like the urgent one, what stops when the drive
+    /// is full and what to do before then, not only "review free space".
     #[test]
     fn a_drive_filling_up_says_what_stops_and_what_to_do() {
         for (id, stops) in [
@@ -4170,10 +4303,10 @@ mod os_tests {
             assert!(warning.contains("before then"), "{id}: {warning}");
         }
     }
-    /// Seen on an SSD remounted read-only, then on one filled to the last byte: the
-    /// collector's own state could not be saved, and "App SSD can't be written ...
-    /// restart the PC" replaced the drive's "turned read-only" alert, or stood beside
-    /// its "almost full" one. The drive's own urgent alert names the cause and the fix.
+    /// The collector's own state could not be saved on an SSD that turned read-only or is
+    /// full to the last byte. The drive's own urgent alert names the cause and the fix, so
+    /// it is kept, and no generic "can't be written, restart the PC" alert replaces it or
+    /// stands beside it.
     #[test]
     fn a_failed_state_write_keeps_the_ssds_own_urgent_alert() {
         // The titles of the SSD's alerts after the failed write.
@@ -4216,8 +4349,8 @@ mod os_tests {
             [cant, "Application SSD is filling up"]
         );
     }
-    /// Gate run C8: the share of your films does not answer: the page names it, the
-    /// folder and the apps stopped for it, and counts those as stopped on purpose.
+    /// The share of your films does not answer: the page names it, the folder and the apps
+    /// stopped for it, and counts those as stopped on purpose.
     #[test]
     fn a_shared_folder_that_does_not_answer_is_named_with_its_apps() {
         let s = json!({
@@ -4255,8 +4388,8 @@ mod os_tests {
         assert!(held_apps(&plain).is_empty());
         assert!(!alerts(&plain).to_string().contains("share:"));
     }
-    /// Gate run C9: the music's own drive away and its share up says the drive's alert
-    /// only; the share away and the drive up says the share's alert only.
+    /// The music's own drive away and its share up says the drive's alert only; the share
+    /// away and the drive up says the share's alert only.
     #[test]
     fn a_share_shown_on_a_drive_that_is_away_is_the_drives_alert_not_the_shares() {
         let point = "/mnt/nekoserver-drives/d3/library/existing/music";
@@ -4293,8 +4426,8 @@ mod os_tests {
             .remove("answers");
         assert!(ids(&older).contains(&"share:music".to_string()));
     }
-    /// Gate run B3: with one drive for everything, the dashboard keeps saying that the
-    /// backups are on it, until a USB drive takes a weekly copy (or setup moves them).
+    /// With one drive for everything, the dashboard keeps saying that the backups are on it,
+    /// until a USB drive takes a weekly copy (or setup moves them).
     #[test]
     fn a_backup_on_the_drive_it_copies_is_a_standing_item() {
         let role = |folder: &str, kept: &str| json!({"uuid": "one-1", "fstype": "ext4", "folder": folder, "subvolume": kept});
@@ -4337,9 +4470,8 @@ mod os_tests {
         );
         assert_eq!(nas_verdict(&seen, "media_hdd", 1600.0, || false), None);
     }
-    /// Seen in 0.51.1 (a share whose server stopped answering, in a test system): the
-    /// drive's space got no answer, so it was "unavailable" and said as not connected
-    /// with its apps stopped, while the NAS check said it waits (and stopped nothing).
+    /// A share whose server stops answering: the drive's space gets no answer, but while the
+    /// NAS check says it waits, it is waiting (its apps not said as stopped), not gone.
     #[test]
     fn a_nas_drive_that_does_not_answer_is_waiting_not_gone() {
         let row = |status: &str| {
@@ -4375,8 +4507,8 @@ mod os_tests {
     }
     #[test]
     fn only_the_apps_the_gateway_publishes_get_a_phone_link() {
-        // The audit of 0.45.6: a phone got an "Open" link for every app with a Tailscale
-        // port, also for apps the gateway does not publish; those links led nowhere.
+        // Only the apps the gateway publishes get an "Open" link on a phone: a link for an
+        // app with a Tailscale port that the gateway does not publish leads nowhere.
         let dir = std::env::temp_dir().join(format!("neko-remote-apps-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -4427,7 +4559,7 @@ mod os_tests {
     }
     #[test]
     fn a_setup_step_that_failed_is_said_with_its_fix_and_the_command() {
-        // 0.50.0, item 7: the dashboard gives the fix and the command; it never runs setup.
+        // The dashboard gives the fix and the command; it never runs setup itself.
         let report = json!({"format": "neko-setup-unfinished-v1", "steps": [
             {"id": "docker", "title": "Docker", "reason": "Cannot connect to the Docker daemon",
              "fix": {"id": "docker_down", "title": "Docker, which runs the apps, is not running",
@@ -4467,10 +4599,9 @@ mod os_tests {
             );
         }
     }
-    /// 0.51.2 user check: the advice of the memory, heat, app check and rebuild alerts
-    /// said "Reapply media_monitor", "the media checks below" (they are on another page)
-    /// and "the Drives page" (the dashboard has none): advice a beginner can't follow.
-    /// Each page named is one of the dashboard's menu, each "→" part one of its headings.
+    /// The advice of the memory, heat, app check and rebuild alerts must be one a beginner
+    /// can follow: each page named is one of the dashboard's menu, each "→" part one of its
+    /// headings (no internal command names, no pages the dashboard does not have).
     #[test]
     fn alert_advice_names_only_what_the_dashboard_has() {
         let page = include_str!("../../dashboard/index.html").replace("&amp;", "&");
@@ -4538,10 +4669,9 @@ mod os_tests {
             json!([])
         );
     }
-    /// An expiry already past while Tailscale still says "Running" is a server signed out
-    /// (it was told "runs out soon"); Go's zero time is no expiry at all (it was told the
-    /// same, 2000 years late); a Tailscale switched off or waiting for your approval was
-    /// told nothing, though the phone can't reach the apps.
+    /// An expiry already past while Tailscale still says "Running" is a server signed out,
+    /// not "runs out soon"; Go's zero time is no expiry at all; a Tailscale switched off or
+    /// waiting for your approval is said too, since the phone can't reach the apps.
     #[test]
     fn a_tailscale_that_cannot_be_reached_says_what_to_do() {
         let now = 1_792_900_000.0;
@@ -4597,8 +4727,8 @@ mod os_tests {
             (shown[0]["level"].as_str(), shown[0]["title"].as_str()),
             (Some("warning"), Some("Phone access is not set up yet"))
         );
-        // The phone's words for both are true for both (deep check 497: it said "signed
-        // out" to a server never signed in).
+        // The phone's words for both are true for both: never "signed out" to a server
+        // that was never signed in.
         let phone = crate::notify::label_of("tailscale:login").unwrap();
         assert!(
             !phone.contains("signed out") && phone.contains("sign-in"),
@@ -4716,13 +4846,13 @@ mod os_tests {
         assert!(retired(&neither, "external").is_some());
         assert!(retired(&neither, "music").is_some());
         assert_eq!(retired(&neither, "applications"), None);
-        // The media apps left out (0.50.0): their backups are off, the others expected.
+        // The media apps left out: their backups are off, the others expected.
         let no_media = json!({"media_apps":{"wanted":false},"photos":{"deploy_immich":true},
             "nextcloud":{"enabled":true}});
         for key in ["music", "archive", "database"] {
             assert!(retired(&no_media, key).is_some(), "{key}");
         }
-        // 1.0.0 (C-01): the nightly app backup goes on for Nextcloud; off with it off too.
+        // The nightly app backup goes on for Nextcloud; off with it off too.
         for key in ["applications", "external", "host"] {
             assert_eq!(retired(&no_media, key), None, "{key}");
         }
@@ -4732,7 +4862,7 @@ mod os_tests {
             retired(&no_cloud, "applications"),
             Some("Switched off: neither the media apps nor Nextcloud is set up")
         );
-        // One group off (0.50.0): only that group's backups are off.
+        // One group off: only that group's backups are off.
         let apps = json!(["jellyfin", "navidrome"]);
         let no_music = json!({"media_apps":{"music":false},"media":{"services":apps},
             "photos":{"deploy_immich":true}});
@@ -4833,9 +4963,9 @@ mod os_tests {
         ));
         assert!(first_overdue(Some(now - 2.0 * day), None, now, day));
     }
-    /// Deep check 771/772 (a season of weekly updates on Wednesdays): the night of Wed
-    /// 1 July is the monthly check's, so the updates ran on 24 June and 8 July. On 3 July
-    /// the job was "overdue" (9 days allowed), on the page and on the phone.
+    /// Weekly updates on Wednesdays: the night of Wed 1 July is the monthly check's, so the
+    /// updates run on 24 June and 8 July. On 3 July the job is not overdue, though more than
+    /// its 9 days have passed.
     #[test]
     fn a_week_the_schedule_leaves_out_is_not_overdue() {
         let day = 86400.0;
@@ -4861,10 +4991,9 @@ mod os_tests {
         // A job that is not weekly keeps its own allowance.
         assert!(job_overdue(false, ran, None, &next(july_8), july_3, max));
     }
-    /// Deep check 825/826 (a first install the week before a monthly night): set up on
-    /// Thu 25 June 2026, the weekly updates' first night (Wed 1 July) is the monthly
-    /// check's, so their first run is on 8 July. From 5 July the page and the phone said
-    /// "Weekly app updates needs attention: No successful run since it was set up".
+    /// Set up on Thu 25 June 2026, the weekly updates' first night (Wed 1 July) is the
+    /// monthly check's, so their first run is on 8 July. Before then the job is not "needs
+    /// attention: no successful run since it was set up".
     #[test]
     fn a_first_week_the_schedule_leaves_out_is_not_overdue() {
         let day = 86400.0;
@@ -4903,8 +5032,8 @@ mod os_tests {
     }
     #[test]
     fn a_check_that_could_not_run_since_the_last_report_makes_it_stale() {
-        // The review of 0.47.9: the hourly check's early errors (a drive refused, its
-        // lock, broken settings) wrote no report, so the last PASS stayed "current".
+        // The hourly check's early errors (a drive refused, its lock, broken settings) write
+        // no report, so the last PASS must not stay "current".
         let failed = "LoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainStatus=1\nExecMainExitTimestampMonotonic=1000000000\n";
         // The service ended 100 s ago (1000 s after boot, uptime 1100 s); the report is an hour old.
         let why = check_failed_since(failed, Some(3600.0), Some(1100.0)).unwrap();
@@ -5067,9 +5196,9 @@ mod os_tests {
             "Shared folders (Samba) has stopped with an error"
         );
     }
-    /// The deep check: the home network gateway starts by itself (drive return starts it
-    /// with Docker and Samba) but was not in Starts by itself, so one that gave up after a
-    /// refused start check was nowhere on the dashboard.
+    /// The home network gateway starts by itself (drive return starts it with Docker and
+    /// Samba), so it is in Starts by itself: one that gave up after a refused start check
+    /// shows on the dashboard.
     #[test]
     fn every_service_kept_on_the_drives_is_in_starts_by_itself() {
         for unit in crate::drive_return::SERVICES {
@@ -5085,8 +5214,7 @@ mod os_tests {
             shown[0]["title"],
             "Home network gateway (HTTPS) has stopped with an error"
         );
-        // Deep check 301: it stays stopped after giving up; the alert says so and how
-        // to start it.
+        // It stays stopped after giving up; the alert says so and how to start it.
         let said = shown[0]["detail"].as_str().unwrap_or_default().to_string()
             + shown[0]["action"].as_str().unwrap_or_default();
         assert!(
@@ -5208,9 +5336,9 @@ mod os_tests {
             )
         );
     }
-    /// Deep check 890: the server switched off at the wall every night. The nightly
-    /// backups catch up in the morning, but the monthly check and the update nights never
-    /// make up a missed night, and the page said only "Last success is overdue".
+    /// A server switched off at the wall every night: the nightly backups catch up in the
+    /// morning, but the monthly check and the update nights never make up a missed night,
+    /// so their overdue alert says the server must be on at night.
     #[test]
     fn a_night_only_job_overdue_says_the_server_must_be_on_at_night() {
         // The reason itself: backups() also asks systemd about each timer, and on a PC
@@ -5234,9 +5362,8 @@ mod os_tests {
             );
         }
     }
-    /// Deep check 496/497 (a household's second week): the USB drive was taken away, the
-    /// Sunday copy found it missing, and the phone got an urgent alert at 3 am, repeated
-    /// every 12 hours while it stayed away. It is a warning that says what happened; any
+    /// The USB drive taken away: the weekly copy finds it missing. That is a warning that
+    /// says what happened, not an urgent alert at 3 am repeated while it stays away; any
     /// other failure of the copy stays urgent.
     #[test]
     fn a_usb_drive_left_unplugged_is_a_warning_that_says_so() {
@@ -5314,8 +5441,8 @@ mod os_tests {
         assert_eq!(shown[0]["level"], "warning");
         assert!(!text(&shown[0]["detail"]).contains("bob/a:b.txt"));
     }
-    /// Deep check 879: the internet down for a day. "Run setup again" for alerts that did
-    /// not reach the alert server could only fail too; the page says to check the internet.
+    /// The internet down for a day: "run setup again" for alerts that did not reach the
+    /// alert server could only fail too, so the page says to check the internet.
     #[test]
     fn phone_alerts_not_reaching_the_alert_server_point_at_the_internet() {
         let said = |reason: Value| {
@@ -5334,8 +5461,8 @@ mod os_tests {
             assert!(detail.contains("asks for the topic's address"), "{detail}");
         }
     }
-    /// Deep check 249 ("I changed my router"): the PC got another address at home, the
-    /// home gateway and the shared folders stopped answering, and the page was all green.
+    /// A new router gave the PC another address at home: the home gateway and the shared
+    /// folders stop answering while every service runs, so the page must say so.
     #[test]
     fn a_home_network_address_the_pc_no_longer_has_is_said() {
         let cfg = json!({"gateway": {"lan_ip": "192.168.1.20", "lan_cidr": "192.168.1.0/24"}});
@@ -5364,8 +5491,8 @@ mod os_tests {
             );
         }
     }
-    /// Deep check 260 (a laptop as the server): unplugged, it ran on its battery until
-    /// it went off, and nothing said so.
+    /// A laptop as the server, unplugged: it runs on its battery until it goes off, so this
+    /// is said.
     #[test]
     fn a_laptop_on_its_battery_is_said() {
         let dir = std::env::temp_dir().join(format!("neko-battery-{}", std::process::id()));
@@ -5406,8 +5533,8 @@ mod os_tests {
         assert_eq!(battery(&dir.join("none")), json!({"discharging": false}));
         fs::remove_dir_all(&dir).unwrap();
     }
-    /// Deep check 242 ("My USB drive is full"): the page said only "No space left on
-    /// device", and the guide's "free space" invited deleting copies on the backup.
+    /// A full USB drive: the page says more than "No space left on device", and never
+    /// invites deleting copies on the backup to free space.
     #[test]
     fn a_full_usb_drive_says_to_use_a_bigger_one() {
         let full = failure_reason(
@@ -5424,16 +5551,16 @@ mod os_tests {
             "Failed: External drive missing"
         );
     }
-    /// Deep check 250: "setup can change them" was not true; setup now tests and asks.
+    /// Alerts that are not delivered: setup tests the delivery and asks, so the page says
+    /// to run it.
     #[test]
     fn alerts_that_are_not_delivered_say_to_run_setup() {
         let shown = alerts(&json!({"notifications": {"status": "fail"}}));
         let detail = text(&shown[0]["detail"]);
         assert!(detail.contains("sudo bash install.sh"), "{detail}");
     }
-    /// Seen with the real weekly copy and `serve` (0.51.2 review): a USB copy whose only
-    /// gap was the password list showed "Incomplete; see the job's report", a file only
-    /// root can read, instead of what to do.
+    /// A USB copy whose only gap is the password list says what to do on the page, not
+    /// "Incomplete; see the job's report", a file only root can read.
     #[test]
     fn a_usb_copy_without_the_password_list_says_so_on_the_page() {
         let said = crate::backup::NO_PASSWORD_LIST.to_string();
@@ -5451,8 +5578,8 @@ mod os_tests {
         assert!(shown.starts_with("No Immich database copy"), "{shown}");
         assert!(shown.contains("sudo bash install.sh"), "{shown}");
     }
-    /// 1.0.0 (T1-R4): app settings that did not fit on the USB drive, or could not be
-    /// protected, make the copy incomplete, and the page says so in plain words.
+    /// App settings that did not fit on the USB drive, or could not be protected, make the
+    /// copy incomplete, and the page says so in plain words.
     #[test]
     fn app_settings_left_off_the_usb_drive_are_said_on_the_page() {
         let said = crate::usb_app_settings::NO_KEY.to_string();
@@ -5460,9 +5587,8 @@ mod os_tests {
         assert_eq!(report["reason"], "The USB backup is incomplete");
         assert_eq!(partial_reason(&report), capitalised(&said));
     }
-    /// Deep check plan 276: what a backup left out was cut at exactly 300 characters, in
-    /// the middle of a word. The Nextcloud encryption advice (316) read "or keep your own
-    /// backup of the whole Nextcl" on the dashboard.
+    /// What a backup left out is never cut mid-word at 300 characters (the Nextcloud
+    /// encryption advice would end "or keep your own backup of the whole Nextcl").
     #[test]
     fn what_a_backup_left_out_is_never_cut_mid_word() {
         let said = crate::backup::CLOUD_ENCRYPTED.to_string();
@@ -5474,8 +5600,8 @@ mod os_tests {
     }
     #[test]
     fn a_monthly_run_done_in_part_says_why() {
-        // The monthly run lists what it left for later as sentences; the dashboard used to
-        // show only "Incomplete; see the job's report" for them.
+        // The monthly run lists what it left for later as sentences; each is shown, not only
+        // "Incomplete; see the job's report".
         let reason = partial_reason(&json!([
             "USB check: the USB drive is full",
             "Immich release: it could not be looked up"
@@ -5601,7 +5727,7 @@ mod smart_cache_tests {
     use serde_json::json;
     #[test]
     fn the_newest_readings_are_kept_not_the_last_by_name() {
-        // Deep check 303: "z-old" (checked long ago) stayed, "a-new" was dropped.
+        // A drive checked long ago ("z-old") goes, a recent one ("a-new") stays.
         let mut saved = serde_json::Map::new();
         for n in 0..25 {
             saved.insert(
@@ -5678,8 +5804,8 @@ mod heartbeat_tests {
         assert!(!heartbeat_late(Some(900.0), 1000.0, 300, Some(60.0)));
         assert!(heartbeat_late(Some(500.0), 1000.0, 300, Some(6000.0)));
     }
-    /// Deep check 167: a check-in made while the clock was a day ahead, read once the
-    /// clock is right, is a recent one, not a missed one.
+    /// A check-in made while the clock was a day ahead, read once the clock is right, is a
+    /// recent one, not a missed one.
     #[test]
     fn a_check_in_from_a_clock_that_was_ahead_is_not_a_missed_one() {
         let now = 1_800_000_000.0;
@@ -5725,8 +5851,8 @@ mod acceptance_tests {
             "pending"
         );
     }
-    /// The review of 0.47.1: the profiles and the scope are setup's, read from the
-    /// settings. A list kept here missed "accounts", and the scope was worked out twice.
+    /// The profiles and the scope are setup's, read from the settings: no list or scope is
+    /// worked out a second time here.
     #[test]
     fn the_profiles_and_the_scope_are_the_ones_setup_wrote() {
         let cfg = json!({"acceptance_scope": "cd".repeat(32), "acceptance_profiles": ["full", "accounts"]});
@@ -5796,8 +5922,8 @@ mod user_panel_tests {
         assert_eq!(assistant(&json!({}), None), json!({"set_up": false}));
         let _ = fs::remove_dir_all(&root);
     }
-    /// D14: with a drive missing, the upgrade's row (and the update jobs') said "so this
-    /// backup can't run": only the jobs that make a backup say that.
+    /// With a drive missing, only the jobs that make a backup say "so this backup can't run";
+    /// the upgrade's row and the update jobs' do not.
     #[test]
     fn only_a_backup_says_this_backup_while_a_drive_is_missing() {
         for (key, ..) in JOBS {
@@ -5824,8 +5950,8 @@ mod user_panel_tests {
         assert!(text(&row("upgrade")).contains("can't be upgraded"));
         assert!(text(&row("host")).contains("this backup can't run"));
     }
-    /// The HDD missing (user panel UP-03/UP-04): one drive alert naming the apps it
-    /// stopped, no "check its container logs" for each, and no backup alerts of their own.
+    /// The HDD missing: one drive alert naming the apps it stopped, no "check its container
+    /// logs" for each, and no backup alerts of their own.
     #[test]
     fn a_missing_drive_is_one_alert_naming_the_apps_it_stopped() {
         let apps: Vec<Value> = ["Jellyfin", "Immich", "Nextcloud"]
@@ -5870,10 +5996,9 @@ mod user_panel_tests {
         assert!(ids.contains(&"app:jellyfin".to_string()), "{ids:?}");
         assert!(ids.contains(&"backup:archive".to_string()), "{ids:?}");
     }
-    /// Seen in 0.51.2 (a loop drive reformatted, so its UUID changed): the drive was
-    /// connected and mounted, yet its alert said "Reconnect it". A drive that is not the
-    /// one chosen is told the step that helps: setup, after a reformat or replacement on
-    /// purpose, else the right drive back.
+    /// A reformatted drive (its UUID changed) is connected and mounted, so "Reconnect it"
+    /// can't help. A drive that is not the one chosen is told the step that helps: setup,
+    /// after a reformat or replacement on purpose, else the right drive back.
     #[test]
     fn a_reformatted_or_replaced_drive_is_told_to_run_setup_not_to_reconnect() {
         let storage = |status: &str| {
@@ -5930,7 +6055,7 @@ mod user_panel_tests {
         all["sections"]["usb_photos"] = legacy;
         common::atomic_json(&path, &all).unwrap();
         // The read side: until the new drive's own copy rewrites the entry, the legacy one
-        // is not shown for it (the review of 0.47.10); with no USB drive set it still is.
+        // is not shown for it; with no USB drive set it still is.
         common::atomic_json(&path, &all).unwrap();
         assert_eq!(shown("third-uuid"), json!([]));
         assert_eq!(shown("")[0]["full_at"], json!(1_700_000_000.0));
@@ -5942,8 +6067,8 @@ mod user_panel_tests {
     }
     #[test]
     fn the_app_drives_are_the_ones_every_job_checks_before_anything_is_read() {
-        // The review of 0.47.2: the page read the reports of a drive every backup refused
-        // (the right UUID and filesystem, another Btrfs subvolume or NAS disk).
+        // The page reads no report from a drive every backup refuses (the right UUID and
+        // filesystem, but another Btrfs subvolume or NAS disk).
         let source = include_str!("collect.rs");
         let body = |start: &str| {
             let at = source.find(start).unwrap();
@@ -5985,9 +6110,9 @@ mod user_panel_tests {
         assert_eq!(chosen("u2 ext4 /dev/sdb1"), "wrong_drive");
         assert_eq!(chosen(""), "missing");
     }
-    /// A drive beyond the two (0.50.0: a group's files, or its apps, on a drive of
-    /// their own) has a card like the two, named by what it holds; a server with
-    /// nothing placed there has the three cards it always had.
+    /// A drive beyond the two (a group's files, or its apps, on a drive of their own) has a
+    /// card like the two, named by what it holds; a server with nothing placed there has the
+    /// three cards it always had.
     #[test]
     fn a_drive_something_is_placed_on_has_its_own_card() {
         let plain = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
@@ -6017,7 +6142,7 @@ mod user_panel_tests {
     }
     #[test]
     fn a_failing_job_stays_a_failure_and_a_switched_off_timer_is_never_late() {
-        // Kept here once the acceptance check's copy of these rules went (0.47.2).
+        // The rules the acceptance check reads through the collector.
         assert_eq!(overdue_state("fail", true), "fail");
         assert_eq!(overdue_state("pass", true), "stale");
         assert_eq!(overdue_state("pass", false), "pass");
@@ -6030,8 +6155,8 @@ mod user_panel_tests {
     }
     #[test]
     fn apps_held_by_the_nas_check_are_one_alert_and_marked_held() {
-        // The 0.47.1 preview: each app the hold stopped raised "needs attention, choose
-        // Restart app", which the start guard refuses, and the hold itself had no alert.
+        // Apps the NAS hold stopped are one alert for the hold, not one "choose Restart app"
+        // each (the start guard would refuse that).
         let mut s = json!({
         "storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted",
                      "network": true, "held_by_nas_watch": true}],
@@ -6069,9 +6194,8 @@ mod user_panel_tests {
     }
     #[test]
     fn a_failing_drive_says_so_and_to_move_it_while_it_works() {
-        // Deep check 618, the real collector with smartctl reporting unreadable sectors on
-        // the HDD: "Media HDD health warning / Pending or uncorrectable sectors", and
-        // nothing on what that means or what to do.
+        // smartctl reporting unreadable sectors on the HDD: the alert says what that means and
+        // what to do, not only "Pending or uncorrectable sectors".
         let drive = |id: &str, smart: Value| json!({"storage": [{"id": id, "name": "Media HDD", "status": "mounted", "smart": smart}]});
         let failing = alerts(&drive(
             "media_hdd",
@@ -6110,9 +6234,8 @@ mod user_panel_tests {
     }
     #[test]
     fn apps_down_with_docker_are_its_one_alert_not_ten_unchecked_apps() {
-        // Deep check 615, the real collector with Docker stopped: every app read "Not
-        // checked yet" with "try opening it", ten items under Docker's own alert, whose
-        // advice ("setup can start it again") did not say the apps were down with it.
+        // Docker stopped: one alert from Docker naming the apps down with it, not "Not
+        // checked yet" with "try opening it" for each app.
         for docker in ["failed", "inactive"] {
             let mut s = json!({
             "storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted"}],
@@ -6152,7 +6275,7 @@ mod user_panel_tests {
         assert_eq!(s["applications"][0]["state"], "unknown");
         assert_eq!(s["applications"][0]["held"], false);
     }
-    /// UP-03: with the HDD missing its archive's old "matches" is not shown as current.
+    /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]
     fn the_hdd_archive_check_waits_for_the_hdd() {
         let data = std::env::temp_dir().join(format!("neko-collect-away-{}", std::process::id()));
@@ -6186,15 +6309,15 @@ mod user_panel_tests {
         assert!(integrity(&data, true, None, "")[0]["blocked"].is_null());
         let _ = fs::remove_dir_all(data);
     }
-    /// UP-05: a monthly update undone after the updated apps did not start is said in
-    /// plain words (apps back on their previous version, working), not as a failure; one
-    /// whose undoing failed too stays a failure.
+    /// A monthly update undone after the updated apps did not start is said in plain words
+    /// (apps back on their previous version, working), not as a failure; one whose undoing
+    /// failed too stays a failure.
     #[test]
     fn a_rolled_back_update_says_the_apps_are_back_and_working() {
         let saved = json!({"status": "fail", "stage": "starting the updated apps",
             "reason": "jellyfin was not ready after 5 minutes (Container not healthy). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"});
         assert!(rolled_back(&saved));
-        // The monthly run's own flag decides at any stage (0.40.2 reports).
+        // The monthly run's own flag decides at any stage.
         assert!(rolled_back(
             &json!({"status": "fail", "stage": "restoring the previous version", "rolled_back": true})
         ));
@@ -6234,9 +6357,9 @@ mod user_panel_tests {
             "Monthly backup and updates: the update was undone, your apps work"
         );
     }
-    /// T1-R11: a weekly app update (or Update now) whose app did not start is undone as
-    /// the monthly one is, and the page says so the same way: the apps work, the update
-    /// is tried again next week, the reason the report cut at 300 characters still read.
+    /// A weekly app update (or Update now) whose app did not start is undone as the monthly
+    /// one is, and the page says so the same way: the apps work, the update is tried again
+    /// next week, and a reason the report cut at 300 characters still reads well.
     #[test]
     fn a_rolled_back_weekly_update_says_the_apps_are_back_and_working() {
         let said = common::sanitize(concat!(
@@ -6269,14 +6392,14 @@ mod user_panel_tests {
             "Weekly app updates: the update was undone, your apps work"
         );
     }
-    /// UP-06: a reason the report cut at 300 characters ends at a whole sentence or word,
-    /// and the repair advice that was cut off is kept, in short.
+    /// A reason the report cut at 300 characters ends at a whole sentence or word, and the
+    /// repair advice that was cut off is kept, in short.
     #[test]
     fn long_reasons_are_cut_at_a_sentence_and_keep_the_repair_advice() {
         let full = format!("Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", crate::backup::settle_advice());
         let saved = json!({"stage": "checking every copy on the USB drive by checksum",
             "reason": common::sanitize(&full)});
-        // The report keeps at most 300 characters, cut at a sentence or word since 0.40.2.
+        // The report keeps at most 300 characters, cut at a sentence or word.
         assert!(text(&saved["reason"]).chars().count() <= 300);
         let shown = failure_reason(&saved);
         assert_eq!(shown, format!("Failed while checking every copy on the USB drive by checksum: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
@@ -6289,7 +6412,7 @@ mod user_panel_tests {
         assert_eq!(whole(&sentences, 300), format!("{}.", "a".repeat(200)));
         assert_eq!(whole("short.", 300), "short.");
     }
-    /// UP-11: the next run is also sent as a time the page shows in local time.
+    /// The next run is also sent as a time the page shows in local time.
     #[test]
     fn next_runs_are_sent_as_seconds() {
         assert_eq!(
@@ -6300,7 +6423,7 @@ mod user_panel_tests {
         assert_eq!(utc_seconds(""), None);
         assert_eq!(utc_seconds("n/a"), None);
     }
-    /// D10: an app setup never got to (no Compose file on the app SSD) is "not set up".
+    /// An app setup never got to (no Compose file on the app SSD) is "not set up".
     #[test]
     fn apps_setup_never_reached_are_not_set_up() {
         let data = std::env::temp_dir().join(format!("neko-collect-setup-{}", std::process::id()));
@@ -6318,9 +6441,9 @@ mod user_panel_tests {
 mod round_two_tests {
     use super::*;
     use crate::common::filesystem_read_only;
-    /// QA after 0.40.2: a whole sentence keeps its full stop (common::sanitize takes the
-    /// last one off, and a cut after a sentence reads "sentence.…"); a reason cut mid-
-    /// sentence keeps "…", and a command or file name at the end gets nothing added.
+    /// A whole sentence keeps its full stop (common::sanitize takes the last one off, and a
+    /// cut after a sentence reads "sentence.…"); a reason cut mid-sentence keeps "…", and a
+    /// command or file name at the end gets nothing added.
     #[test]
     fn whole_sentences_keep_their_full_stop() {
         let said = |reason: &str| failure_reason(&json!({ "reason": reason }));
@@ -6348,8 +6471,7 @@ mod round_two_tests {
         assert!(!shown.contains(".…") && !shown.ends_with(".."), "{shown}");
         assert!(shown.ends_with('.') || shown.ends_with('…'), "{shown}");
     }
-    /// Seen on the rig (0.47.5): its virtual disks have no temperature sensor and say 0,
-    /// which the Server health page showed as "0 °C".
+    /// Virtual disks have no temperature sensor and say 0, which is no reading, not "0 °C".
     #[test]
     fn a_drive_with_no_temperature_sensor_shows_no_temperature() {
         let read = |current: i64| {
@@ -6362,9 +6484,9 @@ mod round_two_tests {
         assert_eq!(read(0)["status"], "pass");
         assert_eq!(read(34)["temperature"], 34);
     }
-    /// Deep check 518: a SATA SSD at 95% of its rated writes was said to be fine; only an
-    /// NVMe SSD's wear was read. smartctl gives a SATA SSD's in its device statistics
-    /// (page 7, "Percentage Used Endurance Indicator"), asked for SATA disks only.
+    /// A SATA SSD at 95% of its rated writes is said to be worn. smartctl gives a SATA SSD's
+    /// wear in its device statistics (page 7, "Percentage Used Endurance Indicator"), asked
+    /// for SATA disks only; an NVMe SSD says it in its own health log.
     #[test]
     fn a_worn_sata_ssd_is_said_worn() {
         let sata = |used: i64, valid: bool| {
@@ -6403,8 +6525,8 @@ mod round_two_tests {
         assert!(!smart_command("/dev/nvme0n1").contains(&"--log=devstat"));
         assert_eq!(smart_command("/dev/sda").last(), Some(&"/dev/sda"));
     }
-    /// 0.45.8: the upgrade runs as nekoserver-upgrade@<release>; the dashboard asked the
-    /// unit "nekoserver-upgrade", which does not exist, so a run at work read as cut off.
+    /// The upgrade runs as nekoserver-upgrade@<release>; asking the plain unit
+    /// "nekoserver-upgrade", which does not exist, would read a run at work as cut off.
     #[test]
     fn the_upgrade_is_asked_about_by_its_own_service() {
         let unit = |u: &str| upgrade_unit(&json!({"unit": u}));
@@ -6416,7 +6538,7 @@ mod round_two_tests {
             unit("nekoserver-upgrade@v1.0.0"),
             "nekoserver-upgrade@v1.0.0"
         );
-        // The audit of 0.46.2: a beta tagged "-beta" was asked about as the plain unit.
+        // A beta tag ("-beta") is asked about as its own instance, not as the plain unit.
         assert_eq!(
             unit("nekoserver-upgrade@v0.46.3-beta"),
             "nekoserver-upgrade@v0.46.3-beta"
@@ -6439,8 +6561,8 @@ mod round_two_tests {
         }
         assert_eq!(upgrade_unit(&json!({})), "nekoserver-upgrade");
     }
-    /// 0.45.8: a two-drive Btrfs pool whose counters could not be read was left out, and
-    /// its open alert was then dropped as if the pool had been taken out on purpose.
+    /// A two-drive Btrfs pool whose counters could not be read stays listed: left out, its
+    /// open alert would be dropped as if the pool had been taken out on purpose.
     #[test]
     fn a_pool_whose_counters_cannot_be_read_stays_listed() {
         assert!(shown_as_pool(0, 2, "unknown"));
@@ -6449,12 +6571,12 @@ mod round_two_tests {
         assert!(!shown_as_pool(1, 1, "healthy"));
         assert!(shown_as_pool(1, 1, "warning"));
     }
-    /// Seen on the rig: the collector's own sandbox (ProtectSystem=strict) shows every
-    /// drive as a read-only mount, and both drives got the "turned read-only" alert. Only
-    /// the filesystem's own "ro" counts (what Linux sets after write errors).
+    /// The collector's own sandbox (ProtectSystem=strict) shows every drive as a read-only
+    /// mount, which is no fault of the drive. Only the filesystem's own "ro" counts (what
+    /// Linux sets after write errors).
     #[test]
     fn a_drive_is_read_only_by_its_filesystem_not_by_this_services_view_of_it() {
-        // As /proc/self/mountinfo reads inside the collector's service (Arch, 0.46.2).
+        // As /proc/self/mountinfo reads inside the collector's service.
         let sandboxed = "\
 803 771 8:64 / /srv/nekoserver ro,relatime shared:1 - ext4 /dev/sde rw\n\
 804 771 8:80 / /mnt/nekoserver-media ro,relatime shared:2 - ext4 /dev/sdf rw,errors=remount-ro\n\
@@ -6466,7 +6588,7 @@ mod round_two_tests {
         // After write errors Linux turns the filesystem itself read-only.
         let failed = "36 25 8:80 / /mnt/nekoserver-media rw,relatime shared:2 - ext4 /dev/sdf ro,errors=remount-ro\n";
         assert!(filesystem_read_only(failed, hdd));
-        // Linux 6.12 and later: still "rw", with "emergency_ro" (read as in a test system).
+        // Linux 6.12 and later: still "rw", with "emergency_ro".
         let emergency = "126 85 7:7 / /mnt/nekoserver-media rw,relatime - ext4 /dev/loop7 rw,errors=remount-ro,emergency_ro\n";
         assert!(filesystem_read_only(emergency, hdd));
         // A later mount on the same folder covers the earlier one; a folder that is not
@@ -6482,9 +6604,9 @@ mod round_two_tests {
         let named = "36 25 8:80 / /mnt/x rw - ext4 /dev/sdf rw,rootcontext=robot\n";
         assert!(!filesystem_read_only(named, Path::new("/mnt/x")));
     }
-    /// Seen in 0.51.2: an XFS HDD that Linux shut down after errors (xfs_io shutdown on a
-    /// loop drive) stays "rw" in the mount table and answers statvfs, but a look at its
-    /// top folder fails with EIO. The dashboard showed it healthy while every job failed.
+    /// An XFS HDD that Linux shut down after errors stays "rw" in the mount table and
+    /// answers statvfs, but a look at its top folder fails with EIO: it counts as read-only,
+    /// not healthy.
     #[test]
     fn an_xfs_drive_shut_down_after_errors_counts_as_read_only() {
         let xfs =
@@ -6501,9 +6623,9 @@ mod round_two_tests {
         let gone = Err(std::io::Error::from_raw_os_error(libc::ENOENT));
         assert!(!turned_read_only(xfs, hdd, &gone));
     }
-    /// 0.46.0: drives on a network storage box. The NAS connection is shown from Linux's
-    /// iSCSI sessions; a drive that turned read-only or waits for the NAS gets an alert;
-    /// the SMART health of a NAS drive is the NAS's to watch.
+    /// Drives on a network storage box. The NAS connection is shown from Linux's iSCSI
+    /// sessions; a drive that turned read-only or waits for the NAS gets an alert; the SMART
+    /// health of a NAS drive is the NAS's to watch.
     #[test]
     fn the_network_storage_box_is_shown_and_its_troubles_alerted() {
         let root = std::env::temp_dir().join(format!("neko-nas-sessions-{}", std::process::id()));
@@ -6565,8 +6687,8 @@ mod round_two_tests {
         assert!(!on_nas(&json!({"storage": {"media_hdd": {}}}), "media_hdd"));
         let _ = fs::remove_dir_all(root);
     }
-    /// 0.46.1: a drive whose filesystem had errors (counted by Linux in /sys, read without
-    /// waking the drive) is said, and not "back" until the count is reset by a repair.
+    /// A drive whose filesystem had errors (counted by Linux in /sys, read without waking
+    /// the drive) is said, and not "back" until the count is reset by a repair.
     #[test]
     fn a_drive_with_filesystem_errors_is_said() {
         let root = std::env::temp_dir().join(format!("neko-ext4-errors-{}", std::process::id()));
@@ -6588,7 +6710,7 @@ mod round_two_tests {
         assert!(text(&alert["detail"]).contains("choose \"Check or repair a drive\", then \"Check a drive that stopped taking new files\""));
         let _ = fs::remove_dir_all(root);
     }
-    /// QA after 0.40.2: "1 file", never "1 files".
+    /// "1 file", never "1 files".
     #[test]
     fn counts_agree_with_their_noun() {
         let row = |bad: u64| json!({"integrity": [{"id": "usb_photos", "name": "USB photo copy", "damaged": bad, "files": ["a.jpg"]}]});
@@ -6601,7 +6723,7 @@ mod round_two_tests {
             "USB photo copy: 2 files are damaged or missing"
         );
         assert!(!alerts(&row(2))[0].to_string().contains("a.jpg"));
-        // D11: files the USB drive has no room for are said as that, with what to do.
+        // Files the USB drive has no room for are said as that, with what to do.
         let said = partial_reason(
             &json!({"in_use": 0, "unsupported_names": 0, "no_room": 2, "files": ["a/film.mkv"]}),
         );
@@ -6613,7 +6735,7 @@ mod round_two_tests {
         assert!(partial_reason(&json!({"in_use": 1, "files": ["a.docx"]}))
             .starts_with("1 file was not copied"));
     }
-    /// D10: the Steam Big Picture card only where the TV step set it up.
+    /// The Steam Big Picture card only where the TV step set it up.
     #[test]
     fn the_tv_is_set_up_only_with_its_report() {
         let data = std::env::temp_dir().join(format!("neko-collect-tv-{}", std::process::id()));
@@ -6646,8 +6768,8 @@ mod round_two_tests {
         assert_eq!(tv(&off, None), json!({"set_up": false}));
         let _ = fs::remove_dir_all(data);
     }
-    /// Deep check plan 193: a HDD under LVM or LUKS said "Physical disk mapping
-    /// unavailable" for good, with no SMART check, though its one disk is known.
+    /// A HDD under LVM or LUKS has its one disk found, so its SMART health is read instead
+    /// of "Physical disk mapping unavailable".
     #[test]
     fn the_disk_under_an_encrypted_or_lvm_volume_is_found() {
         // lsblk -s -n -r -o NAME,TYPE /dev/mapper/media (LVM on LUKS on a partition).
@@ -6670,8 +6792,7 @@ mod round_two_tests {
         }
         assert!(!NO_ONE_DISK.contains("mapping"));
     }
-    /// Deep check plan 209: a drive at exactly 90.0% got the alert (>= 90) saying "Over
-    /// 90% used".
+    /// A drive at exactly 90.0% gets the alert (>= 90) without saying "Over 90% used".
     #[test]
     fn a_drive_at_ninety_percent_is_not_said_to_be_over_it() {
         for id in ["media_hdd", "data_ssd", "d3"] {
@@ -6679,9 +6800,8 @@ mod round_two_tests {
             assert!(said.starts_with("90% or more used."), "{said}");
         }
     }
-    /// Deep check 722: a year of photos fills the drive they are on. Its alert named the
-    /// music and the films, never the photos, and a household deleting photos in Immich
-    /// to make room saw nothing freed for 30 days (Immich's Trash keeps them).
+    /// Photos fill the drive they are on. Its alert names the photos too, and says that
+    /// photos deleted in Immich free room only once they leave Immich's Trash (30 days).
     #[test]
     fn a_full_drive_with_the_photos_says_how_immichs_trash_frees_room() {
         let cfg = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
@@ -6723,9 +6843,9 @@ mod round_two_tests {
         }
     }
 
-    /// Backup cards (0.52.0): their job is a row of the Backups page like the others,
-    /// with what it left out, and the set comes with the readings; neither is there
-    /// while the switch is off, so a server without them reads as before.
+    /// The backup cards' job is a row of the Backups page like the others, with what it
+    /// left out, and the set comes with the readings; neither is there while the switch is
+    /// off, so a server without them reads the same as one that never had them.
     #[test]
     fn the_backup_cards_are_listed_like_the_other_jobs_only_while_switched_on() {
         let data = std::env::temp_dir().join(format!("neko-cards-row-{}", std::process::id()));
@@ -6774,9 +6894,9 @@ mod round_two_tests {
         let _ = fs::remove_dir_all(&data);
     }
 
-    /// Backup cards (0.52.0): a full card is one warning that names the card to put in,
-    /// a run that stopped is a warning too (nothing on the cards is lost), and a set
-    /// left unwritten for 30 days gets a quiet reminder, only while the switch is on.
+    /// A full card is one warning that names the card to put in, a run that stopped is a
+    /// warning too (nothing on the cards is lost), and a set left unwritten for 30 days gets
+    /// a quiet reminder, only while the switch is on.
     #[test]
     fn a_full_card_and_a_set_left_unwritten_are_warnings_that_say_what_to_do() {
         let day = 86400.0;
@@ -6840,8 +6960,8 @@ mod round_two_tests {
         assert!(text(&said[0]["detail"]).contains("leave it in overnight"));
     }
 }
-/// What `metrics`, `applications` and `alerts` did before 0.52.2 split them into short
-/// functions (Sonar S3776): these pass on the code before the split and after it.
+/// Pins what `metrics`, `applications` and `alerts` do, so splitting them into short
+/// functions cannot change their behaviour.
 #[cfg(test)]
 mod behaviour_pins {
     use super::*;
@@ -7034,7 +7154,7 @@ mod behaviour_pins {
     ];
     const PINNED_WORDS: &str = "e03d2f3a947f049ac70cb5aca04ae09acb33bba52d13013c7c2f08c9ca0426c7";
 }
-/// The short functions 0.52.2 split out of `applications` and `backups` (Sonar S3776).
+/// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
 mod split_helpers {
     use super::*;
@@ -7145,9 +7265,9 @@ mod split_helpers {
         );
     }
 }
-/// What each row of `backups` takes from its job's report and setting, before 0.52.2 split
-/// `job_row` (Sonar S3776): passes on the code before the split and after it. Only what
-/// systemd's answers can't change is asked (the test PC has none of the timers).
+/// What each row of `backups` takes from its job's report and setting, pinned so the
+/// split of `job_row` cannot change it. Only what systemd's answers can't change is
+/// asked (the test PC has none of the timers).
 #[cfg(test)]
 mod job_pins {
     use super::*;
@@ -7236,7 +7356,7 @@ mod job_pins {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the split-out readers and alerts.
+/// Tests of the split-out readers and alerts, each pinning one decision.
 #[cfg(test)]
 mod split_tests {
     use super::*;
@@ -7398,7 +7518,7 @@ mod split_tests {
         assert!(!said("data", 0));
         assert!(!said("os", 1));
     }
-    /// T1-19: d3 pulled while the server runs. Its mount stays, on a device that is gone:
+    /// A drive d3 pulled while the server runs keeps its mount, on a device that is gone:
     /// it reads as away (not "another drive in its place"), and the apps still running with
     /// files there are named in its alert, not shown as fine.
     #[test]
@@ -7426,7 +7546,7 @@ mod split_tests {
         );
         // Music on the SSD and Nextcloud's files on the media drive, by default.
         assert_eq!(apps_on_drive(&cfg, "media_hdd"), ["nextcloud"]);
-        // A folder the Media folders page made there counts as its kind does (part C).
+        // A folder the Media folders page made there counts as its kind does.
         let made = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
             "storage": {"data_ssd": {"uuid": "a"}, "media_hdd": {"uuid": "b"}, "d4": {"uuid": "d"}},
             "placement": {"music": {"extra": [{"path": "/mnt/nekoserver-drives/d4/media/music", "made": "d4"}]}}});
@@ -7467,5 +7587,57 @@ mod split_tests {
             "{said}"
         );
         assert!(!said.contains("Another drive is mounted"), "{said}");
+    }
+
+    #[test]
+    fn a_slot_whose_backups_stopped_is_an_alert_naming_the_person() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"enabled": true, "late": [
+            {"id": "ab12", "name": "Amy", "since": 6 * day, "never": false},
+            {"id": "cd34", "name": "", "since": 5 * day, "never": true},
+        ]}});
+        let mut out = Alerts::default();
+        nest_alerts(&mut out, &s);
+        assert_eq!(out.0[0]["id"], "nest:late:ab12");
+        assert_eq!(out.0[0]["title"], "No backup from Amy for 4 days");
+        assert_eq!(out.0[0]["level"], "warning");
+        assert_eq!(
+            out.0[1]["title"],
+            "No backup from a family member yet, 5 days after their slot was made"
+        );
+        // The phone says it without the name.
+        assert_eq!(
+            crate::notify::label_of("nest:late:ab12").unwrap(),
+            "Family Nest: a family member's backups have stopped"
+        );
+    }
+
+    #[test]
+    fn this_home_s_backups_to_a_nest_that_failed_or_stopped_are_said() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
+            {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
+            {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+        ]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        let titles: Vec<_> = out.0.iter().map(|a| a["title"].as_str().unwrap()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Backups to Dana failed",
+                "No backup to the family nest for 5 days"
+            ]
+        );
+        assert_eq!(out.0[0]["id"], "nest:backup:n2");
+        assert!(out.0[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("The nest refused"));
+        assert_eq!(
+            crate::notify::label_of("nest:backup:first").unwrap(),
+            "Family Nest: this home's backups to a nest need you"
+        );
     }
 }

@@ -1,5 +1,5 @@
 """Setup's links from Prowlarr to Sonarr, Radarr and Lidarr, and qBittorrent added to an
-app as its download client (media-connect.py, split in 0.52.2; mutation test T6).
+app as its download client (media-connect.py).
 
 The apps' API is a small fake that answers like Prowlarr and the Arr apps, and refuses a
 request made with another app's key."""

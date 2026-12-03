@@ -6,22 +6,49 @@
 # backups are removed by this server's own maintenance job, with a key of its own.
 # Private repositories: each login reaches its own slot only. The logins (hashes only)
 # are in the auth folder on the app SSD.
-# Its port is on this server's Tailscale address only: nothing on the home network or
-# the internet can reach it, and Tailscale's access rules decide which family member
-# may. Setup fills in the NEKO_ values; the defaults after ":-" are only for
-# `docker compose config` in CI.
+#
+# The nest is its own Tailscale machine (2.1, docs/family-sharing-design.md idea 1): rest-server lives
+# in the network of the `tailscale` container, which joins the owner's Tailscale as
+# "<server>-nest" once the owner signs it in from the dashboard. Sharing that machine with
+# a family member lets them reach the backup service and nothing else of this server, with
+# no access rule. It runs tailscaled itself: the image's start-up script waits only 60
+# seconds for a sign-in, then starts over with a new sign-in link (seen on the VMs). Its
+# state (who it is) stays on the app SSD, so it is the same machine after a restart.
+#
+# The port stays on this server's own Tailscale address too, for slots paired before:
+# nothing on the home network or the internet can reach it. Setup fills in the NEKO_
+# values; the defaults after ":-" are only for `docker compose config` in CI.
 services:
-  rest-server:
-    image: restic/rest-server:0.14.0
-    container_name: nekoserver-nest
+  tailscale:
+    image: tailscale/tailscale:v1.104.7
+    container_name: nekoserver-nest-tailscale
+    entrypoint:
+      - tailscaled
+      - --state=/var/lib/tailscale/tailscaled.state
+      - --tun=userspace-networking
     ports:
-      - "${NEKO_NEST_BIND:-127.0.0.1}:${NEKO_NEST_PORT:-8765}:8000"
-    environment:
-      PASSWORD_FILE: /auth/.htpasswd
-      OPTIONS: "--append-only --private-repos"
+      - "${NEKO_NEST_BIND:-127.0.0.1}:${NEKO_NEST_PORT:-8765}:${NEKO_NEST_PORT:-8765}"
     volumes:
-      - "${NEKO_NEST_MOUNTS:-/srv/nekoserver-nest}:/data:rslave"
-      - "${NEKO_NEST_AUTH:-/srv/nekoserver/nest/auth}:/auth"
+      - "${NEKO_NEST_TAILSCALE:-/srv/nekoserver/nest/tailscale}:/var/lib/tailscale"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+  rest-server:
+    image: restic/rest-server:0.14.0
+    container_name: nekoserver-nest
+    network_mode: service:tailscale
+    environment:
+      PASSWORD_FILE: /auth/.htpasswd
+      OPTIONS: "--append-only --private-repos --listen :${NEKO_NEST_PORT:-8765}"
+    volumes:
+      - "${NEKO_NEST_MOUNTS:-/srv/nekoserver-nest}:/data:rslave"
+      - "${NEKO_NEST_AUTH:-/srv/nekoserver/nest/auth}:/auth"
+    depends_on:
+      - tailscale
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

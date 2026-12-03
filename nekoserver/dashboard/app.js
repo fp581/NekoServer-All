@@ -153,8 +153,8 @@ function linkSpeed(mbps) {
 /* ---------- vocabulary ---------- */
 /* How each app looks on the page: its icon, which group it is in, and their order. Its
  * name, description and ports are the server's to say (shared.json, which setup and the
- * runtime read; the collector puts them in each app's row): this kept a copy of its own,
- * already worded differently (the review of 0.47.1). The two shortcuts are the page's own. */
+ * runtime read; the collector puts them in each app's row), so the page keeps no copy
+ * of its own that could drift from them. The two shortcuts are the page's own. */
 const CATALOG = {
   jellyfin: { icon: '▶', category: 'everyday' },
   immich: { icon: '✿', category: 'everyday' },
@@ -609,9 +609,8 @@ function focusName(n) {
 }
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [data-focus]';
 /* Redraw, and give keyboard focus back to the same control when it was rebuilt: the one
- * with the same name (the first of several alike, the same one of them). Only keyed
- * controls came back before, so a keyboard user on an app's ⋯ or an update's button was
- * sent back to the top of the page at every refresh (deep check 156). */
+ * with the same name (the first of several alike, the same one of them), so a keyboard
+ * user on an app's ⋯ or an update's button is not sent back to the top at every refresh. */
 function withFocus(draw) {
   const was = document.activeElement;
   if (!was || was === document.body) {
@@ -700,6 +699,7 @@ const ALERT_GUIDES = [
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
   [id => id.startsWith('job:') || id === 'backup-key', 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
+  [id => id.startsWith('download-vpn:'), 'vpn'],
   [id => id.includes('heartbeat'), 'heartbeat'],
   [id => id.includes('notif'), 'notifications'],
   [id => id.includes('media') || id.startsWith('app:'), 'apps'],
@@ -731,8 +731,8 @@ function issueCollector() {
 const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates']);
 function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run and the
-   * weekly update night (each app is stopped while its new version goes in; deep check
-   * 616: Jellyfin read "needs attention, restart it" while it was being updated). */
+   * weekly update night (each app is stopped while its new version goes in). While one
+   * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
     const raw = text(alert.id),
@@ -944,10 +944,9 @@ function firstDue(jobs) {
 /* The server check is still to do (never run, unfinished, or made for other settings);
  * a check that found a problem is an issue instead. */
 const CHECK_TO_DO = new Set(['unknown', 'pending', 'outdated']);
-/* What a new server still has to do, none of it a problem (the user's choice, after the VM
- * installs: it was "2 things need a look" on a server with nothing wrong): its first
- * backups, and finishing the server check. Shown on Home as "Getting started"; it goes
- * away once they are done. */
+/* What a new server still has to do, none of it a problem, so it is not counted as
+ * "things that need a look": its first backups, and finishing the server check. Shown on
+ * Home as "Getting started"; it goes away once they are done. */
 function gettingStarted(s) {
   const parts = [],
     all = copyJobs(list(s?.backups)),
@@ -1131,15 +1130,13 @@ function heroStatus() {
   );
 }
 /* Every copy job either passed or has not run yet, and at least one has not: [true, when
- * the first is due] ("Not all checked yet" said nothing had run yet as if something were
- * unchecked). */
+ * the first is due]. A job still to run for the first time is not "unchecked". */
 function onlyFirstRuns(jobs) {
   const waiting = jobs.filter(firstRun);
   return [waiting.length > 0 && jobs.every(j => j.status === 'pass' || firstRun(j)), firstDue(waiting), waiting.length];
 }
 /* No backup has made a copy yet: a new server. Once one has, the others still to run are
- * no longer "first backups" (seen after an upgrade: five had passed, and the tile said
- * "First run" with the monthly check's date). */
+ * no longer "first backups", and the tile does not say "First run". */
 function noCopyYet(jobs) {
   return !jobs.some(j => numeric(j.last_success));
 }
@@ -1724,8 +1721,8 @@ function noAppsMessage(s) {
     'No matching apps.'
   );
 }
-/* Streaming in Jellyfin with no TMDB key (1.2.3): setup asks for it only at a terminal,
- * so an upgrade from here or on the update night never did. Pasted here, it goes to the
+/* Streaming in Jellyfin with no TMDB key: setup asks for it only at a terminal, so an
+ * upgrade from here or on the update night cannot ask. Pasted here, it goes to the
  * server once (the control service keeps it for the service that gives it to P2P Stream,
  * which removes it); the field is cleared and the key is never shown again. */
 function streamingKeyCard(s) {
@@ -1762,13 +1759,129 @@ function streamingKeyCard(s) {
   );
   return card;
 }
+/* Downloads through a VPN (DOWNLOAD-VPN.md): qBittorrent's whole traffic and Prowlarr's
+ * searches go through the person's VPN provider, with a kill switch. The card says whether
+ * it is up and the address it shows outside, switches it on or off and takes a new VPN
+ * file; the server checks the file and keeps it where only the system can read it. */
+const VPN_FILE_MAX = 32 * 1024; // shared.json "download_vpn" "max_file_bytes"
+const VPN_STREAMING =
+  'Streaming in Jellyfin (the P2P Stream plugin) has a torrent engine of its own inside Jellyfin and doesn\'t use this VPN: what it streams still comes from your home address. To stop that, switch streaming off: in Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable, and set "streaming": false under "onboarding" in my-config.json so setup leaves it off.';
+const VPN_FREE_PLANS =
+  'Free VPN plans usually forbid downloads like these (torrents) and are slow: use a paid plan that allows them.';
+/* The VPN's state: [badge class, badge word, sentence]. */
+function vpnState(v) {
+  const address = text(v.address);
+  return firstOf(
+    [
+      [v.state === 'unknown', ['unknown', 'Not known', 'Not known while the apps drive is away.']],
+      [v.changing, ['running', 'Changing', 'qBittorrent is being set up again. This takes a minute.']],
+      [
+        v.state === 'up',
+        [
+          'healthy',
+          'Connected',
+          address
+            ? 'Outside, downloads come from ' + address + ', not your home address.'
+            : 'Downloads come from the VPN, not your home address.'
+        ]
+      ],
+      [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
+      [
+        v.state === 'down',
+        [
+          'critical',
+          'Not connected',
+          'The VPN is on but not connected: downloads are stopped until it connects. Nothing goes out from your home address.'
+        ]
+      ],
+      [v.wanted && !v.file, ['warning', 'No file', 'Switched on, but no VPN file is kept yet: add one below.']]
+    ],
+    ['neutral', 'Off', 'qBittorrent downloads from your home address.']
+  );
+}
+function vpnCard(s) {
+  const v = object(s?.download_vpn);
+  if (!s?.download_vpn) return null;
+  const card = el('div', 'card download-vpn'),
+    [level, word, said] = vpnState(v);
+  card.append(el('strong', '', 'Downloads through a VPN'), badge(level, word), el('p', '', said));
+  if (text(v.message)) card.append(longText('', text(v.message)));
+  card.append(
+    el(
+      'p',
+      'muted',
+      'VPN file: ' + ({ wireguard: 'WireGuard', openvpn: 'OpenVPN' }[v.file] || 'none yet') + '. ' + VPN_FREE_PLANS
+    )
+  );
+  if (v.streaming) card.append(el('p', 'muted', VPN_STREAMING));
+  if (v.state === 'unknown') return card;
+  const on = v.wanted === true,
+    actions = el('div', 'update-actions');
+  if (on || v.file) {
+    actions.append(
+      button(on ? 'Switch off' : 'Switch on', () =>
+        withPin(() =>
+          appAction(
+            'download-vpn',
+            { switch: on ? 'off' : 'on' },
+            on ? 'Switching the download VPN off…' : 'Switching the download VPN on…'
+          )
+        )
+      )
+    );
+  }
+  card.append(actions, vpnFileForm(on));
+  return card;
+}
+/* A new VPN file (and the login an OpenVPN file may ask for): sent once, then cleared. */
+function vpnFileForm(on) {
+  const form = el('form', 'update-actions'),
+    file = el('input'),
+    user = el('input'),
+    password = el('input');
+  Object.assign(file, { type: 'file', accept: '.conf,.ovpn' });
+  Object.assign(user, { type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 256 });
+  Object.assign(password, { type: 'password', autocomplete: 'off', maxLength: 256 });
+  const field = (label, input) => {
+    const l = el('label', 'field', label);
+    l.append(input);
+    return l;
+  };
+  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch on');
+  send.type = 'submit';
+  form.append(
+    field('VPN file from your provider (.conf or .ovpn)', file),
+    field('Username (only if the OpenVPN file asks for one)', user),
+    field('Password', password),
+    send
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const chosen = file.files?.[0];
+    if (!chosen) {
+      toast('Choose the file you downloaded from your VPN provider first.');
+      return;
+    }
+    if (chosen.size > VPN_FILE_MAX) {
+      toast('This file is too big for a VPN file. Give the WireGuard or OpenVPN file of one server.');
+      return;
+    }
+    const body = { file: await chosen.text(), switch: 'on' };
+    if (user.value || password.value) Object.assign(body, { user: user.value, password: password.value });
+    password.value = '';
+    withPin(() => appAction('download-vpn', body, 'Checking the VPN file…'));
+  });
+  return form;
+}
 function renderApps() {
   const s = state.status,
     old = statusStale();
   const shown = s ? shownApps(s, state.route === 'home') : [];
   const key = state.route === 'home' ? null : streamingKeyCard(s);
+  const vpn = state.route === 'home' ? null : vpnCard(s);
   put('apps', [
     ...(key ? [key] : []),
+    ...(vpn ? [vpn] : []),
     ...(shown.length ? shown.map(app => appCard(app, old)) : [empty(noAppsMessage(s))])
   ]);
   $('app-access-note').textContent =
@@ -1904,7 +2017,7 @@ function renderAskLog() {
 }
 /* Small models write Markdown, and the page shows text as it is: so the marks come out
  * (bold stars, code ticks, the # of a heading, a line of stars alone) and a list item
- * gets a dot (the 0.49.0 gate: "**running too slow**" on the page). */
+ * gets a dot, so "**running too slow**" never shows with its stars. */
 function plainWords(words) {
   return words
     .replace(/\*\*|`/g, '')
@@ -2017,8 +2130,7 @@ function bugBox(report) {
         toast('Copied.');
         return;
       }
-      // The browser cannot copy here, or did not allow it (the 0.49.0 gate): the report
-      // is selected instead.
+      // The browser cannot copy here, or did not allow it: the report is selected instead.
       area.select();
       toast('The report is selected: copy it from there.');
     })
@@ -2038,8 +2150,8 @@ function askUnlock(
   unlockDialog(then, 'ASK NEKO', why);
 }
 /* Neko reads at most the first question_chars characters of a question (the server's
- * number, in the status): a longer one is said, not cut without a word (the box's
- * maxlength used to cut a pasted question silently). Empty when the question fits. */
+ * number, in the status): a longer one is said, not cut without a word (so the box has
+ * no maxlength, which would cut a pasted question silently). Empty when the question fits. */
 function askTooLong(question, s = state.status) {
   const limit = Number(object(s?.assistant).question_chars),
     length = [...question].length;
@@ -2055,7 +2167,7 @@ function askTooLong(question, s = state.status) {
     ', so the rest is left out: shorten it to keep what matters.'
   );
 }
-/* Ask pressed with nothing but spaces in the box: before, nothing happened and nothing was said. */
+/* Ask pressed with nothing but spaces in the box: said, rather than doing nothing. */
 const ASK_EMPTY = 'Type your question in the box first: it is empty, or holds only spaces.';
 function askNote() {
   $('ask-note').textContent = askTooLong($('ask-input').value.trim());
@@ -2075,14 +2187,14 @@ function sendQuestion() {
   void askNeko(question, item);
 }
 /* The last question of this chat that Neko answered whole, and its answer, sent with the
- * next question so a follow-up ("And how do I do that?") is understood: each question
- * reached Neko alone before (deep check 642). The answer is cut to what fits in a request
- * the web service takes (serve.rs MAX_BODY, 4096 bytes) with the new question. */
+ * next question so a follow-up ("And how do I do that?") is understood. The answer is cut
+ * to what fits in a request the web service takes (serve.rs MAX_BODY, 4096 bytes) with the
+ * new question. */
 const ASK_BODY = 4096;
 const EARLIER_CHARS = 2500; // what the server keeps of it (assist.rs EARLIER_ANSWER_CHARS)
 /* The last item of `items` that passes `test`, or null. A plain loop from the end, because
  * Array findLast is missing in browsers Ask Neko otherwise works in (Chrome 93-96,
- * Firefox 98-103): there, every question to Neko failed before it was sent. */
+ * Firefox 98-103), where using it would make every question fail before it is sent. */
 function lastMatching(items, test) {
   for (let i = items.length - 1; i >= 0; i--) {
     if (test(items[i])) {
@@ -2112,8 +2224,8 @@ async function askNeko(question, item) {
     askUnlock(() => askNeko(question, item));
     return;
   }
-  // Emptied only now that it is sent: emptied at once, a question typed while the PIN
-  // was locked out (wrong PINs) was lost when the PIN dialog was closed (deep check 165).
+  // Emptied only now that it is sent, so a question is not lost when the PIN dialog is
+  // closed (for example while the PIN is locked out after wrong tries).
   if ($('ask-input').value.trim() === question) {
     $('ask-input').value = '';
     $('ask-note').textContent = '';
@@ -2298,9 +2410,8 @@ const RESTORE_NAMES = {
   app_restore: 'apps',
   host_restore: 'host & user files'
 };
-/* How a restore test is tried and recorded. "Try each once" said neither, and a restore
- * done with the recovery menu left the page at "Not yet": it counts only once recorded
- * (deep check 500/501). */
+/* How a restore test is tried and how it is recorded: a restore done with the recovery
+ * menu counts only once it is recorded, until then the page says "Not yet". */
 const RESTORE_HOW =
   ' Try one with the recovery menu (sudo bash install.sh --recover; RECOVERY.md), look at what came back, then record it: in the NekoServer folder, sudo python3 acceptance.py --profile full --save --manual, and answer yes for that test.';
 /* Restore confidence for the backups this server actually makes: each kind of data
@@ -2402,8 +2513,8 @@ function nextRun(timer) {
 function blockedNext(job) {
   return onDemand(job) ? 'You can start it once the drive is back.' : 'Runs again once the drive is back.';
 }
-/* What the weekly USB copy brings back when the server's own drives are both lost (1.0.0:
- * the app settings too, encrypted like the password list). */
+/* What the weekly USB copy brings back when the server's own drives are both lost (the
+ * app settings too, encrypted like the password list). */
 const USB_COMES_BACK =
   'With the SSD and the HDD both lost, the USB drive brings back the photos and Nextcloud files it copies, ' +
   'the list of app passwords and the newest app settings (those two open with the backup password).';
@@ -2455,8 +2566,8 @@ function backupCard(job, fresh) {
   return card;
 }
 /* When to have the USB drive plugged in for its full check: the monthly check runs early
- * on the 1st (02:30 unless chosen otherwise). "The night of the 1st" read as the evening
- * of the 1st, after the check had run (deep check 798): the time is named instead. */
+ * on the 1st (02:30 unless chosen otherwise). The time is named, because "the night of the
+ * 1st" reads as the evening of the 1st, after the check has run. */
 function usbCheckWhen(check, monthlyAt) {
   if (!String(check.id).startsWith('usb_')) {
     return '';
@@ -2566,7 +2677,7 @@ function renderBackups() {
   put('restore-status', [restoreBox(s)]);
 }
 
-/* ---------- backup cards (0.52.0) ---------- */
+/* ---------- backup cards ---------- */
 /* Backup cards are switched on (setup's first page): the readings carry the set. */
 function cardsOn(s = state.status) {
   return object(s?.cards).enabled === true;
@@ -2914,11 +3025,17 @@ const NEST = {
   restorePick: '', // the restore point chosen
   previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
   // Until when (ms) the page keeps looking after a button that starts a job. The job
-  // writes "uploading" a moment after it starts, so the one look right after the press
-  // saw the last backup's "Backed up" and the page stopped looking: it said "Backed up,
-  // 3 min ago" all through a new two-minute upload (beta.2 VM).
+  // writes "uploading" a moment after it starts, so a single look right after the press
+  // would still see the last backup's "Backed up" and stop looking for the whole upload.
   followUntil: 0,
-  asking: new Set() // requests on their way (nestAsk)
+  asking: new Set(), // requests on their way (nestAsk)
+  // The family library (docs/family-sharing-design.md idea 6): asked once the host side is shown and
+  // after each of its changes, not every few seconds (it asks Jellyfin and Navidrome).
+  library: null, // the last nest-library answer's "library"
+  libraryAsked: false,
+  added: null, // {name, login, password, notes}: a new family member's login, shown once
+  found: {}, // member id: the titles their last filter found
+  filters: {} // member id: that filter, asked again after a title is changed
 };
 const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
@@ -2962,8 +3079,8 @@ async function lookAtNest(quiet = false) {
     unlockDialog(lookAtNest, 'FAMILY NEST', NEST_PIN);
     return;
   } else if (answer.error === 'E43') {
-    // The unlock ran out while the page looked again by itself: it kept showing the last
-    // state ("Uploading 40%") for good. What it showed goes, and the page says why.
+    // The unlock ran out while the page looked again by itself: what it showed goes, so a
+    // last state ("Uploading 40%") is not left up for good, and the page says why.
     forgetNest();
     NEST.refused = 'Locked: the PIN is needed again. Press Look again.';
   } else if (quiet !== true) {
@@ -2980,7 +3097,59 @@ function pollNest() {
   }
 }
 /* Send a request of the page; its words come from the server. True when it was taken. */
-async function nestAsk(op, body = {}, after = null) {
+/* Backing up to one more family nest: a second copy in another house, so one house
+   being offline or lost does not matter (docs/family-sharing-design.md idea 5). */
+function nestMoreCard() {
+  const card = el('article', 'card');
+  const box = el('textarea');
+  box.rows = 3;
+  box.placeholder = 'The invite from another family member';
+  card.append(
+    cardHeading('Back up to one more nest', badge('neutral', 'Optional')),
+    el(
+      'p',
+      '',
+      'A second family member keeps a copy too, in another house: if one nest is switched off or lost, the other still has your backups. Each nest has its own folders, time and Recovery Kit.'
+    ),
+    field('Invite', box),
+    button('Pair with this nest too', () => void nestAsk('nest-pair', { invite: box.value, nest: 'new' }), 'button')
+  );
+  return card;
+}
+/* Stop backing up to one of the nests added after the first. */
+function nestForgetCard(m) {
+  const card = el('article', 'card');
+  const who = text(object(m.nest).from, 'this nest');
+  card.append(
+    el(
+      'p',
+      '',
+      'Stop backing up to ' +
+        who +
+        '? Your backups there stay until its owner removes your slot; your other nests go on as before.'
+    ),
+    button(
+      'Stop backing up to ' + who,
+      () =>
+        confirmDialog(
+          'FAMILY NEST',
+          'Stop backing up to ' + who + '?',
+          'Your backups there stay until its owner removes your slot. Your other nests go on as before.',
+          'Stop backing up',
+          () => void askFor(m, 'nest-forget'),
+          true
+        ),
+      'button small secondary'
+    )
+  );
+  return card;
+}
+/* nestAsk for a card of one nest this home backs up to: the request says which ("" the
+   first; docs/family-sharing-design.md idea 5). */
+function askFor(c, op, body = {}, after = null) {
+  return nestAsk(op, { ...body, nest: text(c.id) }, after);
+}
+async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
   if (NEST.asking.has(op)) {
@@ -2998,12 +3167,16 @@ async function nestAsk(op, body = {}, after = null) {
       toast(answer.message);
     }
     after?.(answer);
-    NEST.followUntil = Date.now() + 60_000;
-    await lookAtNest(true);
+    if (look) {
+      await look();
+    } else {
+      NEST.followUntil = Date.now() + 60_000;
+      await lookAtNest(true);
+    }
     return true;
   }
   if (answer.error === 'E43' && state.control?.access?.pin_set) {
-    unlockDialog(() => nestAsk(op, body, after), 'FAMILY NEST', NEST_PIN);
+    unlockDialog(() => nestAsk(op, body, after, look), 'FAMILY NEST', NEST_PIN);
     return false;
   }
   toast(controlMessage(answer));
@@ -3061,9 +3234,8 @@ function nestStatusLines(status) {
   const lines = [];
   const progress = object(status.progress);
   // restic counts what it has read, not what has reached the nest: with an upload limit
-  // or a slow connection it read everything in seconds and the page said 100% for the
-  // whole upload (30 MB at 2 Mbps: two minutes at 100%, seen on a beta.2 VM). Once all
-  // is read, the page says the rest is on its way, without a number it does not have.
+  // or a slow connection it reads everything in seconds and would show 100% for the
+  // whole upload. Once all is read, the page says the rest is on its way, without a number it does not have.
   if (status.state === 'uploading' && numeric(progress.percent) && progress.percent < 1) {
     const left = numeric(progress.seconds_remaining)
       ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
@@ -3112,13 +3284,13 @@ function nestUsage(usage, words) {
   return nodes;
 }
 // A slot's size in GB, which the server sends as a number: text() takes only words, and
-// gave the person "601 KB of ? GB used" for a 2 GB slot (seen on a beta.2 VM).
+// would show "? GB" here.
 function slotSize(n) {
   return Number.isFinite(n) ? String(n) : '?';
 }
 // A restore point's folders and the folders backed up are lists of words: list() keeps
-// rows (objects) only, and left the Folders box empty after a save (a second Save then
-// backed up nothing) and every restore point without a folder to restore (beta.2 VM).
+// rows (objects) only, and would drop them all: an empty Folders box after a save (so a
+// second Save backs up nothing) and restore points with no folder to restore.
 function nestBackupCard(c) {
   const status = object(c.status),
     nest = object(c.nest);
@@ -3131,12 +3303,12 @@ function nestBackupCard(c) {
   const used = object(status.usage);
   card.append(...nestUsage(used, bytes(used.bytes) + ' of ' + slotSize(nest.quota_gb ?? used.quota_gb) + ' GB used'));
   const run = keyed(
-    button('Back up now', () => void nestAsk('nest-backup'), 'button small'),
+    button('Back up now', () => void askFor(c, 'nest-backup'), 'button small'),
     'nest-backup'
   );
   run.disabled = ['scanning', 'uploading'].includes(status.state);
   const test = keyed(
-    button('Test the connection', () => void nestAsk('nest-check'), 'button small secondary'),
+    button('Test the connection', () => void askFor(c, 'nest-check'), 'button small secondary'),
     'nest-check'
   );
   const row = el('div', 'dialog-actions');
@@ -3153,8 +3325,39 @@ function nestBackupCard(c) {
       el('p', check.result === 'ok' ? '' : 'reason', text(check.message) + path + ' (' + ago(check.at) + ')')
     );
   }
-  card.append(nestShareHelp(nest, check));
+  card.append(nestShareHelp(nest, check), nestVisibleHelp(nest));
   return card;
+}
+/* What the person keeping the nest can see of this home's backups, said as plainly as the
+   guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their dashboard shows sizes
+   and dates, never files; their server keeps a key only to remove old backups. The idea
+   is Backup Buddies' "what your buddy sees" (docs/family-sharing-design.md). */
+function nestVisibleHelp(nest) {
+  const who = text(nest.from, 'the nest\u2019s owner');
+  const box = el('details');
+  box.append(
+    el('summary', '', 'What ' + who + ' can see'),
+    el(
+      'p',
+      '',
+      'On their dashboard: how big your slot is' +
+        (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
+        ', how much of it is used, and when your last backup came in. If your backups stop for 3 days, it tells them, so they can ask you.'
+    ),
+    el(
+      'p',
+      '',
+      'Not your files. They are encrypted on this server before they are sent, so ' +
+        who +
+        ' can\u2019t browse or open them from their dashboard or their file folders.'
+    ),
+    el(
+      'p',
+      '',
+      'Their server keeps a key only to remove your old backups; using it would take their server\u2019s admin password and working by hand in a terminal. Choose a nest you trust.'
+    )
+  );
+  return box;
 }
 /* How this server reaches the nest over Tailscale, in the nest's own name: accept its
    share in your own Tailscale account, and look for it in Machines. Open while the test
@@ -3211,7 +3414,7 @@ function nestSettingsCard(c) {
     button(
       'Save',
       () =>
-        void nestAsk('nest-settings', {
+        void askFor(c, 'nest-settings', {
           folders: folders.value
             .split('\n')
             .map(f => f.trim())
@@ -3252,7 +3455,7 @@ function nestRestoreCard(c) {
   }
   const listed = object(c.snapshots);
   const points = list(listed.snapshots);
-  // The list job's own words: a failed look (the nest offline) did nothing on the page.
+  // The list job's own words, so a failed look (the nest offline) is said on the page.
   if (nestAskingForPoints(listed)) {
     card.append(el('p', '', 'Asking the nest for its restore points…'));
   } else if (text(listed.error) && (listed.error_at || 0) >= (listed.at || 0)) {
@@ -3260,7 +3463,7 @@ function nestRestoreCard(c) {
   }
   const look = button(
     points.length ? 'Look again' : 'Show the restore points',
-    () => void nestAsk('nest-snapshots'),
+    () => void askFor(c, 'nest-snapshots'),
     'button small secondary'
   );
   if (!points.length) {
@@ -3304,7 +3507,7 @@ function nestRestoreCard(c) {
         return;
       }
       const paths = boxes.every(b => b.checked) ? [] : boxes.filter(b => b.checked).map(b => b.value);
-      void nestAsk('nest-restore', { snapshot: pick.value, target: target.value, paths });
+      void askFor(c, 'nest-restore', { snapshot: pick.value, target: target.value, paths });
     },
     'button small'
   );
@@ -3315,9 +3518,110 @@ function nestRestoreCard(c) {
     only,
     field('Into this new folder', target),
     go,
-    look
+    look,
+    nestBrowseBox(c, chosen(), target)
   );
   return card;
+}
+/* The new folder a file brought back goes into: the restore's folder with the file's
+   name added, so a second file never meets a folder that is no longer empty (a restore
+   only goes into a new or empty folder, client.rs restore_target). */
+function fileTarget(folder, name) {
+  const plain = text(name)
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[.-]+/, '')
+    .slice(0, 60);
+  return withoutTrailingSlashes(text(folder)) + '-' + (plain || 'file');
+}
+/* The path without the slashes at its end. A loop does this in one pass, where a regular
+   expression would try again from every slash in a long run of them. */
+function withoutTrailingSlashes(path) {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') {
+    end -= 1;
+  }
+  return path.slice(0, end);
+}
+/* The folder being looked through, with a button to the folder above it (never above a
+   backed-up folder) and one to each other backed-up folder. */
+function nestBrowseCrumbs(seen, tops, into) {
+  const atTop = tops.includes(seen.path) || seen.path === '/';
+  const crumbs = el('div', 'dialog-actions');
+  crumbs.append(el('strong', '', text(seen.path)));
+  if (!atTop) {
+    crumbs.append(button('Up', () => into(seen.path.replace(/\/[^/]*$/, '') || '/'), 'button small secondary'));
+  }
+  if (tops.length > 1) {
+    for (const top of tops.filter(t => t !== seen.path)) {
+      crumbs.append(button(top, () => into(top), 'text-button'));
+    }
+  }
+  return crumbs;
+}
+/* One row of the folder's list: a folder opens, and a file has a button that brings it back. */
+function nestBrowseEntry(c, point, target, entry, into) {
+  const row = el('div', 'dialog-actions');
+  if (entry.type === 'dir') {
+    row.append(button(text(entry.name) + '/', () => into(text(entry.path)), 'text-button'));
+    return row;
+  }
+  row.append(
+    el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
+    button(
+      'Bring back',
+      () =>
+        void askFor(c, 'nest-restore', {
+          snapshot: point.id,
+          target: fileTarget(target.value, entry.name),
+          paths: [text(entry.path)]
+        }),
+      'button small'
+    )
+  );
+  return row;
+}
+/* "Bring back one file" (docs/family-sharing-design.md idea 4): a restore point looked through one
+   folder at a time (the browse job, client.rs browse), and one file brought back into the
+   new folder, like a whole restore, so nothing is overwritten. */
+function nestBrowseBox(c, point, target) {
+  const seen = object(c.browse);
+  const box = el('details');
+  box.open = seen.snapshot === point.id && Boolean(seen.path);
+  const tops = words(point.paths);
+  const into = path => void askFor(c, 'nest-browse', { snapshot: point.id, path });
+  box.append(el('summary', '', 'Bring back one file'));
+  if (seen.snapshot !== point.id || !seen.path) {
+    box.append(
+      hint('Look through this restore point folder by folder, and bring back only what you need.'),
+      button('Look inside', () => into(tops[0] || '/'), 'button small secondary')
+    );
+    return box;
+  }
+  if (seen.running) {
+    box.append(el('p', '', 'Looking inside ' + text(seen.path) + '…'));
+    return box;
+  }
+  box.append(nestBrowseCrumbs(seen, tops, into));
+  if (seen.error) {
+    box.append(el('p', 'reason', 'This folder could not be listed: ' + text(seen.error)));
+    return box;
+  }
+  const entries = list(seen.entries);
+  if (!entries.length) {
+    box.append(el('p', '', 'Nothing in this folder.'));
+  }
+  for (const entry of entries) {
+    box.append(nestBrowseEntry(c, point, target, entry, into));
+  }
+  if (seen.cut) {
+    box.append(hint('Only the first 2,000 are listed here. Restore the whole folder to see every file.'));
+  }
+  box.append(
+    hint(
+      'Each file you bring back goes into a new folder of its own beside the one above (its name added), under its full path. Nothing is overwritten.'
+    )
+  );
+  return box;
 }
 function nestKitCard(c) {
   const card = el('article', 'card');
@@ -3339,13 +3643,16 @@ function nestKitCard(c) {
   if (saved.saved_at) {
     card.append(el('p', '', 'Saved on a USB key ' + when(saved.saved_at) + '.'));
   }
-  if (NEST.kit) {
-    card.append(...copyBox(NEST.kit), hint('Anyone with this line can read your backups. Do not send it by email.'));
+  if (NEST.kit?.nest === text(c.id)) {
+    card.append(
+      ...copyBox(NEST.kit.text),
+      hint('Anyone with this line can read your backups. Do not send it by email.')
+    );
   } else {
     card.append(
       button(
         'Show the Recovery Kit',
-        () => void nestAsk('nest-kit-text', {}, a => (NEST.kit = a.kit)),
+        () => void askFor(c, 'nest-kit-text', {}, a => (NEST.kit = { nest: text(c.id), text: a.kit })),
         'button small secondary'
       )
     );
@@ -3409,7 +3716,7 @@ function nestKitCard(c) {
           toast('The two passphrases are not the same.');
           return;
         }
-        void nestAsk('nest-kit-save', { drive: pick.value, passphrase: pass.value });
+        void askFor(c, 'nest-kit-save', { drive: pick.value, passphrase: pass.value });
       },
       'button small'
     )
@@ -3492,6 +3799,33 @@ function nestPreview(preview) {
   }
   return nodes;
 }
+/* When the slot last received a backup, and a warning once that is longer ago than the
+   server's limit (host.rs LATE_AFTER, 3 days): the person keeping the backups hears it too
+   when a family member's backups stop. */
+function nestLastBackup(h, slot) {
+  if (object(slot.usage).mounted === false) {
+    return [];
+  }
+  const who = text(slot.name, 'the family member');
+  const last = slot.last_backup;
+  const since = numeric(last) ? last : slot.created;
+  const limit = numeric(h.late_after) ? h.late_after : 3 * 86400;
+  const late = numeric(since) && Date.now() / 1000 - since >= limit;
+  const lines = [el('p', '', 'Last backup received: ' + (numeric(last) ? when(last) : 'none yet'))];
+  if (late) {
+    lines.push(
+      el(
+        'p',
+        'reason',
+        (numeric(last) ? 'No backup from ' + who + ' since ' + when(last) : 'No backup from ' + who + ' yet') +
+          '. Their server may be switched off, or its backups stopped: ask ' +
+          who +
+          '. The Family Nest page on their dashboard says why. The backups kept here are safe.'
+      )
+    );
+  }
+  return lines;
+}
 function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
   const card = el('article', 'card');
@@ -3505,6 +3839,7 @@ function nestSlotCard(h, slot) {
     card.append(el('p', 'reason', 'This slot is not mounted. Restart the server, or check the media drive.'));
   }
   card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
+  card.append(...nestLastBackup(h, slot));
   if (slot.invite_waiting) {
     card.append(
       el('p', '', 'The invite is ready. It is shown once, then deleted from this server.'),
@@ -3564,6 +3899,60 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
+/* A Tailscale machine of the server's own (docs/family-sharing-design.md, ideas 1 and 6): signed
+   in once by the owner, it is what family members are given. Shared with them, it lets
+   them reach what it offers and nothing else of this server, with no access rule. `w`:
+   its words (NEST_MACHINE, libraryMachine). */
+function machineCard(m, w) {
+  const card = el('article', 'card');
+  const on = m.state === 'on';
+  card.append(cardHeading(w.title, badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
+  if (on) {
+    card.append(
+      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : '')))
+    );
+    return card;
+  }
+  if (m.state === 'off' || m.state === 'starting') {
+    card.append(
+      el(
+        'p',
+        '',
+        m.state === 'off'
+          ? 'The ' +
+              w.short +
+              '’s Tailscale machine is not running: run setup again (sudo bash install.sh) to start it.'
+          : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
+      )
+    );
+    return card;
+  }
+  card.append(el('p', '', w.why));
+  const label = 'Sign the ' + w.short + ' in to Tailscale';
+  if (m.link) {
+    card.append(
+      hint('Open the link, sign in with the Tailscale account this server uses, and press Connect.'),
+      outsideLink(label, text(m.link))
+    );
+  } else {
+    card.append(keyed(button(label, w.ask, 'button small'), w.op));
+  }
+  return card;
+}
+const NEST_MACHINE = {
+  title: 'The nest on Tailscale',
+  short: 'nest',
+  op: 'nest-machine-sign-in',
+  ask: () => void nestAsk('nest-machine-sign-in'),
+  on: name =>
+    'Family members reach this nest at ' +
+    name +
+    ', a Tailscale machine of its own that runs only the backup service. New invites name it; share it with each family member (their slot says how).',
+  why: 'Give the nest a Tailscale machine of its own, once. Family members are then given that machine, which runs only the backup service: nothing else of this server is shared, and no access rule is needed.'
+};
+function nestMachineCard(h) {
+  return machineCard(object(h.machine), NEST_MACHINE);
+}
 /* Tailscale's admin console, where the nest's owner shares this server and adds the rule. */
 const TAILSCALE_MACHINES = 'https://login.tailscale.com/admin/machines';
 const TAILSCALE_ACCESS = 'https://login.tailscale.com/admin/acls/file';
@@ -3571,6 +3960,48 @@ const TAILSCALE_ACCESS = 'https://login.tailscale.com/admin/acls/file';
    address "nekotest.tail4772a4.ts.net". */
 function machineName(name) {
   return text(name).split('.')[0];
+}
+/* A slot invited at the nest's own machine: one step, share that machine. With a strict
+   Tailscale policy (only your own devices by default), one rule is still needed: it is
+   folded away below, with its Copy button. */
+function nestMachineShareHelp(slot, machine) {
+  const who = text(slot.name, 'the family member');
+  const name = text(machine.name, 'the nest machine');
+  const box = el('details');
+  // The help stays open until backups have come in; no usage counts as none.
+  box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
+  const rule = el('details');
+  rule.append(
+    el('summary', '', 'Only if your Tailscale policy is strict'),
+    hint(
+      'A new Tailscale account lets everyone shared with reach the machines shared with them, so this needs nothing. If you changed your policy so shared-in people reach only what a rule allows, add this rule in Access controls:'
+    ),
+    commandBox(text(slot.policy)),
+    outsideLink('Open Access controls', TAILSCALE_ACCESS)
+  );
+  box.append(
+    el('summary', '', 'Let ' + who + ' reach this nest (Tailscale)'),
+    el(
+      'p',
+      '',
+      'Share ' +
+        name +
+        ' with ' +
+        who +
+        '. In Machines, find ' +
+        name +
+        ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
+        (text(slot.login) || who + '\u2019s Tailscale login (their email)') +
+        '. ' +
+        sentenceStart(who) +
+        ' must accept it in their own Tailscale account. ' +
+        name +
+        ' runs only the backup service, so nothing else of this server is shared.'
+    ),
+    outsideLink('Open Machines', TAILSCALE_MACHINES),
+    rule
+  );
+  return box;
 }
 /* A name at the start of a sentence: "the family member" becomes "The family member". */
 function sentenceStart(words) {
@@ -3587,11 +4018,15 @@ function outsideLink(label, address) {
    share (their Tailscale login, and that they must accept it) and the access rule (with
    its Copy button). Open until backups have come in, then folded away. */
 function nestReachHelp(h, slot) {
+  const machine = object(h.machine);
+  if (slot.own_machine === true && machine.state === 'on') {
+    return nestMachineShareHelp(slot, machine);
+  }
   const who = text(slot.name, 'the family member');
   const login = text(slot.login);
   const box = el('details');
   // An empty slot shows some 18 MB (its file system): open until backups have come in.
-  box.open = !(Number(object(slot.usage).used) > 64e6);
+  box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   box.append(
     el('summary', '', 'Let ' + who + ' reach this server (Tailscale)'),
     hint(
@@ -3718,6 +4153,488 @@ function nestHostCard(h) {
   }
   return card;
 }
+/* ---- the family library (docs/family-sharing-design.md idea 6) ----
+   Films, shows and music shared with family by streaming, through a Tailscale machine of
+   the server's own that offers only the players (nest/library.rs). Nothing is shared
+   until the owner chooses it. */
+const LIBRARY_APPS = { jellyfin: 'Jellyfin', navidrome: 'Navidrome', seerr: 'Seerr' };
+const LIBRARY_WAYS = [
+  ['picked', 'Only the films and shows I pick (nothing until I pick some)'],
+  ['except', 'Everything in the ticked libraries, except the ones I untick'],
+  ['all', 'Everything in the ticked libraries, also what is added later']
+];
+const LIBRARY_QUALITY = [
+  [0, 'Full quality'],
+  [20, 'High (up to 20 Mbps)'],
+  [8, 'Medium (up to 8 Mbps)'],
+  [4, 'Low (up to 4 Mbps)']
+];
+async function lookAtLibrary() {
+  NEST.libraryAsked = true;
+  const answer = await postControl('nest-library');
+  NEST.library = answer.ok ? answer.library : { refused: controlMessage(answer) };
+  renderNest();
+}
+function libraryAsk(op, body = {}, after = null) {
+  return nestAsk(op, body, after, lookAtLibrary);
+}
+function selectOf(options, value) {
+  const pick = el('select');
+  for (const [v, name] of options) {
+    const option = el('option', '', name);
+    option.value = String(v);
+    pick.append(option);
+  }
+  pick.value = String(value);
+  return pick;
+}
+/* The library machine's card: its sign-in, as the nest's. */
+function libraryMachineCard(lib) {
+  const offered = list(lib.apps).map(a => LIBRARY_APPS[a.app] || text(a.app));
+  const names = offered.length > 1 ? offered.slice(0, -1).join(', ') + ' and ' + offered.at(-1) : offered.join('');
+  return machineCard(object(lib.machine), {
+    title: 'The library on Tailscale',
+    short: 'library',
+    op: 'nest-library-sign-in',
+    ask: () => void libraryAsk('nest-library-sign-in'),
+    on: name =>
+      'Family members stream from ' +
+      name +
+      ', a Tailscale machine of its own that offers only ' +
+      names +
+      '. Share it with each family member (their card says how).',
+    why:
+      'Give the library a Tailscale machine of its own, once. Family members are then given that machine, which offers only ' +
+      names +
+      ': nothing else of this server is shared.'
+  });
+}
+/* The libraries to tick, Jellyfin's and Navidrome's, with the member's ticked: the box,
+   and a function that gives the ticked ones ("jellyfin:<id>"). */
+function libraryTicks(lib, chosen = []) {
+  const box = el('div', 'checks');
+  const ticks = [];
+  for (const app of ['jellyfin', 'navidrome']) {
+    for (const l of list(object(lib.choices)[app])) {
+      const tick = inputOf('checkbox', app + ':' + text(l.id));
+      tick.checked = chosen.includes(tick.value);
+      ticks.push(tick);
+      const label = el('label', 'check', text(l.name) + ' (' + LIBRARY_APPS[app] + ')');
+      label.prepend(tick);
+      box.append(label);
+    }
+  }
+  return [box, () => ticks.filter(t => t.checked).map(t => t.value)];
+}
+/* The choices a family member is given, as a form: the libraries, which titles, how many
+   streams and at what quality, and how much they may ask for in Seerr. */
+function libraryChoices(lib, m = {}) {
+  const [ticks, ticked] = libraryTicks(
+    lib,
+    list(m.libraries).map(l => text(l.app) + ':' + text(l.id))
+  );
+  const way = selectOf(LIBRARY_WAYS, text(m.way, 'picked'));
+  const streams = selectOf(
+    [1, 2, 3, 4, 5].map(n => [n, plural(n, 'device')]),
+    numeric(m.streams) ? m.streams : 2
+  );
+  const quality = selectOf(LIBRARY_QUALITY, numeric(m.quality_mbps) ? m.quality_mbps : 8);
+  const movies = inputOf('number', numeric(m.movies_week) ? m.movies_week : 5, { min: 1, max: 50, step: 1 });
+  const seasons = inputOf('number', numeric(m.seasons_week) ? m.seasons_week : 5, { min: 1, max: 50, step: 1 });
+  const nodes = [
+    field('Libraries', ticks, 'Music in Navidrome is shared a whole library at a time.'),
+    field('Which films and shows', way),
+    field(
+      'Devices signed in at once',
+      streams,
+      'Jellyfin counts devices signed in, not films playing; signing in to Seerr counts too. Each film playing uses your home’s upload speed.'
+    ),
+    field('Quality', quality, 'A lower quality lets more streams fit in your upload speed.')
+  ];
+  if (lib.seerr === true) {
+    nodes.push(
+      field('Films they may ask for, a week', movies, 'In Seerr. You approve every request.'),
+      field('Seasons of shows they may ask for, a week', seasons)
+    );
+  }
+  const values = () => ({
+    libraries: ticked(),
+    way: way.value,
+    streams: Number(streams.value),
+    quality_mbps: Number(quality.value),
+    movies_week: Number(movies.value) || 0,
+    seasons_week: Number(seasons.value) || 0
+  });
+  return { nodes, values };
+}
+function libraryAddCard(lib) {
+  const card = el('article', 'card');
+  card.append(cardHeading('Add a family member', badge('neutral', 'New')));
+  const name = inputOf('text', '', { maxLength: 40 });
+  const email = inputOf('email', '', { maxLength: 100 });
+  const form = libraryChoices(lib);
+  card.append(
+    el(
+      'p',
+      '',
+      'They get their own login, in their own Jellyfin and music apps, with their own history and favourites. Nothing is copied to them: they stream, and you can take it back at any time.'
+    ),
+    field('Their name', name, 'Their login is made from it.'),
+    field('Their Tailscale login (email)', email, 'You share the library machine with this email. Optional.'),
+    ...form.nodes,
+    button(
+      'Add the family member',
+      () =>
+        void libraryAsk(
+          'nest-library-add',
+          { name: name.value, email: email.value.trim(), ...form.values() },
+          answer => {
+            NEST.added = { ...object(answer.added), notes: words(answer.notes) };
+          }
+        ),
+      'button small'
+    )
+  );
+  return card;
+}
+/* A new family member's login and password: shown once, never kept by NekoServer. */
+function libraryAddedCard(added) {
+  const card = el('article', 'card');
+  const who = text(added.name, 'the family member');
+  card.append(
+    cardHeading(who + '’s login', badge('warning', 'Shown once')),
+    el(
+      'p',
+      '',
+      'Send these to ' +
+        who +
+        ' now, or write them down: the password is not kept by NekoServer and is not shown again.'
+    ),
+    ...copyBox('Login: ' + text(added.login) + '\nPassword: ' + text(added.password)),
+    ...words(added.notes).map(note => el('p', 'reason', text(note))),
+    button('Done, I have them', () => {
+      NEST.added = null;
+      renderNest();
+    })
+  );
+  return card;
+}
+/* The films and shows shared with a family member, by the way they are shared. */
+function filmsShared(way, films, marked) {
+  if (way === 'all') {
+    return 'Everything in ' + films;
+  }
+  if (way === 'except') {
+    return films + (marked ? ', except ' + marked : ', nothing hidden yet');
+  }
+  return marked ? plural(marked, 'title') + ' chosen' : 'No films or shows chosen yet';
+}
+/* Which films and shows a family member sees, in a few words. */
+function libraryShares(m) {
+  const names = app =>
+    list(m.libraries)
+      .filter(l => l.app === app)
+      .map(l => text(l.name));
+  const films = names('jellyfin').join(' and ');
+  const marked = words(m.marked).length;
+  const parts = [];
+  if (films) {
+    parts.push(filmsShared(m.way, films, marked));
+  }
+  if (names('navidrome').length) {
+    parts.push('Music: ' + names('navidrome').join(' and '));
+  }
+  return parts.join(' · ');
+}
+/* How the family member gets in, in their own names: the share, accepting it, and the
+   addresses to type in their apps. */
+function libraryHelp(lib, m) {
+  const machine = object(lib.machine);
+  const name = machine.state === 'on' ? text(machine.name) : '';
+  const who = text(m.name, 'the family member');
+  // Plain http on purpose: these addresses work only inside Tailscale, which encrypts every
+  // connection, and the apps' own ports there have no HTTPS.
+  const address = port => (name ? 'http://' + name + ':' + port : 'the library machine’s address (sign it in first)'); // NOSONAR
+  const box = el('details');
+  box.append(
+    el('summary', '', 'Let ' + who + ' in (Tailscale)'),
+    el(
+      'p',
+      '',
+      '1. In Tailscale’s Machines page, find ' +
+        (name || 'the library machine (sign it in above first)') +
+        ', open its ⋯ menu, choose Share…, and send the share to ' +
+        (text(m.email) || who + '’s Tailscale login (their email)') +
+        '.'
+    ),
+    outsideLink('Open Machines', TAILSCALE_MACHINES),
+    el('p', '', '2. ' + sentenceStart(who) + ' accepts the share in their own Tailscale account.')
+  );
+  if (m.jellyfin) {
+    box.append(
+      el(
+        'p',
+        '',
+        '3. In the Jellyfin app, ' +
+          who +
+          ' adds the server ' +
+          address(8096) +
+          ' and signs in as ' +
+          text(m.login) +
+          ', with the password you were shown when you added them.'
+      )
+    );
+  }
+  if (m.navidrome) {
+    box.append(
+      el(
+        'p',
+        '',
+        'For music, in a music app that speaks Subsonic (Amperfy, Symfonium, Feishin), the server is ' +
+          address(4533) +
+          ', with the same login.'
+      )
+    );
+  }
+  if (m.seerr) {
+    box.append(
+      el(
+        'p',
+        '',
+        'To ask for films and shows: Seerr at ' +
+          address(5055) +
+          ' (signing in with the Jellyfin login), or Jellyfin’s search. You approve every request.'
+      )
+    );
+  }
+  return box;
+}
+/* Pick, or untick, a family member's films and shows: filter by name, genre, years or
+   rating, then tick titles one by one or all those shown at once. */
+function libraryPicker(m) {
+  const id = text(m.id);
+  const picked = m.way === 'picked';
+  const found = object(NEST.found[id]);
+  const last = object(NEST.filters[id]);
+  const search = inputOf('search', text(last.search), { maxLength: 100 });
+  const genre = selectOf([['', 'Any genre'], ...words(found.genres).map(g => [text(g), text(g)])], text(last.genre));
+  const rating = selectOf(
+    [['', 'Any rating'], ...words(found.ratings).map(r => [text(r), text(r)])],
+    text(last.rating)
+  );
+  const from = inputOf('number', last.year_from ?? '', { min: 1870, max: 2200, placeholder: 'From' });
+  const to = inputOf('number', last.year_to ?? '', { min: 1870, max: 2200, placeholder: 'To' });
+  const filter = () => ({
+    member: id,
+    search: search.value,
+    genre: genre.value,
+    rating: rating.value,
+    ...(Number(from.value) ? { year_from: Number(from.value) } : {}),
+    ...(Number(to.value) ? { year_to: Number(to.value) } : {})
+  });
+  const look = async (asked = filter()) => {
+    const answer = await postControl('nest-library-find', asked);
+    if (!answer.ok) {
+      toast(controlMessage(answer));
+      return;
+    }
+    NEST.filters[id] = asked;
+    NEST.found[id] = answer;
+    renderNest();
+  };
+  const mark = (items, on) =>
+    void libraryAsk('nest-library-mark', { member: id, items, mark: on }, () => void look(NEST.filters[id]));
+  const box = el('details');
+  box.open = Boolean(NEST.found[id]);
+  box.append(
+    el('summary', '', picked ? 'Choose their films and shows' : 'Hide films or shows from them'),
+    field('Name', search),
+    field('Genre', genre),
+    field('Rating', rating),
+    field('Years', from),
+    to,
+    button('Show', () => void look())
+  );
+  const items = list(found.items);
+  if (NEST.found[id] && !items.length) {
+    box.append(el('p', '', 'Nothing matches.'));
+  }
+  if (items.length) {
+    box.append(...libraryPickerResults(items, found, picked, mark));
+  }
+  return box;
+}
+/* The titles found for the picker: how many, a button for all of them each way, and a
+   tick for each one. */
+function libraryPickerResults(items, found, picked, mark) {
+  const ids = items.map(i => text(i.id));
+  const ticks = el('div', 'checks');
+  for (const item of items) {
+    ticks.append(libraryTitleTick(item, picked, mark));
+  }
+  return [
+    hint(
+      (items.length >= (found.most || 200) ? 'The first ' : '') +
+        plural(items.length, 'title') +
+        ' shown. ' +
+        (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
+    ),
+    button(picked ? 'Share all shown' : 'Show them all shown', () => mark(ids, picked)),
+    button(picked ? 'Unshare all shown' : 'Hide all shown', () => mark(ids, !picked)),
+    ticks
+  ];
+}
+/* One title's tick in the picker, with its name, year and whether it is a series. */
+function libraryTitleTick(item, picked, mark) {
+  const tick = inputOf('checkbox', text(item.id));
+  // Picked: ticked is shared (marked). Except: ticked is seen (not marked).
+  tick.checked = item.marked === picked;
+  tick.addEventListener('change', () => mark([text(item.id)], tick.checked === picked));
+  const label = el(
+    'label',
+    'check',
+    joined([text(item.name), numeric(item.year) ? String(item.year) : '', item.kind === 'Series' ? 'series' : ''])
+  );
+  label.prepend(tick);
+  return label;
+}
+/* The streaming quality a family member is held to, in words, or nothing when no limit is set. */
+function qualityLimit(lib, m) {
+  const quality = LIBRARY_QUALITY.find(([v]) => v === m.quality_mbps);
+  if (!quality) {
+    return '';
+  }
+  // The cap holds only once Jellyfin counts the library machine as outside the home.
+  const waiting = m.quality_mbps && lib.quality_cap !== true;
+  return quality[1] + (waiting ? ' (not in force yet)' : '');
+}
+function libraryMemberCard(lib, m) {
+  const card = el('article', 'card');
+  const who = text(m.name, 'Family member');
+  card.append(
+    cardHeading(who, badge('neutral', libraryShares(m) || 'Nothing shared')),
+    el(
+      'p',
+      '',
+      joined([
+        'Login: ' + text(m.login),
+        plural(numeric(m.streams) ? m.streams : 1, 'device') + ' signed in at once',
+        qualityLimit(lib, m)
+      ])
+    )
+  );
+  if (m.seerr) {
+    card.append(
+      el(
+        'p',
+        '',
+        'May ask in Seerr for ' +
+          plural(m.movies_week, 'film') +
+          ' and ' +
+          plural(m.seasons_week, 'season') +
+          ' a week; you approve each.'
+      )
+    );
+  }
+  card.append(libraryHelp(lib, m));
+  // Switched off (no apps listed): only Remove is left.
+  if (list(lib.apps).length > 0) {
+    if (m.jellyfin && m.way !== 'all') {
+      card.append(libraryPicker(m));
+    }
+    const change = el('details');
+    const form = libraryChoices(lib, m);
+    change.append(
+      el('summary', '', 'Change what ' + who + ' gets'),
+      ...form.nodes,
+      hint('Another choice of which films and shows starts with the titles you picked or hid that way before, if any.'),
+      button('Save', () => void libraryAsk('nest-library-change', { member: text(m.id), ...form.values() }))
+    );
+    card.append(change);
+  }
+  card.append(
+    button(
+      'Remove ' + who,
+      () =>
+        confirmDialog(
+          'FAMILY NEST',
+          'Remove ' + who + '?',
+          'Their logins in Jellyfin, Navidrome and Seerr are removed, with their history there. Stop sharing the library machine with them in Tailscale too.',
+          'Remove',
+          () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
+          true
+        ),
+      'button small secondary'
+    )
+  );
+  return card;
+}
+/* The "Share your library" part of the page: on the host side, or alone while family
+   members are left to remove after it was switched off. */
+function libraryCards() {
+  const lib = NEST.library;
+  if (!lib) {
+    return [];
+  }
+  const nodes = [el('h3', '', 'Share your library')];
+  if (lib.refused) {
+    return [...nodes, el('p', 'reason', text(lib.refused)), button('Look again', () => void lookAtLibrary())];
+  }
+  nodes.push(
+    hint(
+      'Family members stream the films, shows and music you choose; nothing is copied. What you may share depends on where the films came from.'
+    ),
+    ...words(lib.problems).map(problem => el('p', 'reason', text(problem)))
+  );
+  // Switched off (no apps listed): the family members stay, to be removed; nothing new.
+  const on = list(lib.apps).length > 0;
+  if (on) {
+    nodes.push(libraryMachineCard(lib));
+  }
+  if (NEST.added) {
+    nodes.push(libraryAddedCard(NEST.added));
+  }
+  nodes.push(...list(lib.members).map(m => libraryMemberCard(lib, m)));
+  if (on) {
+    nodes.push(libraryAddCard(lib));
+  }
+  return nodes;
+}
+/* The box on the Family Nest page that someone is typing in, or null when there is none. */
+function nestTypingIn() {
+  const page = document.getElementById('nest-page');
+  const typing = document.activeElement;
+  if (page && typing && page.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) {
+    return typing;
+  }
+  return null;
+}
+/* This home's side of Family Nest: its backup cards for each nest it backs up to, or the
+   card that pairs it with a first one. */
+function nestClientNodes(c) {
+  const nodes = [el('h3', '', 'This home’s backups')];
+  if (c.paired) {
+    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
+  } else {
+    nodes.push(nestPairCard());
+  }
+  // The nests added after the first (docs/family-sharing-design.md idea 5): each with its own cards.
+  const more = list(NEST.answer.more_nests);
+  for (const m of more.filter(m => m.paired)) {
+    nodes.push(
+      el('h3', '', 'Also backing up to ' + text(object(m.nest).from, 'another nest')),
+      nestBackupCard(m),
+      nestSettingsCard(m),
+      nestRestoreCard(m),
+      nestKitCard(m),
+      nestForgetCard(m)
+    );
+  }
+  if (c.paired && more.length + 1 < (numeric(NEST.answer.most_nests) ? NEST.answer.most_nests : 4)) {
+    nodes.push(nestMoreCard());
+  }
+  return nodes;
+}
 function renderNest() {
   if (!nestOn()) {
     put('nest-page', [
@@ -3731,16 +4648,24 @@ function renderNest() {
     NEST.asked = true;
     void lookAtNest();
   }
-  const drawn = JSON.stringify([NEST.answer, NEST.refused, NEST.invite, NEST.kit, NEST.keys]);
+  const drawn = JSON.stringify([
+    NEST.answer,
+    NEST.refused,
+    NEST.invite,
+    NEST.kit,
+    NEST.keys,
+    NEST.library,
+    NEST.added,
+    NEST.found
+  ]);
   if (drawn === NEST.drawn) {
     return;
   }
   // Not while someone types on the page: during an upload the state changes every few
   // seconds, and every redraw wiped the Folders box, the restore folder and the kit's
   // passphrase. The page is drawn again once the box is left.
-  const page = document.getElementById('nest-page');
-  const typing = document.activeElement;
-  if (page && typing && page.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) {
+  const typing = nestTypingIn();
+  if (typing) {
     typing.addEventListener('blur', () => setTimeout(renderNest, 0), { once: true });
     return;
   }
@@ -3754,22 +4679,21 @@ function renderNest() {
   }
   const c = NEST.answer.client,
     h = NEST.answer.host;
-  const nodes = [];
-  if (c) {
-    nodes.push(el('h3', '', 'This home’s backups'));
-    if (c.paired) {
-      nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
-    } else {
-      nodes.push(nestPairCard());
-    }
-  }
+  const nodes = c ? nestClientNodes(c) : [];
   if (h) {
     nodes.push(
       el('h3', '', 'Family backups kept here'),
+      nestMachineCard(h),
       nestNewSlotCard(h),
       ...list(h.slots).map(slot => nestSlotCard(h, slot)),
       nestHostCard(h)
     );
+  }
+  // The family library: on the host side, or alone once switched off with family members
+  // still to remove.
+  nodes.push(...libraryCards());
+  if (!NEST.libraryAsked) {
+    void lookAtLibrary();
   }
   put('nest-page', nodes);
 }
@@ -3974,7 +4898,7 @@ function voltageRow(v) {
   return row;
 }
 /* The badge sits on the Temperatures card: it counts the temperatures shown there, not
- * every fan and voltage reading too ("6 found" above one sensor, deep check 308). */
+ * every fan and voltage reading too. */
 function sensorBadge({ live, temps, fresh }) {
   if (!live) {
     return ['unknown', state.liveError || 'Waiting'];
@@ -4201,9 +5125,14 @@ function unlockDialog(
   requestAnimationFrame(() => input.focus());
 }
 /* What the Family Nest page showed, forgotten: the Recovery Kit and an invite open a
-   family's backups, and stayed on screen after Lock, back without the PIN. */
+   family's backups, so they must not stay on screen after Lock or come back without the PIN. */
 function forgetNest() {
   NEST.answer = null;
+  // The family library too: it was read behind the PIN.
+  NEST.library = null;
+  NEST.libraryAsked = false;
+  NEST.added = null;
+  NEST.found = {};
   NEST.kit = null;
   NEST.invite = null;
   NEST.keys = null;
@@ -4505,13 +5434,10 @@ function fanName(fan, names = fanNames()) {
 function temperatureName(t) {
   return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
 }
-/* How far a curve's temperature must fall before its fan slows down: a curve saved before
-   1.1.0 had none (0); a new curve starts at 2 °C. */
+/* How far a curve's temperature must fall before its fan slows down: the saved curve's
+   own, or 2 °C for a new curve. */
 function savedHysteresis(s) {
-  if (numeric(s.hysteresis)) {
-    return clamp(s.hysteresis, 0, 10);
-  }
-  return s.mode === 'curve' ? 0 : 2;
+  return numeric(s.hysteresis) ? clamp(s.hysteresis, 0, 10) : 2;
 }
 /* The words before a curve's i-th temperature: "Follows", "Follows the hottest of", "and". */
 function sensorLabel(i, count) {
@@ -4520,13 +5446,13 @@ function sensorLabel(i, count) {
   }
   return count > 1 ? 'Follows the hottest of' : 'Follows';
 }
-/* The temperatures a saved curve follows: "sensors" (1.1.0), or the one "sensor". */
+/* The temperatures a saved curve follows, or for a new curve the first one with a reading. */
 function curveSensors(s, temps) {
   const given = values(s.sensors).filter(id => typeof id === 'string' && id);
   if (given.length) {
     return [...new Set(given)].slice(0, MAX_CURVE_SENSORS);
   }
-  return [text(s.sensor, (temps.find(t => numeric(t.value)) || temps[0])?.id || '')];
+  return [(temps.find(t => numeric(t.value)) || temps[0])?.id || ''];
 }
 /* What a curve follows now: the hottest of its temperatures, none when any can't be
  * read (the control service runs the fan at full speed then). */
@@ -4570,7 +5496,6 @@ function settingFrom(draft) {
   if (draft.mode === 'curve') {
     Object.assign(setting, {
       sensors: [...draft.sensors],
-      sensor: draft.sensors[0],
       points: draft.points.map(p => [...p]),
       hysteresis: draft.hysteresis
     });
@@ -6378,7 +7303,9 @@ function updateCard(u) {
     )
   );
   const waiting = list(u.waiting);
-  card.append(...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'Up to date.')]));
+  card.append(
+    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update listed.')])
+  );
   return card;
 }
 function appsTab(s) {
@@ -6404,7 +7331,7 @@ function appsTab(s) {
   );
   const cards = found.apps.length
     ? found.apps.map(updateCard)
-    : [empty('No check has run yet. The first one runs today; Check for updates runs it now.')];
+    : [empty('No app versions are listed yet. Select Check for updates to look now.')];
   const grid = el('div', 'card-grid two');
   grid.append(...cards);
   return [intro, actions, status, ...(s.updates.length ? [updatesBox(s.updates)] : []), grid];
@@ -6416,7 +7343,7 @@ function confirmUpgrade(tag) {
       'Upgrade NekoServer to ' + tag + '?',
       'NekoServer downloads ' +
         tag +
-        ' and runs its setup with your saved settings (it builds the background program, so it takes a while). Your apps may restart. The system packages are not updated. If the new release does not pass its checks, the release you have now is put back. It goes on if you close this page.',
+        ' and runs setup with your saved settings. It uses the verified prebuilt runtime when available, or builds it locally. Your apps may restart. Linux package updates are handled separately. If verification fails, NekoServer attempts to restore your previous release. You can close this page while it runs.',
       'Upgrade',
       () =>
         appAction('upgrade-nekoserver', { tag }, 'Upgrading NekoServer to ' + tag + '…', () => {
@@ -6467,12 +7394,12 @@ function upgradeProgress(p) {
   return box;
 }
 /* An upgrade is at work: the reading says so, or one was started here and no reading
- * since has come (seen on a VM: for a minute after Upgrade, the tab offered the button
- * again). Reading times are the server's, so a phone's clock doesn't matter. */
+ * has come since (so the tab does not offer the button again in the meantime). Reading
+ * times are the server's, so a phone's clock doesn't matter. */
 function upgradeAtWork(release, s, asked) {
   return !!release.upgrading || (asked !== null && asked !== undefined && s.generated_at === asked);
 }
-/* The recommended download sources an update found Prowlarr lacking (1.2.0): the update
+/* The recommended download sources an update found Prowlarr lacking: the update
  * had nobody to ask, so the question is here. Either answer is kept by setup, so the
  * card goes for good; until the next reading it is hidden once answered. */
 function recommendedSourcesCard(s) {
@@ -6574,7 +7501,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'section-note',
-        'Upgraded from here. Before you run  sudo bash install.sh  in your NekoServer-All folder again, run  git pull  there, so the folder has this release too.'
+        'Upgraded from this dashboard. Before running setup from your local checkout, make sure it matches the release on this server. For a stable server, update a checkout of main with git pull.'
       )
     );
   }
@@ -6604,7 +7531,7 @@ function nekoserverTab(s) {
       )
     );
     if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
-      // The update night upgrades by itself once the release has waited (1.2.3).
+      // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
         el(
@@ -6612,7 +7539,7 @@ function nekoserverTab(s) {
           'section-note',
           'Installs by itself on the first update night from ' +
             from.toLocaleDateString() +
-            ' (checked afterwards, and the previous release put back if it fails). Upgrade NekoServer installs it now.'
+            '. Press Upgrade NekoServer to install it now.'
         )
       );
     }
@@ -6628,10 +7555,16 @@ function nekoserverTab(s) {
     card.append(actions);
     nodes.push(card);
   } else {
-    nodes.push(el('p', '', 'Up to date.'));
+    nodes.push(
+      el(
+        'p',
+        '',
+        numeric(r.checked_at) ? 'No newer release is listed for this channel.' : 'No release check has completed yet.'
+      )
+    );
   }
-  // The daily check looks for a new release once a day; a release out since then was
-  // not offered until the next day, with no way to look sooner from here (1.2.3).
+  // The daily check looks for a new release once a day; this button looks now, so a
+  // release out since then need not wait for the next day.
   const look = el('div', 'update-actions');
   look.append(
     button('Check for updates', () => withPin(() => appAction('update-check', {}, 'Looking for a new release…')))
@@ -6756,8 +7689,8 @@ function installedScript(name) {
   const root = state.status?.storage.find(d => d.id === 'data_ssd')?.mount,
     version = state.status?.version || '';
   const safeRoot = typeof root === 'string' && /^\/[A-Za-z0-9_./-]+$/.test(root) && !root.split('/').includes('..');
-  // A release's number, numbered betas and release candidates too (2.0.0-beta.2): on a
-  // beta the Help guides lost their ready-to-copy commands.
+  // A release's number, numbered betas and release candidates too (2.0.0-beta.2), so the
+  // Help guides keep their ready-to-copy commands on a beta.
   return safeRoot && RELEASE_NUMBER.test(version) ? root + '/installer/releases/v' + version + '/' + name : null;
 }
 function installer(recover = false) {
@@ -6808,6 +7741,19 @@ const GUIDES = {
     unit: 'docker.service',
     extra: 'sudo docker ps -a',
     setup: true
+  },
+  vpn: {
+    title: 'Downloads stopped: the download VPN is not connected',
+    intro:
+      'While the VPN is down, qBittorrent sends nothing (the kill switch), so nothing is downloaded from your home address.',
+    steps: [
+      'Open Your apps and look at the Downloads through a VPN card: it says what the server knows.',
+      'Check that your VPN plan is still active and allows torrents: free plans usually forbid them.',
+      'Download a fresh WireGuard or OpenVPN file from your provider and give it on that card: servers and keys change.',
+      'To download without the VPN for now, press Switch off on that card.'
+    ],
+    unit: 'docker.service',
+    extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
   },
   startup: {
     title: 'Get a service running again',
@@ -6862,8 +7808,7 @@ const GUIDES = {
     extra: 'lsblk -f\nfindmnt\ndf -h'
   },
   /* A drive whose own health check (SMART) warns: it may die, so the backups and a new
-   * drive come first (deep check 618; the storage guide spoke of connecting it and of
-   * free space). */
+   * drive come first. */
   health: {
     title: 'A drive is wearing out or failing',
     intro: 'A drive whose health check warns can stop working any day. Act while it still works.',
@@ -6958,8 +7903,7 @@ const GUIDES = {
     ],
     unit: 'nekoserver-openrgb.service'
   },
-  /* Deep check 256 ("The PC got slow"): Help had no guide for it, and Processes alone
-   * does not say what is normal. */
+  /* "The PC got slow": Processes alone does not say what is normal, so Help explains it. */
   slow: {
     title: 'The server is slow',
     intro: 'Usually one app is busy for a while, and that is normal. Processes shows which one.',
@@ -6984,8 +7928,7 @@ const GUIDES = {
 };
 /* Whether the text was copied. A page opened over plain http has no Clipboard API at
  * all (navigator.clipboard is not there), and a browser may refuse: both are "no", so
- * the caller can say so and offer the text to select (the review of 0.49.0: with the
- * API missing, Copy did nothing and said nothing). */
+ * the caller can say so and offer the text to select, rather than doing nothing. */
 async function copied(value) {
   if (typeof navigator.clipboard?.writeText !== 'function') {
     return false;
@@ -7231,7 +8174,7 @@ function systemTheme() {
 /* The two themes (DASHBOARD.md, "Themes"), each light and dark: Professional, a calm panel
  * where only the status has colour (professional.css), and Moonlit Neko, with the cat. The
  * names its light and dark are given in the switch and in Settings. Professional is the
- * one a browser starts with (1.1.0; index.html names it too, so the first paint is its
+ * one a browser starts with (index.html names it too, so the first paint is its
  * colours); the cat is a choice in Settings, kept by a browser that made it. */
 const LOOKS = {
   professional: {
@@ -7250,7 +8193,7 @@ const LOOKS = {
     light: 'Lamplight',
     words: 'Purple and peach, the cat on every page, and friendly words.'
   },
-  // More colours for the Professional layout (1.1.0, the Themes page; theme.css).
+  // More colours for the Professional layout (the Themes page; theme.css).
   'high-contrast': {
     name: 'High contrast',
     short: 'High contrast',
@@ -7353,9 +8296,9 @@ function toggleTheme() {
   applyPreferences();
   setTimeout(() => root.classList.remove('theme-easing'), 500);
 }
-/* ---------- each person's theme, kept on the server (1.1.0, the Themes page) ----------
- * The choices (theme, light or dark, text size, the cat's motion) were kept in each
- * browser alone. The server now keeps them for the person Tailscale names, and for the
+/* ---------- each person's theme, kept on the server (the Themes page) ----------
+ * The choices (theme, light or dark, text size, the cat's motion) are kept by the server
+ * for the person Tailscale names, and for the
  * server's own browser, so they follow that person to every device; someone on the home
  * network has no name there, and their choice stays in their browser (the page says
  * which). The browser's own copy is still what the page starts with, so nothing flashes. */
@@ -7820,9 +8763,10 @@ async function mediaChange(body, starting) {
     MEDIA.looks += 1; // sent and answered: what the page shows next is from after it
   }
   if (body.change === 'look' && answer.error !== 'E43') {
-    // Said on the page until a look goes through: a look refused (the app SSD away) left
-    // the page saying "This server plays no films, shows or music", or showing the last
-    // answer as if it were now. One refused because a change is at work follows it.
+    // Said on the page until a look goes through: otherwise a look refused (the app SSD
+    // away) would leave the page saying "This server plays no films, shows or music", or
+    // showing the last answer as if it were now. One refused because a change is at work
+    // follows it.
     MEDIA.refused = answer.ok ? null : answer;
   }
   if (answer.ok) {
@@ -8143,7 +9087,7 @@ document.addEventListener('click', e => {
     infoOpen.close();
   }
 });
-/* The three ways to use a new drive for a kind (1.1.0), and a fourth where this server
+/* The three ways to use a new drive for a kind, and a fourth where this server
  * downloads none of that kind. [value, the choice, what it means]. `all`: what is moved by
  * "Replace the old drive" (films and shows are kept together, so both go). */
 function mediaWays(kind) {
@@ -8236,13 +9180,11 @@ function mediaRadio(name, value, label, checked, onChange) {
   return wrap;
 }
 /* The form opened from a drive's own "Use for films, shows or music" (the Drives page) is
- * about that drive: the first kind it can still take a folder of is chosen. Before 1.1.0
- * the form kept its kind, and when that kind had a folder on the drive already it chose
- * another drive without a word (or "Use it where it is" when no drive was left).
+ * about that drive: the first kind it can still take a folder of is chosen, so the form never
+ * picks another drive without a word.
  * Returns what to say when that drive can take nothing more (said under the form).
  * `fresh`: the folders were looked at since the button was pressed. A drive made a minute
- * ago is in no earlier look (seen on a real server: the form opened with "Use it where
- * it is", and the drive appeared in it a moment later, unchosen): until a look has ended
+ * ago is in no earlier look, so the form would open without it: until a look has ended
  * the form waits, and what was asked for is kept. */
 function mediaAskedDrive(kinds, f, fresh = true) {
   const drive = f.asked;
@@ -8594,7 +9536,7 @@ async function mediaBrowse(path) {
  * the control service checks each request and the server's own tool does it as root, with
  * a journal, so a power cut is finished or undone at the next start. Every change needs
  * the PIN; erasing a disk and deleting an old copy ask for it again, with the words the
- * server gives typed to confirm (1.0.1-contract.md). */
+ * server gives typed to confirm. */
 const DRIVES = {
   answer: null, // storage-state's last answer: {looked_at, look, storage_job}
   asked: 0, // when storage-state was last asked (ms), 0: not since the page was opened
@@ -8651,8 +9593,8 @@ function driveOutcome(job) {
       text(r.message, 'A change was cut off. It is finished or put back at the next start, or now with Try again.')
     ];
   }
-  // Said once: the job's own words name the power cut for most ends (the page read "The power
-  // went off during the job; it was finished at the start. The power went off during it.").
+  // Said once: the job's own words name the power cut for most ends, so it is added only
+  // when they do not.
   const cut =
     r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off during it.' : '';
   return firstOf(
@@ -8706,10 +9648,9 @@ async function drivesState() {
   }
   return answer;
 }
-/* Why the last look can no longer be trusted, or '' (1.1.0). Seen on a real server: a
- * drive plugged in while the server was off was offered as the look of hours before had
- * found it ("Use this drive", nothing erased) though it was blank by then, and the server
- * refused the press. The page asks for a look itself when the disks it shows are not the
+/* Why the last look can no longer be trusted, or ''. An old look can offer a drive as it
+ * was then ("Use this drive", nothing erased) though it has changed since, and the server
+ * would refuse the press. The page asks for a look itself when the disks it shows are not the
  * ones looked at (one plugged in, taken out, or of another size), and when the look was
  * made before the server last started. The words are the reason, asked for once each. */
 function drivesLookStale(answer) {
@@ -8728,8 +9669,7 @@ function drivesLookStale(answer) {
     return 'disks:' + connectedLine;
   }
   // The same disk with other contents than the look found: emptied or formatted on another
-  // PC and plugged back in (1.1.0, seen on a real server: a disk that was blank by then was
-  // still offered as "Use this drive", which the job then refused).
+  // PC and plugged back in. The page must not offer it as it was.
   const looked = list(object(answer.look).disks);
   const changed = connected.filter(disk => {
     const row = object(looked.find(found => found.by_id === disk.by_id));
@@ -8866,7 +9806,7 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
   form.append(...(asked ? [typedField] : []), pinField, actions);
   openDialog(eyebrow, title, [...intro, form, said]);
   // Now, not a frame later: showModal has put the focus on the close button, and a confirm
-  // read (or typed into) before the next frame would find it there (GitHub CI, 1.0.1).
+  // read (or typed into) before the next frame would find it there.
   (asked ? typed : pin).focus();
 }
 /* Sent from a dialog: its own refusal is said inside it, so only an accepted one is followed. */
@@ -8931,8 +9871,8 @@ function extraDriveActions(d, row, busy, actions, nodes) {
   }
 }
 /* An Extra drive of the settings that is not connected (the last look found no disk that is
- * it): said, with the way to plug it back in or to stop using it. Until 1.1.0 the page showed
- * nothing of it, and a drive that died could never be taken out of the settings. */
+ * it): said, with the way to plug it back in or to stop using it, so a drive that died can
+ * still be taken out of the settings. */
 function awayDriveCard(row, busy) {
   const card = el('article', 'card drive-disk'),
     name = text(row.drive_words, 'Extra drive');
@@ -9027,7 +9967,7 @@ function driveDiskCard(d, look, busy, signed) {
   }
   return card;
 }
-/* "Your music is", "your photos are" (T4-101-3: "Your music are"). */
+/* "Your music is", "your photos are": the verb agrees with the kind. */
 function isOrAre(words) {
   return words === 'music' ? 'is' : 'are';
 }
@@ -9301,7 +10241,7 @@ function mirrorCard(a, look, busy) {
   }
   return card;
 }
-/* A change that could not be finished: "Try again" and "Give it up" (T1-20). */
+/* A change that could not be finished: "Try again" and "Give it up". */
 function stuckActions(job) {
   const j = object(job);
   return j.unfinished === true && j.working !== true;
@@ -9333,7 +10273,7 @@ function drivesOutcomeBox(job) {
   }
   return [box];
 }
-/* A job a journal waits with (T1-18): the drives it needs, "Try again" once they are all
+/* A job a journal waits with: the drives it needs, "Try again" once they are all
  * there, and "Give it up" when one is away (storage.rs `stuck`). */
 const AWAY_SAID = { missing: 'not connected', other: 'another disk is in its place' };
 function stuckNeeds(stuck) {
@@ -9447,7 +10387,7 @@ function drivesFollow(reach) {
   }
 }
 /* The control service out of reach (E21): setup restarts it for a second or two in every
- * run, a Drives job's too (T4-101-2). Signed out, nothing is kept; signed in, the last
+ * run, a Drives job's too. Signed out, nothing is kept; signed in, the last
  * answer is kept for when it is back, and while a job is at work the page still shows it
  * (its own looks go on through the gap); a new look waits until the service answers. */
 function drivesReach(signed, controlError, working) {
@@ -9542,9 +10482,8 @@ function route() {
     NEST.drawn = '';
   }
   if (state.route === 'media' && before !== 'media') {
-    // Looked at again each time the page is come to (1.1.0, a real server: films and shows
-    // moved to another drive on the Drives page were still shown in their old place here,
-    // until the page was loaded again).
+    // Looked at again each time the page is come to, so data moved on the Drives page is
+    // not shown in its old place here.
     MEDIA.asked = false;
   }
   state.routed = true; // the other pages are hidden from here on: only this page's cats load

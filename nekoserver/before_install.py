@@ -1,4 +1,4 @@
-"""What can be known before the long install starts (0.50.0, the review page of setup).
+"""What can be known before the long install starts (for the review page of setup).
 
     check(config, look=None)   what stops the install, what is worth a warning, each
                                drive's numbers, and roughly how long setup will take
@@ -48,7 +48,7 @@ SOURCES = (
 MODEL_SOURCE = ('registry.ollama.ai', 'the AI assistant and its model')
 NO_NAME = 'no_name'  # Look.reaches: the place's name could not be looked up (DNS)
 # Rough minutes of setup on a usual home connection, by what is chosen. Estimates, not
-# measurements: the gate's timed installs should replace them.
+# measurements.
 MINUTES = {'base': 15, 'photos': 10, 'movies': 10, 'music': 3, placement.CLOUD: 8, ASSISTANT: 10}
 
 
@@ -291,8 +291,8 @@ def download_findings(config, look):
         return []
     unnamed = all(answers[host] == NO_NAME for host, _what in wanted)
     if len(silent) == len(wanted) and unnamed and getattr(look, 'connected', lambda: False)():
-        # On the network, yet no name could be looked up: the cable is not the problem
-        # (deep check 295).
+        # On the network, yet no name could be looked up: the cable is not the problem,
+        # the name lookup (DNS) is.
         return [
             finding(
                 'downloads',
@@ -329,7 +329,7 @@ def memory_findings(config, look):
         return []
     found = []
     if total < capabilities.TOO_LITTLE_MEMORY_GIB:
-        # Not "You can go on": the apps need about 2 GB when idle (deep check 294).
+        # Not "You can go on": the apps need about 2 GB when idle.
         found.append(
             finding(
                 'memory',

@@ -1,7 +1,7 @@
-"""0.50.0, the wizard (P09): the finishing page says how things stand for each app,
+"""The wizard's finishing page says how things stand for each app,
 kept apart: installed, signed in, opens, tried by you; and for the server: a backup made,
 a restore tried. Nothing is summed into one "all done". A test nobody tried, an empty
-library included, is said as that and holds nothing up (T26, T37, T38).
+library included, is said as that and holds nothing up.
 
 What each state is decided from is finish_states's (tests/test_finish_states.py)."""
 
@@ -141,7 +141,7 @@ def left(**groups):
 
 class OneOutcomeTests(unittest.TestCase):
     """The terminal's headline, the window's heading, its badge and its label say one
-    outcome: they said "Ready" beside "Setup is incomplete", and "FINISHED" whatever happened."""
+    outcome, never "Ready" beside "Setup is incomplete", or "FINISHED" whatever happened."""
 
     READY = {'outcome': 'ready', 'pending': [], 'scheduled': True}
     OPTIONAL = {
@@ -193,7 +193,7 @@ class OneOutcomeTests(unittest.TestCase):
 
     def test_the_screen_says_the_summarys_outcome_too(self):
         """Every step finished and the checkup passed, but a saved login was refused: the
-        terminal said "NekoServer is ready!" and "Installation complete" under it."""
+        terminal must not say "NekoServer is ready!" or "Installation complete"."""
         said = []
         with (
             mock.patch.object(wizard, 'show_end'),

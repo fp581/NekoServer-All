@@ -1,4 +1,4 @@
-"""What is already on this PC, for setup's "NekoServer was found on this PC" page (P00).
+"""What is already on this PC, for setup's "NekoServer was found on this PC" page.
 
 `look` reads what is really there (the settings file, the schedules, the record of the
 setup steps, the releases kept on the app drive, a job that was cut off). `judge` turns
@@ -165,7 +165,7 @@ def cut_off_jobs(journals):
 
 def older_folders(root):
     """Earlier releases' folders beside this one that still hold the person's settings
-    (before 0.38.0 each release had a folder named for it): [(release, settings file)],
+    (older releases each had a folder named for them): [(release, settings file)],
     newest first. As wizard.earlier_candidates finds them."""
     root = Path(root)
     found = []
@@ -223,7 +223,7 @@ def missing_drives(config, by_uuid=BY_UUID):
 
 def missing_group_drives(config, by_uuid=BY_UUID):
     """{drive: what it holds, in words} for the drives of a group's own (a group's files or
-    apps placed on them, 0.50.0) that are not connected now, and for those holding only a
+    apps placed on them) that are not connected now, and for those holding only a
     folder the Media folders page made (the drives setup's drive check watches). A folder
     a NAS shares is not one: its NAS may only be off."""
     try:
@@ -378,14 +378,14 @@ def cut_off(seen):
         return None
     looked = seen.get('checked') or {}
     gone = {step: looked[step][1] for step in seen['plan'] if looked.get(step, (None,))[0] == 'gone'}
-    # The earliest one, a step that waits for the person among them: named as where setup
-    # stopped, a later step that only waits for that one sent the person to the wrong
-    # place ("stopped at Access from anywhere and phone setup", when it was the Tailscale
-    # sign-in before it that had been left; 1.1.0, a first install in a VM).
+    # The earliest one, a step that waits for the person among them: it is where setup
+    # stopped. A later step that only waits for that one would send the person to the
+    # wrong place ("Access from anywhere and phone setup" when the Tailscale sign-in
+    # before it is what was left).
     step = next(step for step in seen['plan'] if step in gone or step in broken or step in waiting)
     # Every part that is done, not only the ones before it in the order: with the Tailscale
-    # sign-in (the second step) left for later, the page said "1 earlier part is done" on a
-    # server where 30 were (1.1.0, a first install in a VM).
+    # sign-in (the second step) left for later, counting only those would say "1 earlier
+    # part is done" on a server where 30 are.
     done = [s for s in seen['plan'] if s != step and seen['states'].get(s) == 'success']
     return {
         'kind': SETUP,

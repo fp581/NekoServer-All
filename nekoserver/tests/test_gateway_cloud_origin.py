@@ -107,8 +107,8 @@ class CloudOriginTests(unittest.TestCase):
         self.assertEqual(len(sets), 1)
 
     def test_a_new_home_address_takes_the_old_ones_place_in_the_links(self):
-        """1.1.0, a real server moved to another home: the old address stayed a trusted
-        host, so the links Nextcloud's background jobs make named it for good."""
+        """A server moved to another home: the old address stops being the address
+        Nextcloud's background jobs put in their links."""
         fake = FakeNextcloud()
         self.run_gateways(fake, '192.168.1.35', 'neko.tail1234.ts.net', '192.168.31.11')
         self.assertEqual(fake.system['overwrite.cli.url'], 'https://192.168.31.11:8447')
@@ -152,8 +152,8 @@ class CloudOriginTests(unittest.TestCase):
         self.assertEqual(fake.system['trusted_proxies'], ['172.16.0.0/12', '192.168.48.1'])
 
     def test_the_persons_own_trusted_proxy_is_kept(self):
-        # The second audit: each run wrote Docker's range over the first entries of the
-        # list, so a reverse proxy of the person's own lost its trust.
+        # Docker's range is added, never written over the first entries of the list, so a
+        # reverse proxy of the person's own keeps its trust.
         fake = FakeNextcloud({'trusted_domains': ['localhost'], 'trusted_proxies': ['10.0.0.5']})
         self.run_gateways(fake, '192.168.1.20')
         self.assertEqual(fake.system['trusted_proxies'], ['10.0.0.5', '172.16.0.0/12'])
@@ -165,8 +165,8 @@ class CloudOriginTests(unittest.TestCase):
         self.assertEqual(gateway_tools.listed('nonsense'), (None, 0))
 
     def test_a_setting_that_could_not_be_read_is_never_overwritten(self):
-        """The audit of 0.46.2: occ timing out on the trusted domains was taken for an empty
-        list, and the first entry (localhost, or the other gateway's address) was replaced."""
+        """occ timing out on the trusted domains is not an empty list: taking it for one would
+        replace the first entry (localhost, or the other gateway's address)."""
         fake = FakeNextcloud()
         fake.unreadable.add('trusted_domains')
         with self.assertRaisesRegex(RuntimeError, "trusted_domains setting could not be read"):
@@ -175,8 +175,8 @@ class CloudOriginTests(unittest.TestCase):
         self.assertFalse(any('config:system:set' in call for call in fake.calls))
 
     def test_a_read_killed_without_a_word_is_not_an_unset_setting(self):
-        """The review of 0.46.3: exit 137 (the process killed) said nothing either, and was
-        taken for "not set"; the first trusted domain was overwritten."""
+        """Exit 137 (the process killed) says nothing either, and is not "not set": the first
+        trusted domain must not be overwritten."""
         fake = FakeNextcloud()
         fake.killed.add('trusted_domains')
         with self.assertRaisesRegex(RuntimeError, 'trusted_domains setting could not be read'):
@@ -282,8 +282,8 @@ class ReadinessTests(unittest.TestCase):
     def test_a_snap_docker_is_named_before_any_container_is_checked(self):
         mock.patch.object(gateway_tools, 'navidrome_onboarded').start()
         self.addCleanup(mock.patch.stopall)
-        # Tried on Ubuntu: the snap's Docker took over Docker's socket, so every app's
-        # container looked missing and the gateway said only that containers were wrong.
+        # On Ubuntu the snap's Docker can take over Docker's socket, so every container looks
+        # missing: the snap is named first, not the containers.
         with (
             mock.patch.object(gateway_tools.host, 'snap_docker', return_value=True),
             mock.patch('acceptance.containers') as containers,
@@ -312,8 +312,8 @@ class ReadinessTests(unittest.TestCase):
                 gateway_tools.readiness(dict(self.CONFIG))
 
     def test_a_container_still_starting_is_waited_for(self):
-        # Seen on the rig: setup minutes after a drive-return restarted Docker, Immich's
-        # health check still "starting", and the gateway step failed at once.
+        # Docker restarted minutes ago (a drive came back): a health check still "starting" is
+        # waited for, not failed at once.
         from acceptance import STARTING
 
         mock.patch.object(gateway_tools, 'navidrome_onboarded').start()
@@ -354,10 +354,9 @@ class ReadinessTests(unittest.TestCase):
 
 
 class CloudOriginGuideTests(unittest.TestCase):
-    """Deep check 557: NEXTCLOUD.md said the most recently applied gateway becomes
-    Nextcloud's one origin and to reapply the chosen gateway to switch it, which setup has
-    not done since 0.21.1 (each gateway only adds its host; the first one's address stays
-    the address of background emails), so reapplying changed nothing."""
+    """NEXTCLOUD.md describes what setup does: each gateway only adds its host, and the first
+    one's address stays the address of background emails, so reapplying a gateway does not
+    switch it."""
 
     def test_the_guide_describes_what_setup_does(self):
         text = (Path(__file__).resolve().parents[1] / 'NEXTCLOUD.md').read_text()
@@ -365,9 +364,9 @@ class CloudOriginGuideTests(unittest.TestCase):
         self.assertIn("first gateway's address", text)
 
     def test_the_guide_says_who_can_open_a_share_link(self):
-        """Deep check 752: Nextcloud makes a share link with the address in use (the home
-        one, or the Tailscale one), and NekoServer opens nothing to the internet, so a link
-        sent to someone outside opened nothing for them. No guide said so."""
+        """Nextcloud makes a share link with the address in use (the home one, or the Tailscale
+        one), and NekoServer opens nothing to the internet, so the guide says a link sent to
+        someone outside opens nothing for them."""
         root = Path(__file__).resolve().parents[1]
         text = (root / 'NEXTCLOUD.md').read_text()
         said = text[text.index('**Sharing a file by link.**') : text.index('## For administrators')]

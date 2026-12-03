@@ -6,7 +6,9 @@ links to Tailscale's admin console. The backing-up server's card says how to acc
 share and links to Machines. Both use each server's own names, never an example name."""
 
 import shutil
+import time
 import unittest
+from pathlib import Path
 
 from test_dashboard_page import page
 
@@ -29,7 +31,7 @@ class TailscaleHelpTests(unittest.TestCase):
         words = help_['words']
         self.assertIn("Let Amy reach this server (Tailscale)", words)
         self.assertIn('Share this server with Amy', words)
-        # The name the Machines list shows, not the full address (seen on the VMs).
+        # The name the Machines list shows, not the full address.
         self.assertIn('find nest-box,', words)
         self.assertNotIn('ts.net', words)
         self.assertIn('amy@example.org', words)
@@ -78,3 +80,176 @@ class TailscaleHelpTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class LastBackupTests(unittest.TestCase):
+    """The nest's slot card says when the last backup came in, and warns once a family
+    member's backups have stopped for the server's limit (3 days)."""
+
+    def test_a_recent_backup_is_said_and_no_warning(self):
+        now = time.time()
+        [lines] = page(
+            ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 3600}})
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('Last backup received: '))
+
+    def test_backups_that_stopped_are_said_with_the_name(self):
+        now = time.time()
+        [lines] = page(
+            ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 4 * 86400}})
+        )
+        self.assertIn('No backup from Amy since', lines[1])
+        self.assertIn('The backups kept here are safe', lines[1])
+
+    def test_a_slot_never_used_is_late_after_the_limit_since_it_was_made(self):
+        now = time.time()
+        fresh, old = page(
+            ('nestLast', {'host': {}, 'slot': {'name': 'Amy', 'created': now - 3600}}),
+            ('nestLast', {'host': {}, 'slot': {'name': '', 'created': now - 5 * 86400}}),
+        )
+        self.assertEqual(fresh, ['Last backup received: none yet'])
+        self.assertIn('No backup from the family member yet', old[1])
+
+    def test_a_slot_not_mounted_says_nothing_here(self):
+        [lines] = page(('nestLast', {'host': {}, 'slot': {'usage': {'mounted': False}, 'created': 1}}))
+        self.assertEqual(lines, [])
+
+
+class GuideNamesTests(unittest.TestCase):
+    """The guides call the two sides by their role (the nest, the family member), never by
+    made-up names a reader could take for someone real."""
+
+    def test_the_family_nest_guide_uses_no_example_names(self):
+        guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
+        for example in EXAMPLES:
+            self.assertNotRegex(guide, rf'\b{example}\b')
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class WhatTheNestSeesTests(unittest.TestCase):
+    """The backing-up card says what the person keeping the nest can see, as honestly as
+    FAMILY-NEST.md does: sizes and dates, not files, and the key their server keeps."""
+
+    def test_it_names_them_and_says_the_key_plainly(self):
+        [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
+        self.assertIn('What The Levi house can see', words)
+        self.assertIn('how big your slot is (50 GB)', words)
+        self.assertIn('can’t browse or open them from their dashboard or their file folders', words)
+        self.assertIn('keeps a key only to remove your old backups', words)
+        self.assertIn('Choose a nest you trust', words)
+
+    def test_the_page_and_the_guide_say_the_same_about_the_key(self):
+        guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
+        flat = ' '.join(guide.split())
+        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', flat)
+        [words] = page(('nestVisible', {}))
+        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', words)
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class NestMachineTests(unittest.TestCase):
+    """The nest as its own Tailscale machine (docs/family-sharing-design.md idea 1): signed in once
+    from its card, then a slot invited there needs one step, sharing that machine."""
+
+    ON = {'state': 'on', 'name': 'nekotest-nest-1', 'address': '100.110.79.102'}
+
+    def test_a_nest_not_signed_in_offers_the_sign_in_and_then_tailscale_s_link(self):
+        asked, linked = page(
+            ('nestMachine', {'machine': {'state': 'sign_in'}}),
+            ('nestMachine', {'machine': {'state': 'sign_in', 'link': 'https://login.tailscale.com/a/abc'}}),
+        )
+        self.assertIn('Sign the nest in to Tailscale', asked['words'])
+        self.assertEqual(asked['links'], [])
+        self.assertEqual(linked['links'], ['https://login.tailscale.com/a/abc'])
+        self.assertIn('press Connect', linked['words'])
+
+    def test_a_signed_in_nest_names_the_machine_tailscale_gave_it(self):
+        [card] = page(('nestMachine', {'machine': self.ON}))
+        self.assertIn('nekotest-nest-1 (100.110.79.102)', card['words'])
+        self.assertIn('runs only the backup service', card['words'])
+
+    def test_a_slot_invited_at_the_nest_machine_needs_one_step(self):
+        slot = {'name': 'Amy', 'login': 'amy@example.org', 'policy': RULE, 'own_machine': True, 'usage': {}}
+        [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
+        words = help_['words']
+        self.assertIn('Share nekotest-nest-1 with Amy', words)
+        self.assertIn('Amy must accept it', words)
+        self.assertIn('nothing else of this server is shared', words)
+        self.assertNotIn('2. ', words)  # no second step
+        self.assertIn('Only if your Tailscale policy is strict', words)
+
+    def test_a_slot_invited_before_keeps_the_two_steps(self):
+        slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
+        [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
+        self.assertIn('1. Share this server with Amy', help_['words'])
+        self.assertIn('2. Let only Amy reach the backup service', help_['words'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class BringBackOneFileTests(unittest.TestCase):
+    """A restore point looked through folder by folder, and one file brought back into a
+    new folder of its own (docs/family-sharing-design.md idea 4)."""
+
+    POINT = {'id': 'ab12', 'paths': ['/srv/photos']}
+    LISTED = {
+        'snapshot': 'ab12',
+        'path': '/srv/photos/2025',
+        'entries': [
+            {'name': 'trip', 'type': 'dir', 'path': '/srv/photos/2025/trip'},
+            {'name': 'a b.jpg', 'type': 'file', 'path': '/srv/photos/2025/a b.jpg', 'size': 2048},
+        ],
+    }
+
+    def sent(self, answer):
+        return [call for call in answer['sent'] if call[0] != '/api/control/nest-state']
+
+    def test_look_inside_starts_at_the_backed_up_folder(self):
+        [answer] = page(('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside'}))
+        self.assertEqual(
+            self.sent(answer), [['/api/control/nest-browse', {'snapshot': 'ab12', 'path': '/srv/photos', 'nest': ''}]]
+        )
+
+    def test_a_file_comes_back_into_a_new_folder_of_its_own(self):
+        [answer] = page(
+            ('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r/', 'click': 'Bring back'})
+        )
+        self.assertIn('trip/', answer['words'])
+        self.assertIn('a b.jpg · 2.0\xa0KB', answer['words'])  # sizes never wrap
+        self.assertIn('Nothing is overwritten', answer['words'])
+        self.assertEqual(
+            self.sent(answer),
+            [
+                [
+                    '/api/control/nest-restore',
+                    {'snapshot': 'ab12', 'target': '/srv/r-a-b.jpg', 'paths': ['/srv/photos/2025/a b.jpg'], 'nest': ''},
+                ]
+            ],
+        )
+
+    def test_only_the_slashes_at_the_end_of_the_folder_are_left_out(self):
+        # A long run of slashes that does not end the path is kept, and answered at once.
+        long_run = '/srv' + '/' * 50000 + 'r'
+        answers = page(
+            ('withoutTrailingSlashes', '/srv/r///'),
+            ('withoutTrailingSlashes', '/srv/r'),
+            ('withoutTrailingSlashes', '///'),
+            ('withoutTrailingSlashes', ''),
+            ('withoutTrailingSlashes', long_run),
+        )
+        self.assertEqual(answers, ['/srv/r', '/srv/r', '', '', long_run])
+
+    def test_a_second_nest_s_card_says_which_nest(self):
+        # docs/family-sharing-design.md idea 5: each nest's cards send its id ("" for the first).
+        [answer] = page(
+            ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside', 'id': 'n2'})
+        )
+        self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
+
+    def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
+        [inside] = page(('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r', 'click': 'Up'}))
+        self.assertEqual(self.sent(inside)[0][1]['path'], '/srv/photos')
+        top = {**self.LISTED, 'path': '/srv/photos'}
+        [at_top] = page(('nestBrowse', {'browse': top, 'point': self.POINT, 'target': '/srv/r'}))
+        self.assertNotIn('\nUp\n', '\n' + at_top['words'] + '\n')

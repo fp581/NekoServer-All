@@ -53,9 +53,8 @@ class SwitchedOffTests(unittest.TestCase):
         self.assertIn('pause (or delete) the check at your outside monitor', said)
 
     def test_an_outage_monitor_never_set_up_is_not_said_to_need_pausing(self):
-        """Seen on a VM upgraded from 0.47.6: outage alerts were skipped at setup, and the
-        upgrade said "pause (or delete) the check at your outside monitor" for a monitor
-        that was never made."""
+        """Outage alerts skipped at setup: no run says "pause (or delete) the check at your
+        outside monitor" for a monitor that was never made."""
         for path in self.units.iterdir():
             path.unlink()
         said = self.ran(heartbeat, 'heartbeat')

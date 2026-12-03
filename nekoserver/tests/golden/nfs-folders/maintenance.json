@@ -1,5 +1,5 @@
 {
-  "project_name": "NekoServer v2.0.0-rc.2",
+  "project_name": "NekoServer v2.0.0-rc.3",
   "timezone": "UTC",
   "data_mount": "/srv/nekoserver",
   "media_mount": "/mnt/nekoserver-media",
@@ -119,7 +119,8 @@
     "uid": 1000,
     "gid": 1000,
     "bind_ip": "127.0.0.1",
-    "torrent_port": null
+    "torrent_port": null,
+    "download_vpn": false
   },
   "storage": {
     "data_ssd": {
@@ -217,6 +218,7 @@
       "hardware_video",
       "onboarding",
       "music",
+      "family_library",
       "samba",
       "media_monitor",
       "dashboard",

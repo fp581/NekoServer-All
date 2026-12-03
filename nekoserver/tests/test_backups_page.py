@@ -1,4 +1,4 @@
-"""0.50.0, the wizard (P05): the backups page asks, with the times, how many nightly
+"""The setup window's backups page asks, with the times, how many nightly
 backups are kept: a number from 1 to 7 for each kind (3 on a new server). The numbers,
 their limits and the upgrade of an earlier count are backup_plan's
 (tests/test_backup_plan.py); this is the page's side: what it shows, and that a number

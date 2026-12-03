@@ -189,8 +189,8 @@ class BackupSecretsTests(unittest.TestCase):
         self.assertFalse((self.root / 'out').exists())
 
     def test_a_backup_from_before_the_key_was_made_again_says_so(self):
-        """Seen on loop drives (0.51.2 review): after the backup key was made again with a
-        new password, an older list said "Wrong password for this backup" to the new one."""
+        """After the backup key is made again with a new password, an older list given the new
+        password says it was made with an earlier backup key, never "Wrong password"."""
         self.make_key()
         snap = self.seal_snapshot()
         backup_secrets.create_key('new battery staple', self.keys)
@@ -270,8 +270,8 @@ class BackupSecretsTests(unittest.TestCase):
         self.assertFalse((self.root / 'out').exists())
 
     def test_a_folder_on_a_read_only_drive_is_said_in_plain_words_not_a_traceback(self):
-        """Seen through the recovery menu: the password list restored into a folder on a
-        read-only drive ended in a Python traceback."""
+        """The password list restored into a folder on a read-only drive is said in plain words,
+        never with a Python traceback."""
         out = self.root / 'out'
         read_only = OSError(30, 'Read-only file system', str(out))
         argv = ['backup_secrets.py', '--restore', str(self.root / 'snap'), '--to', str(out)]

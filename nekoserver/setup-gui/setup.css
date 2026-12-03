@@ -821,8 +821,8 @@ main > section {
 .part-step {
   justify-items: stretch;
   /* one column, as wide as the card: the switch below names a grid area of the settings
-     rows (.choice), which made a second column here and put a step's title beside its
-     lines, squeezed to the right (1.0.1) */
+     rows (.choice), which would otherwise add a second column and squeeze a step's lines
+     to the right of its title */
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
@@ -844,8 +844,8 @@ main > section {
 }
 /* the finishing page: a card for each app, with how it stands and its buttons. Each grid
    keeps to the window's width (minmax(0, 1fr)): an automatic column grows to the widest
-   line in it, and in a narrow window the states, the address and the test's buttons were
-   cut off at the right edge. */
+   line in it, and in a narrow window the states, the address and the test's buttons would
+   be cut off at the right edge. */
 .finish-page,
 .finish-page .retry,
 .finish-test {
@@ -1279,8 +1279,8 @@ a.button {
     padding: 10px 0 16px;
     background: var(--bg);
   }
-  /* The header's logo, name, progress bar and badge on one line overflowed a narrow
-     window: the progress bar takes the second line, the badge and the switch stay at
+  /* The header's logo, name, progress bar and badge do not fit on one line in a
+     narrow window: the progress bar takes the second line, the badge and the switch stay at
      the end of the first. */
   .bar {
     flex-wrap: wrap;
@@ -1452,8 +1452,8 @@ a.button {
   visibility: hidden;
 }
 
-/* What setup said back to the last answer, in the window too (1.1.0 review: "D:/Movies is
-   not a folder on this PC" was in the terminal alone, and the box was simply emptied). */
+/* What setup said back to the last answer (why it was refused, say), shown in the window
+   too, not only in the terminal. */
 .setup-reply {
   display: block;
   margin: 0;
@@ -1481,7 +1481,7 @@ a.button {
   grid-column: 1 / -1;
 }
 
-/* What the terminal said, shown in the window as words, not as a terminal (1.1.0). */
+/* What the terminal said, shown in the window as words, not as a terminal. */
 .context,
 pre.finish {
   font-family: inherit;

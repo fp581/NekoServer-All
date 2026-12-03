@@ -6,7 +6,7 @@ module adds the one-line explanation under each."""
 
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
-    'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs.',
+    'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
     'network_storage': 'Connects the drives on your NAS, over iSCSI or NFS, when you switched that on.',
     'storage': 'Asks which drives hold the apps, your media and the backups (one drive is enough), and mounts them.',
     'capacity': 'Makes sure each drive has room for what will go on it.',
@@ -31,7 +31,7 @@ STEP_EXPLANATIONS = {
     'samba': 'Shares your media folders on the home network, for Windows, Mac and the TV.',
     'media_monitor': 'Schedules an hourly check that the apps are still connected to each other.',
     'dashboard': 'Installs the NekoServer dashboard: apps, backups, drives, temperatures and fans in one page.',
-    'tv': 'Installs Steam Big Picture and a YouTube shortcut for a TV connected to this PC.',
+    'tv': 'Installs Steam with controller and graphics support, Bluetooth and a YouTube shortcut for the TV.',
     'desktop': 'Puts shortcuts for the dashboard, the browser and each app on the desktop.',
     'app_backup': 'Schedules a nightly backup of every app and its settings.',
     'notifications': 'Sends a message to your phone (through ntfy) when something fails.',
@@ -41,6 +41,7 @@ STEP_EXPLANATIONS = {
     'backup check (backups verified, and a test restore).',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',
     'family_nest': "Installs restic and the Family Nest's schedule; keeps room for a family member's backups, reachable over Tailscale only.",
+    'family_library': 'Gives your films, shows and music a Tailscale machine of their own, to share what you choose with family.',
 }
 
 # What each system package is for (NekoServer's names; a family may call them differently).
@@ -172,12 +173,10 @@ EXTRAS = (
         'part': 'extras',
         'on_default': True,
         'new_default': False,
-        # The TV mode opens Jellyfin: the TV step leaves it out without Movies and shows.
-        'needs': ('media_movies',),
         'step': 'tv',
-        'title': 'A TV connected to this PC',
-        'explanation': 'Play games from your gaming PC and watch YouTube on the TV this PC is plugged into: Steam Big '
-        'Picture with Remote Play, a YouTube shortcut and Bluetooth for a controller. Leave it off if this PC has no TV.',
+        'title': 'Steam on your TV',
+        'explanation': 'For a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your '
+        'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this PC has no TV.',
         'installs': ('steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'firefox', 'bluez'),
     },
     {
@@ -218,7 +217,27 @@ EXTRAS = (
         'shows how much memory each model needs before you choose one.',
         'installs': (),
     },
-    # Family Nest (2.0.0): read everywhere through neko_common.nest_enabled. Off until
+    # Downloads through a VPN (download_vpn.py): off until switched on, also on a server
+    # set up before. Offered with the download apps only; the dashboard can switch it too.
+    {
+        'id': 'download_vpn',
+        'section': 'media',
+        'key': 'download_vpn',
+        'part': 'extras',
+        'on_default': False,
+        'needs': ('movies_downloads', 'music_downloads'),
+        # The two it needs have the same title: said once, with the cards they are in.
+        'needs_said': 'Also find and download new ones (in Movies and shows, or in Music)',
+        'step': 'media',
+        'title': 'Downloads through a VPN',
+        'explanation': "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your "
+        'home address; with the VPN down, qBittorrent downloads nothing. Your other apps are not changed. Setup asks '
+        "for your provider's WireGuard or OpenVPN file.",
+        'small': 'Needs a paid VPN plan that allows torrents: free plans usually forbid them. Streaming in Jellyfin '
+        'still uses your home address.',
+        'installs': (),
+    },
+    # Family Nest: read everywhere through neko_common.nest_enabled. Off until
     # switched on, also on a server set up before (an upgrade changes nothing).
     {
         'id': 'family_nest',
@@ -250,7 +269,7 @@ EXTRAS = (
         # One of the two, by what the NAS offers.
         'installs': ('open-iscsi', 'nfs-utils'),
     },
-    # Backup cards (0.52.0): read everywhere through neko_common.cards_enabled, which
+    # Backup cards: read everywhere through neko_common.cards_enabled, which
     # takes this entry, so the switch is defined here only. Off until switched on, also
     # on a server set up before (an upgrade changes nothing).
     {
@@ -296,9 +315,16 @@ def extra_chosen(config, extra):
 
 def extra_state(config, extra):
     """Whether this extra is on: its saved answer; with none, what a server set up
-    before has (`on_default`), or what a new server is offered (`new_default`)."""
+    before has (`on_default`), or what a new server is offered (`new_default`). The
+    download VPN: the dashboard's switch, when it was used, wins (download_vpn.py)."""
     import neko_common
 
+    if extra['id'] == 'download_vpn':
+        import download_vpn
+
+        choice = download_vpn.dashboard_choice(config['data_mount']) if config.get('data_mount') else None
+        if choice is not None:
+            return choice
     chosen = extra_chosen(config, extra)
     if not chosen and not neko_common.server_exists(config) and not extra.get('new_default', extra['on_default']):
         return False
@@ -316,6 +342,13 @@ def states(config):
     return {extra['id']: extra_state(config, extra) for extra in EXTRAS}
 
 
+def counts(now, extra_id):
+    """The extra counts as on for another that needs it: switched on, and what it needs
+    itself on too (finding and downloading films counts only with Movies and shows on)."""
+    extra = EXTRA_BY_ID[extra_id]
+    return now[extra_id] and (not extra.get('needs') or any(counts(now, other) for other in extra['needs']))
+
+
 def settle(config):
     """Every extra saved as it stands (the first page was gone through): from here on
     each one has an answer, so no step asks about it."""
@@ -324,13 +357,15 @@ def settle(config):
         # A switch inside a card keeps its own answer while its card is off: it counts
         # again when the card is switched back on.
         needed = not extra.get('under') and extra.get('needs')
-        set_extra(config, extra, now[extra['id']] and (not needed or any(now[other] for other in extra['needs'])))
+        set_extra(
+            config, extra, now[extra['id']] and (not needed or any(counts(now, other) for other in extra['needs']))
+        )
 
 
 def offered(config, extra):
     """The extra can be switched on: what it needs (one of them) is on."""
     now = states(config)
-    return not extra.get('needs') or any(now[other] for other in extra['needs'])
+    return not extra.get('needs') or any(counts(now, other) for other in extra['needs'])
 
 
 # ---- the review before anything is installed ("Ready to install NekoServer")
@@ -338,10 +373,10 @@ REVIEW_TITLE = 'Ready to install NekoServer'
 REVIEW_TITLE_AGAIN = 'Review your changes'
 # Under the review's title, and beside Continue on the page before it. On a server that is
 # set up already its apps are there: what holds is that nothing changes before the button.
-REVIEW_INTRO = 'Prerequisite packages are installed. Your selected apps will be set up after you approve. Read what setup will do, then press the button.'
-REVIEW_INTRO_AGAIN = 'Nothing changes until you press the button. Read what setup will do first.'
-CHOOSE_NOTE = 'Prerequisite packages are installed. Your selected apps will be set up after you approve. The next page shows what will be set up.'
-CHOOSE_NOTE_AGAIN = 'Nothing changes until you approve. The next page shows what will change.'
+REVIEW_INTRO = 'Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your choices before continuing.'
+REVIEW_INTRO_AGAIN = 'Review your choices. Setup applies them after you approve.'
+CHOOSE_NOTE = 'Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose where to keep your apps and files.'
+CHOOSE_NOTE_AGAIN = 'Setup applies your changes after you approve. Continue to review your storage and other settings.'
 STORAGE_HEADING = 'Where your apps and files are kept'
 INSTALL = 'Install selected apps'
 APPLY = 'Apply these changes'
@@ -353,12 +388,13 @@ ALWAYS = (
     'Shared folders on your home network',
 )
 # Until each of these has its own page before the review, setup asks about it when it
-# gets there (the pages of 0.50.0 are built one by one; this list shrinks with them).
+# gets there (this list shrinks as each gets a page of its own).
 # The drives are not among them any more: the storage page comes before the review.
 ASKED_DURING = {
     'notifications': 'your ntfy notification address: the address your phone subscribes to for server alerts',
     'heartbeat': 'the check-in address of your outage service',
     'assistant': 'which AI model to use',
+    'download_vpn': "where the file from your VPN provider is, when none is kept yet (and its login, if it asks for one)",
     'phone': 'signing in to Tailscale, and setting up your phone',
     # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
     'family_nest': 'whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
@@ -381,7 +417,7 @@ def apps_to_install(config, now):
         if extra.get('group'):
             wanted['media_apps'][extra['key']] = now[extra['id']] and offered(config, extra)
     # The photos step's own rule: a settings file without "deploy_immich" (taken out by
-    # hand) sets no Immich up, so the review does not promise one (plan 96).
+    # hand) sets no Immich up, so the review does not promise one.
     if neko_common.immich_wanted(wanted):
         apps.append('Immich: your photos, with a backup from your phone')
     for app in neko_common.media_services(wanted):
@@ -399,7 +435,7 @@ def review(config):
 
     now = states(config)
     apps = apps_to_install(config, now)
-    # A server set up already (an update, gate run D): its apps are there, its PIN chosen.
+    # A server set up already (an update): its apps are there, its PIN chosen.
     again = neko_common.server_exists(config)
     extras = [
         extra['title']
@@ -407,9 +443,9 @@ def review(config):
         if extra['part'] in ('extras', 'storage') and now[extra['id']] and offered(config, extra)
     ]
     left_out = left_out_titles(now)
-    asked = [words for key, words in ASKED_DURING.items() if key not in now or now[key]]
+    asked = [words for key, words in ASKED_DURING.items() if key not in now or counts(now, key)]
     if neko_common.media_group(config, 'downloads'):
-        # Once Prowlarr runs (the user's decision after the gate: it needs Prowlarr).
+        # Only with the download apps: asking for sources needs Prowlarr running.
         asked.append(SOURCES_ASKED)
     if not again and not backup_chosen_ahead():
         asked.append(BACKUP_PASSWORD_ASKED)
@@ -433,7 +469,7 @@ def backup_chosen_ahead():
 
 
 # What the review says is always set up and what happens next: a first install's words,
-# or those of a server set up already (an update, gate run D).
+# or those of a server set up already (an update).
 UPDATE_HAPPENS = (
     'This takes a few minutes, longer when new app versions are downloaded. Your accounts, settings and files are kept.'
 )

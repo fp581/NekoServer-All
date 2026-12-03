@@ -147,7 +147,7 @@ class ProgressTests(unittest.TestCase):
 
                 self.assertEqual(getpass.getpass('PIN: '), '1234')
                 self.assertEqual(setup_progress.question_kind('Ready? [yes/no]: ', False), 'yesno')
-        # Without the times: a timestamp's digits can hold "1234" (seen on CI).
+        # Without the times: a timestamp's digits can hold "1234".
         texts = json.dumps([{k: v for k, v in e.items() if k != 'at'} for e in setup_progress.events()])
         self.assertNotIn('secret answer', texts)
         self.assertNotIn('1234', texts)
@@ -156,15 +156,15 @@ class ProgressTests(unittest.TestCase):
             ['question', 'answered'] * 2 + ['step'] + ['question', 'answered'] * 3,
         )
         hidden = next(e for e in setup_progress.events() if e['kind'] == 'question' and e['secret'])
-        # Its prompt is shown (seen on a VM: "PIN:" and "Same PIN again:" both read "a hidden
-        # entry" in the window, so the repeat looked like the first ask); its answer never is.
+        # Its prompt is shown, so "PIN:" and "Same PIN again:" read differently in the window;
+        # its answer never is.
         self.assertEqual((hidden['text'], hidden['form']), ('PIN:', 'secret'))
         self.assertIs(builtins.input, builtins.__dict__['input'])  # restored afterwards
 
     def test_a_question_asked_again_keeps_its_list(self):
-        """Seen in the window on a VM: after a wrong number, the window showed only "Choose
-        another one from the list", without the list. The same words asking a new question
-        (the three "where should ... be kept" questions) keep only their own list."""
+        """After a wrong number the window shows "Choose another one from the list" with the
+        list, not alone. The same words asking a new question (the three "where should ...
+        be kept" questions) keep only their own list."""
         setup_progress.enable()
         seen = []
         with (
@@ -229,9 +229,9 @@ class ProgressTests(unittest.TestCase):
                 setup_progress.answered()
 
     def test_a_page_field_is_asked_once_and_the_windows_copy_is_never_reused(self):
-        """0.50.0: a password chosen now is one page in the window (two hidden fields). The
-        window sends both with the first question; a second try must ask again, not find
-        the first try's entry still there."""
+        """A password chosen now is one page in the window (two hidden fields). The window
+        sends both with the first question; a second try asks again, not finding the first
+        try's entry still there."""
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
         asked = []
@@ -280,7 +280,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(setup_progress.page_field('password', lambda prompt: 'typed', 'PIN: '), 'typed')
 
     def test_look_again_from_the_window_makes_the_page_again_and_only_where_it_is_offered(self):
-        """1.1.0: the storage page's "Look again" (a drive formatted or plugged in while the
+        """The storage page's "Look again" (a drive formatted or plugged in while the
         page was open). The question waiting is answered empty, and the page's next look at
         an answer raises LookAgain, whatever field it is; nothing sent with it is kept."""
         setup_progress.enable()
@@ -426,8 +426,8 @@ class WindowTests(unittest.TestCase):
         return json.loads(self.get('api/state')[2])
 
     def test_a_stop_at_the_storage_page_is_shown_in_the_window_too(self):
-        # Seen on a PC with one disk and too little room on it: the terminal said why and
-        # what to do, the window only "Setup has ended".
+        # A PC with one disk and too little room on it: the window says why and what to do,
+        # as the terminal does, not only "Setup has ended".
         problem = 'No drive here can be the app SSD (your apps). Then run  sudo bash install.sh  again.'
         with mock.patch('modules.storage.choose_ahead', side_effect=RuntimeError(problem)):
             self.assertIsNone(wizard.choose_storage(self.settings, lambda line: None))
@@ -605,8 +605,8 @@ class WindowTests(unittest.TestCase):
         return json.loads(caught.exception.read())
 
     def test_start_installs_only_what_the_review_on_the_screen_said(self):
-        """Review of 0.51.2 (P2): a switch saved after the review was drawn (a slow save, a
-        second tab) changed what Start installs, though the review said otherwise."""
+        """A switch saved after the review was drawn (a slow save, a second tab) does not
+        change what Start installs behind the review's back."""
         shown = self.state()['revision']
         self.assertEqual(self.post('api/choose', {'tv': True}), {'ok': True})
         self.assertEqual(self.state()['revision'], shown + 1)
@@ -624,11 +624,11 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(self.window.started.is_set())
 
     def test_start_from_a_review_setup_has_left_does_not_start(self):
-        """Deep check 456: Back typed in the terminal, other drives chosen, and the window
-        (a second behind, or its tab asleep) still showed the first review. Its button
-        started setup at once: while the drives were still being asked, or with drives the
-        review on the screen never named. The switches were the same, so the count of
-        their changes alone did not tell the two reviews apart."""
+        """Back typed in the terminal and other drives chosen, while the window (a second
+        behind, or its tab asleep) still shows the first review: its button does not start
+        setup, neither while the drives are still being asked nor with drives the review on
+        the screen never named. The switches are the same, so the count of their changes
+        alone cannot tell the two reviews apart."""
         self.window.show('review', ['Apps and their data: the drive ending in AAAA'])
         shown = self.state()['revision']
         # Back, typed in the terminal: the first page again, then the drives are asked.
@@ -662,8 +662,8 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(after['tv']['wanted'])
 
     def test_a_settings_file_that_cannot_be_read_is_never_written_over(self):
-        # The second audit: a mistake typed into my-config.json while the window was open
-        # made a switch write the window's old copy over it, losing the person's edits.
+        # A mistake typed into my-config.json while the window is open: a switch must not
+        # write the window's old copy over it, losing the person's edits.
         edited = self.settings.read_text().rstrip().rstrip('}') + ', "mine": 1,}'
         self.settings.write_text(edited)
         answer = self.refused('api/choose', {'tv': False})
@@ -726,9 +726,9 @@ class WindowTests(unittest.TestCase):
         return json.dumps(events) + json.dumps(self.state())
 
     def test_a_program_of_setups_asks_its_questions_in_the_window_too(self):
-        """0.50.0, item 8: connecting the media apps, the music setup and the shared-folder
-        password ran as programs of their own, whose questions reached only the terminal
-        ("Answer this step in the terminal"). They now run inside setup's process."""
+        """Connecting the media apps, the music setup and the shared-folder password run
+        inside setup's process, so their questions reach the window and not only the
+        terminal ("Answer this step in the terminal")."""
         import secrets
 
         self.window.started.set()
@@ -848,10 +848,9 @@ class WindowTests(unittest.TestCase):
         self.assertNotIn(chosen, self.recorded())
 
     def test_every_question_goes_through_setup_from_its_first_line(self):
-        """A function that took `input` as its default when its file was loaded
-        (`def collect(prompt=input)`) asked in the terminal only, unless its file happened
-        to be loaded after the window started watching. installer.py now makes input() and
-        getpass() setup's own before any other file is loaded."""
+        """installer.py makes input() and getpass() setup's own before any other file is
+        loaded. A function that takes `input` as its default when its file is loaded
+        (`def collect(prompt=input)`) would otherwise ask in the terminal only."""
         import subprocess
 
         check = (
@@ -909,7 +908,7 @@ class WindowTests(unittest.TestCase):
         # The page offers the button for that question alone.
         page = (ROOT / 'setup-gui/setup.js').read_text()
         self.assertIn("q.page?.form === 'confirm_step'", page)
-        self.assertNotIn('Have you completed this step successfully?', page)  # each step asks its own (0.50.0)
+        self.assertNotIn('Have you completed this step successfully?', page)  # each step asks its own
         self.assertIn('Skip for now', (ROOT / 'setup-gui/index.html').read_text())
         setup_progress.step('docker', 'needs_setup', 'Docker is installed as a snap')
         setup_progress.step('tv', 'unavailable', 'no Steam package')
@@ -973,8 +972,8 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, code)
 
     def test_a_connection_that_stops_halfway_is_closed_and_others_are_served(self):
-        """Deep check 238: a connection that sent half a request held a thread of setup's
-        own process for good (seen: 300 of them, all still there after 20 s)."""
+        """A connection that sends half a request is closed after a wait, so it cannot hold
+        a thread of setup's own process for good."""
         import socket
 
         with mock.patch.object(setup_gui, 'REQUEST_WAIT', 1):
@@ -992,9 +991,9 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(each.recv(100), b'')  # closed by the window within its wait
 
     def test_a_change_from_another_page_on_this_pc_is_refused(self):
-        """Deep check 236: a page on another port of this PC (the same site, so the browser
-        sends the window's cookie with it) pressed the window's buttons: a POST with the
-        cookie and another Origin was taken."""
+        """A page on another port of this PC (the same site, so the browser sends the
+        window's cookie with it) cannot press the window's buttons: a POST with the cookie
+        and another Origin is refused."""
         import http.client
 
         jar = next(h.cookiejar for h in self.browser.handlers if hasattr(h, 'cookiejar'))
@@ -1047,7 +1046,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.get('')[0], 200)  # a reload in the window's own browser
 
     def test_a_closed_window_opens_again_from_the_same_account(self):
-        """D2: the auto-opened window was closed (its browser lost the session cookie with
+        """The auto-opened window was closed (its browser lost the session cookie with
         it); pasting the address again, as the terminal says, opens it again. The older
         window's session ends and the page then says where the window is."""
         reopened = self.cookie_browser()
@@ -1091,7 +1090,7 @@ class WindowTests(unittest.TestCase):
 
 
 class MenuWindowTests(unittest.TestCase):
-    """0.50.0, item 8: the recovery menu and the uninstaller have the setup window too, when
+    """The recovery menu and the uninstaller have the setup window too, when
     there is a desktop; the terminal keeps working, and is all there is without one."""
 
     def setUp(self):
@@ -1234,13 +1233,13 @@ class WindowPlacementTests(unittest.TestCase):
         self.assertEqual(setup_gui.window_position((800, 480)), '0,0')
 
     def test_taller_where_the_screen_has_room(self):
-        """1.1.0 review: at 480 rows a page was a small box to scroll in. The window is as
-        tall as 820 rows where the screen allows, and never taller than the screen."""
+        """The window is as tall as 820 rows where the screen allows (at 480 a page is a small
+        box to scroll in), and never taller than the screen."""
         self.assertEqual(setup_gui.window_size((1920, 1080)), ('1180', '820'))
         self.assertEqual(setup_gui.window_position((1920, 1080), ('1180', '820')), '60,200')
         self.assertEqual(setup_gui.window_size((1366, 768)), ('1180', '648'))
         self.assertEqual(setup_gui.window_position((1366, 768), ('1180', '648')), '60,60')
-        self.assertEqual(setup_gui.window_size((800, 480)), ('1180', '480'))  # never smaller than before
+        self.assertEqual(setup_gui.window_size((800, 480)), ('1180', '480'))  # a short screen: its whole height
         self.assertEqual(setup_gui.window_size(None), ('1180', '640'))
 
     def test_the_screen_size_comes_from_xrandr_or_is_unknown(self):
@@ -1302,7 +1301,7 @@ class ReadyToStartTests(unittest.TestCase):
         said = []
         with self.pipe('maybe\nno\n') as stdin, mock.patch('sys.stdout'):
             self.assertFalse(wizard.wait_to_start(self.path, builtins.input, said.append, window, stdin))
-        self.assertIn('Type the number of a line (1 to 13), press Enter to go on, or type no to stop.', said)
+        self.assertIn('Type the number of a line (1 to 14), press Enter to go on, or type no to stop.', said)
         window.choose.assert_not_called()
         with self.pipe('\ny\n') as stdin, mock.patch('sys.stdout'):
             self.assertTrue(wizard.wait_to_start(self.path, builtins.input, lambda line: None, window, stdin))

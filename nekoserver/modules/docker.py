@@ -232,7 +232,7 @@ def guard_contents(config, runtime):
     paths = [str(mount_path(config[k])) for k in ('data_mount', 'media_mount')]
     units = [call(['systemd-escape', '--path', '--suffix=mount', p]) for p in paths]
     guard = str(runtime / 'nekoserver-runtime') + ' storage-guard'
-    # The folders of apps installed on another drive (0.50.0): Docker starts after they
+    # The folders of apps installed on another drive: Docker starts after they
     # are mounted, and starts all the same when such a drive is away.
     import placement
 

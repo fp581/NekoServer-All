@@ -1,7 +1,7 @@
-"""Blocker T1-R5 of the 1.0 round, the user's design "Setup brings it back": only the SSD
-broke and was replaced. Setup's Nextcloud step refused ("already holds files"), the
-gateway step failed after it, and a first-time user had no way on. Now setup offers to
-bring this server's own Nextcloud back from its backup on the HDD, and only that."""
+"""Setup brings Nextcloud back: when only the SSD broke and was replaced, the HDD still
+holds Nextcloud's files, so a plain first install refuses ("already holds files") and a
+first-time user has no way on. Setup offers to bring this server's own Nextcloud back from
+its backup on the HDD, and only that."""
 
 import contextlib
 import hashlib
@@ -218,7 +218,7 @@ class Server:
         return [' '.join(argv) for argv, _ in self.calls]
 
     def add_nightly(self, at, named=OWN, sealed=False, sql_sum=None, version=True, instance=None, pins=None):
-        """A nightly backup (row C-01, T2's layout): the program folder and settings in
+        """A nightly backup: the program folder and settings in
         data.tar (no database folder, no html/data), the database as nextcloud.sql."""
         run = self.media / f'backups/nextcloud-nightly/snapshot-{int(at * 1e6)}-4242'
         run.mkdir(parents=True)
@@ -369,15 +369,14 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
                     )
             self.assertIn(f'{server.files} already holds files', str(refused.exception))
             self.assertIn('you chose not to bring it back', str(refused.exception))
-            # It no longer points to a section a first-time user cannot follow.
+            # It never points to a section a first-time user cannot follow.
             self.assertNotIn('restore it from its backup (RECOVERY.md)', str(refused.exception))
             self.assertIn('The SSD or the HDD broke', str(refused.exception))
 
 
 class YoungServerTests(unittest.TestCase):
-    # Coordinator, T1-R5 follow-up: a server before its first night has no backup of Nextcloud
-    # at all (row C-01 added the nightly one), and the refusal pointed to an offer
-    # that could never come.
+    # A server before its first night has no backup of Nextcloud at all: the refusal says
+    # so, and never points to an offer that cannot come.
     def test_with_no_backup_of_its_settings_yet_the_refusal_says_so_and_what_to_do(self):
         with tempfile.TemporaryDirectory() as tmp:
             server = Server(tmp)
@@ -400,9 +399,9 @@ class YoungServerTests(unittest.TestCase):
 
 
 class NightlyBackupTests(unittest.TestCase):
-    # Row C-01 (the user's decision): Nextcloud is backed up nightly in 1.0.0, so a server
-    # younger than a month is brought back too; the newest of the nightly backup, the
-    # weekly database copy and the monthly snapshot is used, through the same checked code.
+    # Nextcloud is backed up nightly, so a server younger than a month is brought back too;
+    # the newest of the nightly backup, the weekly database copy and the monthly snapshot
+    # is used, through the same checked code.
     def test_a_nightly_backup_alone_is_offered_and_brings_nextcloud_back(self):
         for sealed in (False, True):
             with self.subTest(sealed=sealed), tempfile.TemporaryDirectory() as tmp:
@@ -436,7 +435,7 @@ class NightlyBackupTests(unittest.TestCase):
                 self.assertFalse((data / nextcloud_restore.STAGING).exists())
 
     def test_the_database_user_is_made_with_its_password_quoted_for_psql(self):
-        # T5: a password with ' and \ in config.php (PHP writes them as \' and \\) reaches psql as one literal.
+        # A password with ' and \ in config.php (PHP writes them as \' and \\) reaches psql as one literal.
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
             php = rb"""<?php $CONFIG = array ('dbuser' => 'oc_alice', 'dbpassword' => 'a\'b\\c$neko:y',);"""
@@ -496,10 +495,10 @@ class NightlyBackupTests(unittest.TestCase):
 
 
 class PinnedImagesTests(unittest.TestCase):
-    """Blocker T1-R9: after a monthly update compose/nextcloud keeps maintenance-images.json,
-    which pins each service to an image ID. Those images lived in Docker on the dead SSD,
-    and Docker cannot download an image by its ID ("pull access denied for sha256"): the
-    bring-back failed on every server that had had a monthly update."""
+    """After a monthly update compose/nextcloud keeps maintenance-images.json, which pins each
+    service to an image ID. Those images lived in Docker on the dead SSD, and Docker cannot
+    download an image by its ID ("pull access denied for sha256"), so the bring-back must
+    not depend on the pins."""
 
     def brought_back(self, backup, gone):
         with tempfile.TemporaryDirectory() as tmp:
@@ -532,8 +531,8 @@ class PinnedImagesTests(unittest.TestCase):
 
 
 class PatternTests(unittest.TestCase):
-    # SonarCloud (python:S6353) asked for \d and \w: they keep meaning ASCII digits and
-    # letters only, as [0-9] and [A-Za-z0-9_] did (re.ASCII on the str patterns).
+    # \d and \w mean ASCII digits and letters only, as [0-9] and [A-Za-z0-9_] would
+    # (re.ASCII on the str patterns).
     def test_folder_and_copy_names_take_ascii_digits_only(self):
         self.assertTrue(nextcloud_restore.MONTHLY.fullmatch('1790000000000000-7'))
         self.assertIsNone(nextcloud_restore.MONTHLY.fullmatch(chr(0x661) * 2 + '-7'))  # Arabic-Indic digits
@@ -585,8 +584,8 @@ class UnattendedNeverRestoresTests(unittest.TestCase):
 
 
 class OlderPythonTests(unittest.TestCase):
-    """T5's review: tarfile's filter came with Python 3.11.4; on Debian 12 (3.11.2) the
-    restore stopped with a TypeError and nothing came back."""
+    """tarfile's filter came with Python 3.11.4: on Debian 12 (3.11.2) the restore must still
+    work without it, never stop with a TypeError."""
 
     def test_the_restore_works_on_a_python_without_tarfiles_filter(self):
         with tempfile.TemporaryDirectory() as tmp, python_without_the_filter():
@@ -612,9 +611,9 @@ class OlderPythonTests(unittest.TestCase):
                     self.assertFalse((Path(tmp) / 'evil').exists())
 
     def test_a_chain_of_links_each_inside_as_text_never_climbs_out(self):
-        # T5's review of d58e12e: a -> '.', a/b -> '..', b/b2 -> '..' ... each stays inside as
-        # text, but followed on the disk they climb out; without the filter (Debian 12) the
-        # file after them was written outside the folder, as root.
+        # a -> '.', a/b -> '..', b/b2 -> '..' ... each stays inside as text, but followed on
+        # the disk they climb out; without the filter (Debian 12) the file after them would
+        # be written outside the folder, as root.
         escaped = f'OUT-{os.getpid()}-chain'
         part, path = 'appdata/nextcloud', 'appdata/nextcloud/a/b'
         chain = [odd_member(f'{part}/a', tarfile.SYMTYPE, '.'), odd_member(path, tarfile.SYMTYPE, '..')]

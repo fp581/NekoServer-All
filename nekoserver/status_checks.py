@@ -1,7 +1,7 @@
 """Small, bounded, read-only checks of this server (commands, saved reports, drives,
 apps) used by setup, the gateway and the acceptance checker. The state of the backups,
 the outage monitor and the phone alerts is the runtime's to say (collect.rs, asked with
-`nekoserver-runtime job-states`); this kept a copy of those rules until 0.47.2."""
+`nekoserver-runtime job-states`): those rules are kept there only, never copied here."""
 
 import json
 import math

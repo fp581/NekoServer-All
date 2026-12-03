@@ -1,6 +1,6 @@
-"""0.39.6 follow-ups of the install review: the journal limits respect the administrator's
-own, and the Samba step records whether Samba was on before NekoServer switched it on.
-0.40.1: a timer created again forgets the last run an older uninstaller left behind."""
+"""The journal limits respect the administrator's own, the Samba step records whether
+Samba was on before NekoServer switched it on, and a timer created again forgets the last
+run an older uninstaller left behind."""
 
 import json
 import sys
@@ -17,8 +17,8 @@ DROPIN = server_os.JOURNAL_DROPIN
 
 
 class JournalLimitTests(unittest.TestCase):
-    """The reported case: NekoServer's journald drop-in silently overrode limits set in
-    /etc/systemd/journald.conf, because a drop-in always wins over the main file."""
+    """A drop-in always wins over /etc/systemd/journald.conf, so NekoServer's journald
+    drop-in must not silently override limits the administrator set there."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -150,9 +150,9 @@ if __name__ == '__main__':
 
 
 class TimerStampTests(unittest.TestCase):
-    """A reinstall after an uninstall by 0.39.7 or older: systemd's record of a timer's last
-    run was left behind, so the new timer counted every night since as missed and ran its
-    backup as soon as setup switched it on."""
+    """A reinstall after an older uninstaller, which left systemd's record of a timer's last
+    run behind: the new timer must not count every night since as missed and run its
+    backup as soon as setup switches it on."""
 
     def setUp(self):
         import neko_common
@@ -211,19 +211,14 @@ class TimerStampTests(unittest.TestCase):
 
 
 class RecloneNoteTests(unittest.TestCase):
-    """0.40.0 cleaned the repository's history, so an older clone cannot simply git pull:
+    """The repository's history was rewritten, so an older clone cannot simply git pull:
     both READMEs say how to clone again and keep the settings."""
 
     def test_both_readmes_say_to_clone_again_and_copy_the_settings(self):
-        for path in (ROOT.parent / 'README.md', ROOT / 'README.md'):
-            with self.subTest(readme=path):
-                if path.parent != ROOT and not path.is_file():
-                    # The suite run from a copy of this folder alone: the repository's
-                    # own README is not there to check.
-                    self.skipTest('the repository README is not next to this copy of the folder')
-                text = path.read_text()
-                self.assertIn('before 0.40.0', text)
-                self.assertIn('my-config.json', text)
-                self.assertRegex(text, r'[Cc]lone it again')
+        # The install manual says it (the front page links to it).
+        text = (ROOT / 'README.md').read_text()
+        self.assertIn('before 0.40.0', text)
+        self.assertIn('my-config.json', text)
+        self.assertRegex(text, r'[Cc]lone it again')
         guide = (ROOT / 'README.md').read_text()
         self.assertIn('cp NekoServer-All.old/nekoserver/my-config.json NekoServer-All/nekoserver/', guide)

@@ -186,7 +186,7 @@ def guard(config, previous=None):
         'steam_uid': user.pw_uid if user and opts.get('steam', True) else None,
         'user': user.pw_name if user else None,
         'minimum_free_bytes': opts.get('minimum_free_gb', 2) * 1024**3,
-        # "earlier": a count from before 0.50.0 outside 1 to 7, kept to as before.
+        # "earlier": an older settings file's count outside 1 to 7, kept as it is.
         'keep_snapshots': kept_count(config, 'host_backup', SETTINGS_BACKUPS)[0],
         **({'earlier': True} if kept_count(config, 'host_backup', SETTINGS_BACKUPS)[1] else {}),
     }

@@ -22,7 +22,8 @@ fn inventory(
 ) -> Result<()> {
     common::safe(current)?;
     // Named: a music folder that is gone (the library moved, a folder removed while it
-    // was listed) failed the backup with "No such file or directory" and no name.
+    // was listed) would otherwise fail the backup with "No such file or directory" and no
+    // name.
     for entry in fs::read_dir(current).map_err(|e| common::at(e, current))? {
         let path = entry.map_err(|e| common::at(e, current))?.path();
         common::safe(&path)?;
@@ -42,8 +43,8 @@ fn inventory(
                 waiting.push(name.to_string());
                 continue;
             }
-            // With its date (whole seconds), so a restore gives it back: the music came
-            // back dated the day of the restore (deep check 675), as "recently added".
+            // With its date (whole seconds), so a restore gives it back. Otherwise the music
+            // comes back dated the day of the restore, as "recently added".
             rows.push(json!({"path":name,"size":meta.len(),"sha256":common::digest(&path)?,"mtime":meta.mtime()}));
         } else {
             return Err(Error::new("Music symlink or special file refused"));
@@ -56,8 +57,8 @@ fn inventory(
 /// file changed during the run waits now, so it shows as changed. A file that was not
 /// there at all then came in during the run: it waits for the next run too (added to
 /// `waiting`). Explorer, a Mac's Finder and cp -a give a copied file its original's date,
-/// so an album copied into the Music share during the run looked settled, and the whole
-/// night failed with "Music library changed" (deep check 766).
+/// so an album copied into the Music share during the run looks settled; without this
+/// the whole night would fail with "Music library changed".
 fn listed_again(
     sources: &[(String, PathBuf)],
     rows: &[serde_json::Value],
@@ -81,7 +82,7 @@ fn listed_again(
     waiting.extend(arrived);
     Ok(after)
 }
-/// Where the person's own music folders are listed in a snapshot (G7, 0.50.0): under
+/// Where the person's own music folders are listed in a snapshot: under
 /// this folder and the folder's name, apart from the library's own files.
 const OWN: &str = "your-own";
 /// What is copied: the library (no prefix), then each of the person's own music folders
@@ -280,7 +281,7 @@ mod tests {
         let elsewhere =
             json!({"music_extra": [{"slot": "music", "path": top.join("library/music")}]});
         assert!(sources(&elsewhere, library.clone()).is_err());
-        // 0.52: a second music folder has a slot of its own; another kind's never passes.
+        // A second music folder has a slot of its own; another kind's never passes.
         let second = top.join("library/existing/music-2");
         let more = json!({"music_extra": [{"slot": "music-2", "path": second}]});
         assert_eq!(
@@ -376,11 +377,10 @@ mod tests {
     }
     #[test]
     fn an_album_copied_in_with_its_old_dates_during_the_run_waits_instead_of_failing_it() {
-        // Deep check 766: Windows Explorer, a Mac's Finder, cp -a and rsync -a give a copied
-        // file its original's date (seen with Samba 4.19: the data, then the dates, leave
-        // mtime in 2019 and ctime now). An album copied into the Music share while the
-        // nightly backup ran was taken for settled, so the second listing found files the
-        // first had not, and the whole night failed with "Music library changed".
+        // Windows Explorer, a Mac's Finder, cp -a and rsync -a give a copied file its
+        // original's date (over Samba the data, then the dates, arrive: mtime in 2019 and
+        // ctime now). An album copied into the Music share while the nightly backup runs
+        // must wait for the next run, not fail the night with "Music library changed".
         let root = std::env::temp_dir().join(format!("neko-music-copied-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Album")).unwrap();

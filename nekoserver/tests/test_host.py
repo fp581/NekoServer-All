@@ -107,8 +107,8 @@ class InstallTest(unittest.TestCase):
         self.addCleanup(lock.stop)
 
     def test_amd_video_decoding_is_found_in_mesa(self):
-        # Deep check 265: Arch merged libva-mesa-driver into mesa (1:24.2.7); pacman -Si
-        # finds only real package names, so AMD's video driver was left out as "not offered".
+        # Arch merged libva-mesa-driver into mesa (1:24.2.7), and pacman -Si finds only real
+        # package names: AMD's video driver is found in mesa, not left out as "not offered".
         pacman = FakePacman(offered={'mesa', 'libva-utils', 'intel-media-driver'})
         family = host.Arch(pacman)
         with mock.patch.object(host, 'current', return_value=family):
@@ -120,8 +120,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(said, ['Video drivers for the AMD graphics chip: libva-mesa-driver, libva-utils'])
 
     def test_a_video_driver_not_offered_is_named_not_called_built_in(self):
-        # Deep check 307: Fedora without RPM Fusion has no intel-media-driver, and the log
-        # said the drivers were "built into the system".
+        # Fedora without RPM Fusion has no intel-media-driver: the log names what is missing
+        # instead of calling the drivers "built into the system".
         from modules import hardware_video
 
         for offered, words in (
@@ -433,11 +433,10 @@ class DebianTest(unittest.TestCase):
     # Installing
 
     def test_amd_video_decoding_is_found_in_mesa_libgallium_on_ubuntu_26_04(self):
-        """Deep check 544: Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in
-        mesa-libgallium, which only "Provides: mesa-va-drivers". In 26.04's own apt
-        (debootstrap resolute) dpkg-query finds no mesa-va-drivers and apt-cache policy
-        says "Candidate: (none)", so AMD's video driver was said to be "not in this
-        system's package sources" and never installed. Ubuntu 24.04 keeps the old one."""
+        """Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in mesa-libgallium,
+        which only "Provides: mesa-va-drivers": there dpkg-query finds no mesa-va-drivers and
+        apt-cache policy says "Candidate: (none)". AMD's video driver is installed from
+        mesa-libgallium on 26.04, and from mesa-va-drivers on Ubuntu 24.04."""
         from modules import hardware_video
 
         for offered, package in (
@@ -468,7 +467,7 @@ class DebianTest(unittest.TestCase):
         self.assertFalse(self.journal().exists())
 
     def test_lists_the_system_is_refreshing_are_waited_for(self):
-        # Tried on Ubuntu: while apt-daily holds the lists' lock, apt-get update fails at
+        # On Ubuntu, while apt-daily holds the lists' lock, apt-get update fails at
         # once ("Could not get lock /var/lib/apt/lists/lock"), whatever DPkg::Lock::Timeout says.
         lock = self.root / 'var/lib/apt/lists/lock'
         lock.parent.mkdir(parents=True)
@@ -1048,8 +1047,8 @@ class DebianTest(unittest.TestCase):
         self.assertEqual(apt.calls, [])  # no apt command needed
 
     def test_an_unmarked_definition_is_someone_elses_and_left_alone(self):
-        # Only a definition that carries setup's marker is NekoServer's (0.28.0's unmarked
-        # form, with its key under /usr/share/keyrings, is no longer taken over).
+        # Only a definition that carries setup's marker is NekoServer's: an unmarked one, with
+        # its key under /usr/share/keyrings, is not taken over.
         old_key = self.file('usr/share/keyrings/tailscale-archive-keyring.gpg', 'old key')
         theirs = (
             'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] '
@@ -1237,7 +1236,7 @@ class UnavailableTvTest(unittest.TestCase):
         text = '\n'.join(out)
         self.assertTrue(complete)
         self.assertIn('Done: 1 of 1 steps.', text)
-        self.assertIn('Not available on this system:\n  - TV setup: Not on this Linux', text)
+        self.assertIn('Not available on this system:\n  - Steam on your TV: Not on this Linux', text)
 
     def test_acceptance_leaves_it_out(self):
         import acceptance
@@ -1359,15 +1358,15 @@ class CapabilitiesTest(unittest.TestCase):
             hint,
         )
         self.assertNotIn('ufw', hint)
-        # firewall-cmd refuses --add-service and --add-port in one call (tried on Fedora 44).
+        # firewall-cmd refuses --add-service and --add-port in one call.
         for call in hint.split('&&'):
             self.assertFalse('--add-service' in call and '--add-port' in call, call)
 
     def test_each_firewall_gets_its_own_command(self):
         self.assertIn('sudo ufw allow', capabilities.firewall_hint(['ufw']))
         nft = capabilities.firewall_hint(['nftables'])
-        # Inserted, not added: added after the reject line that ends Arch's ruleset, it let
-        # nothing through (deep check 178, in a network namespace with that ruleset).
+        # Inserted, not added: added after the reject line that ends Arch's ruleset, it would
+        # let nothing through.
         self.assertIn('sudo nft insert rule inet filter input', nft)
         self.assertNotIn('nft add rule', nft)
         self.assertIn('above its reject line', nft)
@@ -1391,11 +1390,16 @@ class CapabilitiesTest(unittest.TestCase):
                 (Path(tmp) / path).write_text(text)
             rows = self.rows(tmp, target='graphical.target', docker='')
             self.assertEqual(capabilities.value(rows, 'selinux'), 'enforcing')
-            # Not tested with SELinux yet: setup stops and says how to try permissive mode.
+            # SELinux is set up on Fedora, RHEL and openSUSE only: elsewhere setup stops
+            # while it is enforcing and says how to switch it to permissive.
             problems = ' '.join(capabilities.missing(rows))
             self.assertIn('SELinux is enforcing', problems)
             self.assertIn('sudo setenforce 0', problems)
-            self.assertIn('ausearch -m AVC', problems)
+            for text in ('ID=fedora\n', 'ID=almalinux\nID_LIKE="rhel centos fedora"\nVERSION_ID=10.1\n'):
+                with self.subTest(release=text):
+                    rows = self.rows(tmp, text=text, target='graphical.target', docker='')
+                    self.assertEqual(capabilities.value(rows, 'selinux'), "enforcing (setup adds NekoServer's rules)")
+                    self.assertFalse(any('SELinux' in p for p in capabilities.missing(rows)))
             (Path(tmp) / 'sys/fs/selinux/enforce').write_text('0')
             rows = self.rows(tmp, target='graphical.target', docker='', programs=('gnome-shell',))
             self.assertEqual(capabilities.value(rows, 'selinux'), 'permissive')
@@ -1434,10 +1438,9 @@ class CapabilitiesTest(unittest.TestCase):
             self.assertEqual(capabilities.value(self.rows(tmp), 'clock'), 'unknown')  # no timedatectl
 
     def test_a_date_before_this_release_existed_stops_setup_with_how_to_fix_it(self):
-        """Deep check plan 2, on a fresh Ubuntu with the clock in 2015: the package lists'
-        signatures failed and setup said "Some package sources could not be reached",
-        then failed further on. A date this release can't have been made before is
-        certainly wrong: setup stops first, and says how to set it."""
+        """A clock far in the past (2015, say) makes the package lists' signatures fail, which
+        looks like "Some package sources could not be reached". A date this release can't have
+        been made before is certainly wrong: setup stops first, and says how to set it."""
         import datetime as dt
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1522,8 +1525,8 @@ class RepositoryKeyErrorTests(unittest.TestCase):
             family.fetch_key(host.DOCKER, 'ubuntu', 'resolute')
 
     def test_a_site_a_filter_does_not_know_keeps_the_usual_causes(self):
-        # Deep check 266: only "no name server answered" is the name service; a filter that
-        # blocks one site answers that it does not know it.
+        # Only "no name server answered" is the name service; a filter that blocks one site
+        # answers that it does not know it.
         import urllib.error
 
         def unknown(url):
@@ -1626,7 +1629,7 @@ class FedoraTest(unittest.TestCase):
             ):
                 self.assertIs(host.detect(release(tmp, text)), host.Rhel, text)
             # A Fedora derivative that also names rhel (Nobara 42) is not RHEL: no RHEL 42
-            # has Docker packages (the audit of 0.46.2).
+            # has Docker packages.
             self.assertIsNone(host.detect(release(tmp, 'ID=nobara\nID_LIKE="rhel centos fedora"\nVERSION_ID=42\n')))
             self.assertIs(
                 host.detect(release(tmp, 'ID=rocky\nID_LIKE="rhel centos fedora"\nVERSION_ID=10.0\n')), host.Rhel
@@ -1969,8 +1972,8 @@ class SuseTest(unittest.TestCase):
         return family, zypper
 
     def test_a_skipped_repository_is_a_warning_naming_it_not_a_failure(self):
-        # zypper 106: a third-party repository (Packman) did not answer; the packages came
-        # from the others, and setup used to stop with "Installing samba failed".
+        # zypper 106: a third-party repository (Packman) did not answer, but the packages came
+        # from the others, so setup goes on instead of stopping with "Installing samba failed".
         family, zypper = self.done_but(106, self.SKIPPED)
         self.assertTrue(family.available('samba'))
         self.assertEqual(family.install(['samba', 'caddy']), ['samba', 'caddy'])
@@ -2079,10 +2082,9 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(pacman.failed, host.RETRIES)
 
     def test_a_source_that_never_answers_is_said_as_such_not_with_apts_own_advice(self):
-        """Seen with no network on a fresh Ubuntu: setup ended with apt's last line, "E: Unable
-        to fetch some archives, maybe run apt-get update or try with --fix-missing?", which
-        names neither the cause nor anything that helps. The line naming the cause is said,
-        with what to do."""
+        """With no network, apt's last line ("E: Unable to fetch some archives, maybe run
+        apt-get update or try with --fix-missing?") names neither the cause nor anything that
+        helps: the line naming the cause is said instead, with what to do."""
         said = (
             'Err:1 http://archive.ubuntu.com/ubuntu noble/main amd64 gcc amd64 4:13.2.0-7ubuntu1\n'
             '  Could not connect to 127.0.0.1:9 (127.0.0.1). - connect (111: Connection refused)\n'
@@ -2104,9 +2106,8 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(host._reason(mixed), 'E: Unable to locate package nekocat')
 
     def test_an_automatic_update_cut_off_earlier_is_said_with_the_command_that_finishes_it(self):
-        """Deep check 184, in a copy of Ubuntu 24.04 with a dpkg journal left behind (an
-        automatic update cut off): apt-get install says only the line below, whose own
-        advice leaves out sudo."""
+        """A dpkg journal left behind (an automatic update cut off): apt-get install says only
+        the line below, whose own advice leaves out sudo, so setup says what to run."""
         said = "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem."
         reason = host._reason(subprocess.CompletedProcess([], 100, '', said))
         self.assertIn('cut off before it finished', reason)
@@ -2351,19 +2352,6 @@ class PackageReviewTest(unittest.TestCase):
         self.assertEqual(len(family.said), 1)
         self.assertIn('Another program is installing or updating packages', family.said[0])
 
-    def test_a_long_name_dnf4_wraps_onto_its_own_line_is_counted(self):
-        """The review of 0.47.0: dnf4 wraps a long name, and the update was left out."""
-        text = (
-            'kernel.x86_64                     6.11.4-301.fc41          updates\n'
-            'python3-a-very-long-package-name-indeed.noarch\n'
-            '                                  1.2.3-1.fc40             updates\n'
-            'Obsoleting Packages\n'
-            'grub2.x86_64                      2.12-1.fc41              updates\n'
-            '    grub2-old.x86_64              2.06-1.fc40              @updates\n'
-        )
-        names = [u['name'] for u in host.dnf_updates(text)]
-        self.assertEqual(names, ['kernel', 'python3-a-very-long-package-name-indeed', 'grub2'])
-
     def test_dnf5s_transaction_lock_is_waited_out_too(self):
         self.assertTrue(
             host.busy(
@@ -2402,8 +2390,8 @@ class PackageReviewTest(unittest.TestCase):
         self.assertTrue(family.refreshed)
 
     def test_no_source_answering_is_not_called_some(self):
-        """Deep check 296: apt-get update with every source failing (as a real one said it in an
-        Ubuntu 24.04 chroot with its proxy refused) still exits 0, and setup said "Some"."""
+        """apt-get update with every source failing (its proxy refused, say) still exits 0:
+        setup says none could be reached, not "Some"."""
         none = (
             'Err:1 http://archive.ubuntu.com/ubuntu noble InRelease\n'
             '  Could not connect to 127.0.0.1:48101 (127.0.0.1). - connect (111: Connection refused)\n'

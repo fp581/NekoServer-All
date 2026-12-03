@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard: the root jobs (plans/1.0.1-contract.md §3, §4, §6).
+"""Storage from the dashboard: the root jobs.
 
 A move copies one kind of data while the apps run, stops them, copies what changed,
 compares, then switches; the old copy stays until it is deleted. The journal says, before
@@ -63,14 +63,14 @@ class Jobs(unittest.TestCase):
         self.settings = [self.root / 'config.json', self.root / 'my-config.json']
         self.started, self.setups = [], []
         self.differ = []
-        # Each drive is there while its folder is (T1-18); a test unplugs one, or puts
+        # Each drive is there while its folder is; a test unplugs one, or puts
         # another disk in its place, here.
         self.unplugged = {}
         for patch in (
             mock.patch('neko_common.mounted_uuid', self.mounted, create=True),
             mock.patch('neko_common.EXTRA_MOUNTS', self.root / 'drives'),
             mock.patch('neko_common.OPERATION_LOCK', self.root / 'operation.lock'),
-            # The weekly USB copy's lock (T1-22: a job waits for it), never /run's own here.
+            # The weekly USB copy's lock (a job waits for it), never /run's own here.
             mock.patch('modules.capacity.USB_LOCK', self.root / 'usb.lock'),
             mock.patch.object(storage_jobs, 'FACTS', {'min_bytes': 16 * GB}),
             mock.patch.object(storage_jobs, 'same_drive', lambda a, b: Path(a) == Path(b)),
@@ -291,7 +291,7 @@ class PowerCutTests(Jobs):
         )
         job.journal('copy', False, staging='x', here='ssd', to='d3')
         (self.root / 'drives/d3').rmdir()
-        # T1-18: never held up by the drive; nothing is written on it, and the job is undone.
+        # Never held up by the drive; nothing is written on it, and the job is undone.
         self.assertEqual(self.resume(), 0)
         self.assertEqual(last_result(self.root)['state'], 'undone')
         self.assertIn('Extra drive d3 is not connected', last_result(self.root)['message'])
@@ -315,13 +315,13 @@ class DriveTests(Jobs):
         self.assertEqual(self.saved()['storage']['d4'], {'uuid': 'u-new', 'fstype': 'ext4', 'added': True})
         self.assertEqual(len(self.setups), 1)
         # Nothing is mounted in this test: as with a disk unplugged while setup ran, the
-        # job says so, not "ready to use" (1.1.0, tried on a real server).
+        # job says so, not "ready to use".
         self.assertIn('was set up, but it is not connected now', last_result(self.root)['message'])
 
     def test_the_new_look_is_written_before_the_job_says_it_ended(self):
-        """1.1.0, on a real server: the page takes the look that is there when it sees the
-        job's end. The look was written after the result, so after a move the page showed
-        no "Move back" or "Delete the old copy" until Look again was pressed."""
+        """The page takes the look that is there when it sees the job's end, so the look is
+        written before the result: otherwise, after a move, the page would show no "Move
+        back" or "Delete the old copy" until Look again was pressed."""
         order = []
         real_result, real_write = storage_jobs.Job.result, storage_jobs.write_state
 
@@ -398,7 +398,7 @@ class DriveTests(Jobs):
             self.assertFalse(mount.exists())  # its empty mount folder goes: the name is free again
             self.assertEqual(fstab.read_text(), 'UUID=x / ext4 defaults 0 1\n')
             self.assertNotIn('d3', self.saved()['storage'])
-            # 1.1.0: setup runs again, without the drive, so the dashboard, the backups and
+            # Setup runs again, without the drive, so the dashboard, the backups and
             # the checks forget it too (each keeps its own copy of the drives).
             self.assertEqual(['d3' in setup['storage'] for setup in self.setups], [False])
             self.assertEqual(last_result(self.root)['message'], 'Extra drive d3 is no longer used. You can unplug it.')
@@ -471,7 +471,7 @@ class DriveTests(Jobs):
 
 
 class MirrorTests(Jobs):
-    """Job D is mirror_add.py's (T2): this file checks the disk and its words, then hands
+    """Job D is mirror_add.py's: this file checks the disk and its words, then hands
     it the one erase and the journal."""
 
     def setUp(self):
@@ -512,7 +512,7 @@ class MirrorTests(Jobs):
 
 class OutOfTheWayTests(unittest.TestCase):
     """Old copies, new copies at work and copies being deleted sit at a drive's top, where
-    no backup, snapshot, app or size check looks (plans/1.0.1-findings.md lists each one);
+    no backup, snapshot, app or size check looks;
     only a whole-drive move copies a drive's top, and it waits for a Drives job."""
 
     # What the nightly and monthly snapshots, the backups and the apps read on a drive.
@@ -565,9 +565,9 @@ class WhatTheToolReadsTests(unittest.TestCase):
     control service's own request file, and the cards' catalogue inside the apps drive."""
 
     def test_a_request_is_taken_away_when_its_job_ends_and_never_a_newer_one(self):
-        """1.1.0: the request file stayed after the job, and the control service counts a
-        young one as a job on its way: the page said "Working on it…" for up to a minute
-        after a look that took a second."""
+        """The control service counts a young request file as a job on its way, so a file
+        left after the job would keep the page at "Working on it…" for up to a minute after
+        a look that took a second."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'request.json'
             mine = {'format': storage_jobs.FORMAT, 'id': 'a' * 16, 'job': 'look'}
@@ -592,7 +592,7 @@ class WhatTheToolReadsTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
     def test_a_job_that_ends_asks_for_fresh_readings_for_the_page(self):
-        """1.1.0: the page showed the drives as they were before the job for up to a minute."""
+        """Otherwise the page shows the drives as they were before the job for up to a minute."""
         import neko_common
 
         ran = []

@@ -1,5 +1,6 @@
-"""The review of 0.49.0's Ask Neko (2026-11-11): each finding has a test here that fails
-without its fix, or in the runtime's own tests (assist.rs) for the Rust side."""
+"""Ask Neko, the assistant: how its setup step counts in the installer's result, the room
+a model needs, and the model already downloaded. The Rust side is in the runtime's own
+tests (assist.rs)."""
 
 import json
 import sys
@@ -18,9 +19,9 @@ from modules import assistant  # noqa: E402
 
 
 class OptionalAssistantTests(unittest.TestCase):
-    """Finding 2: the assistant's step turns anything that goes wrong into "needs a look",
-    which made the installer's exit code non-zero, so the first checkup and backup never
-    ran and the screen said "almost ready" on a server where everything else worked."""
+    """The assistant's step turns anything that goes wrong into "needs a look". That must
+    not make the installer's exit code non-zero, which would skip the first checkup and
+    backup and say "almost ready" on a server where everything else works."""
 
     DONE = ('system', 'storage', 'docker')
 
@@ -103,8 +104,8 @@ def free(gb):
 
 
 class ModelSpaceTests(unittest.TestCase):
-    """Finding 3: with the assistant set up, choosing another model asked only for the
-    room kept for everything else, so a 6.6 GB model passed with 11 GB free."""
+    """With the assistant set up, choosing another model asks for the model's own room as
+    well as the room kept for everything else (a 6.6 GB model must not pass with 11 GB free)."""
 
     def test_another_model_than_the_one_there_counts_its_download(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,8 +143,8 @@ class ModelSpaceTests(unittest.TestCase):
 
 
 class UntaggedModelTests(unittest.TestCase):
-    """Finding 9: "qwen3.5" did not match the cached "qwen3.5:latest", so every setup
-    run downloaded the model again."""
+    """ "qwen3.5" matches the cached "qwen3.5:latest", so setup does not download the model
+    again on every run."""
 
     LISTED = 'NAME             ID    SIZE\nqwen3.5:latest   abc   6.6 GB\n'
 

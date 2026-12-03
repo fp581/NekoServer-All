@@ -40,6 +40,7 @@ from neko_common import (
     BUNDLE_MANIFEST,
     MEDIA_APPS,
     OPTIONAL_STEPS,
+    PHOTO_SCHEDULE_DEFAULT,
     readable_output,
     stopping_on_hangup,
 )
@@ -49,8 +50,8 @@ from neko_common import mounted_here
 MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ', 'Finished:')
 # What a setup run ends with (install.sh hands it on): 0 when every step is done, WAITING
 # when a step only waits for you (Tailscale's sign-in, say) or for such a step, STEP_FAILED
-# when a step failed. Until 0.48.1 a failed step ended with 1 as well, and the upgrade
-# took it for a step that waits (upgrade.setup_problem). 2 is an error before any step
+# when a step failed. A failed step must not end with 1 (WAITING): the upgrade would take
+# it for a step that waits (upgrade.setup_problem). 2 is an error before any step
 # ran and 130 Ctrl+C; install.sh's own refusals end with 1, 3 or 4 before this program
 # starts, so STEP_FAILED is none of those.
 WAITING, STEP_FAILED = 1, 5
@@ -78,8 +79,8 @@ class Context:
     def persist_config(self):
         """Save what this run changed in the settings (drives chosen, say) into the settings
         file as it is now. A change made to the file meanwhile is kept: the run never writes
-        back the settings it read at the start over it (gate run C10: a fix made while the
-        run went on was undone, and "Retry this step" failed again). The file keeps its
+        back the settings it read at the start over it, so a fix made while the run goes on
+        is not undone (and "Retry this step" can use it). The file keeps its
         owner, and setup runs as root."""
         for path in dict.fromkeys(p for p in (self.original_config_path, self.config_path) if p is not None):
             owner = (path.stat().st_uid, path.stat().st_gid) if path.exists() else None
@@ -90,7 +91,7 @@ class Context:
         from neko_common import extra_drives, read_places, write_places
 
         # Once the Drives page has recorded the places, a change setup makes to them is
-        # recorded too; a server that never used it gets no record (T1-17).
+        # recorded too; a server that never used it gets no record.
         if read_places() is not None:
             # A drive this run had and took out (given up) leaves the record too.
             gone = set(extra_drives(self.saved)) - set(extra_drives(self.config))
@@ -126,8 +127,8 @@ def merged(before, after, now):
 
 def read_json(path):
     """A settings or state file (.json): absolute, no '..', no symlinks along the way.
-    Named, with what is wrong: Python's own words ("Expecting value: line 1 column 1",
-    "[Errno 2] No such file or directory") were all setup said before."""
+    Named, with what is wrong, not with Python's own words alone ("Expecting value: line 1
+    column 1", "[Errno 2] No such file or directory")."""
     try:
         return read_settings(path)
     except RuntimeError as exc:
@@ -176,7 +177,7 @@ def ordered(modules, selected):
 
 
 # Errors of setup's own code: their text alone ("'data_ssd'" from a KeyError) tells a
-# person nothing, so the reason says what happened and what to do (deep check 291).
+# person nothing, so the reason says what happened and what to do.
 CODE_ERRORS = (LookupError, TypeError, AttributeError, NameError, AssertionError, ArithmeticError, RecursionError)
 
 
@@ -284,8 +285,8 @@ def require_settings(config):
 # cannot tell that from a choice, so fewer backups are never kept without asking: setup
 # asks once (when someone is at the keyboard), and the answer is kept.
 # (group, key, earlier default, current default, what is counted)
-# (The nightly app and settings backups, 14 before v0.30.0 and 7 until 0.50.0, are
-# reviewed by review_backup_counts since 0.50.0: their count is 1 to 7 now, 3 by default.)
+# (The nightly app and settings backups have their own review, review_backup_counts:
+# their count is 1 to 7, 3 by default.)
 RETIRED_DEFAULTS = (('photos', 'database_keep', 8, 4, 'weekly Immich database copies'),)
 
 # Set in the settings once the earlier defaults were reviewed: a number seen after that is
@@ -320,7 +321,7 @@ def retire_old_defaults(config, ask=None):
 
 
 def review_backup_counts(config, ask=None, held=None):
-    """0.50.0 keeps 3 nightly app backups and 3 nightly settings backups on a new server,
+    """A new server keeps 3 nightly app backups and 3 nightly settings backups,
     and 1 to 7 at most. A server set up earlier may keep more (up to 3650), or every one
     (0). Such a count is never changed, and nothing is removed, without the person's yes:
     it is marked as the earlier setting and goes on working as it did. With `ask` (a
@@ -358,45 +359,17 @@ def review_backup_counts(config, ask=None, held=None):
     return lines, True
 
 
-# Set in the settings once the release channel was reviewed (1.0.0): a "beta" seen after
-# that is the owner's choice and is kept.
-CHANNEL_REVIEWED = 'channel_reviewed'
-
-
-def stable_channel_once(config):
-    """1.0.0 makes "stable" the default channel. Before it, every settings file said
-    "beta" (the template did), and a file cannot tell that from a choice, so a "beta"
-    from before 1.0.0 moves to "stable" once, without a question (the dashboard's
-    upgrade has nobody at the keyboard), with a line saying how to get betas back.
-    Returns (lines for the log, whether the settings changed)."""
-    if config.get(CHANNEL_REVIEWED) is True:
-        return [], False
-    options = config.get('maintenance')
-    lines = []
-    if isinstance(options, dict) and options.get('nekoserver_channel') == 'beta':
-        options['nekoserver_channel'] = 'stable'
-        lines.append(
-            'Updates: this server is offered stable NekoServer releases only from now on '
-            '(stable is the default since 1.0.0). To be offered betas again, press Join the beta '
-            'on the dashboard\'s Updates page, NekoServer tab'
-        )
-    config[CHANNEL_REVIEWED] = True
-    return lines, True
-
-
 def review_retention(ctx, apply):
     """The earlier backup counts reviewed (retire_old_defaults, review_backup_counts),
-    asking only when someone is at the keyboard, and the channel moved to stable once
-    (stable_channel_once); the answers saved with --apply."""
+    asking only when someone is at the keyboard; the answers saved with --apply."""
     import backup_plan
 
     ask = guided_setup.yes_no if apply and sys.stdin.isatty() else None
     lines, changed = retire_old_defaults(ctx.config, ask)
     more, counts = review_backup_counts(ctx.config, ask, lambda group: backup_plan.held(ctx.config, group))
-    moved, channel = stable_channel_once(ctx.config)
-    for line in lines + more + moved:
+    for line in lines + more:
         ctx.log(line)
-    if (changed or counts or channel) and apply:
+    if (changed or counts) and apply:
         ctx.persist_config()
 
 
@@ -406,7 +379,7 @@ def old_switches_defaulted(config):
     for group, defaults in (
         ('monitoring', {'enabled': False}),
         ('music', {'backup_enabled': False}),
-        ('photos', {'backup_schedule': 'weekly'}),
+        ('photos', {'backup_schedule': PHOTO_SCHEDULE_DEFAULT}),
     ):
         options = config.setdefault(group, {})
         if not isinstance(options, dict):
@@ -476,8 +449,7 @@ def validate_config(config):
 
 def services_problem(selected):
     """What is wrong with the media apps a settings file lists (`media.services`), in
-    words, or None. Named, so that a name mistyped by hand is found (plan 96: setup only
-    said "must contain unique known services")."""
+    words, or None. Each wrong name is named, so that a name mistyped by hand is found."""
     if selected is None:
         return 'is missing'
     if not isinstance(selected, list) or not selected:
@@ -521,10 +493,10 @@ def save_profiles(ctx, added, changed, apply):
 
 def record_profile(path, profile, plan, previous, log):
     """The steps this server is set up with, for the upgrade to run the same ones
-    (upgrade.py setup_profile): it ran "full" for everyone (the review of 0.47.2). A run
-    narrower than the server (a repair with --profile foundation on a full installation)
-    keeps the profile recorded before: recorded as the server's, the upgrade would set up
-    the foundation alone and leave the installed apps out (the review of 0.47.9)."""
+    (upgrade.py setup_profile), not "full" for everyone. A run narrower than the server (a
+    repair with --profile foundation on a full installation) keeps the profile recorded
+    before: recorded as the server's, the upgrade would set up the foundation alone and
+    leave the installed apps out."""
     done = {name for name, state in previous.items() if state.get('status') == 'success'}
     left_out = sorted(done - set(plan))
     if left_out:
@@ -657,7 +629,7 @@ def make_state_folder(on_the_ssd, state_dir, given, config):
         return
     # Its path comes from the settings: it is made as the path with every link
     # followed, once that is proved to lie on the SSD. safe_path refused links on the
-    # way above, so on a real server this is the same path as state_dir.
+    # way above, so outside tests this is the same path as state_dir.
     checked = os.path.realpath(state_dir)
     if not checked.startswith(os.path.realpath(config['data_mount']) + os.sep):
         raise InstallerError(f'The setup state folder must lie on the apps drive: {state_dir}')
@@ -906,7 +878,7 @@ def after_the_steps(args, config, states, log):
 
 def settings_for_run(path, apply, out=print):
     """The settings file, with the places the Drives page recorded when the file is older
-    than them (T1-17): said in one line, and saved into the file in a run with --apply."""
+    than them: said in one line, and saved into the file in a run with --apply."""
     from neko_common import take_places
 
     config = read_json(Path(path))
@@ -1282,9 +1254,9 @@ def main(argv=None):
             parser.error(str(exc))
     if args.apply and (args.check or args.dry_run):
         parser.error('--apply cannot be combined with --check or --dry-run')
-    # A closed terminal or a dropped SSH connection ended setup on the spot, with no
-    # cleanup: the USB drive mounted to measure it stayed mounted read-only (the weekly
-    # copy could not use it), and the step stayed "running". It stops as Ctrl+C does now.
+    # A closed terminal or a dropped SSH connection stops setup as Ctrl+C does, so it
+    # cleans up: a USB drive it mounted is unmounted (the weekly copy needs it), and the
+    # step is not left "running".
     try:
         with stopping_on_hangup():
             if args.wizard:

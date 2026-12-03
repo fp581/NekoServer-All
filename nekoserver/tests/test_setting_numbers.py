@@ -1,7 +1,5 @@
-"""Deep check plan 277: a number in my-config.json out of its range stopped setup with
-"ERROR: Invalid maintenance.keep_snapshots" (or "Invalid journal bound", "Invalid
-notification timing", "Invalid photo archive interval/age"): it did not say which setting,
-where, or what to write instead. Each now names the setting, the file and the range."""
+"""A number in my-config.json out of its range stops setup with the setting's name, the file and
+the range it takes, never a bare "ERROR: Invalid maintenance.keep_snapshots"."""
 
 import sys
 import unittest

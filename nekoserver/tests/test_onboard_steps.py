@@ -1,5 +1,5 @@
-"""onboard.py's steps, as the report it writes and the programs it runs (0.52.2 split
-main into helpers; mutation test T6 found that nothing checked what main put together).
+"""onboard.py's steps, as the report it writes and the programs it runs: what main puts
+together from its helpers.
 
 The drives, the apps and the programs onboarding runs are fakes; what is checked is the
 report setup and the dashboard read (reports/onboarding.json), the exit code, and the

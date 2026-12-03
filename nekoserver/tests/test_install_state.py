@@ -1,9 +1,9 @@
-"""0.50.0, page P00 ("NekoServer was found on this PC"): install_state tells apart, from
+"""The first page ("NekoServer was found on this PC"): install_state tells apart, from
 what is really on the PC, a PC with nothing, a settings file alone, a setup that was cut
 off (and where), a working server (and its release) and an earlier release's folder, and
-returns only the choices that apply. Wizard checks T01 (a fresh PC is asked nothing about
-an existing server), T02 (a cut-off setup goes on at the step that did not finish) and
-T06 (changing a setting is offered where there are settings to change)."""
+returns only the choices that apply: a fresh PC is asked nothing about an existing server,
+a cut-off setup goes on at the step that did not finish, and changing a setting is offered
+where there are settings to change."""
 
 import json
 import sys

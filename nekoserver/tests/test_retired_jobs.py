@@ -1,6 +1,6 @@
 """The resume services of the snapshots wait long enough for the recovery lock. (Which
 backups are switched off or overdue is the runtime's to say, tested there: collect.rs
-jobs_of_a_switched_off_app_are_retired_not_overdue; setup's copy went in 0.47.2.)"""
+jobs_of_a_switched_off_app_are_retired_not_overdue.)"""
 
 import sys
 import unittest

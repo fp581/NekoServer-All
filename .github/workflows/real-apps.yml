@@ -47,7 +47,6 @@ jobs:
       - name: Start Jellyfin, Sonarr and Seerr from NekoServer's Compose files
         run: |
           docker network create nekoserver-media
-          # Docker Hub turns pulls away now and then (toomanyrequests): tried again.
           # The registries limit how fast an image is pulled (toomanyrequests): one layer
           # at a time, the layers pulled already kept, and a longer wait each time.
           up() {
@@ -166,9 +165,9 @@ jobs:
         run: git checkout --quiet "$FROM"
 
       - name: 1.0.0 counts a folder bound in place as a drive, as 1.1.0 does
-        # 1.0.0 needed drives of their own: with the apps in a folder of the Linux disk (the
-        # runner's only disk) it stopped at "Mounted data SSD required" (fixed in 1.1.0,
-        # tests/test_for_later.py). Until the upgrade, Python's ismount also sees bind mounts.
+        # 1.0.0 needs drives of their own: with the apps in a folder of the Linux disk (the
+        # runner's only disk) it stops at "Mounted data SSD required". Until the upgrade,
+        # Python's ismount also sees bind mounts.
         if: matrix.from == 'v1.0.0'
         run: |
           site="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
@@ -179,8 +178,8 @@ jobs:
 
       - name: An earlier release sees the runner's disk once, as 1.2.3 does
         # Some runners run Linux from a copy-on-write overlay over the disk's partition
-        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.3 took
-        # the partition for a copy of the drive and stopped (lab/lsblk-overlay.sh).
+        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.3 take
+        # the partition for a copy of the drive and stop (lab/lsblk-overlay.sh).
         if: matrix.from != ''
         run: |
           findmnt -no SOURCE /

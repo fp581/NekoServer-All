@@ -66,9 +66,8 @@ class SnapshotRestoreTests(unittest.TestCase):
             sr.verify(sr.APPS, snap)
 
     def test_each_restored_file_is_checked_as_the_drive_holds_it(self):
-        """The review of 0.51.0: each restored file was hashed from Linux's memory of what
-        was just written, so a drive that did not keep the bytes passed. Its cached pages
-        are dropped before the check."""
+        """Each restored file's cached pages are dropped before it is hashed: read from
+        Linux's memory, a drive that did not keep the bytes would pass."""
         snap = self.root / 'snap'
         make(snap, sr.APPS, {'appdata/sonarr/config.xml': b'<x/>'})
         dropped, real = [], sr.os.posix_fadvise
@@ -171,8 +170,8 @@ class SnapshotRestoreTests(unittest.TestCase):
             sr.verify(sr.HOST, snap)
 
     def test_a_snapshot_that_recorded_set_id_bits_is_restored_without_them(self):
-        """The review of 0.47.0: nightly app snapshots recorded a file's setuid/setgid bits, and
-        the restore refused the whole snapshot for them."""
+        """Nightly app snapshots record a file's setuid/setgid bits: the restore does not refuse
+        the whole snapshot for them."""
         snap = self.root / 'snap'
         make(snap, sr.APPS, {'appdata/a/tool': b'x'})
         manifest = json.loads((snap / 'manifest.json').read_text())
@@ -186,8 +185,8 @@ class SnapshotRestoreTests(unittest.TestCase):
         self.assertEqual((out / 'appdata/a/tool').stat().st_mode & 0o7777, 0o755)
 
     def test_the_report_is_flushed_with_its_folder(self):
-        """The review of 0.47.0: the report file was flushed, its folder not, so a power cut
-        right after could lose the report's new name."""
+        """The report's folder is flushed too, not only the file, so a power cut right after
+        cannot lose the report's new name."""
         import neko_common
 
         folder = self.root / 'new'
@@ -230,9 +229,9 @@ class SnapshotRestoreTests(unittest.TestCase):
         self.assertIn('st_dev != self.held[0]', (ROOT / 'neko_common.py').read_text())
 
     def test_a_folder_put_in_its_place_at_the_end_gets_no_report_and_no_metadata(self):
-        """The review of 0.46.3: the restore folder was closed before the report, owners and
-        times, so a folder put at its path then got them, with a report saying the restore
-        was verified."""
+        """The restore folder stays open until the report, owners and times are written:
+        otherwise a folder put at its path meanwhile would get them, with a report saying
+        the restore was verified."""
         snap = self.root / 'snap'
         make(snap, sr.APPS, {'appdata/a/one': b'1'})
         manifest = json.loads((snap / 'manifest.json').read_text())
@@ -257,7 +256,7 @@ class SnapshotRestoreTests(unittest.TestCase):
         self.assertTrue((moved / 'restore-report.json').exists())
 
     def test_a_missing_parent_folder_says_what_to_do(self):
-        # IT-16: it said only "No such file or directory".
+        # Said with what to do, not only "No such file or directory".
         snap = self.root / 'snap'
         make(snap, sr.APPS, {'compose/a.yaml': b'a'})
         parent = self.root / 'not-there'
@@ -266,9 +265,8 @@ class SnapshotRestoreTests(unittest.TestCase):
         self.assertFalse(parent.exists())
 
     def test_a_restore_stopped_with_ctrl_c_says_so_and_what_is_left(self):
-        """Plan 152, app-recovery.py stopped with SIGINT while copying a 40 MB file: a
-        Python traceback ending in KeyboardInterrupt, and nothing said about the half
-        restored folder it left."""
+        """app-recovery.py stopped with Ctrl+C (SIGINT) while copying says so and what half
+        restored folder it left, never a traceback ending in KeyboardInterrupt."""
         snap = self.root / 'snap'
         make(snap, sr.APPS, {'appdata/a/one.bin': b'1', 'appdata/b/two.bin': b'2'})
         real, copied = sr.copy_row, []

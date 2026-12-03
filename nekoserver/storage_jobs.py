@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Storage from the dashboard (1.0.1): the root jobs behind the Drives page.
+"""Storage from the dashboard: the root jobs behind the Drives page.
 
 The control service checks a request from the page, writes request.json and starts
-nekoserver-storage.service, which runs this tool as root (contract:
-plans/1.0.1-contract.md; names and words in shared.json "storage_jobs"):
+nekoserver-storage.service, which runs this tool as root (names and words in
+shared.json "storage_jobs"):
 
   storage_jobs.py run --config <my-config.json> --request <request.json>
   storage_jobs.py resume --config <my-config.json>      at boot: finish or undo a cut-off job
@@ -121,7 +121,7 @@ def swap_devices(swaps=Path('/proc/swaps')):
 
 
 def card_uuids(config):
-    """The filesystems of the backup cards the catalogue enrolled (0.52's set), read only."""
+    """The filesystems of the backup cards the catalogue enrolled, read only."""
     from neko_common import mount_path
 
     try:
@@ -194,8 +194,8 @@ def describe(world):
         if disk.get('type') != disk_type:
             continue
         if not testing() and not_a_drive(str(disk.get('name', ''))):
-            # Memory used as swap (zram0) is a "disk" to lsblk: no drive, and no row of the
-            # look (it was one, refused as "cannot tell this disk apart", 1.1.0).
+            # Memory used as swap (zram0) is a "disk" to lsblk: it is no drive, so it gets no
+            # row in the look.
             continue
         rows.append(disk_row(disk, world, counts))
     return rows
@@ -538,7 +538,7 @@ KIND_WORDS = {
     'music': 'music',
     'cloud': 'Nextcloud files',
 }
-# Music is one thing, the other kinds many (T4-101-3: "Your music are on Extra drive d3 now").
+# Music is one thing, the other kinds many: "Your music is", but "Your photos are".
 ONE = {'are': 'is', 'were': 'was', 'them': 'it', 'their': 'its', 'they': 'it', 'stay': 'stays'}
 
 
@@ -565,7 +565,7 @@ PLUG_IN = 'Plug {drive} in (the same drive) and try again.'
 
 
 class Away(RuntimeError):
-    """A drive the job needs is not there (T1-18). Before the commit point the job is
+    """A drive the job needs is not there. Before the commit point the job is
     undone; after it, the journal stays and the start finishes it without that drive."""
 
     def __init__(self, place, words):
@@ -613,7 +613,7 @@ def kind_folders(kind):
 
 
 def inner_names(kind, rel):
-    """The names in a kind's folder `rel` that are another kind's folders (T1-20: the films'
+    """The names in a kind's folder `rel` that are another kind's folders (for example, the films'
     downloads folder holds the music's downloads folder, which qBittorrent needs on the
     music's drive): never copied, compared, retired or moved with it, and never in the
     way of it."""
@@ -840,12 +840,11 @@ def old_copies(config, measure=du):
 
 
 def looked_again(job):
-    """A new look written before a job says how it ended. The page takes the look that is
-    there when it sees the job's end; written after the result (as until 1.1.0), a look
-    that takes a few seconds (it measures each kind) was not there yet, and the page showed
-    the old one until "Look again" was pressed: no "Move back" or "Delete the old copy"
-    after a move (seen on a real server). A look that can not be made never costs the job
-    its result."""
+    """A new look, written before the job says how it ended. The page takes the look that is
+    there when it sees the job's end; a look takes a few seconds (it measures each kind), so
+    one written after the result would come too late and the page would show the old one
+    (no "Move back" or "Delete the old copy" after a move). A look that can not be made
+    never costs the job its result."""
     try:
         write_state(LOOK, look(job.config), job.state)
     except Exception as error:  # noqa: BLE001
@@ -964,9 +963,9 @@ def disk_entry(config, disk, minimum, copies):
 
 def drives_away(config, disks, copies):
     """The Extra drives of the settings that no disk here is: unplugged, or gone for good.
-    Until 1.1.0 the page showed nothing of them, so a drive that died, or was given away
-    before "Stop using this drive" was pressed, could never be taken out of the settings
-    (seen on a real server: its name, its line in /etc/fstab and its folder stayed)."""
+    The page shows them so that a drive that died, or was given away before "Stop using
+    this drive" was pressed, can still be taken out of the settings (its name, its line in
+    /etc/fstab and its folder)."""
     from neko_common import extra_drives
 
     here = {f.get('uuid') for d in disks for f in d['filesystems']}
@@ -1062,11 +1061,11 @@ OWN_UNITS = (
 
 # The page's own units: the Drives page keeps showing the job while the apps are stopped
 # for the last copy. The dashboard's socket too: the service needs it (Requires=), so
-# stopping the socket stopped the page, and setup run again a moment later found the port
-# held by the page's closed connections and gave the dashboard another one (T1-10). The
-# control service answers the page's questions about the job (storage.rs); its app
+# stopping the socket would stop the page, and setup run again a moment later would find
+# the port held by the page's closed connections and move the dashboard to another one.
+# The control service answers the page's questions about the job (storage.rs); its app
 # buttons (restart, update) refuse while the operation lock is held (control.rs), which a
-# Drives job holds from start to end (T1-11).
+# Drives job holds from start to end.
 PAGE_UNITS = (
     'nekoserver-dashboard.socket',
     'nekoserver-dashboard.service',
@@ -1098,13 +1097,12 @@ class Job:
     def __init__(self, request, config, settings_files, state=None, folder=None, out=print):
         self.request, self.config, self.settings_files = request, config, list(settings_files)
         self.state, self.folder, self.out = Path(state or STATE), Path(folder or RUN_FOLDER), out
-        # Where the places are recorded on the OS disk (T1-17); a test's own state folder
-        # keeps its record beside its journal. Told by the folder itself, not by whether one
-        # was passed: a job made by another job (one cut off that is finished, or given up)
-        # is handed that job's folder, and wrote the record beside the server's journal
-        # instead of on the OS disk. A drive given up so stayed in the real record, the next
-        # setup put it back in the settings and stopped at "Drive UUID … not found" (1.1.0,
-        # found on a real server with a drive that was gone).
+        # Where the places are recorded on the OS disk; a test's own state folder keeps its
+        # record beside its journal. Decided by the folder itself, not by whether one was
+        # passed: a job made by another job (one cut off that is finished, or given up) is
+        # handed that job's folder, and must still write the real record on the OS disk.
+        # Otherwise a drive given up stays in the real record, and the next setup puts it
+        # back in the settings and stops at "Drive UUID … not found".
         self.record = None if self.state == Path(STATE) else self.state / 'places.json'
         self.id, self.action = request['id'], request['job']
         self.started = time.time()
@@ -1148,8 +1146,8 @@ class Job:
 
     def result(self, state, message, advice=None, power_cut=False):
         if state != 'working':
-            # What the result says is on the drives before it is said (T1-14: a delete said
-            # "done" and the old copy was back after a power cut a second later).
+            # What the result says is on the drives before it is said, so a power cut right
+            # after a "done" can not bring back what was deleted.
             sync_drives(*job_drives(self))
         write_state(
             RESULT,
@@ -1178,7 +1176,7 @@ class Job:
         from neko_common import atomic_json, write_places
 
         # The record first: a my-config.json this job does not know of (where a release
-        # was unpacked) is brought up to date from it by the next tool that reads it (T1-17).
+        # was unpacked) is brought up to date from it by the next tool that reads it.
         write_places(self.config, self.record)
         for path in self.settings_files:
             atomic_json(path, self.config)
@@ -1202,8 +1200,8 @@ class Job:
 def sync_drives(*folders):
     """Every write on the filesystems these folders are on put on the disk: Linux keeps
     writes in memory for a while, and a power cut drops what it kept, so a step that counts
-    on them (a commit point, a "done") comes after this (T1-14: a move's copy and rename on
-    the new drive were lost while the settings, written and fsynced, said the switch).
+    on them (a commit point, a "done") comes after this; otherwise the settings, fsynced,
+    could name a new place whose copy and rename the power cut lost.
     syncfs, once per filesystem; sync() where the C library has no syncfs."""
     import ctypes
 
@@ -1263,8 +1261,9 @@ def this_boot():
 
 def next_drive(config, fstab=None, record=None):
     """The next Extra drive's name free of every trace of an earlier one: the settings, the
-    places record, a mount folder, an fstab line (T1-20: a d4 dropped from the settings,
-    its mount left, made the new disk's d4 fail "Wrong filesystem already mounted")."""
+    places record, a mount folder, an fstab line. A name still left in any of them (say a
+    d4 dropped from the settings with its mount left) makes the new disk fail "Wrong
+    filesystem already mounted"."""
     from modules import storage
     from neko_common import extra_drives, read_places
 
@@ -1327,8 +1326,8 @@ def use(job):
         uuid, fstype = job.undo()['erased']['uuid'], 'ext4'
     add_drive(job, name, uuid, fstype)
     if not os.path.ismount(extra_mount_root() / name):
-        # Unplugged while setup ran (1.1.0, tried on a real server: the job still said
-        # "ready to use" for a disk that was no longer there).
+        # Unplugged while setup ran: never say "ready to use" for a disk that is no longer
+        # there.
         return (
             f'{place_words(name)} was set up, but it is not connected now. Plug it in again and it is '
             'used; if you no longer have it, press Stop using this drive.'
@@ -1348,11 +1347,10 @@ def add_settings(job, name, uuid, fstype):
 
 
 def mount_folder_gone(folder):
-    """The empty mount folder of a drive given up goes too, so the name is free for the
-    next drive (1.1.0: each drive given up left its folder, and a server's second Extra
-    drive ever was "d10"). Only an empty folder with nothing mounted on it can be removed
-    this way. Setup closed the folder (chattr +i) so nothing is written in it while its
-    drive is away: opened first, or it can not be removed."""
+    """Remove the empty mount folder of a drive given up, so the next drive can use its
+    name (otherwise every drive given up uses up a name). Only an empty folder with
+    nothing mounted on it is removed. Setup locked the folder (chattr +i) so nothing is
+    written in it while its drive is away: it is unlocked first, or it cannot be removed."""
     if not folder.is_dir() or folder.is_symlink() or os.path.ismount(folder):
         return
     if shutil_which('chattr'):
@@ -1385,9 +1383,8 @@ def release(job):
         'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
     )
     # The dashboard, the backups and the checks each keep their own copy of the drives, and
-    # setup writes them (as it does when a drive is added). Without it they kept the drive
-    # until setup next ran (1.1.0, seen on a real server: the Drives page went on showing
-    # "Extra drive d6, In use" with "Use for films, shows or music" for a drive given up).
+    # setup writes them (as it does when a drive is added). Without it they keep the drive
+    # until setup next runs, and the Drives page goes on showing a drive given up as in use.
     # The drive is given up by now whatever setup says, so its trouble is said, not failed.
     try:
         setup_again(job)
@@ -1426,7 +1423,7 @@ def drop_fstab_line(mountpoint, fstab=None):
         run(['systemctl', 'daemon-reload'])
 
 
-# How long the setup a job runs again waits for the backups' lock (T1-22): a nightly job
+# How long the setup a job runs again waits for the backups' lock: a nightly job
 # takes it for a moment before it sees the job and gives way.
 SETUP_LOCK_WAIT = 600
 
@@ -1434,7 +1431,7 @@ SETUP_LOCK_WAIT = 600
 def setup_again(job):
     """Setup without questions, so every service and backup knows the new place
     (migrate.setup_again: the way an upgrade and a drive move run it). It waits for the
-    backups' lock instead of refusing its steps (T1-22)."""
+    backups' lock instead of refusing its steps."""
     import migrate
 
     log = job.state / f'setup-{job.id}.log'
@@ -1458,7 +1455,7 @@ SETUP_LOGS_KEPT = 20
 
 def old_setup_logs_gone(folder, kept=SETUP_LOGS_KEPT):
     """Each job that runs setup again leaves its log (setup-<job>.log); the newest twenty
-    are kept (1.1.0: none was ever removed)."""
+    are kept and older ones removed."""
     try:
         logs = sorted(Path(folder).glob('setup-*.log'), key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
@@ -1516,7 +1513,7 @@ def parents_like(target, here_root, to_root):
     at the new place, where the old place has none): the job's unit makes its files
     private (UMask=0077), and a 0700 library/ kept Sonarr and Radarr, which do not run as
     root, out of their folders. Each is made under a hidden name and renamed once it has
-    its mode, so a power cut never leaves one with the unit's 0700 (T5 on 4c34bb6)."""
+    its mode, so a power cut never leaves one with the unit's 0700."""
     import stat
 
     missing = []
@@ -1613,7 +1610,7 @@ def switch_data(job, kind, here, to, sources, staged, size):
         )
         copy_all(job, sources, staged, size, final=True)
         # How many files each new folder holds: a resume after the switch checks they are
-        # there before it finishes (T1-14).
+        # there before it finishes.
         job.journal('compare', False, copied=[file_count(folder) for folder in staged])
         job.progress('compare')
         for source, target, skip in zip(sources, staged, kind_skips(kind)):
@@ -1646,7 +1643,7 @@ def put_in_place(job, kind, here, to, staged):
         if copy_.exists():
             parents_like(target, root_of(job.config, here if here in job_places(job) else to), root_of(job.config, to))
             move_folder(copy_, target, skip)
-    # The copy and its new names on the disk before the settings say them (T1-14).
+    # The copy and its new names on the disk before the settings say them.
     sync_drives(root_of(job.config, to), root_of(job.config, here))
     was = (job.config.get('locations') or {}).get(kind)
     job.commit('switch', [['locations', kind, None if kind == 'backups' and to == 'media' else to]], was=was)
@@ -1700,14 +1697,14 @@ def rebind_backups(config, out=print):
 def retire_old(job, kind, here):
     """The old folders renamed into one old copy, out of every app's way."""
     if away(job.config, here):
-        # Its folders are retired when it is back (T1-18): nothing is written on it now.
+        # Its folders are retired when it is back: nothing is written on it now.
         wait_for(job.state, {'job': 'retire', 'kind': kind, 'here': here, 'id': job.id})
     else:
         retire_folders(job.config, kind, here, job.id)
     staging = Path(job.undo().get('staging', ''))
     if staging.name.startswith('nekoserver-new-') and staging.is_dir():
         # Only its empty folders: what is still in it was never put in place, and may be the
-        # only copy (T1-14: a lost rename left the files there, and they were deleted).
+        # only copy (a rename a power cut lost leaves the files there).
         if not remove_empty(staging):
             job.out(f'{staging} still holds files, so it is kept.')
 
@@ -1782,7 +1779,7 @@ def do_waiting(config, entry, place):
         retire_folders(config, entry['kind'], place, entry['id'])
     elif entry.get('job') == 'delete_old':
         gone = Path(entry.get('deleting', ''))
-        # Only the folder this job named, on the drive it was on (review of cdcbc14).
+        # Only the folder this job named, on the drive it was on.
         if (
             gone.name.startswith('nekoserver-deleting-')
             and place_holding(config, gone.parent) == place
@@ -1815,7 +1812,7 @@ def file_count(folder):
 
 def switch_lost(job, saved):
     """Whether the new place of a committed move or "back" lost what was put there (a
-    power cut before the drive had it, T1-14): a new folder with fewer files than were
+    power cut before the drive had it): a new folder with fewer files than were
     copied into it while nothing has run since (phase "switch"), or an empty one while the
     old place has files."""
     undo = saved.get('undo') or {}
@@ -1921,7 +1918,7 @@ def finish_move(job, kind, here, stopped):
         setup_again(job)
     except Exception as error:  # noqa: BLE001
         # A refusal of the place undoes the move, never half; never onto a drive that is
-        # away (T1-18: the "Move back" from a lost drive is the way out).
+        # away (the "Move back" from a lost drive is the way out).
         if refused_place(job, kind) and not gone:
             unswitch(job, kind, here, stopped, error)
         other = error
@@ -1965,7 +1962,7 @@ def moved_here(config, kind, state=None):
     commit point: phase "start", or "unswitch" while the move is undone): (the folder of the
     drive the kind left, the folder of the drive the settings name now); None any other
     time. Setup's checks that an app's own record names the folder the settings do take
-    the first for the second then, and write the second (T1-9: Immich's .env)."""
+    the first for the second then, and write the second (for example Immich's .env)."""
     saved = read_state(JOURNAL, state)
     if not saved or not saved.get('committed') or saved.get('job') not in ('move', 'back'):
         return None
@@ -1984,9 +1981,10 @@ def moved_here(config, kind, state=None):
 # switch, a setup run that fails is taken as a refusal of the new place, and the move is
 # undone (unswitch), unless its log shows the run finished and each of these steps that
 # it has PASSED (or cannot be had on this PC, or waits for the person): then the failure was another step's (an
-# image download, the gateway), the move is finished and that failure said (T5 on
-# f58aa9b). A step the run held up (BLOCKED) or never reached is no pass (T5 on 751ac7c:
-# Immich's .env still naming the old folder when its step waited on the gateway).
+# image download, the gateway), the move is finished and that failure said. A step the
+# run held up (BLOCKED) or never reached is no pass: it may not have pointed its app at
+# the new folder yet (Immich's .env still naming the old one while its step waits on the
+# gateway).
 PLACE_STEPS = ('storage', 'capacity', 'docker')
 KIND_STEPS = {
     'photos': ('photos', 'photo_backup', 'photo_preservation'),
@@ -1998,7 +1996,7 @@ KIND_STEPS = {
 STEP_LINE = re.compile(r'(?:^|\] )(START|PASS|FAILED|NEEDS SETUP|UNAVAILABLE|BLOCKED) ([a-z_]+)')
 FINE = ('PASS', 'UNAVAILABLE')
 # NEEDS SETUP is a pass only for the backup steps (their drive not plugged in): a step that
-# points an app at its folders may stop for the person before it wrote them (T5 on 2515163).
+# points an app at its folders may stop for the person before it wrote them.
 BACKUP_STEPS = ('photo_backup', 'music_backup', 'backup_cards', 'app_backup', 'host_backup')
 
 
@@ -2024,8 +2022,8 @@ def refused_place(job, kind):
 
 
 def unswitch(job, kind, here, stopped, why):
-    """Setup refused the new place after the switch (T1-9: Immich's .env named the old
-    folder): the move undone, so the server is as it was, never half. What the apps wrote
+    """Setup refused the new place after the switch (for example, Immich's .env still names
+    the old folder): the move undone, so the server is as it was, never half. What the apps wrote
     in the new folders meanwhile is copied back into the old ones (still there: they are
     retired after setup), the settings name the old place again, the new copy goes (a
     "back" keeps its old copy) and setup runs again for the old place. The journal says
@@ -2075,7 +2073,7 @@ def unswitch_files(job, kind, here):
     before setup given back, what the apps wrote in the new folders copied back into the
     old ones (the old ones then equal them), the settings back, the new copy out of the way
     (undo_move). Done again from the start until it ends (files_back): at a resume it runs
-    before Docker, so no app has written at the old place yet (T5 on f58aa9b)."""
+    before Docker, so no app has written at the old place yet."""
     import migrate
 
     to = job.undo()['to']
@@ -2123,7 +2121,7 @@ def undo_move(job):
     staging = Path(saved.get('staging', ''))
     kind, to, here = job.request['kind'], saved.get('to'), saved.get('here')
     # Nothing on a new place that is away: what was copied there stays in its
-    # nekoserver-new- folder, which no app uses (T1-18).
+    # nekoserver-new- folder, which no app uses.
     there = not (to and away(job.config, to))
     if to and switching and there:
         take_out_of_place(job, kind, to, staging)
@@ -2147,8 +2145,7 @@ def take_out_of_place(job, kind, to, staging):
 def drop_staging(job, staging, lost):
     """A move's new copy, taken out of the apps' places, deleted. Undoing a lost switch,
     what was at the new place may hold an app's writes since the start (an upload from a
-    phone): only its empty folders go, and the journal says where the rest is kept (T5 on
-    5d6eaed)."""
+    phone): only its empty folders go, and the journal says where the rest is kept."""
     import shutil
 
     if not lost:
@@ -2180,7 +2177,7 @@ def back(job):
     )
     os.rename(found['path'], staging)
     if lost:
-        # The way out when the drive they were moved to is lost (T1-18): the old copy is put
+        # The way out when the drive they were moved to is lost: the old copy is put
         # back as it is, and nothing is read or written on the lost drive.
         switch_data(job, kind, here, to, [], paths(job.config, kind, to, staging), 0)
         return (
@@ -2218,7 +2215,7 @@ def delete_old(job):
 WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old': delete_old}
 
 
-# ---- D: a mirror's replacement drive (mirror_add.py, T2's; given this file's erase) ---------
+# ---- D: a mirror's replacement drive (mirror_add.py, with this file's erase) ---------------
 
 
 def mirror_context(job):
@@ -2237,8 +2234,8 @@ def mirror_context(job):
         'journal': lambda phase, committed=False, undo=None: job.journal(phase, committed, **(undo or {})),
         'progress': job.progress,
         'clear': lambda: (job.state / JOURNAL).unlink(missing_ok=True),
-        # T1-18 for job D (T2, 57eb40c): the mirror's drive checked before the erase, the
-        # add and a cut-off finish. Always given, so a Context without it fails loudly.
+        # The mirror's drive is checked before the erase, the add and a cut-off finish.
+        # Always given, so a Context without it fails loudly.
         'away': lambda folder: mirror_drive_away(job.config, folder),
     }
     return mirror_add.Context(**named)
@@ -2289,11 +2286,10 @@ def read_request(path):
 
 
 def request_done(path, request):
-    """The request is taken away once its job has ended, however it ended (1.1.0). The
-    control service counts a request file younger than a minute as a job on its way
-    (storage.rs, ON_ITS_WAY: the time systemd may take to start this unit), so a file
-    left behind kept the Drives page on "Working on it…" with every button off for up to
-    a minute after a job that took a second (seen on a real server: the first look).
+    """The request is taken away once its job has ended, however it ended. The control
+    service counts a request file younger than a minute as a job on its way (storage.rs,
+    ON_ITS_WAY: the time systemd may take to start this unit), so a file left behind would
+    keep the Drives page on "Working on it…" with every button off for up to a minute.
     Only this job's own request: a newer one is never touched."""
     from neko_common import read_journal
 
@@ -2347,7 +2343,7 @@ NIGHTLY_AT_WORK = (
 
 
 def nightly_at_work(config):
-    """Why no job may start now, or None (T1-22): a backup, a restore or an app update
+    """Why no job may start now, or None: a backup, a restore or an app update
     holds the backups' lock, or the USB copy (or a restore from it) holds the drive's.
     Upgrades and drive moves hold the operation lock, which the job holds already."""
     import migrate
@@ -2370,8 +2366,8 @@ STUCK_ADVICE = (
 def retry(job):
     """A job the start could not finish, tried again now (its drives back): the start's own
     steps, the resume then the finish, in this run, under the operation lock and with the
-    apps stopped, as at the start before Docker (review of cdcbc14: the resume copies the
-    new place back and deletes the staging, and moves folders the apps use)."""
+    apps stopped, as at the start before Docker (the resume copies the new place back,
+    deletes the staging, and moves folders the apps use)."""
     import migrate
     from neko_common import OPERATION_LOCK, hold_operation
 
@@ -2418,7 +2414,7 @@ def give_up(job, stuck):
         places = cut_places(job.config, stuck)
         if places and not any(away(job.config, place) for place in places):
             # Given up with every drive there, the settings would go back without what the
-            # apps wrote at the new place (review of cdcbc14): this is for a lost drive.
+            # apps wrote at the new place: this is for a lost drive.
             job.result('failed', 'Its drives are all here: use "Try again". Nothing was changed.', STUCK_ADVICE)
             return
         if not stuck.get('committed'):
@@ -2448,11 +2444,11 @@ def give_up(job, stuck):
 
 
 def mirror_given_up(undo):
-    """The words for a mirror's rebuild let go (T5, review of 6940d3f: its pool may never
-    come back, and setup does not rebuild a mirror). Its journal is committed once the new
+    """The words for a mirror's rebuild let go (its pool may never come back, and setup
+    does not rebuild a mirror). Its journal is committed once the new
     drive was handed to the mirror (btrfs replace start), so giving up stops NekoServer
     following it, not the rebuild: what it leaves, how to see it, and the recovery page's
-    row for a drive still missing (coordinator, T1-22)."""
+    row for a drive still missing."""
     given = 'The job was given up: NekoServer no longer follows the rebuild of your mirror, '
     # Each row named whole, so the docs test finds it in RECOVERY.md.
     if str(undo.get('array') or '').startswith('md-'):
@@ -2469,7 +2465,7 @@ def mirror_given_up(undo):
 
 
 def give_up_drive(job, drive):
-    """An added drive whose setup never worked, given up (T1-20): out of the settings and
+    """An added drive whose setup never worked, given up: out of the settings and
     the record, its own fstab line taken out and unmounted; the disk is left as it is."""
     if any(place_of(job.config, kind) == drive for kind in KINDS):
         job.reapply(read_state(JOURNAL, job.state))
@@ -2579,10 +2575,10 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
 
 
 def committed_before_docker(job, saved):
-    """A committed job's part that must be done before an app starts: a lost switch undone
-    (T1-14), the settings as the journal has them, an undo's files copied back."""
+    """A committed job's part that must be done before an app starts: a lost switch undone,
+    the settings as the journal has them, an undo's files copied back."""
     if job.action in ('move', 'back') and (saved.get('phase') == 'lost' or switch_lost(job, saved)):
-        # Before Docker, so no app starts on the new place that lost its files (T1-14).
+        # Before Docker, so no app starts on the new place that lost its files.
         undo_lost_switch(job, job.request['kind'], saved['undo']['here'])
         saved = read_state(JOURNAL, job.state) or saved
     job.reapply(read_state(JOURNAL, job.state) or saved)
@@ -2660,7 +2656,7 @@ def cut_places(config, saved):
 
 
 def without_drive(job, saved, gone):
-    """At the start, a cut-off job whose drive is away (T1-18), done as far as the drives
+    """At the start, a cut-off job whose drive is away, done as far as the drives
     that are there allow, never waiting on the one that is not: undone before its commit
     point; after it finished on the drive that is there (forward when the drive it left is
     away, back when the one it went to is); a delete kept for the drive. The journal for
@@ -2726,7 +2722,7 @@ def restore_back_copy(job, saved):
 
 def stopped_by(job, saved, reason):
     """The reason a job stopped after its commit point, kept in its journal so finishing it
-    says that, never a power cut (T1-22)."""
+    says that, never a power cut."""
     write_state(JOURNAL, {**saved, 'stopped': reason[:400]}, job.state)
 
 

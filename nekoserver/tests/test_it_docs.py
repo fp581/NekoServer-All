@@ -1,6 +1,5 @@
-"""The docs team's fixes from the 0.40.1 release test: recovery messages that say what to
-do next (IT-16), acceptance text that matches this release (IT-15), and user guides
-that start with the user (D13, D14, D15)."""
+"""Recovery messages that say what to do next, acceptance text that matches this
+release, and user guides that start with the user."""
 
 import io
 import subprocess
@@ -27,8 +26,8 @@ def doc(name):
 
 
 class RecoveryMessageTests(unittest.TestCase):
-    """IT-16: "Recovery command unavailable or timed out: docker" when Docker simply
-    was not installed."""
+    """Recovery messages say what to do next: Docker not installed is said as such, not
+    as "Recovery command unavailable or timed out: docker"."""
 
     def failure(self, error):
         with (
@@ -71,8 +70,8 @@ class RecoveryMessageTests(unittest.TestCase):
         return code, err.getvalue()
 
     def test_the_settings_file_may_be_named_after_the_command_too(self):
-        """Seen on a fresh Ubuntu 24.04: `recover.py check --config my.json` read the default
-        instead, and said to name the settings file with --config."""
+        """`recover.py check --config my.json` (the option after the command) reads my.json,
+        not the default."""
         with tempfile.TemporaryDirectory() as tmp:
             mine = Path(tmp) / 'my.json'
             mine.write_text('{}')
@@ -90,8 +89,8 @@ class RecoveryMessageTests(unittest.TestCase):
             self.assertEqual([str(u) for u in used], [str(mine.resolve())] * 2)
 
     def test_a_damaged_settings_file_is_named_with_what_is_wrong(self):
-        """Seen on the same system: a settings file that was not JSON was "a settings or
-        record file could not be read", and the message said to fix what it named."""
+        """A settings file that is not JSON is named with what is wrong in it, not as "a
+        settings or record file could not be read"."""
         with tempfile.TemporaryDirectory() as tmp:
             for body, said in (
                 ('not json {', 'is not valid JSON (line 1, column 1)'),
@@ -106,8 +105,8 @@ class RecoveryMessageTests(unittest.TestCase):
                 self.assertIn(said, err.getvalue())
 
     def test_a_setting_of_the_wrong_kind_is_said_without_a_traceback(self):
-        """Deep check plan 3: every setting given a wrong kind of value. recover.py printed
-        setup's clear words ("storage must be an object") inside a Python traceback."""
+        """Every setting given a wrong kind of value: recover.py says setup's clear words
+        ("storage must be an object") without a Python traceback around them."""
         import installer
 
         code, said = self.run_main(['check'], installer.InstallerError('storage must be an object'))
@@ -116,8 +115,8 @@ class RecoveryMessageTests(unittest.TestCase):
         self.assertNotIn('Traceback', said)
 
     def test_the_settings_path_is_checked_where_it_is_read(self):
-        """SonarCloud on PR 87: read_settings read any path it was handed. It checks it again
-        where it reads it (absolute, no '..', no links)."""
+        """read_settings checks the path where it reads it (absolute, no '..', no links),
+        not only where it was handed."""
         config, problem = recover.read_settings('/srv/../etc/passwd.json')
         self.assertIsNone(config)
         self.assertIn('can not be used', problem)
@@ -151,7 +150,7 @@ class RecoveryMessageTests(unittest.TestCase):
 
 
 class AcceptanceTextTests(unittest.TestCase):
-    """IT-15: stale text in ACCEPTANCE.md and acceptance.py."""
+    """ACCEPTANCE.md and acceptance.py match this release."""
 
     def test_container_logs_do_not_pass_without_docker(self):
         with mock.patch.object(acceptance.health, 'run', return_value=(None, '')):
@@ -185,7 +184,7 @@ class HostBackupFamilyTests(unittest.TestCase):
 
 
 class UserGuideOrderTests(unittest.TestCase):
-    """D13-D15: each guide starts with what a home user does; the technical part is kept,
+    """Each guide starts with what a home user does; the technical part is kept,
     under a heading that says it is for administrators."""
 
     def test_each_guide_starts_with_the_user_and_ends_with_the_administrator(self):

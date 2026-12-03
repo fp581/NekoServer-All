@@ -35,8 +35,8 @@ def rank(name):
     """A release folder's place in order (neko_common.release_rank's rule: a beta, then a
     release candidate, then the release). Not imported from neko_common: this tool then
     runs the OLD release's upgrade.py in this same Python, and an earlier import of the new
-    neko_common made 1.2.4's upgrade read the new VERSION ("v2.0.0-beta.2 is not newer
-    than this release (2.0.0-beta.2)", CI on #127)."""
+    neko_common would make the old upgrade read the new VERSION (and refuse the new
+    release as "not newer than this release")."""
     found = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?', name)
     if not found:
         return (0,)

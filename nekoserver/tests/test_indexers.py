@@ -1,4 +1,4 @@
-"""0.50.0, item 10: adding download sources (Prowlarr's indexers) made easy. Several are
+"""Adding download sources (Prowlarr's indexers) made easy. Several are
 chosen at once ("1 4 7", "1-5", or ticked in the setup window's list, which has a search
 box); the ones that need no login go in at once, each one that does gets a small form of
 its own and can be skipped, and one Prowlarr refuses is said with its reason and can be
@@ -299,7 +299,7 @@ class AddingTests(unittest.TestCase):
         self.assertEqual([entry['name'] for entry in prowlarr.posted], ['Alpha', 'Gamma'])
 
     def test_sources_prowlarr_has_are_kept_and_the_picker_is_not_shown(self):
-        # An update or a rerun asks nothing after the approval (gate run D): with sources
+        # An update or a rerun asks nothing after the approval: with sources
         # there, one line says they are kept and how to add more.
         prowlarr = Prowlarr(configured=[{'name': 'Alpha', 'implementation': 'Cardigann'}])
         said = []
@@ -375,7 +375,7 @@ if __name__ == '__main__':
 
 
 class AfterTheInstallTests(unittest.TestCase):
-    """The user's decision after the gate: the picker comes after the install, once
+    """The picker comes after the install, once
     Prowlarr runs (like the Tailscale sign-in); the recommended ones the live catalogue
     has are ticked, and so are the sources Prowlarr has, so Continue or Enter alone
     accepts them."""
@@ -404,9 +404,9 @@ class AfterTheInstallTests(unittest.TestCase):
 
 
 class RefusalReasonTests(unittest.TestCase):
-    """1.0-rc T3-1: a source Prowlarr refused showed only "prowlarr /indexer: HTTP 400",
-    so "Retry this step" looked useful when Prowlarr had said why (Cloudflare) and a retry
-    could not help. Its own words are shown now; nothing the request sent ever is."""
+    """A source Prowlarr refuses is shown with Prowlarr's own reason (Cloudflare, say), not
+    only "prowlarr /indexer: HTTP 400", so the person can tell whether a retry can help.
+    Nothing the request sent is ever shown."""
 
     def refused(self, body, payload, key='key'):
         def opener(request, timeout):
@@ -449,7 +449,7 @@ class RefusalReasonTests(unittest.TestCase):
 
 class UpgradeTests(unittest.TestCase):
     """A Prowlarr with sources already (an upgrade, a rerun): the recommended sources it
-    lacks are offered with one question (the user, 2026-11-29), the ones that need no
+    lacks are offered with one question, the ones that need no
     login, each once."""
 
     def setUp(self):
@@ -499,7 +499,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_with_nobody_to_answer_the_dashboard_asks(self):
         # An update started from the dashboard: nothing is added, and the dashboard shows
-        # the sources with "Add them" and "No thanks" (the user, 2026-11-29).
+        # the sources with "Add them" and "No thanks".
         prowlarr = Prowlarr()
         names, asked, said = self.added(prowlarr, [], tty=False)
         self.assertEqual((names, asked, prowlarr.posted), ([], [], []))
@@ -543,7 +543,7 @@ class UpgradeTests(unittest.TestCase):
 class KeptAnswerTests(unittest.TestCase):
     """Setup run again with last time's answers kept (--no-picker): the picker is not
     shown, and the recommended sources are still offered, also to a Prowlarr with none
-    yet. Before, the step did not run at all, so sources had to be added by hand."""
+    yet: the step still runs, so no source has to be added by hand."""
 
     def test_an_empty_prowlarr_is_offered_the_recommended_ones(self):
         prowlarr = Prowlarr()

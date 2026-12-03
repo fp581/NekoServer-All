@@ -7,4 +7,4 @@ Requires=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=30min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.2/system_updates.py check --config /srv/nekoserver/installer/releases/v2.0.0-rc.2/config.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.3/nekoserver-runtime system-check --config /etc/nekoserver-backups/maintenance.json

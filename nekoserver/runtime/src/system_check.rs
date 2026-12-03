@@ -1,0 +1,945 @@
+//! What the Updates page's System tab shows: the Linux package updates waiting, whether
+//! the computer needs a restart, and the system's release. Read-only: it never installs,
+//! removes or refreshes a package (installing them is the update nights' job,
+//! system_update.rs; see MONTHLY-MAINTENANCE.md, "System updates").
+//!
+//! `system-check --config /etc/nekoserver-backups/maintenance.json` is what
+//! nekoserver-system-check.timer runs daily. The answer is written to
+//! backups/updates/system.json on the SSD, which the dashboard's collector reads
+//! (collect.rs system_updates).
+use crate::{
+    backup,
+    common::{self, Result},
+    system_update, Args,
+};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::{collections::HashSet, path::Path, sync::LazyLock};
+
+const FORMAT: &str = "neko-system-check-v1";
+/// Packages listed at most (the count is always exact).
+const SHOWN: usize = 300;
+/// How long a package manager's query may take, and a restart check.
+const QUERY_TIMEOUT: u64 = 600;
+const RESTART_TIMEOUT: u64 = 120;
+/// The exit codes `call` gives a program that is not installed and one that did not end in time.
+const MISSING: i32 = 127;
+const TIMED_OUT: i32 = 124;
+
+/// Packages whose update needs a restart of the computer to take effect.
+static REBOOT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(linux|linux-(lts|zen|hardened)|linux-image-\S+|kernel(-core|-default)?|systemd|glibc|libc6|intel-ucode|amd-ucode|linux-firmware)$")
+        .expect("the restart pattern is valid")
+});
+/// Packages whose update restarts a service NekoServer's apps depend on: Docker stops and
+/// starts every app, Samba the shared folders, Tailscale the remote access.
+static RESTARTS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+    [
+        (
+            r"^(docker|docker-ce|docker\.io|moby|containerd)",
+            "Docker (every app restarts)",
+        ),
+        (r"^(samba|smbd)", "Samba (the shared folders)"),
+        (r"^tailscale", "Tailscale (remote access)"),
+        (r"^(openssh|ssh)", "SSH"),
+    ]
+    .into_iter()
+    .map(|(pattern, what)| {
+        (
+            Regex::new(pattern).expect("a service pattern is valid"),
+            what,
+        )
+    })
+    .collect()
+});
+static APT_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^Inst (\S+) (?:\[([^\]]+)\] )?\((\S+) ([^)]*)\)")
+        .expect("the apt pattern is valid")
+});
+static PACMAN_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\S+) (\S+) -> (\S+)$").expect("the pacman pattern is valid"));
+/// A package's name from its full RPM name in an advisory list:
+/// "openssl-libs-1:3.2.4-1.fc42.x86_64" -> "openssl-libs".
+static RPM_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(.+)-(?:\d+:)?[^-:]+-[^-]+\.(?:x86_64|aarch64|noarch|i686|ppc64le|s390x|armv7hl|riscv64)$")
+        .expect("the RPM pattern is valid")
+});
+static AUDIT_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^Package (\S+) is affected by").expect("the arch-audit pattern is valid")
+});
+
+/// One waiting update: its name, the version installed ("" for a new package) and the
+/// one waiting, and whether it fixes a security issue (None: not known).
+fn update(name: &str, from: &str, to: &str, security: Option<bool>) -> Value {
+    json!({"name": name, "from": from, "to": to, "security": security})
+}
+
+/// `apt-get -s dist-upgrade`: "Inst libc6 [2.36-9] (2.36-9+deb12u4 Debian-Security:12/...)".
+fn apt_updates(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|line| APT_LINE.captures(line))
+        .map(|m| {
+            let source = m[4].to_lowercase();
+            update(
+                &m[1],
+                m.get(2).map_or("", |v| v.as_str()),
+                &m[3],
+                Some(source.contains("security")),
+            )
+        })
+        .collect()
+}
+
+/// `dnf -q check-update`: "kernel.x86_64   6.11.4-301.fc41   updates" (no current version).
+/// dnf4 puts a long name on a line of its own and its version and source on the next,
+/// indented one: such updates must be counted too.
+fn dnf_updates(text: &str) -> Vec<Value> {
+    let mut found = Vec::new();
+    let mut wrapped: Option<String> = None; // a name alone on its line, waiting for its version
+    for line in text.lines() {
+        let mut parts: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+        let indented = line.starts_with(' ');
+        if wrapped.is_some() && indented && parts.len() == 2 {
+            parts.insert(0, wrapped.take().unwrap_or_default());
+        } else if parts.len() == 1 && parts[0].contains('.') && !indented {
+            wrapped = Some(parts.remove(0));
+            continue;
+        } else {
+            wrapped = None;
+            if indented {
+                continue;
+            }
+        }
+        if parts.len() == 3 && parts[0].contains('.') && parts[0] != "Obsoleting" {
+            let name = parts[0]
+                .rsplit_once('.')
+                .map_or(parts[0].as_str(), |(n, _)| n);
+            found.push(update(name, "", &parts[1], None));
+        }
+    }
+    found
+}
+
+/// `zypper list-updates`: "v | repo | name | current | available | arch".
+fn zypper_updates(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            (cells.len() >= 6 && cells[0] == "v")
+                .then(|| update(cells[2], cells[3], cells[4], None))
+        })
+        .collect()
+}
+
+/// `checkupdates` (pacman-contrib, which reads a copy of the package lists): "pkg 1.0-1 -> 1.1-1".
+fn pacman_updates(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|line| PACMAN_LINE.captures(line.trim()))
+        .map(|m| update(&m[1], &m[2], &m[3], None))
+        .collect()
+}
+
+/// `dnf updateinfo list --security --updates` (dnf4, and dnf5's alias of `advisory list`):
+/// one advisory and package per line; the names of the packages.
+fn dnf_security(text: &str) -> HashSet<String> {
+    text.split_whitespace()
+        .filter_map(|word| RPM_NAME.captures(word).map(|m| m[1].to_string()))
+        .collect()
+}
+
+/// `arch-audit -u` (Arch's security tracker): "Package openssl is affected by CVE-...
+/// Update to 3.4.1-1!"; the names of the packages a fixed version is out for.
+fn arch_security(text: &str) -> HashSet<String> {
+    text.lines()
+        .filter_map(|line| AUDIT_LINE.captures(line).map(|m| m[1].to_string()))
+        .collect()
+}
+
+/// A read-only query: the command, the exit codes that mean "it answered", how to read
+/// it, and what to say when its program is missing.
+struct Query<T> {
+    argv: &'static [&'static str],
+    good: &'static [i32],
+    read: fn(&str) -> T,
+    missing: Option<&'static str>,
+}
+
+/// Per family: the query of the updates waiting. Never an install, a removal or a refresh.
+fn update_query(family: &str) -> Option<Query<Vec<Value>>> {
+    let query = |argv, good, read| Query {
+        argv,
+        good,
+        read,
+        missing: None,
+    };
+    match family {
+        "debian" => Some(query(
+            &[
+                "apt-get",
+                "-s",
+                "-o",
+                "Debug::NoLocking=true",
+                "dist-upgrade",
+            ],
+            &[0],
+            apt_updates,
+        )),
+        "fedora" | "rhel" => Some(query(
+            &["dnf", "-q", "check-update"],
+            &[0, 100],
+            dnf_updates,
+        )),
+        "suse" => Some(query(
+            &[
+                "zypper",
+                "--non-interactive",
+                "--no-refresh",
+                "list-updates",
+            ],
+            &[0],
+            zypper_updates,
+        )),
+        "arch" => Some(Query {
+            missing: Some(
+                "install pacman-contrib to see the waiting updates (sudo pacman -S pacman-contrib)",
+            ),
+            ..query(&["checkupdates"], &[0, 2], pacman_updates)
+        }),
+        _ => None,
+    }
+}
+
+/// Per family: the query of which waiting updates fix a security issue. Debian and Ubuntu
+/// say so in the update list itself (the repository's name), so they have none.
+fn security_query(family: &str) -> Option<Query<HashSet<String>>> {
+    match family {
+        "fedora" | "rhel" => Some(Query {
+            argv: &["dnf", "-q", "updateinfo", "list", "--security", "--updates"],
+            good: &[0],
+            read: dnf_security,
+            missing: None,
+        }),
+        "arch" => Some(Query {
+            argv: &["arch-audit", "-u"],
+            good: &[0, 1],
+            read: arch_security,
+            missing: Some("install arch-audit to see which updates fix a security issue (sudo pacman -S arch-audit)"),
+        }),
+        _ => None,
+    }
+}
+
+/// Why it is not known on a family without a security query: openSUSE's list of security
+/// patches names patches, not the packages in them.
+fn security_unknown(family: &str) -> Option<&'static str> {
+    (family == "suse").then_some("openSUSE lists security patches, not the packages in them")
+}
+
+/// Runs a read-only query: (exit code, output).
+type Call<'a> = &'a dyn Fn(&[&str], u64) -> (i32, String);
+
+/// What a query answered, read; or why it is not known (`words` of its command named).
+fn asked<T>(query: &Query<T>, call: Call, words: usize) -> std::result::Result<T, String> {
+    let (code, text) = call(query.argv, QUERY_TIMEOUT);
+    if code == MISSING {
+        return Err(query.missing.map_or_else(
+            || format!("{} is not installed", query.argv[0]),
+            str::to_string,
+        ));
+    }
+    if !query.good.contains(&code) {
+        return Err(format!(
+            "{} did not answer (exit code {code})",
+            query.argv[..words.min(query.argv.len())].join(" ")
+        ));
+    }
+    Ok((query.read)(text.as_str()))
+}
+
+/// The package updates waiting, each with what it means; or why they are not known.
+fn pending(query: &Query<Vec<Value>>, call: Call) -> std::result::Result<Vec<Value>, String> {
+    let mut found = asked(query, call, 2)?;
+    for package in &mut found {
+        let name = package["name"].as_str().unwrap_or("").to_string();
+        package["reboot"] = json!(REBOOT.is_match(&name));
+        package["restarts"] = json!(RESTARTS
+            .iter()
+            .filter(|(pattern, _)| pattern.is_match(&name))
+            .map(|(_, what)| *what)
+            .collect::<Vec<_>>());
+    }
+    Ok(found)
+}
+
+/// Mark which of the updates `found` fix a security issue: true or false as the system
+/// says, null where it can't say (shown as "not known", never as "no"). Returns why it is
+/// not known, or None. Debian and Ubuntu say it in the list itself.
+fn mark_security(family: &str, found: &mut [Value], call: Call) -> Option<String> {
+    let query = security_query(family);
+    if found.is_empty() || (query.is_none() && security_unknown(family).is_none()) {
+        return None;
+    }
+    let fixes = match query {
+        Some(query) => asked(&query, call, 3),
+        None => Err(security_unknown(family).unwrap_or_default().to_string()),
+    };
+    for package in found.iter_mut() {
+        let name = package["name"].as_str().unwrap_or("").to_string();
+        package["security"] = match &fixes {
+            Ok(fixes) => json!(fixes.contains(&name)),
+            Err(_) => Value::Null,
+        };
+    }
+    fixes
+        .err()
+        .map(|why| format!("Which updates fix a security issue is not known: {why}"))
+}
+
+/// What the system's own restart check answers, by family: the command, and its exit
+/// codes for "a restart is needed" and "it is not". Any other answer (the tool missing,
+/// an error) is "not known", never "not needed".
+fn restart_check(family: &str) -> Option<(&'static [&'static str], i32, i32)> {
+    match family {
+        "fedora" | "rhel" => Some((&["needs-restarting", "-r"], 1, 0)),
+        "suse" => Some((&["zypper", "--non-interactive", "needs-rebooting"], 102, 0)),
+        _ => None,
+    }
+}
+
+const REQUIRED: &str = "required";
+const NOT_REQUIRED: &str = "not_required";
+const UNKNOWN: &str = "unknown";
+
+/// Where the restart check looks: the running kernel, the installed kernels' module
+/// folders and Debian's own flag.
+struct Kernels<'a> {
+    running: &'a str,
+    modules: &'a Path,
+    flag: &'a Path,
+}
+
+/// Whether the computer needs a restart now (an update installed earlier waits for one):
+/// REQUIRED, NOT_REQUIRED or UNKNOWN, with the reasons (why it is needed, or why it
+/// could not be told).
+fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str, Vec<String>) {
+    let (mut needed, mut unknown) = (Vec::new(), Vec::new());
+    let running = kernels.running;
+    if !kernels.modules.is_dir() {
+        unknown.push(format!(
+            "{} is not there, so the installed kernels cannot be compared with the running one",
+            kernels.modules.display()
+        ));
+    } else if !kernels.modules.join(running).is_dir() {
+        needed.push(format!(
+            "the running Linux kernel ({running}) was replaced by an update"
+        ));
+    } else if family == "debian" {
+        // Debian keeps the running kernel's modules when a newer kernel is installed, and
+        // writes /run/reboot-required only with update-notifier: a newer kernel of the
+        // same kind waiting is a restart needed too.
+        let installed: Vec<String> = std::fs::read_dir(kernels.modules)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        if let Some(newer) = newer_kernel(running, &installed) {
+            needed.push(format!(
+                "a newer Linux kernel ({newer}) is installed and starts at the next restart"
+            ));
+        }
+    }
+    if family == "debian" && kernels.flag.exists() {
+        needed.push("the system says so (/run/reboot-required)".to_string());
+    }
+    if let Some((argv, yes, no)) = restart_check(family) {
+        let code = call(argv, RESTART_TIMEOUT).0;
+        if code == yes {
+            needed.push(format!(
+                "the system says so ({} {})",
+                argv[0],
+                argv[argv.len() - 1]
+            ));
+        } else if code == MISSING {
+            unknown.push(format!(
+                "{} is not installed, so the system's own check could not be asked",
+                argv[0]
+            ));
+        } else if code != no {
+            unknown.push(format!(
+                "{} did not answer (exit code {code})",
+                argv.join(" ")
+            ));
+        }
+    }
+    if !needed.is_empty() {
+        (REQUIRED, needed)
+    } else if !unknown.is_empty() {
+        (UNKNOWN, unknown)
+    } else {
+        (NOT_REQUIRED, Vec::new())
+    }
+}
+
+/// A kernel version as /usr/lib/modules names it, as numbers and kind: ((6, 1, 0, 26),
+/// "amd64") from "6.1.0-26-amd64" (Debian 12, Ubuntu), and ((6, 12, 48, 0), "amd64") from
+/// "6.12.48+deb13-amd64" (Debian 13: its release tag after a +); None for another form.
+fn kernel_parts(name: &str) -> Option<(Vec<u64>, &str)> {
+    let decimal = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (version, rest) = name.split_once('-').unwrap_or((name, ""));
+    let version = version.split_once('+').map_or(version, |(v, _)| v);
+    let mut numbers = Vec::new();
+    for n in version.split('.') {
+        if !decimal(n) {
+            return None;
+        }
+        numbers.push(n.parse().ok()?);
+    }
+    let (build, kind) = rest.split_once('-').unwrap_or((rest, ""));
+    let (build, kind) = if decimal(build) {
+        (build, kind)
+    } else {
+        ("0", rest)
+    };
+    numbers.push(build.parse().ok()?);
+    Some((numbers, kind))
+}
+
+/// The newest of `installed` that is of the running kernel's kind (amd64, rt-amd64,
+/// generic...) and newer than it, or None.
+fn newer_kernel(running: &str, installed: &[String]) -> Option<String> {
+    let (mine, kind) = kernel_parts(running)?;
+    installed
+        .iter()
+        .filter_map(|name| {
+            let (numbers, their_kind) = kernel_parts(name)?;
+            (their_kind == kind && numbers > mine).then(|| (numbers, name.clone()))
+        })
+        .max()
+        .map(|(_, name)| name)
+}
+
+/// The KEY=value pairs of /etc/os-release, unquoted.
+fn release_field(os_release: &str, key: &str) -> String {
+    os_release
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .find(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.trim().trim_matches('"').trim_matches('\'').to_string())
+        .unwrap_or_default()
+}
+
+/// Everything the System tab shows.
+fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
+    let family = system_update::family(os_release).map(|(name, _)| name);
+    let system = [
+        release_field(os_release, "PRETTY_NAME"),
+        release_field(os_release, "ID"),
+    ]
+    .into_iter()
+    .find(|v| !v.is_empty())
+    .unwrap_or_else(|| "unknown".to_string());
+    let mut result =
+        json!({"format": FORMAT, "checked_at": now, "system": system, "family": family});
+    let Some(query) = family.and_then(update_query) else {
+        result["note"] =
+            json!("This system has no NekoServer package support, so its updates are not listed");
+        return result;
+    };
+    let family = family.unwrap_or_default();
+    let (found, why) = match pending(&query, call) {
+        Ok(mut found) => {
+            if let Some(note) = mark_security(family, &mut found, call) {
+                result["security_note"] = json!(note);
+            }
+            (Some(found), None)
+        }
+        Err(why) => (None, Some(why)),
+    };
+    result["count"] = json!(found.as_ref().map(Vec::len));
+    result["updates"] = json!(found.map(|all| all.into_iter().take(SHOWN).collect::<Vec<_>>()));
+    result["note"] = json!(why);
+    let (restart, reasons) = restart_needed(family, call, kernels);
+    result["restart"] = json!(restart);
+    result["restart_reasons"] = json!(reasons);
+    result["restart_needed"] = json!(restart == REQUIRED);
+    result
+}
+
+/// A program on the services' PATH.
+fn installed(program: &str) -> bool {
+    std::env::var("PATH")
+        .unwrap_or_else(|_| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin".to_string())
+        .split(':')
+        .any(|folder| Path::new(folder).join(program).is_file())
+}
+
+/// A read-only query: (exit code, output). A program that is not there is MISSING, one
+/// that did not end in time (or could not be run) TIMED_OUT.
+fn call(argv: &[&str], timeout: u64) -> (i32, String) {
+    if !installed(argv[0]) {
+        return (MISSING, String::new());
+    }
+    common::command(argv, timeout).unwrap_or((TIMED_OUT, String::new()))
+}
+
+/// The line the timer's log gets.
+fn said(result: &Value) -> String {
+    let count = match result["count"].as_u64() {
+        Some(count) => format!("{count} package updates waiting"),
+        None => format!(
+            "updates not known ({})",
+            result["note"].as_str().unwrap_or("None")
+        ),
+    };
+    let restart = match result["restart"].as_str() {
+        Some(REQUIRED) => "; a restart is needed",
+        Some(UNKNOWN) => "; whether a restart is needed is not known",
+        _ => "",
+    };
+    format!("System: {count}{restart}")
+}
+
+/// `system-check --config <maintenance settings>`: the System tab's daily look.
+pub fn run(a: &Args) -> Result<()> {
+    common::require_root()?;
+    let cfgpath = a.path("config")?;
+    let cfg = common::settings_json(&cfgpath, "The monthly maintenance's", 2_000_000)?;
+    let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
+    // The SSD must be the one the settings name, mounted: with it missing, its folder is
+    // a plain one on the system disk, and the answer would be written there.
+    backup::guard_data(&cfgpath, &data)?;
+    let held = common::expect_drive(&data)?;
+    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    let kernels = Kernels {
+        running: &running,
+        modules: Path::new("/usr/lib/modules"),
+        flag: Path::new("/run/reboot-required"),
+    };
+    let result = status(&os_release, &call, &kernels, common::now());
+    let folder = data.join(crate::updates::FOLDER);
+    held.unless_gone(common::directory(&folder, 0o700))?;
+    held.unless_gone(common::atomic_json(&folder.join("system.json"), &result))?;
+    println!("{}", said(&result));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape a real Ubuntu 24.04 gives.
+    const APT: &str = "NOTE: This is only a simulation!
+Inst libc6 [2.39-0ubuntu8] (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst base-files [13ubuntu10] (13ubuntu10.5 Ubuntu:24.04/noble-updates [amd64])
+Inst docker.io [26.1.3-0ubuntu1] (27.5.1-0ubuntu3 Ubuntu:24.04/noble-updates [amd64])
+Inst linux-image-6.8.0-49-generic (6.8.0-49.49 Ubuntu:24.04/noble-security [amd64])
+Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
+";
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("neko-syscheck-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn no_kernels() -> Kernels<'static> {
+        Kernels {
+            running: "x",
+            modules: Path::new("/nonexistent"),
+            flag: Path::new("/nonexistent"),
+        }
+    }
+    fn os(id: &str) -> String {
+        match id {
+            "fedora" => "ID=fedora\n".into(),
+            "arch" => "ID=arch\n".into(),
+            "suse" => "ID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n".into(),
+            _ => "ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n".into(),
+        }
+    }
+
+    #[test]
+    fn each_family_is_read_without_changing_anything() {
+        let found = apt_updates(APT);
+        let names: Vec<_> = found.iter().map(|u| u["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                "libc6",
+                "base-files",
+                "docker.io",
+                "linux-image-6.8.0-49-generic"
+            ]
+        );
+        assert_eq!(
+            (&found[0]["from"], &found[0]["to"], &found[0]["security"]),
+            (
+                &json!("2.39-0ubuntu8"),
+                &json!("2.39-0ubuntu8.9"),
+                &json!(true)
+            )
+        );
+        assert_eq!(
+            found[3]["from"], "",
+            "a new kernel package: nothing installed before"
+        );
+        assert_eq!(
+            dnf_updates("\nkernel.x86_64   6.11.4-301.fc41   updates\nObsoleting Packages\n")[0]
+                ["name"],
+            "kernel"
+        );
+        // dnf4 wraps a long name onto a line of its own; an obsoleted package's indented
+        // line is not an update.
+        let wrapped = dnf_updates(
+            "kernel.x86_64                     6.11.4-301.fc41          updates\n\
+             python3-a-very-long-package-name-indeed.noarch\n\
+             \x20                                 1.2.3-1.fc40             updates\n\
+             Obsoleting Packages\n\
+             grub2.x86_64                      2.12-1.fc41              updates\n\
+             \x20   grub2-old.x86_64              2.06-1.fc40              @updates\n",
+        );
+        let names: Vec<_> = wrapped
+            .iter()
+            .map(|u| u["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["kernel", "python3-a-very-long-package-name-indeed", "grub2"]
+        );
+        assert_eq!(
+            zypper_updates(
+                "S | Repository | Name | Current | Available | Arch\nv | Main | samba | 4.19 | 4.20 | x86_64\n"
+            ),
+            [json!({"name": "samba", "from": "4.19", "to": "4.20", "security": null})],
+            "not known"
+        );
+        assert_eq!(
+            pacman_updates("linux 6.11.1-1 -> 6.11.2-1\n")[0]["to"],
+            "6.11.2-1"
+        );
+        // Only queries: no install, remove or refresh of the package lists.
+        for family in ["debian", "fedora", "rhel", "suse", "arch"] {
+            let argv = update_query(family).unwrap().argv;
+            for word in ["install", "upgrade", "update", "-Sy", "-Syu", "refresh"] {
+                assert!(!argv.contains(&word), "{argv:?}");
+            }
+        }
+        assert!(
+            update_query("debian").unwrap().argv.contains(&"-s"),
+            "apt-get only simulates"
+        );
+    }
+
+    #[test]
+    fn security_fixes_are_told_where_the_system_says_and_not_known_elsewhere() {
+        let dnf = |argv: &[&str], _: u64| {
+            match argv {
+            ["dnf", "-q", "updateinfo", ..] => {
+                (0, "FEDORA-2026-1a2b3c  Important/Sec.  openssl-libs-1:3.2.4-1.fc42.x86_64\n".into())
+            }
+            ["dnf", ..] => (
+                100,
+                "openssl-libs.x86_64  1:3.2.4-1.fc42  updates\nbash.x86_64  5.2.37-1.fc42  updates\n".into(),
+            ),
+            ["needs-restarting", ..] => (0, String::new()),
+            _ => (MISSING, String::new()),
+        }
+        };
+        let found = status(&os("fedora"), &dnf, &no_kernels(), 0.0);
+        let security: Vec<_> = found["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| (u["name"].as_str().unwrap(), u["security"].clone()))
+            .collect();
+        assert_eq!(
+            security,
+            [("openssl-libs", json!(true)), ("bash", json!(false))]
+        );
+        assert!(found.get("security_note").is_none());
+        // Arch without arch-audit, and openSUSE: "not known", never "no".
+        let arch = |argv: &[&str], _: u64| match argv[0] {
+            "checkupdates" => (0, "openssl 3.4.0-1 -> 3.4.1-1\n".into()),
+            _ => (MISSING, String::new()),
+        };
+        let found = status(&os("arch"), &arch, &no_kernels(), 0.0);
+        assert!(found["updates"][0]["security"].is_null());
+        assert!(found["security_note"]
+            .as_str()
+            .unwrap()
+            .contains("install arch-audit"));
+        let audited = |argv: &[&str], _: u64| match argv[0] {
+            "checkupdates" => (
+                0,
+                "openssl 3.4.0-1 -> 3.4.1-1\nbash 5.2-1 -> 5.3-1\n".into(),
+            ),
+            "arch-audit" => (
+                1,
+                "Package openssl is affected by CVE-2026-0001. High risk! Update to 3.4.1-1!\n"
+                    .into(),
+            ),
+            _ => (MISSING, String::new()),
+        };
+        let found = status(&os("arch"), &audited, &no_kernels(), 0.0);
+        let marks: Vec<_> = found["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["security"].clone())
+            .collect();
+        assert_eq!(marks, [json!(true), json!(false)]);
+        let zypper = |argv: &[&str], _: u64| {
+            match argv[0] {
+            "zypper" => (
+                0,
+                "S | Repository | Name | Current | Available | Arch\nv | Main | samba | 4.19 | 4.20 | x86_64\n".into(),
+            ),
+            _ => (MISSING, String::new()),
+        }
+        };
+        let found = status(&os("suse"), &zypper, &no_kernels(), 0.0);
+        assert!(found["updates"][0]["security"].is_null());
+        assert!(found["security_note"]
+            .as_str()
+            .unwrap()
+            .contains("security patches, not the packages"));
+        // Debian says it in the list itself: no extra query, no note.
+        assert!(security_query("debian").is_none());
+    }
+
+    #[test]
+    fn what_an_update_means_is_said() {
+        let query = update_query("debian").unwrap();
+        let found = pending(&query, &|_: &[&str], _: u64| (0, APT.to_string())).unwrap();
+        let by_name = |name: &str| found.iter().find(|u| u["name"] == name).unwrap().clone();
+        assert!(
+            by_name("libc6")["reboot"] == true
+                && by_name("linux-image-6.8.0-49-generic")["reboot"] == true
+        );
+        assert_eq!(by_name("base-files")["reboot"], false);
+        assert_eq!(
+            by_name("docker.io")["restarts"],
+            json!(["Docker (every app restarts)"])
+        );
+        // systemd-dev is not systemd, and needs no restart.
+        assert!(!REBOOT.is_match("systemd-dev") && REBOOT.is_match("systemd"));
+        // Arch without pacman-contrib: said how to see them.
+        let why = pending(&update_query("arch").unwrap(), &|_: &[&str], _: u64| {
+            (MISSING, String::new())
+        })
+        .unwrap_err();
+        assert!(why.contains("pacman-contrib"), "{why}");
+        let why = pending(&query, &|_: &[&str], _: u64| (100, String::new())).unwrap_err();
+        assert_eq!(why, "apt-get -s did not answer (exit code 100)");
+    }
+
+    #[test]
+    fn a_replaced_kernel_or_the_systems_own_flag_means_a_restart() {
+        let dir = scratch("restart");
+        let modules = dir.join("modules");
+        std::fs::create_dir_all(modules.join("6.8.0-49-generic")).unwrap();
+        let flag = dir.join("reboot-required");
+        let quiet = |_: &[&str], _: u64| (0, String::new());
+        let at = |running| Kernels {
+            running,
+            modules: &modules,
+            flag: &flag,
+        };
+        assert_eq!(
+            restart_needed("debian", &quiet, &at("6.8.0-49-generic")),
+            (NOT_REQUIRED, vec![])
+        );
+        let (state, why) = restart_needed("debian", &quiet, &at("6.8.0-45-generic"));
+        assert_eq!(state, REQUIRED);
+        assert!(why[0].contains("replaced by an update"));
+        std::fs::write(&flag, "").unwrap();
+        assert_eq!(
+            restart_needed("debian", &quiet, &at("6.8.0-49-generic")).0,
+            REQUIRED
+        );
+        let suse = |_: &[&str], _: u64| (102, String::new());
+        let (state, why) = restart_needed("suse", &suse, &at("6.8.0-49-generic"));
+        assert_eq!(state, REQUIRED);
+        assert_eq!(why, ["the system says so (zypper needs-rebooting)"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_newer_debian_kernel_waiting_means_a_restart() {
+        // Debian keeps the running kernel's modules when a newer kernel is installed, and
+        // with no update-notifier there is no flag either.
+        let dir = scratch("debian");
+        let modules = dir.join("modules");
+        for name in ["6.1.0-25-amd64", "6.1.0-26-amd64", "6.1.0-27-rt-amd64"] {
+            std::fs::create_dir_all(modules.join(name)).unwrap();
+        }
+        let flag = dir.join("reboot-required");
+        let quiet = |_: &[&str], _: u64| (0, String::new());
+        let at = |running| Kernels {
+            running,
+            modules: &modules,
+            flag: &flag,
+        };
+        let (state, why) = restart_needed("debian", &quiet, &at("6.1.0-25-amd64"));
+        assert_eq!(state, REQUIRED);
+        assert!(why[0].contains("6.1.0-26-amd64"), "{why:?}");
+        // The newest of its kind already runs (another kind's newer one doesn't count).
+        assert_eq!(
+            restart_needed("debian", &quiet, &at("6.1.0-26-amd64")),
+            (NOT_REQUIRED, vec![])
+        );
+        let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            newer_kernel(
+                "6.10.2-1-amd64",
+                &names(&["6.9.12-1-amd64", "6.10.11-1-amd64"])
+            )
+            .as_deref(),
+            Some("6.10.11-1-amd64")
+        );
+        assert_eq!(newer_kernel("weird", &names(&["6.1.0-1-amd64"])), None);
+        // Debian 13 names its kernels 6.12.48+deb13-amd64.
+        assert_eq!(
+            newer_kernel(
+                "6.12.43+deb13-amd64",
+                &names(&["6.12.43+deb13-amd64", "6.12.48+deb13-amd64"])
+            )
+            .as_deref(),
+            Some("6.12.48+deb13-amd64")
+        );
+        assert_eq!(
+            newer_kernel(
+                "6.12.48+deb13-amd64",
+                &names(&["6.12.43+deb13-amd64", "6.12.48+deb13-cloud-amd64"])
+            ),
+            None
+        );
+        // Upgraded from Debian 12, the new release's kernel waiting.
+        assert_eq!(
+            newer_kernel(
+                "6.1.0-26-amd64",
+                &names(&["6.1.0-26-amd64", "6.12.48+deb13-amd64"])
+            )
+            .as_deref(),
+            Some("6.12.48+deb13-amd64")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_restart_check_that_cannot_answer_is_not_known_never_not_needed() {
+        let dir = scratch("unknown");
+        let modules = dir.join("modules");
+        std::fs::create_dir_all(modules.join("6.8.0-49-generic")).unwrap();
+        let flag = dir.join("flag");
+        let at = |running| Kernels {
+            running,
+            modules: &modules,
+            flag: &flag,
+        };
+        for (family, code) in [
+            ("fedora", MISSING),
+            ("rhel", 2),
+            ("suse", MISSING),
+            ("suse", 4),
+        ] {
+            let answer = move |_: &[&str], _: u64| (code, String::new());
+            let (state, why) = restart_needed(family, &answer, &at("6.8.0-49-generic"));
+            assert_eq!(state, UNKNOWN, "{family} {code}");
+            assert!(
+                why[0].contains("not installed") || why[0].contains("did not answer"),
+                "{why:?}"
+            );
+        }
+        // Their own "not needed": not needed.
+        let quiet = |_: &[&str], _: u64| (0, String::new());
+        assert_eq!(
+            restart_needed("fedora", &quiet, &at("6.8.0-49-generic")).0,
+            NOT_REQUIRED
+        );
+        // A needed restart wins over a check that could not answer.
+        let missing = |_: &[&str], _: u64| (MISSING, String::new());
+        assert_eq!(
+            restart_needed("fedora", &missing, &at("6.8.0-1-generic")).0,
+            REQUIRED
+        );
+        // No kernel folders to compare: not known either.
+        assert_eq!(restart_needed("arch", &quiet, &no_kernels()).0, UNKNOWN);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_status_counts_every_update_and_lists_the_first_ones() {
+        let many: String = (0..400)
+            .map(|n| format!("Inst p{n} [1] (2 Ubuntu:24.04/noble-updates [amd64])\n"))
+            .collect();
+        let result = status(
+            &os("debian"),
+            &|_: &[&str], _: u64| (0, many.clone()),
+            &no_kernels(),
+            5.0,
+        );
+        assert_eq!(result["count"], 400);
+        assert_eq!(result["updates"].as_array().unwrap().len(), SHOWN);
+        assert_eq!(result["system"], "Ubuntu 24.04 LTS");
+        assert_eq!(
+            (result["format"].as_str(), result["family"].as_str()),
+            (Some(FORMAT), Some("debian"))
+        );
+        assert!(
+            result["note"].is_null()
+                && result["restart"] == UNKNOWN
+                && result["restart_needed"] == false
+        );
+        assert_eq!(
+            said(&result),
+            "System: 400 package updates waiting; whether a restart is needed is not known"
+        );
+        // A system NekoServer has no package support for: said, nothing listed.
+        let other = status(
+            "ID=gentoo\n",
+            &|_: &[&str], _: u64| (0, String::new()),
+            &no_kernels(),
+            5.0,
+        );
+        assert!(other["note"]
+            .as_str()
+            .unwrap()
+            .contains("no NekoServer package support"));
+        assert!(other.get("updates").is_none() && other["family"].is_null());
+    }
+
+    #[test]
+    fn the_answer_is_never_written_where_the_ssd_is_missing() {
+        // An SSD that is not mounted leaves a plain folder on the system disk: the drive
+        // check refuses it before anything is written there.
+        let dir = scratch("no-ssd");
+        let ssd = dir.join("ssd");
+        std::fs::create_dir_all(&ssd).unwrap();
+        let settings = dir.join("maintenance.json");
+        std::fs::write(
+            &settings,
+            json!({"data_mount": ssd, "storage": {"data_ssd": {"uuid": "ssd-0001", "fstype": "ext4"}}}).to_string(),
+        )
+        .unwrap();
+        assert!(backup::guard_data(&settings, &ssd).is_err());
+        let source = include_str!("system_check.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("guard_data(").unwrap() < run.find("common::directory(").unwrap());
+        assert!(!ssd.join("backups").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_answer_is_written_where_the_dashboard_reads_it() {
+        // collect.rs reads backups/updates/system.json in this format.
+        assert_eq!(crate::updates::FOLDER, "backups/updates");
+        assert!(
+            include_str!("collect.rs").contains("saved[\"format\"] != \"neko-system-check-v1\"")
+        );
+    }
+}

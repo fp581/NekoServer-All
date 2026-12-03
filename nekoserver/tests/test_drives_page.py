@@ -1,6 +1,6 @@
-"""The dashboard's Drives page (1.0.1, storage from the dashboard; 1.0.1-contract.md): what
-the last storage job's end says, the line each disk is shown with, and the typed confirm
-compared as the server compares it."""
+"""The dashboard's Drives page (storage from the dashboard): what the last storage job's end
+says, the line each disk is shown with, and the typed confirm compared as the server
+compares it."""
 
 import re
 import unittest
@@ -82,11 +82,9 @@ class DrivesPageTests(unittest.TestCase):
         self.assertEqual(said, [True, True, False, False, False, False, True])
 
     def test_the_page_looks_again_by_itself_when_its_look_is_not_of_these_disks(self):
-        """1.1.0, a real server: a disk plugged in while the server was off was offered as
-        the look of hours before had found it ("Use this drive", nothing erased) though
-        it was blank by then; the server refused the press. The page asks for a look itself
-        when the disks shown are not the ones looked at, and when the look is from before
-        the server started; once for each reason."""
+        """The page asks for a fresh look at the disks when the disks shown are not the ones looked
+        at, and when the look is from before the server started (once for each reason): a disk
+        plugged in while the server was off must not be offered as an older look found it."""
         hdd = {'by_id': 'ata-HDD_1', 'serial': 'S1', 'size_bytes': 4000}
         new = {'by_id': 'usb-NEW_2', 'serial': 'S2', 'size_bytes': 8000}
         now = 1_800_000_000
@@ -114,17 +112,17 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('stale !== DRIVES.lookedFor', source)
 
     def test_the_media_folders_are_looked_at_again_each_time_their_page_is_come_to(self):
-        """1.1.0, a real server: films and shows moved on the Drives page were shown in
-        their old place on Media folders until the page was loaded again."""
+        """Films and shows moved on the Drives page are shown in their new place on Media folders
+        without loading the page again."""
         source = (ROOT / 'dashboard/app.js').read_text()
         route = source[source.index('function route() {') :]
         route = route[: route.index('\n}\n')]
         self.assertRegex(route, r"state\.route === 'media' && before !== 'media'\) \{[^}]*MEDIA\.asked = false;")
 
     def test_a_drives_own_button_opens_the_form_for_that_drive(self):
-        """1.1.0: "Use for films, shows or music" on a drive's card kept the form's kind, and
-        when that kind had a folder on the drive already the form chose another drive
-        without a word (or "Use it where it is" when no drive was left)."""
+        """A drive's own button opens the form for that drive: a kind it can take is kept, and when
+        the form's kind already has a folder there another kind is chosen, never another drive
+        without a word."""
         d4, d5 = {'drive': 'd4', 'words': 'Extra drive d4'}, {'drive': 'd5', 'words': 'Extra drive d5'}
         kinds = [
             {'kind': 'movies', 'drives': [d5]},  # d4 has a films folder already
@@ -142,7 +140,7 @@ class DrivesPageTests(unittest.TestCase):
             ('mediaAskedDrive', [kinds, {**form, 'asked': ''}]),
         )
         # A drive made a minute ago is in no earlier look: the form waits for the look the
-        # button asked for, and what was asked is kept (seen on a real server).
+        # button asked for, and what was asked is kept.
         ((waiting, kept_form),) = page(('mediaAskedDrive', [[{'kind': 'movies', 'drives': []}], form, False]))
         self.assertEqual((waiting, kept_form['asked']), ('Looking at what that drive can be used for…', 'd4'))
         self.assertEqual((said, left['kind'], left['how'], left['drive'], left['asked']), ('', 'tv', 'made', 'd4', ''))
@@ -155,9 +153,9 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('media.disabled = busy;', app)
 
     def test_a_new_drive_is_used_one_of_three_ways_each_with_what_it_means(self):
-        """1.1.0: extra room (the old drive is filled first), continue on this drive (new ones
-        there from now on, the old ones stay), or replace the old drive (everything is
-        copied). Each choice has an (i) that says what it means."""
+        """Extra room (the old drive is filled first), continue on this drive (new ones there from
+        now on, the old ones stay), or replace the old drive (everything is copied). Each choice
+        has an (i) that says what it means."""
         films, music, none = page(
             ('mediaWays', [{'kind': 'movies', 'words': 'films', 'downloads': True}]),
             ('mediaWays', [{'kind': 'music', 'words': 'music', 'downloads': True}]),
@@ -234,13 +232,13 @@ class DrivesPageTests(unittest.TestCase):
                 f'Your films {plain} Last time that took 1 second.',
                 f'Your films {plain}',
                 f'Your films {plain}',
-                'Your music is' + plain[3:],  # T4-101-3: not "Your music are"
+                'Your music is' + plain[3:],  # not "Your music are"
             ],
         )
 
     def test_a_short_e21_while_a_job_works_keeps_the_page_and_its_last_answer(self):
-        # T4-101-2: setup's own dashboard step restarts the control service for 1-2 s in
-        # every run, a Drives job's too; the page wiped what it showed and said E21 alone.
+        # Setup's own dashboard step restarts the control service for 1-2 s in every run, a
+        # Drives job's too; the page keeps what it showed instead of saying E21 alone.
         self.assertEqual(
             page(
                 ('drivesReach', [True, None, False]),
@@ -263,7 +261,8 @@ class DrivesPageTests(unittest.TestCase):
             ('kindPlace', {}),
             ('kindPlace', {'kind': 'music', 'place_words': 'Extra drive d3', 'same_drive': True}),
         )
-        # The badge names the drive only (a badge does not wrap: it ran past a phone's edge).
+        # The badge names the drive only (a badge does not wrap, and would run past a phone's
+        # edge).
         self.assertEqual(said[0][:2], ['warning', 'Extra drive d3'])
         self.assertTrue(said[0][2].startswith('Same drive as its backup: '), said[0][2])
         self.assertIn('not against losing that drive', said[0][2])
@@ -274,8 +273,8 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('Music is not in the weekly USB copy', said[3][2])
 
     def test_a_stuck_job_names_its_drives_and_which_is_away(self):
-        # T1-18: "Try again" once every drive it needs is there; "Give it up" when one
-        # is away (or the job names none).
+        # "Try again" once every drive it needs is there; "Give it up" when one is away (or the
+        # job names none).
         needs = [
             {'place': 'media', 'words': 'Media and backups drive', 'away': None},
             {'place': 'd3', 'words': 'Extra drive d3', 'away': 'missing'},
@@ -295,7 +294,7 @@ class DrivesPageTests(unittest.TestCase):
             },
         )
         self.assertEqual(said[1], {'lines': [], 'away': [], 'named': False})
-        # Give it up for a job that names no drive is not about a lost drive (T5).
+        # Give it up for a job that names no drive is not about a lost drive.
         lost, let_go, again = page(
             ('stuckWords', ['data-give-up', True]),
             ('stuckWords', ['data-give-up', False]),

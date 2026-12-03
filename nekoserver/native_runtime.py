@@ -3,6 +3,7 @@ static release build) and deploy it without compiling as root."""
 
 import hashlib, json, os, platform, re, subprocess, sys, time
 from pathlib import Path
+import selinux_policy
 from neko_common import (
     RECOVERY,
     SHARED,
@@ -11,6 +12,7 @@ from neko_common import (
     atomic_json,
     atomic_write,
     fetch,
+    photo_schedule,
     release_rank,
     safe_path,
 )
@@ -26,7 +28,7 @@ BUILD_RECORD = 'build.json'
 
 
 def expected_sources(root):
-    # Every Rust source, those in folders of their own too (src/cardset/, 0.51.0).
+    # Every Rust source, those in folders of their own too (src/cardset/).
     return {*SOURCES, *[str(p.relative_to(root)) for p in (root / 'src').rglob('*.rs')]}
 
 
@@ -154,12 +156,11 @@ def hand_over(root):
 
 
 def backend(config):
-    """Scheduled jobs always use the bundled Rust runtime since v0.21.1.
+    """Scheduled jobs always use the bundled Rust runtime.
 
-    The Python fallback was removed. Older configs that say runtime.backend=python,
-    or have no runtime setting, are treated as Rust; rerunning the installer
-    rewrites their units. install.sh already requires x86_64, which the bundled
-    runtime supports.
+    There is no Python fallback: settings that say runtime.backend=python, or have no
+    runtime setting, are treated as Rust; rerunning the installer rewrites their units.
+    install.sh already requires x86_64, which the bundled runtime supports.
     """
     options = config.get('runtime', {})
     if not isinstance(options, dict):
@@ -221,8 +222,8 @@ RECORD_SUFFIX = '.build.json'  # next to each copy NekoServer deploys: the build
 def recorded_copy(target):
     """True when the copy at target is exactly the build its record beside it describes:
     NekoServer put it there and nothing changed it since. No record, one that cannot be
-    read, or one naming another build (someone's own copy, a changed one, or one from a
-    release before 0.38.0) means the copy is left alone."""
+    read, or one naming another build (someone's own copy, a changed one, or one from an
+    old release that wrote no record) means the copy is left alone."""
     target = Path(target)
     try:
         value = json.loads(Path(str(target) + RECORD_SUFFIX).read_text())
@@ -235,12 +236,13 @@ def recorded_copy(target):
     )
 
 
-def deploy(project, config, destination):
+def deploy(project, config, destination, any_user=False):
     """Put this release's runtime at destination. A copy NekoServer put there itself (its
     build record beside it names exactly that build) is replaced when the runtime was built
     again from other sources, as after `git pull` into the same folder; a copy with no
     record, or one its record does not describe (someone's own, a changed one, or one from
-    a release before 0.38.0), is never overwritten."""
+    an old release that wrote no record), is never overwritten. `any_user`: a service with a
+    user of its own runs it (open_to_services)."""
     blob = payload(project, config)
     target = safe_path(Path(destination) / NAME)
     record = Path(str(target) + RECORD_SUFFIX)
@@ -260,7 +262,21 @@ def deploy(project, config, destination):
         raise RuntimeError('Existing native executable has no execute permission; review locally')
     if not record.is_file() or record.read_text() != manifest:
         atomic_write(record, manifest, 0o640)
+    if any_user:
+        open_to_services(target)
+    # Where SELinux is on, a new copy has its folder's label until it gets its own
+    # (selinux_policy.file_labels: a program systemd may start).
+    selinux_policy.relabel([target])
     return target
+
+
+def open_to_services(binary):
+    """The runtime copy a service with a user of its own runs (DynamicUser=): it and its
+    folders may be read and run by any user (they hold nothing private)."""
+    for path in (binary.parent.parent, binary.parent, binary):
+        # Readable and runnable by everyone on purpose: a service with no rights of its own
+        # must be able to start the program, and the program holds nothing private.
+        os.chmod(path, 0o755)  # NOSONAR
 
 
 # Where each release keeps its own copy of the runtime (modules/*.py, gateway_tools.py).
@@ -284,8 +300,8 @@ def in_use(folder, units=SYSTEMD_UNITS):
     """Some installed service definition, or a drop-in for one, still names this folder:
     Docker's start guard is named only in docker.service.d, and Docker does not start
     without it."""
-    # The folder as a whole path part: "/v2.0.0" is also the start of "/v2.0.0-rc.2/", so a
-    # plain text match took a beta's units for the release's (and kept its folders for good).
+    # The folder as a whole path part: "/v2.0.0" is also the start of "/v2.0.0-rc.1/", so a
+    # plain text match would take a beta's units for the release's (and keep its folders for good).
     named = re.compile(re.escape(str(folder).rstrip('/')) + r'(?=/|\s|$|["\'])', re.MULTILINE)
     for unit in [*Path(units).glob('*'), *Path(units).glob('*.d/*')]:
         try:
@@ -393,7 +409,7 @@ def retired_bundles(releases, current, units=SYSTEMD_UNITS, proven=None):
     # from it while a restart is owed) stays, as the runtime copies above do.
     bundles = [p for p in earlier if p.name != current and not in_use(p, units)]
     # A kept copy set aside by another build of its version (modules/recovery.set_aside) goes with that version,
-    # unless it holds settings no remaining folder has (an earlier release set copies aside with them inside).
+    # unless it holds settings no remaining folder has (some copies were set aside with settings inside).
     aside = [
         p
         for p in (releases.glob('v*.replaced-*') if releases.is_dir() else [])
@@ -427,7 +443,7 @@ def saved_paths(config):
         'cloud': str(cloud_files(config)),
     }
     if location(config, 'movies') != LOCATIONS['movies'][0]:
-        # The films and shows placed off the media drive (0.50.0): said only then, so a
+        # The films and shows placed off the media drive: said only then, so a
         # server that has them where they always were keeps the settings files it has.
         paths['library'] = str(movies_library(config))
     return paths
@@ -436,8 +452,8 @@ def saved_paths(config):
 # The apps that see each kind of the person's folders (their Compose files bind
 # library/existing of that kind's drive): the ones stopped while its share is away.
 SHARE_APPS = {
-    'movies': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
-    'tv': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
+    'movies': ('jellyfin', 'radarr', 'sonarr'),
+    'tv': ('jellyfin', 'radarr', 'sonarr'),
     'music': ('navidrome', 'lidarr'),
 }
 
@@ -454,8 +470,8 @@ def shared_folders(config):
         if entry['fstype'] not in existing_media.NETWORK:
             continue
         # A folder of a group switched off (Movies and shows, say) is no app's: its own
-        # apps are stopped. Guarded all the same, its share going away stopped an app
-        # another group still uses (qBittorrent, kept for Music: review of 0.51.3).
+        # apps are stopped. Guarded all the same, its share going away would stop an app
+        # another group still uses (qBittorrent, kept for Music).
         if not media_group(config, existing_media.category_of(entry['holds'])[0]):
             continue
         found.append(
@@ -488,7 +504,7 @@ def storage_config(config):
 
     elsewhere = placement.apps_elsewhere(config)
     if elsewhere:
-        # The apps whose settings are on another drive than the apps' own (0.50.0): the
+        # The apps whose settings are on another drive than the apps' own: the
         # app backup and the monthly update take each one's folder on that drive
         # (app_snapshot.rs). Said only then: every other server keeps its settings files.
         found['installed'] = elsewhere
@@ -504,18 +520,18 @@ def storage_config(config):
 
     extra = existing_media.backed_up(config)
     if extra:
-        # The person's music folders the music backup copies too (G7; music_backup.rs).
+        # The person's music folders the music backup copies too (music_backup.rs).
         found['music_extra'] = extra
     shares = shared_folders(config)
     if shares:
-        # The person's own folders on a network share, used where they are (0.50.0): the
+        # The person's own folders on a network share, used where they are: the
         # apps that see one stay stopped while it does not answer (shared_folders.rs).
         found['shared_folders'] = shares
     from neko_common import cards_settings
 
     cards = cards_settings(config)
     if cards:
-        # Backup cards switched on (0.52.0): what the card job copies (runtime cards.rs).
+        # Backup cards switched on: what the card job copies (runtime cards.rs).
         found['cards'] = cards
     nas = config.get('network_storage') or {}
     if nas.get('wanted') is True:
@@ -592,7 +608,7 @@ def ssd_jobs(config, modules):
         jobs += [('nekoserver-media-health.service', code, 'media-health', False)]
     if 'photo_preservation' in modules:
         jobs += [('nekoserver-immich-db-backup.service', code, 'preservation', True)]
-        if config.get('photos', {}).get('backup_schedule') != 'weekly':
+        if photo_schedule(config) != 'weekly':
             jobs += [('nekoserver-photo-preservation.service', code, 'preservation', True)]
     if 'host_backup' in modules:
         jobs += [('nekoserver-host-backup.service', code, 'host-snapshot', False)]
@@ -636,9 +652,9 @@ def maintenance_ok(good, job, loaded, config, health):
         good = (
             good
             # What setup writes there: the settings with the monthly time resolved and the
-            # folders it decided (maintenance.guard_settings). Compared with the settings as
-            # they are, this check could not pass on any server since 0.47.1 (seen on a real
-            # one: "needs setup" for a job that was exactly as setup had left it).
+            # folders it decided (maintenance.guard_settings). It is compared with that, not
+            # with the settings file as it is, or a job exactly as setup left it would be
+            # reported as "needs setup".
             and health.read_json(private) == maintenance.guard_settings(config)
             and private.stat().st_uid == 0
             and private.stat().st_mode & 0o077 == 0

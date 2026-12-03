@@ -1,4 +1,4 @@
-"""Deep check plans 376-390: the guides followed literally, as a beginner reads them.
+"""The guides followed literally, as a beginner reads them.
 What a guide quotes (a question, a line of the terminal, an option, a section of another
 guide) is what setup really says and has, so the reader finds on the screen what the
 page told them to look for."""
@@ -40,10 +40,8 @@ def asked_titles():
 
 
 class QuotedQuestionTests(unittest.TestCase):
-    """GUIDED-SETUP.md and README.md told the reader to answer `Did the Tailscale page say
-    this server is connected? [yes/no]`, `Ask these questions again?`, `Continue with
-    these drives anyway?` and others: questions setup stopped asking in those words when
-    they moved to questions.py. A beginner waits for a line that never comes."""
+    """Every question a guide quotes is one setup asks in those words (questions.py).
+    Otherwise a beginner waits for a line that never comes."""
 
     def test_every_question_a_guide_quotes_is_one_setup_asks(self):
         titles = asked_titles()
@@ -56,15 +54,15 @@ class QuotedQuestionTests(unittest.TestCase):
         self.assertEqual(unknown, [])
 
     def test_the_logins_question_is_shown_as_the_terminal_asks_it(self):
-        """ACCOUNT-SETUP.md and GUIDED-SETUP.md showed the question of an earlier release
+        """The guides do not quote the old logins question
         ("Logins for the apps: 1 = NekoServer makes a strong username ...")."""
         asked = questions.terminal('logins_who').strip()
         for name in ('GUIDED-SETUP.md', 'ACCOUNT-SETUP.md'):
             self.assertIn('```text\n' + asked + '\n```', doc(name), name)
 
     def test_the_home_network_is_said_not_asked(self):
-        """GUIDED-SETUP.md showed a question (`Choose your home-network interface number:`)
-        for a PC with a cable and Wi-Fi. Setup takes the cable and says so."""
+        """GUIDED-SETUP.md quotes no interface question (`Choose your home-network interface
+        number:`) for a PC with a cable and Wi-Fi: setup takes the cable and says so."""
         said = 'Home network: using ' + network_access.plainly(
             {'interface': 'enp3s0', 'ip': '192.168.1.20', 'cidr': '192.168.1.0/24'}, is_wireless=lambda name: False
         )
@@ -74,9 +72,9 @@ class QuotedQuestionTests(unittest.TestCase):
 
 
 class DriveListTests(unittest.TestCase):
-    """GUIDED-SETUP.md's example of the drive list was the list of an earlier release: it
-    said the disk Linux runs from "cannot be used", which a PC with one drive reads as
-    "NekoServer cannot be installed here"."""
+    """GUIDED-SETUP.md's example drive list is the one setup shows today. It must not say the
+    disk Linux runs from "cannot be used", which a PC with one drive reads as "NekoServer
+    cannot be installed here"."""
 
     def test_the_example_is_what_setup_prints(self):
         text = doc('GUIDED-SETUP.md')
@@ -102,9 +100,9 @@ class DriveListTests(unittest.TestCase):
 
 class SetupWindowTests(unittest.TestCase):
     def test_a_closed_window_opens_again_from_its_address(self):
-        """GUIDED-SETUP.md said the address "does not open again in a new browser" and
-        quoted a page that does not exist; the account that opened the window can load
-        the address again (setup_gui.Window.admit), as README.md and the terminal say."""
+        """GUIDED-SETUP.md says, as README.md and the terminal do, that the account that
+        opened the window can load the address again (setup_gui.Window.admit), and quotes
+        no page that does not exist."""
         text = doc('GUIDED-SETUP.md')
         self.assertNotIn('does not open again', text)
         self.assertNotIn('This setup window was already opened', text)
@@ -114,10 +112,11 @@ class SetupWindowTests(unittest.TestCase):
 
 class NoSudoTests(unittest.TestCase):
     def test_the_readme_says_what_to_do_before_the_first_sudo(self):
-        """1.0 round T5-01: Debian installed with a root password has no sudo, and the
-        README's first commands stopped with sudo's own "command not found" or "not in the
-        sudoers file". Before the first command it says what to do, in install.sh's words."""
-        readme = (ROOT.parent / 'README.md').read_text()
+        """Debian installed with a root password has no sudo, so the README's first commands
+        would stop with "command not found" or "not in the sudoers file". Before the first
+        command the install manual says what to do, in install.sh's words."""
+        # The install manual (the front page links to it for these steps).
+        readme = (ROOT / 'README.md').read_text()
         before = readme.split('## Install')[1].split('```bash')[0]
         for words in ('command not found', 'not in the sudoers file', 'su -', 'apt install sudo', 'usermod -aG sudo'):
             self.assertIn(words, before)
@@ -127,11 +126,10 @@ class NoSudoTests(unittest.TestCase):
 
 
 class NextcloudDatabaseRestoreTests(unittest.TestCase):
-    """1.0 round T1-R2: RECOVERY.md loaded Nextcloud's database copy as `nextcloud`, so
-    every table belonged to it, while Nextcloud signs in to its database with an account
-    of its own (config.php's dbuser, made by `occ maintenance:install`): "permission
-    denied for table oc_appconfig", and Nextcloud stayed down. The copy is loaded as that
-    account, into a database it owns, and stops at the first error."""
+    """RECOVERY.md loads Nextcloud's database copy as the account Nextcloud signs in with
+    (config.php's dbuser, made by `occ maintenance:install`), into a database it owns, and
+    stops at the first error. Loaded as `nextcloud`, every table belongs to the wrong
+    account and Nextcloud stays down with "permission denied for table oc_appconfig"."""
 
     def test_the_copy_is_loaded_as_the_account_nextcloud_uses(self):
         # Nextcloud is installed with the container's superuser, and makes its own account.
@@ -151,12 +149,10 @@ def root_only_steps(text):
 
 
 class RootOnlyFolderTests(unittest.TestCase):
-    """1.0 round T1-R1: the by-hand Immich and Nextcloud database restores, followed word for
-    word as the normal user with sudo, stopped at their first command: `cd
-    /srv/nekoserver/compose/immich` said "Permission denied", as did `sha256sum` in the USB
-    drive's nextcloud-database folder and the `< copy` that loads it, and "open it in the file
-    manager" cannot open a folder only root may. Setup makes these folders root's alone, so
-    every step reaches them through sudo."""
+    """The by-hand Immich and Nextcloud database restores work word for word as the normal
+    user with sudo. Setup makes these folders root's alone, so every step (`cd`, `sha256sum`,
+    the `< copy` that loads it) reaches them through sudo, and no step says to open such a
+    folder in the file manager."""
 
     def test_the_folders_the_steps_use_are_roots_alone(self):
         self.assertIn('ensure_directory(compose_dir, 0o700)', (ROOT / 'modules' / 'photos.py').read_text())
@@ -184,11 +180,10 @@ def new_hdd_text(recovery):
 
 
 class AfterALostDriveTests(unittest.TestCase):
-    """1.0 round T1-R14 and T1-final-4: after a whole-server restore or a new HDD, RECOVERY.md
-    has the Nextcloud files uploaded again, and a file uploaded again is a new file to
-    Nextcloud, so the link shared to it is gone although the database copy holds the share.
-    And after a new HDD Jellyfin keeps listing the films lost with it (films are not backed
-    up) until a library scan. Both are said where the reader does that step."""
+    """RECOVERY.md warns where the reader does each step: after a whole-server restore or a
+    new HDD, Nextcloud files uploaded again are new files, so their shared links are gone;
+    and after a new HDD Jellyfin lists the lost films (films are not backed up) until a
+    library scan."""
 
     def test_the_upload_again_says_shared_links_do_not_come_back(self):
         recovery = doc('RECOVERY.md')
@@ -203,28 +198,28 @@ class AfterALostDriveTests(unittest.TestCase):
 
 
 class FirstReadTests(unittest.TestCase):
-    """1.0 round T5-02 to T5-05: what a first-time reader of the README is told matches
-    what setup and install.sh do."""
+    """What a first-time reader of the README is told matches what setup and install.sh do."""
 
     def readme(self):
-        return (ROOT.parent / 'README.md').read_text()
+        # The install manual: the repository's front page is a short overview linking to it.
+        return (ROOT / 'README.md').read_text()
 
     def test_the_no_sudo_passage_covers_arch_too(self):
-        # T5-02: Arch can be installed without sudo too; there it is the wheel group.
+        # Arch can be installed without sudo too; there it is the wheel group.
         before = self.readme().split('## Install')[1].split('```bash')[0]
         for words in ('pacman -S sudo', 'usermod -aG wheel', '%wheel ALL=(ALL:ALL) ALL'):
             self.assertIn(words, before)
 
     def test_ask_nekos_model_is_among_what_stops_setup_after_the_approval(self):
-        # T5-03: with Ask Neko switched on, its model is asked during the run.
+        # With Ask Neko switched on, its model is asked during the run.
         self.assertIn('def ask_model(', (ROOT / 'modules' / 'assistant.py').read_text())
-        stops = self.readme().split('After the approval only these stop it')[1].split(chr(10))[0]
-        self.assertIn('Ask Neko', stops)
+        review = self.readme().split('### Choose apps and review the plan\n', 1)[1].split('\n### ', 1)[0]
+        self.assertRegex(review, r'After you approve[^\n]*choose a model[^\n]*Ask Neko')
 
     def test_the_shared_folders_are_said_to_need_something_to_share(self):
-        # T5-04: with no app, or Nextcloud alone, the shares step shares nothing.
+        # With no app, or Nextcloud alone, the shares step shares nothing.
         self.assertIn('def anything_to_share(', (ROOT / 'modules' / 'samba.py').read_text())
-        for doc in (ROOT.parent / 'README.md', ROOT / 'README.md', ROOT / 'GUIDED-SETUP.md'):
+        for doc in (ROOT / 'README.md', ROOT / 'GUIDED-SETUP.md'):
             said = [
                 line
                 for line in doc.read_text().splitlines()
@@ -235,7 +230,7 @@ class FirstReadTests(unittest.TestCase):
                 self.assertIn('something to share', line, doc)
 
     def test_the_pc_is_said_to_be_intel_or_amd(self):
-        # T5-05: install.sh refuses anything but x86_64 (an ARM board, say).
+        # install.sh refuses anything but x86_64 (an ARM board, say).
         self.assertIn('[[ "$machine" != x86_64 ]]', (ROOT / 'install.sh').read_text())
         need = self.readme().split('## What you need')[1].split(chr(10) + '- ')[1]
         for words in ('64-bit Intel or AMD', 'x86_64', 'ARM'):
@@ -243,8 +238,8 @@ class FirstReadTests(unittest.TestCase):
 
 
 class OptionsTests(unittest.TestCase):
-    """install.sh --help ended "README.md shows when each is needed", and README.md named
-    one of the twelve options."""
+    """install.sh --help says "README.md shows when each is needed", so README.md names
+    every option."""
 
     def options(self):
         return re.findall(r'^\s+(--[a-z-]+)', self.help_text(), re.M)
@@ -276,9 +271,8 @@ class OptionsTests(unittest.TestCase):
 
 class UpdateTimesTests(unittest.TestCase):
     def test_the_readme_says_what_the_monthly_night_does(self):
-        """README.md said the server "updates the apps" on the 1st of each month. Since
-        0.42.0 the monthly check updates nothing; the apps update on a weekly night
-        (MONTHLY-MAINTENANCE.md, and the dashboard's own Help)."""
+        """README.md does not say the monthly check "updates the apps": it updates nothing;
+        the apps update on a weekly night (MONTHLY-MAINTENANCE.md, and the dashboard's Help)."""
         backups = doc('README.md').split('## Backups')[1].split('\n## ')[0]
         self.assertNotIn('then updates the apps', backups)
         self.assertIn('It updates nothing', backups)
@@ -303,8 +297,7 @@ def sections(text):
 
 
 class MessageReferenceTests(unittest.TestCase):
-    """Deep check plan 389: a message that sends the reader to a guide names a guide and a
-    section that are there."""
+    """A message that sends the reader to a guide names a guide and a section that exist."""
 
     def test_every_section_a_message_names_is_in_that_guide(self):
         named = 0
@@ -320,15 +313,15 @@ class MessageReferenceTests(unittest.TestCase):
         self.assertGreater(named, 12)
 
     def test_immich_folders_elsewhere_are_sent_to_the_section_that_says_how_to_move_them(self):
-        """ "Follow STORAGE.md for a verified migration": STORAGE.md had none, only "the
-        verified, stopped-writer migration described in the prior release"."""
+        """ "Follow STORAGE.md for a verified migration" points at a migration STORAGE.md
+        really describes."""
         said = joined((ROOT / 'modules/photos.py').read_text())
         self.assertIn('STORAGE.md, "Where each app keeps your files"', said)
         self.assertNotIn('described in the prior release', doc('STORAGE.md'))
 
     def test_the_password_list_is_named_as_the_recovery_menu_shows_it(self):
-        """The weekly USB copy's log and two guides sent the reader to the recovery menu's
-        "App password list"; the menu has "The list of app passwords"."""
+        """The weekly USB copy's log and the guides name the recovery menu's entry as the menu
+        does: "The list of app passwords"."""
         import recovery_wizard
         from neko_common import SHARED
 
@@ -342,13 +335,14 @@ class MessageReferenceTests(unittest.TestCase):
 
 
 class NeedsTests(unittest.TestCase):
-    """0.52.3 loop (T3L-01): the TV needs Movies and shows (setup leaves it out without it),
-    and no guide that offers the TV said so: a reader who wanted it for games alone found
-    the switch greyed and setup skipping it."""
+    """A guide that offers an extra says what it needs: downloads through a VPN need finding
+    and downloading. Otherwise a reader finds the switch greyed and setup skipping it."""
 
     # The guides that offer each extra that needs another (a card of its own; a switch
     # inside a card needs no words, the card it is in says it).
-    OFFERED_IN = {'tv': ('../README.md', 'GUIDED-SETUP.md', 'TV-SETUP.md')}
+    OFFERED_IN = {
+        'download_vpn': ('DOWNLOAD-VPN.md',),
+    }
 
     def test_a_guide_that_offers_an_extra_says_what_it_needs(self):
         import explanations
@@ -365,7 +359,7 @@ class NeedsTests(unittest.TestCase):
 
 
 class StorageGuideTests(unittest.TestCase):
-    """Deep check plan 378: STORAGE.md read against setup."""
+    """STORAGE.md read against setup."""
 
     def test_the_nas_switch_is_named_as_the_first_page_shows_it(self):
         import explanations
@@ -376,8 +370,8 @@ class StorageGuideTests(unittest.TestCase):
         self.assertNotIn('are in a network storage box (NAS)*', text)
 
     def test_the_disk_linux_runs_from_can_hold_the_apps_and_the_media(self):
-        """STORAGE.md said it "is never offered as the SSD, HDD or USB drive"; since 0.50.0
-        it is, for a PC with one drive (only the USB backup drive must be a drive of its own)."""
+        """STORAGE.md does not say it "is never offered as the SSD, HDD or USB drive": it is,
+        for a PC with one drive (only the USB backup drive must be a drive of its own)."""
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text()
         self.assertIn('the disk Linux runs from\n       Can be the apps drive or the media and backups drive.', printed)
         text = doc('STORAGE.md')
@@ -389,7 +383,7 @@ class StorageGuideTests(unittest.TestCase):
 
 
 class CardGuideTests(unittest.TestCase):
-    """Deep check plan 380: CARD-RECOVERY.md followed on a card (a hand-written one)."""
+    """CARD-RECOVERY.md followed on a card (a hand-written one)."""
 
     def test_verify_is_described_as_it_answers(self):
         """ "It says ok, damaged or missing for each one": a card with nothing wrong gets
@@ -423,11 +417,10 @@ class CardGuideTests(unittest.TestCase):
 
 
 class BeginnerFirstTests(unittest.TestCase):
-    """Deep check plans 381, 383 to 386 and 390: the pages README.md sends a home user to
-    (phone alerts, the outage warning, Nextcloud, this PC's own backups, sleep and logs)
-    began with the administrator's reference ("an OS-local Rust oneshot worker and timer").
-    Each now starts with what it is, what you do and what to do when it stops; the
-    reference is kept, under "For administrators"."""
+    """The pages README.md sends a home user to (phone alerts, the outage warning, Nextcloud,
+    this PC's own backups, sleep and logs) start with what it is, what you do and what to do
+    when it stops. The administrator's reference ("an OS-local Rust oneshot worker and
+    timer") comes after, under "For administrators"."""
 
     PAGES = {
         'NOTIFICATIONS.md': ('## Set it up', '**Send alerts to my phone**'),
@@ -488,10 +481,10 @@ class BeginnerFirstTests(unittest.TestCase):
         self.assertIn('Healthchecks.io (free)', doc('HEARTBEAT.md'))
 
     def test_no_page_says_the_program_comes_ready_made_or_that_updates_skip_new_steps(self):
-        """NOTIFICATIONS.md: "The native executable is included; a Rust compiler is not needed
-        on the server" (setup builds it on the PC, README.md). Three pages: "select the
-        module explicitly when upgrading" (an update adds a release's new steps to the
-        profiles of an older my-config.json: config_checks.merge_profiles)."""
+        """No page says "The native executable is included; a Rust compiler is not needed on
+        the server" (setup builds it on the PC, README.md), or "select the module explicitly
+        when upgrading" (an update adds a release's new steps to the profiles of an older
+        my-config.json: config_checks.merge_profiles)."""
         import config_checks
 
         self.assertTrue(callable(config_checks.merge_profiles))
@@ -510,8 +503,7 @@ class BeginnerFirstTests(unittest.TestCase):
 
 
 class DashboardGuideTests(unittest.TestCase):
-    """Deep check plans 382 and 387: DASHBOARD.md and the dashboard's own Help guides
-    (dashboard/app.js) read against the page."""
+    """DASHBOARD.md and the dashboard's own Help guides (dashboard/app.js) read against the page."""
 
     APP = ROOT / 'dashboard/app.js'
 
@@ -520,7 +512,7 @@ class DashboardGuideTests(unittest.TestCase):
         return re.findall(r":\s*'([^']+)'", listed)
 
     def test_every_page_of_the_dashboard_is_in_the_pages_table(self):
-        """The Updates page (where an app is updated and NekoServer upgraded) was missing."""
+        """The Updates page (where an app is updated and NekoServer upgraded) is described."""
         table = doc('DASHBOARD.md').split('## The pages')[1].split('\n## ')[0]
         pages = self.routes()
         self.assertGreater(len(pages), 10)
@@ -528,17 +520,16 @@ class DashboardGuideTests(unittest.TestCase):
             self.assertIn(f'| **{page}** |', table)
 
     def test_the_system_tab_is_described_as_it_is(self):
-        """ "System: what it will cover (a later release)": the tab shows the waiting Linux
-        updates and whether a restart is needed (system_updates.py); only installing them
-        from the page is for later."""
+        """The System tab is described as it is: it shows the waiting Linux updates and whether
+        a restart is needed (the runtime's system-check); only installing them from the page is for later."""
         text = doc('DASHBOARD.md')
         self.assertNotIn('what it will cover', text)
         self.assertIn("'No package updates waiting.'", self.APP.read_text())
         self.assertIn('whether the computer needs a restart', text)
 
     def test_help_names_the_sensors_package_of_every_linux(self):
-        """Help said to install the "lm_sensors" package: on Debian and Ubuntu that name
-        does not exist (lm-sensors), nor on openSUSE (sensors). DASHBOARD.md has each."""
+        """The sensors package is named for each Linux: "lm_sensors" does not exist on Debian
+        and Ubuntu (lm-sensors) nor on openSUSE (sensors). DASHBOARD.md has each."""
         guides = self.APP.read_text().split('const GUIDES = {')[1].split('\n};')[0]
         lines = [line for line in guides.splitlines() if 'lm_sensors' in line]
         self.assertEqual(len(lines), 2)
@@ -559,7 +550,7 @@ class DashboardGuideTests(unittest.TestCase):
             self.assertIn(command, commands)
 
     def test_help_names_the_switches_of_setups_first_page(self):
-        """ "Set up background notifications with setup" did not say how."""
+        """ "Set up background notifications with setup" says how."""
         import explanations
 
         titles = {row['id']: row['title'] for row in explanations.EXTRAS}
@@ -569,8 +560,8 @@ class DashboardGuideTests(unittest.TestCase):
 
 
 class RestoredSettingsTests(unittest.TestCase):
-    """Deep check plan 389: after restoring app settings the recovery menu says "See
-    APP-BACKUPS.md or HOST-BACKUPS.md for the exact steps", and neither page had them."""
+    """After restoring app settings the recovery menu says "See APP-BACKUPS.md or
+    HOST-BACKUPS.md for the exact steps", so those pages have them."""
 
     def test_the_pages_the_menu_names_have_the_steps(self):
         import recovery_wizard
@@ -642,10 +633,9 @@ class RestoredSettingsTests(unittest.TestCase):
         self.follow_the_steps(on_its_drive=False)
 
     def test_the_steps_put_the_settings_back_with_the_app_on_a_drive_of_its_own(self):
-        """Deep check 791: with Jellyfin installed on a drive of its own, its folder on the
-        SSD is a mount point; `mv` refused it ("Device or resource busy"), and the `cp`
-        after it poured the backup into the present settings: files made since stayed
-        mixed in, and nothing was put aside to go back to."""
+        """With Jellyfin on a drive of its own, its folder on the SSD is a mount point that
+        `mv` refuses ("Device or resource busy"). The guide's steps still put the present
+        settings aside and restore the backup into an empty folder, never mixing the two."""
         self.follow_the_steps(on_its_drive=True)
 
     def test_the_containers_and_folders_of_the_steps_are_the_ones_setup_makes(self):
@@ -658,9 +648,9 @@ class RestoredSettingsTests(unittest.TestCase):
 
 
 class GatewayGuideTests(unittest.TestCase):
-    """Deep check plan 386: README.md says of the browser's certificate warning
-    "GATEWAY.md explains how to trust it"; GATEWAY.md said "Export instructions are in
-    gateway_cert.py --help", and that help had no instructions."""
+    """README.md says of the browser's certificate warning "GATEWAY.md explains how to trust
+    it", so GATEWAY.md has the instructions itself: the export command and the steps for each
+    device, before its part for administrators."""
 
     def test_the_guide_says_what_to_do_about_the_warning(self):
         text = doc('GATEWAY.md')
@@ -684,10 +674,9 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertNotIn('Select the physical home interface', doc('GATEWAY.md'))
 
     def test_a_tv_is_sent_only_where_it_can_go(self):
-        """Deep check 553-555: "if an app refuses the certificate, use its Tailscale address"
-        sent an LG, Samsung or Roku TV owner to a Tailscale app those TVs don't have (their
-        Jellyfin apps can't take the server's certificate either), and casting from the
-        phone, which fails on both addresses, was not mentioned."""
+        """The advice for an app that refuses the certificate fits TVs: LG, Samsung and Roku
+        TVs have no Tailscale app (and their Jellyfin apps can't take the server's
+        certificate), and casting from the phone fails on both addresses."""
         text = doc('GATEWAY.md')
         self.assertLess(text.index('## On a TV'), text.index('## For administrators'))
         part = text.split('## On a TV')[1].split('\n## ')[0]
@@ -699,18 +688,17 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertIn('(GATEWAY.md#on-a-tv)', doc('README.md'))
 
     def test_a_tv_signs_in_without_typing_the_password(self):
-        """Deep check 553: setup makes Jellyfin's password 32 random letters, and a TV app
-        asked for it to be typed with the remote. Jellyfin's Quick Connect (on by default)
-        signs the TV in with a code entered on the phone instead."""
+        """Setup makes Jellyfin's password 32 random letters, too many to type with a remote,
+        so the guide signs a TV in with Jellyfin's Quick Connect (on by default): a code
+        entered on the phone."""
         part = doc('GATEWAY.md').split('## On a TV')[1].split('\n## ')[0]
         self.assertIn('Quick Connect', part)
         self.assertIn('code', part)
 
 
 class ToolHelpTests(unittest.TestCase):
-    """Deep check plan 388: --help of the tools the guides tell a person to run. recover.py
-    listed seven commands and eight options without a word on any of them, acceptance.py
-    --save and --manual, and so on: the reader had to go back to the guide for each."""
+    """--help of the tools the guides tell a person to run says what each command and option
+    does, so the reader need not go back to the guide for each."""
 
     # The tool, and the commands of it that have options of their own.
     TOOLS = {
@@ -723,7 +711,6 @@ class ToolHelpTests(unittest.TestCase):
         'recover.py': ('check', 'checkpoint', 'reattach', 'snapshot', 'restore-test', 'resume', 'install-docker'),
         'neko_restore.py': ('list', 'verify', 'restore', 'where'),
         'upgrade.py': (),
-        'system_updates.py': (),
         'app-recovery.py': (),
         'host-recovery.py': (),
         'monthly-recovery.py': (),
@@ -757,8 +744,7 @@ class ToolHelpTests(unittest.TestCase):
                     self.assertEqual(self.unexplained(self.help_of(tool, *command)), [])
 
     def test_recovery_md_has_a_row_for_every_command_of_recover_py(self):
-        """ "RECOVERY.md explains each command": its table had no row for resume and
-        install-docker."""
+        """ "RECOVERY.md explains each command": its table has a row for every command."""
         import recover
 
         table = doc('RECOVERY.md').split('### What each operation does')[1].split('\n### ')[0]
@@ -775,10 +761,9 @@ class ToolHelpTests(unittest.TestCase):
 
 
 class MirrorThatLostADriveTests(unittest.TestCase):
-    """1.0 round T1-R19: a mirror (mdadm) with a drive missing is started on the drive left
-    about a minute into the start (nekoserver-mirror-start.timer), so the docs say the
-    server starts on it after a restart too, and the rebuild is the mdadm --add steps (1.0.0
-    has no rebuild button)."""
+    """A mirror (mdadm) with a drive missing is started on the drive left about a minute into
+    the start (nekoserver-mirror-start.timer), so the docs say the server starts on it after a
+    restart too, and the rebuild is the mdadm --add steps (there is no rebuild button)."""
 
     def test_recovery_says_the_server_starts_on_the_drive_left_and_how_to_rebuild(self):
         row = doc('RECOVERY.md').split('**A drive of a RAID array failed**')[1].split(chr(10))[0]

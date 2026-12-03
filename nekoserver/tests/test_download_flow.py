@@ -1,4 +1,4 @@
-"""A film from request to the TV (deep checks 691-710), with stand-ins that behave as the
+"""A film from request to the TV, with stand-ins that behave as the
 apps do: what happens to a finished download once Radarr (or Sonarr, Lidarr) has imported it.
 """
 
@@ -108,10 +108,10 @@ class QbittorrentStandIn:
 
 
 class FinishedDownloadsEndTests(unittest.TestCase):
-    """Deep checks 697, 699, 709, 710: with qBittorrent's defaults every download was
-    shared for good, so Radarr never removed it, and its files stayed in the downloads
-    folder: a second copy of every film saved in a folder of the person's, and the space
-    of every film deleted or replaced kept by its hard link. The drive filled up."""
+    """Setup gives qBittorrent a seeding limit. With qBittorrent's defaults every download
+    is shared for good, so Radarr never removes it and its files stay in the downloads
+    folder: a second copy of every film, and the space of every film deleted or replaced
+    kept by its hard link, until the drive fills up."""
 
     def configure(self, preferences, keeps=True):
         qbit = QbittorrentStandIn(preferences, keeps)
@@ -147,6 +147,30 @@ class FinishedDownloadsEndTests(unittest.TestCase):
     def test_the_limits_must_be_kept(self):
         with self.assertRaisesRegex(RuntimeError, 'did not retain'):
             self.configure(QBITTORRENT_DEFAULTS, keeps=False)
+
+
+class NoUpnpTests(unittest.TestCase):
+    """qBittorrent opens no port on the router by itself (UPnP / NAT-PMP, on in its
+    defaults): the one port other peers reach is the peer port setup publishes on purpose."""
+
+    def configure(self, preferences, keeps=True):
+        qbit = QbittorrentStandIn(preferences, keeps)
+        self.addCleanup(qbit.close)
+        qbit_setup.configure('u', 'p', apply=True, categories=('tv', 'movies'), client=qbit.client(), output=print)
+        return qbit
+
+    def test_upnp_is_switched_off(self):
+        qbit = self.configure(dict(QBITTORRENT_DEFAULTS, upnp=True))
+        self.assertIs(qbit.preferences['upnp'], False)
+        self.assertEqual(qbit_setup.no_upnp(qbit.preferences), {})
+
+    def test_off_already_or_not_said_is_left_alone(self):
+        self.assertEqual(qbit_setup.no_upnp({'upnp': False}), {})
+        self.assertEqual(qbit_setup.no_upnp({}), {})
+
+    def test_it_must_be_kept(self):
+        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+            self.configure(dict(QBITTORRENT_DEFAULTS, max_ratio_enabled=True, upnp=True), keeps=False)
 
 
 class JellyfinStandIn:
@@ -234,9 +258,9 @@ class JellyfinStandIn:
 
 
 class JellyfinSeesTheFilmTests(unittest.TestCase):
-    """Deep check 691: Radarr puts the film in /data/movies; Jellyfin listed it only at its
-    next library scan, every 12 hours, as the libraries setup made had real time
-    monitoring off (Jellyfin's default for a library added through its API)."""
+    """Radarr puts the film in /data/movies, and Jellyfin lists it at once: setup's
+    libraries have real time monitoring on (off is Jellyfin's default for a library added
+    through its API, which would wait for the scan every 12 hours)."""
 
     def setUp(self):
         import tempfile
@@ -263,9 +287,9 @@ class JellyfinSeesTheFilmTests(unittest.TestCase):
         return {x['Locations'][0]: x['LibraryOptions'] for x in jellyfin.libraries}
 
     def test_a_library_on_a_network_share_gets_an_hourly_scan_and_no_promise_of_at_once(self):
-        """Review of 0.51.3: on an NFS share, which gives no notice of files another
-        computer puts on the NAS, setup switched real time monitoring on and said new films
-        "appear as soon as they arrive"; Jellyfin's library scan stayed at every 12 hours."""
+        """An NFS share gives no notice of files another computer puts on the NAS, so there
+        setup does not promise new films "appear as soon as they arrive", and Jellyfin's
+        library scan runs every hour instead of every 12 hours."""
         earlier = [
             {
                 'Name': 'Movies',

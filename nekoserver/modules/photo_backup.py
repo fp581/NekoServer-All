@@ -250,9 +250,9 @@ def nas_identity(inventory, uuid):
 
 
 def same_nas_disk(photos, wwn):
-    """A backup drive on a NAS is the NAS disk it was (the 0.46.1 audit: a restored or copied
-    LUN carries the same filesystem UUID). Saved the first time (also for settings from
-    before 0.46.2), and checked by the weekly copy (backup.rs) through the drives file."""
+    """A backup drive on a NAS is the NAS disk it was: a restored or copied LUN carries the
+    same filesystem UUID, so the UUID alone is not enough. Saved the first time (also for
+    older settings that lack it), and checked by the weekly copy (backup.rs) through the drives file."""
     if wwn is None:
         return
     saved = (photos.get('external_backup_network') or {}).get('wwn')
@@ -283,7 +283,7 @@ NO_DRIVE_YET = {
 def the_drive(ctx, opts):
     """(the offline drive's UUID, None), or (None, the step's result) when there is none:
     left out by choice, or not chosen yet. Asked for by name (install.sh --module
-    photo_backup; gate run B4) a drive left out is asked again, and "none for now" again
+    photo_backup) a drive left out is asked again, and "none for now" again
     keeps it left out."""
     left_out = opts.get('external_backup_wanted') is False and not str(opts.get('external_backup_uuid', '')).strip()
     again = left_out and getattr(ctx, 'only', None) == 'photo_backup' and sys.stdin.isatty()
@@ -313,9 +313,8 @@ def chosen_drive(ctx, opts):
     inventory = inventory_now()
     if not eligible(ctx.config, inventory):
         # No drive connected that could be one: nothing to choose, so nothing is asked and
-        # nothing has failed (1.1.0). The step stopped setup here with "did not finish" and
-        # "Retry this step now?", on a server whose owner had just been told, on the page
-        # before, that no drive connected now can be the offline backup.
+        # nothing has failed. The page before has told the owner that no drive connected now
+        # can be the offline backup, so the step must not stop setup with "did not finish".
         ctx.log('Offline backup drive: ' + no_backup_drive(ctx.config, inventory) + '. The weekly copy waits for it.')
         return None
     if select_external(ctx.config, inventory, out_fn=ctx.log) is None:
@@ -451,8 +450,8 @@ def run(ctx):
     check_drive(ctx.config, uuid, fstype)
     if opts.get('external_backup_network') != known and hasattr(ctx, 'persist_config'):
         # The NAS disk's WWN, learned now, is saved in my-config.json at once: a later setup
-        # must compare against it, never take a replacement disk for a first look (the
-        # review of 0.46.3: it was only in memory and in the runtime's drives file).
+        # must compare against it, never take a replacement disk for a first look. Kept only
+        # in memory and in the runtime's drives file, it would be lost.
         ctx.persist_config()
     source = archive_source(ctx.config) if photos else None
     # The photos step makes this folder; when it could not run (Docker failed, say),
@@ -558,8 +557,8 @@ def refresh(config, log, unit=None, timer=None):
         seal_passwords(found.group(1), native_runtime.backup_guard(config), log)
         day, when = schedule(config)
         # Current only when both files are as setup would write them now (the copy, and the
-        # day and time) and the timer is on: a copy switched off while no app was set up,
-        # or a new schedule, stayed as it was (the 0.46.0 review).
+        # day and time) and the timer is on. Otherwise a copy switched off while no app was
+        # set up, or a new schedule, would stay as it was.
         service, timer_text = unit_texts(config, cmd, photos, day, when)
         on = subprocess.run(['systemctl', 'is-enabled', '--quiet', timer.name], check=False, timeout=30)
         if current == service and timer.is_file() and timer.read_text() == timer_text and on.returncode == 0:

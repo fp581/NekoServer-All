@@ -126,10 +126,9 @@ def wanted_settings(root):
 # Jellyfin's own page, in its container. The plugin adds its script to the page as it
 # is sent, but Jellyfin goes on naming the page by the file's date: a browser (or the
 # Jellyfin phone app) that opened Jellyfin before the plugin was there asks "changed
-# since?", is told no (HTTP 304), and keeps the page without the plugin for good, so
-# its search found nothing new (1.0.1, seen with the real apps; the plugin's own advice
-# is Ctrl+F5 on every device). Giving the file today's date makes every device fetch
-# the page once more, with the plugin in it.
+# since?", is told no (HTTP 304), and keeps the page without the plugin for good, so its
+# search finds nothing new (the plugin's own advice is Ctrl+F5 on every device). Giving the
+# file today's date makes every device fetch the page once more, with the plugin in it.
 WEB_PAGE = '/usr/share/jellyfin/web/index.html'
 JELLYFIN_CONTAINER = (
     'label=com.docker.compose.project=neko-jellyfin',
@@ -197,7 +196,7 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
         save_settings(client, endpoint, settings, changes, wanted_values)
         log('jellyfin: search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)')
     if apply:
-        # On every run, not only the one that installs it: a server set up before 1.0.1
-        # has the plugin already, and browsers that still hold the page from before it.
+        # On every run, not only the one that installs it: a server may have the plugin
+        # already, and browsers that still hold the page from before it.
         refresh_page(log)
     return [row(CHECK, 'pass')]

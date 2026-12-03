@@ -2,9 +2,9 @@
 
 Setup stops unless the computer has an x86-64 processor, systemd 247 or newer,
 Python 3.11 or newer, a supported Linux family and no restart left pending by an
-earlier update. Docker Engine is required too; setup installs it when missing. It also
-stops while SELinux is enforcing, which NekoServer is not tested with yet (Fedora has
-it on by default), and says how to try permissive mode and report what it logs.
+earlier update. Docker Engine is required too; setup installs it when missing. SELinux
+may be enforcing on Fedora, RHEL and openSUSE, where setup adds NekoServer's rules
+(selinux_policy.py); on any other family setup stops while it is enforcing.
 Everything else (AppArmor, firewall, desktop) is reported so a beginner can see what
 was found.
 """
@@ -26,16 +26,20 @@ MIN_SYSTEMD = 247  # first release with every unit option NekoServer writes
 # Firewalls that are switched on block Samba and the home gateway until they allow them
 # (ports Docker publishes skip them, which is why the apps listen only on 127.0.0.1).
 FIREWALLS = ('firewalld', 'nftables')
-# Not tested with SELinux yet: Samba, the home gateway (Caddy on ports 8442-8447) and the
-# runtime the services start from the SSD may all be refused, in ways that are hard to see.
+# SELinux enforcing on a family whose SELinux setup has no adapter (host.Family.selinux_packages).
 SELINUX_ENFORCING = (
-    'SELinux is enforcing, and NekoServer has not been tested with SELinux yet (the shared folders, '
-    'the home gateway and the backup jobs may be refused in ways that are hard to see). To try it, '
-    'switch SELinux to permissive: sudo setenforce 0, and SELINUX=permissive in /etc/selinux/config '
-    'so it stays after a restart, then run setup again. Permissive mode only logs what SELinux would '
-    'have refused: please send the output of  sudo ausearch -m AVC -ts recent  with your report, so '
-    'the right rules can be added'
+    'SELinux is enforcing, and NekoServer adds its SELinux rules only on Fedora, RHEL (Rocky, AlmaLinux, '
+    'CentOS Stream) and openSUSE. On this Linux, switch SELinux to permissive: sudo setenforce 0, and '
+    'SELINUX=permissive in /etc/selinux/config so it stays after a restart, then run setup again'
 )
+
+
+def selinux_found(state, family):
+    """What the report says of SELinux: off, permissive or enforcing, and whether setup adds its rules."""
+    found = {'1': 'enforcing', '0': 'permissive'}.get(state, 'off')
+    if found != 'off' and family is not None and family.selinux_packages:
+        found += " (setup adds NekoServer's rules)"
+    return found
 
 
 def firewall_hint(firewalls):
@@ -72,7 +76,7 @@ def firewall_hint(firewalls):
 def memory_gib(root='/'):
     """The memory the apps may use, in GiB (0 when it can't be read): the PC's total, or
     less when this system is a container with a memory limit. /proc/meminfo shows the
-    host's memory there, so a 1 GB container read as 64 GB (deep check 294)."""
+    host's memory there, so a 1 GB container would read as 64 GB."""
     total = 0
     for line in _read(root, '/proc/meminfo').splitlines():
         if line.startswith('MemTotal:'):
@@ -230,8 +234,8 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
         row(
             'selinux',
             'SELinux',
-            {'1': 'enforcing', '0': 'permissive'}.get(selinux, 'off'),
-            selinux != '1',
+            selinux_found(selinux, family),
+            selinux != '1' or (family is not None and bool(family.selinux_packages)),
             True,
             problem=SELINUX_ENFORCING,
         ),
@@ -313,8 +317,7 @@ def upgrade_runs_setup_from(root, journal=None):
     back. The old-release guard must not stop that setup: an upgrade that wrote its unit
     files and then failed leaves the services pointing at the newer runtime, so the
     previous release's folder looks older than the server, and the way back would never
-    run (the review of 0.47.9). A person's own setup run from another folder is still
-    stopped."""
+    run. A person's own setup run from another folder is still stopped."""
     from neko_common import RECOVERY
 
     journal = Path(journal or RECOVERY['upgrade'][0])
@@ -334,8 +337,7 @@ def newer_installed(root=None, version=None, units=None, journal=None):
     """The NekoServer release this server already runs when it is newer than this folder's,
     else None. An upgrade from the dashboard puts the new release on the SSD and sets it up
     from there; the folder you downloaded still holds the old one, so running setup from it
-    again would set the old release up over the new one (seen on a VM upgraded from 0.47.6
-    to 0.47.8). The release running is the newest runtime copy on the SSD
+    again would set the old release up over the new one. The release running is the newest runtime copy on the SSD
     (installer/runtime/v<release>) that an installed service still points at. Not while the
     upgrade tool itself runs this folder's setup (upgrade_runs_setup_from)."""
     import native_runtime

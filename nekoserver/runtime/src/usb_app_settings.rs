@@ -1,8 +1,8 @@
-//! The weekly USB copy's copy of the app settings (1.0.0, row T1-R4). With the SSD and
-//! the HDD both lost, the USB drive brought back the photos, Nextcloud and the password
-//! list, but not the apps' own settings (Jellyfin's users and what was watched, Sonarr,
-//! Radarr, Seerr...): their nightly backups are on the HDD only. The newest finished
-//! nightly app backup now goes onto the USB drive too, after everything else.
+//! The weekly USB copy's copy of the app settings. The apps' own settings (Jellyfin's
+//! users and what was watched, Sonarr, Radarr, Seerr...) are backed up nightly to the HDD
+//! only, so with the SSD and the HDD both lost they would be gone, though the USB drive
+//! brings back the photos, Nextcloud and the password list. So the newest finished nightly
+//! app backup goes onto the USB drive too, after everything else.
 //!
 //! App settings hold the apps' API keys and password hashes, and the USB drive is the
 //! backup that leaves the house. So the copy is sealed for the backup key, as the password

@@ -1,8 +1,7 @@
-"""Gate run B2 (VM2, photos only): the finishing screen's "You can try these" listed the
-TV's picture, sound, controller and Steam, and "Music restore", and it said "Playback
-verification pending", with Movies and Music off and no player installed. The steps that
-are left out finish too, so a finished step was taken for a set-up part. Only the tries for
-what this server has are listed now."""
+"""The finishing screen's "You can try these" lists only the tries for what this server has: steps
+left out finish too, so a finished step is not taken for a part that is set up (a photos-only
+server has no TV picture, sound, controller, Steam or music restore to try, and no playback to
+verify)."""
 
 import json
 import sys
@@ -90,11 +89,12 @@ class FinishTriesTests(unittest.TestCase):
         self.write(('reports', 'tv-setup.json'), {'results': []})
         _, tries = self.tries(with_movies)
         self.assertEqual([t for t in TV_TITLES if any(t in line for line in tries)], TV_TITLES)
-        # Turned down later, or Movies switched off: an old report says nothing.
+        # Turned down later: an old report says nothing.
         _, tries = self.tries({**with_movies, 'tv': {'wanted': False}})
         self.assertFalse([line for line in tries if any(title in line for title in TV_TITLES)])
+        # Steam on your TV needs none of the apps: Movies switched off keeps its tries.
         _, tries = self.tries({**with_movies, 'media_apps': {'photos': True, 'movies': False, 'music': True}})
-        self.assertFalse([line for line in tries if any(title in line for title in TV_TITLES)])
+        self.assertEqual([t for t in TV_TITLES if any(t in line for line in tries)], TV_TITLES)
 
     def test_music_restore_comes_with_music_and_its_backup(self):
         with_music = self.settings(

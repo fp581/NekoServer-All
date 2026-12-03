@@ -38,8 +38,6 @@ from neko_common import (
 DEPENDENCIES = ['dashboard']
 DESCRIPTION = 'Desktop shortcuts for the dashboard, the web browser, Steam and your apps'
 MANAGED = 'X-NekoServer-Managed=true'
-# Before 0.28.7 the TV step could start Steam Big Picture at every login.
-OLD_AUTOSTART = '.config/autostart/nekoserver-steam.desktop'
 # Debian's own Firefox is called firefox-esr there.
 BROWSERS = (
     'firefox',
@@ -80,8 +78,8 @@ def installed_apps(config):
             present = app in services
         else:
             # Immich and Nextcloud have their own folder once set up, and keep it when
-            # switched off: the app must be wanted too, by the rule its own step uses
-            # (review of 0.51.2: a switched-off Nextcloud or Immich kept its shortcut).
+            # switched off: the app must be wanted too, by the rule its own step uses, so
+            # a switched-off Nextcloud or Immich loses its shortcut.
             wanted = immich_wanted(config) if app == 'immich' else nextcloud_enabled(config)
             present = wanted and (data / 'compose' / app / 'compose.yaml').is_file()
         if present:
@@ -167,10 +165,10 @@ def finish_later(config, report, log, run=subprocess.run, own_job=False):
         told_done(config, report)
         if own_job:
             # The job taking itself away (`own_job`) must not stop its own service: that
-            # ended it on the spot, before its files were removed (seen on a real PC: the
-            # job "failed" each time it finished, its units stayed, and the person was
-            # never told that Firefox could be opened again). The timer goes, the files
-            # go, and the service ends by itself as this program does.
+            # would end it on the spot, before its files are removed, so it would show as
+            # "failed", its units would stay, and the person would never be told that
+            # Firefox can be opened again. The timer goes, the files go, and the service
+            # ends by itself as this program does.
             there = [path for path in units if own_unit_file(path)]
             if there:
                 run(
@@ -188,7 +186,7 @@ def finish_later(config, report, log, run=subprocess.run, own_job=False):
 
         remove(units, run, lambda line: None)
         # Taken away while it was at work (setup ran meanwhile), the job ends "failed" in
-        # systemd's list though nothing is wrong (seen on a real server): forgotten there.
+        # systemd's list though nothing is wrong: forgotten there.
         run(['systemctl', 'reset-failed', SIGNIN_SERVICE], check=False, capture_output=True, text=True, timeout=60)
         return False
     data = safe_path(config['data_mount'])
@@ -204,8 +202,8 @@ def finish_later(config, report, log, run=subprocess.run, own_job=False):
 
 def told_done(config, report, tell=None):
     """The person who was asked to close Firefox is told that it can be opened again, by
-    whichever finished the sign-in: the job, or setup run meanwhile (1.1.0, a real PC:
-    setup did it and said nothing, and the person waited with Firefox closed). Once."""
+    whichever finished the sign-in: the job, or setup run meanwhile, so nobody waits with
+    Firefox closed for nothing. Once."""
     stamp = safe_path(Path(config['data_mount']) / browser_signin.ASKED_STAMP)
     signed = bool(report) and bool(report.get('apps')) and 'not_signed_in' not in report['apps'].values()
     if not signed or not stamp.is_file():
@@ -306,9 +304,9 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     # below is not among them: the finishing page says "signed in earlier, not checked now".
     checked = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
     if waited:
-        # Nothing was looked at, so what an earlier run found still stands (1.1.0, seen on a
-        # real PC: setup run with Firefox open marked every app "not signed in" though all
-        # were, and the person was asked to close Firefox once more for nothing).
+        # Nothing was looked at, so what an earlier run found still stands: a run with
+        # Firefox open must not mark every app "not signed in" and ask the person to close
+        # Firefox once more for nothing.
         earlier = signed_in_before(ctx.config, user)
         results = {app: ('already' if app in earlier else result) for app, result in results.items()}
     done = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
@@ -387,9 +385,11 @@ def run(ctx):
     except (KeyError, RuntimeError) as exc:
         ctx.log(f'Desktop shortcuts skipped ({exc}); every app also opens in any browser')
         return {'status': 'unavailable', 'reason': 'No desktop user on this server'}
-    old = safe_path(home / OLD_AUTOSTART)
-    if old.is_file() and ours(old):
-        old.unlink()
+    # Steam starts in Big Picture at login only when the TV step was asked for it
+    # (tv.big_picture); otherwise NekoServer's own autostart entry is taken away.
+    autostart = safe_path(home / tv.AUTOSTART)
+    if not tv.big_picture_on(ctx.config) and autostart.is_file() and ours(autostart):
+        autostart.unlink()
         ctx.log('Desktop: Steam Big Picture no longer opens by itself at login')
     files = shortcuts(ctx.config)
     folders = [home / '.local/share/applications']
@@ -407,7 +407,7 @@ def run(ctx):
         taken += [app for app in retire(folder, files) if app not in taken]
         for name, text in files.items():
             place(folder / name, text, user, home, ctx.log)
-    # Said once per app, though its shortcut is in the menu and on the Desktop (sweep J05).
+    # Said once per app, though its shortcut is in the menu and on the Desktop.
     for app in taken:
         ctx.log(f'Desktop: took away the {APPS[app][0]} shortcut (it is switched off in setup)')
     report = sign_browser_in(ctx, user, home)

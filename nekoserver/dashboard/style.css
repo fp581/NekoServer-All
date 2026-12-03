@@ -586,7 +586,7 @@ h1 {
     0 18px 40px -18px #000a,
     inset 0 1px 0 #fff6;
 }
-/* A page's cat (the cat placement package): a 128px stage at the end of its heading
+/* A page's cat: a 128px stage at the end of its heading
  * (168px for the pounce and its yarn), the curious cats at the start, looking in at
  * the apps and the guides. The artwork stays centred and inside its own box. */
 .cat-box.panel-cat {
@@ -1555,7 +1555,7 @@ p.fan-now {
   flex-wrap: wrap;
   margin-top: 4px;
 }
-/* 1.1.0: the picked curve point, several temperatures per curve, groups and the fan list. */
+/* Fan curves: the picked curve point, several temperatures per curve, groups and the fan list. */
 .curve .handle.selected {
   fill: var(--purple);
 }
@@ -1970,7 +1970,7 @@ body.tv {
   font-weight: 600;
 }
 /* A greyed-out item's note says why and what to do ("run setup again"): only its label is
- * dimmed, so the note stays readable (dimmed with it, it measured 2.3:1 in Lamplight). */
+ * dimmed, so the note stays readable (dimmed with it, it would read at only 2.3:1 in Lamplight). */
 .menu-item:disabled {
   opacity: 1;
 }
@@ -2112,8 +2112,8 @@ body.tv {
   flex-shrink: 0;
 }
 /* a choice with its (i): the choice, then a small button that opens what it means. The box
-   is placed under the whole row, never wider than it: beside the small (i) it ran out of
-   a phone's window on one side or the other. */
+   is placed under the whole row, never wider than it: beside the small (i) it would run out
+   of a phone's window on one side or the other. */
 .media-way {
   position: relative;
   display: flex;
@@ -2664,8 +2664,7 @@ body.tv {
   }
 }
 /* A phone at 200% zoom (about 195 px): a page's cat goes above its title and a card's
- * badge under the card's title, so no words are pushed out sideways (deep check 170: the
- * page scrolled sideways, up to 281 px wide). */
+ * badge under the card's title, so the page never scrolls sideways. */
 @media (max-width: 300px) {
   .section-head.with-cat,
   .section-head.with-cat[data-cat='processes'],
@@ -2780,7 +2779,7 @@ body.tv {
 .ask-bug .button {
   justify-self: start;
 }
-/* ---------- Themes (1.1.0): each theme as a card with a small picture of it, dark and
+/* ---------- Themes: each theme as a card with a small picture of it, dark and
  * light. A picture takes its theme's colours from theme.css ([data-neko-preview]) and
  * its scheme from its own color-scheme, so it shows the theme whatever the page wears. */
 .theme-cards {

@@ -11,6 +11,7 @@ use super::client;
 use super::host;
 use super::invite::Invite;
 use super::kit;
+use super::library;
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
@@ -22,13 +23,13 @@ const MOST_FOLDERS: usize = 50;
 const FASTEST_MBPS: f64 = 10_000.0;
 
 /// The answer to op `op` of the page (the PIN is already checked). `cfg`: the
-/// dashboard's settings; their "nest" block is the Family Nest's own settings.
+/// dashboard's settings; their "nest" block is the Family Nest's own settings, and their
+/// "library" block the family library's (both written by setup).
 pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     let settings = &cfg["nest"];
     // No settings at all: the switch is on (the page is shown only then), but setup's
-    // Family Nest step has not run to its end yet. It waits for Tailscale, so a server
-    // that left the sign-in for later was told "switched off ... switch it on", about a
-    // switch that was on (seen on a fresh 2.0.0-beta install).
+    // Family Nest step has not run to its end yet, because it waits for Tailscale. So the
+    // page must not say "switched off ... switch it on" about a switch that is on.
     if settings.as_object().map(|s| s.is_empty()).unwrap_or(true) {
         return refuse("Family Nest is switched on, but setup has not finished setting it up: it waits for Tailscale. Sign this server in to Tailscale, then run  sudo bash install.sh  again.");
     }
@@ -39,10 +40,33 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         Ok(place) if common::mounted(place.folder.parent().unwrap_or(Path::new("/"))) => place,
         _ => return refuse("The app SSD is not connected, so Family Nest can't be changed now."),
     };
+    // Which nest a request of this home's side is for: "" the first; "new" (pairing with
+    // one more) the next free one; another nest's id.
+    let nest = match (op, request["nest"].as_str().unwrap_or("")) {
+        ("nest_pair", "new") => match (2..=super::MOST_NESTS)
+            .map(|n| format!("n{n}"))
+            .find(|id| !place.for_nest(id).pairing_file().exists())
+        {
+            Some(id) => id,
+            None => {
+                return refuse(&format!(
+                    "This server backs up to {} nests already, the most it can",
+                    super::MOST_NESTS
+                ))
+            }
+        },
+        (_, word) => match super::nest_id(word) {
+            Some(id) => id,
+            None => return refuse("Not one of this server's nests"),
+        },
+    };
+    for id in place.nests() {
+        settle_cut_off_jobs(&place.for_nest(&id));
+    }
+    let place = place.for_nest(&nest);
     if let Err(e) = place.prepare() {
         return refuse(&e.to_string());
     }
-    settle_cut_off_jobs(&place);
     let done = match op {
         "nest_state" => Ok(state(&place)),
         "nest_slot_create" => slot_create(&place, request),
@@ -61,6 +85,18 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_kit_drives" => kit_drives(cfg),
         "nest_kit_save" => kit_save(&place, cfg, request),
         "nest_kit_text" => kit_text(&place),
+        "nest_machine_sign_in" => machine_sign_in(&place),
+        "nest_browse" => browse(&place, request),
+        "nest_forget" => forget(&place),
+        // The family library: setup's list of what its
+        // Tailscale machine passes through is in the "library" block.
+        "nest_library" => library::state(&place, &cfg["library"]),
+        "nest_library_sign_in" => library::sign_in(&place, &cfg["library"]),
+        "nest_library_add" => library::add(&place, &cfg["library"], request),
+        "nest_library_change" => library::change(&place, &cfg["library"], request),
+        "nest_library_remove" => library::remove(&place, &cfg["library"], request),
+        "nest_library_find" => library::find(&place, &cfg["library"], request),
+        "nest_library_mark" => library::mark(&place, &cfg["library"], request),
         _ => return refuse("Request not supported"),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
@@ -75,8 +111,12 @@ fn ok(message: &str) -> Value {
 }
 
 /// Start the job `job` (nekoserver-nest@<job>.service), without waiting for it.
-fn start(_place: &Place, job: &str, message: &str) -> Result<Value> {
-    let unit = format!("{}{job}.service", super::fact("unit"));
+fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
+    // A job for another nest than the first names it: nekoserver-nest@backup.n2.service.
+    let unit = match place.nest.as_str() {
+        "" => format!("{}{job}.service", super::fact("unit")),
+        id => format!("{}{job}.{id}.service", super::fact("unit")),
+    };
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 {
         0 => Ok(ok(message)),
         _ => Err(Error::new(
@@ -86,15 +126,17 @@ fn start(_place: &Place, job: &str, message: &str) -> Result<Value> {
 }
 
 /// A job's "running" mark whose job is no longer at work, written "stopped". The page
-/// writes the mark before it starts the job, and only the job cleared it: when the job
-/// never started, or a restart cut it off, the page showed it at work for good and
-/// refused every new restore, slot change, kit save or connection test ("A restore is
-/// running already"). A mark younger than a minute is left: its job may be starting.
+/// writes the mark before it starts the job, and only the job clears it: when the job
+/// never starts, or a restart cuts it off, the page would otherwise show it at work for
+/// good and refuse every new restore, slot change, kit save or connection test ("A
+/// restore is running already"). A mark younger than a minute is left: its job may be
+/// starting.
 fn settle_cut_off_jobs(place: &Place) {
     let marks = [
         (place.client_file("restore.json"), "restore"),
         (place.client_file("kit-result.json"), "kit"),
         (place.client_file("check.json"), "check"),
+        (place.client_file("browse.json"), "browse"),
         (place.host_file("slot-result.json"), "slot"),
     ];
     for (file, job) in marks {
@@ -119,9 +161,8 @@ fn settle_cut_off_jobs(place: &Place) {
     }
 }
 
-/// The restore points asked for: marked on the list (kept as it was) so the page follows
-/// the job, which may take minutes over a slow relay; the page stopped looking after a
-/// minute and never showed a list that came later.
+/// The restore points asked for: marked on the list (kept as it was) so the page keeps
+/// following the job, which may take minutes over a slow relay, until the list comes.
 fn asking_for_snapshots(place: &Place) -> Result<Value> {
     let mut listed = read(&place.client_file("snapshots.json"));
     listed["asking_at"] = json!(super::now());
@@ -133,11 +174,54 @@ fn asking_for_snapshots(place: &Place) -> Result<Value> {
     )
 }
 
+/// "Look inside" a restore point: one folder of it, for bringing back one file. The
+/// answer is written by the browse job (client::browse) and shown by the page.
+fn browse(place: &Place, request: &Value) -> Result<Value> {
+    let snapshot = request["snapshot"].as_str().unwrap_or("");
+    let path = client::browse_path(request["path"].as_str().unwrap_or(""));
+    let Some(path) =
+        path.filter(|_| !snapshot.is_empty() && snapshot.bytes().all(|c| c.is_ascii_hexdigit()))
+    else {
+        return Err(Error::new("Choose a restore point and a folder"));
+    };
+    write(
+        &place.client_file("browse-request.json"),
+        &json!({"snapshot": snapshot, "path": path}),
+    )?;
+    write(
+        &place.client_file("browse.json"),
+        &json!({"running": true, "at": super::now(), "snapshot": snapshot, "path": path}),
+    )?;
+    start(place, "browse", "Looking inside the restore point.")
+}
+
 /// Whether the Family Nest job `job` is starting or at work.
 fn job_at_work(job: &str) -> bool {
     let unit = format!("{}{job}.service", super::fact("unit"));
     let (_, said) = common::probe(&["systemctl", "is-active", &unit], 10);
     matches!(said.trim(), "active" | "activating" | "reloading")
+}
+
+/// "Sign the nest in to Tailscale": the nest machine asks Tailscale for a sign-in link,
+/// which the page then shows (machine::status). Nothing to do once it is signed in.
+fn machine_sign_in(place: &Place) -> Result<Value> {
+    if !place.host_enabled() {
+        return Err(Error::new("This server does not keep family backups"));
+    }
+    if super::machine::NEST.status()["state"] != "on" {
+        super::machine::NEST
+            .ask_sign_in(place.settings["host"]["host_name"].as_str().unwrap_or(""))?;
+    }
+    Ok(state(place))
+}
+
+/// The address a slot's family member reaches: the nest machine's for a slot invited
+/// there (its access rule names it), else this server's own.
+fn slot_address(slot: &Value, server: &str, machine: &Value) -> String {
+    match machine["address"].as_str() {
+        Some(nest) if slot["own_machine"] == true && machine["state"] == "on" => nest.to_string(),
+        _ => server.to_string(),
+    }
 }
 
 /// Everything the page shows.
@@ -146,6 +230,8 @@ pub fn state(place: &Place) -> Value {
         let address = place.settings["host"]["address"].as_str().unwrap_or("");
         let port = super::port();
         let maintenance = read(&place.host_file("maintenance.json"));
+        // Asked once: it is a `docker exec`.
+        let machine = super::machine::NEST.status();
         let slots: Vec<Value> = host::slots(place)
             .into_iter()
             .map(|slot| {
@@ -154,29 +240,57 @@ pub fn state(place: &Place) -> Value {
                     "id": id, "name": slot["name"], "quota_gb": slot["quota_gb"], "login": slot["login"],
                     "created": slot["created"], "retention": slot["retention"],
                     "usage": host::usage(place, &id),
+                    "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
                     "invite_waiting": host::invite_file(place, &id).exists(),
-                    "policy": host::policy(slot["login"].as_str().unwrap_or(""), address, port),
+                    "own_machine": slot["own_machine"] == true,
+                    "policy": host::policy(slot["login"].as_str().unwrap_or(""), &slot_address(&slot, address, &machine), port),
                 })
             })
             .collect();
         let settings = host::host_settings(place);
         // The most GB a new slot (or a slot made bigger) may take now: the media drive's free
-        // room less the 2 GB host.rs keeps spare. The page suggested 200 GB, and 100 GB more,
-        // on a 60 GB drive (a test nest), sizes the nest then refused.
+        // room less the 2 GB host.rs keeps spare, so the page never suggests a size the
+        // nest would refuse.
         let images = &place.images;
         let room_gb = host::room(images)
             .or_else(|_| host::room(images.parent().unwrap_or(images)))
             .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
             .ok();
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
+            "late_after": host::LATE_AFTER,
+            // The nest's own Tailscale machine: shared with a family member, it lets them
+            // reach the backup service only.
+            "machine": machine,
             "room_gb": room_gb,
             "address_changed": read(&place.host_file("address.json"))["now"],
             "household": settings["household"], "maintenance_time": settings["maintenance_time"],
             "slots": slots, "slot_result": read(&place.host_file("slot-result.json"))})
     });
-    let client = place.client_enabled().then(|| match client::paired(place) {
+    let client = place.client_enabled().then(|| client_state(place));
+    // The nests added after the first, each as the first is.
+    let more: Vec<Value> = if place.client_enabled() {
+        place
+            .nests()
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                let mut state = client_state(&place.for_nest(&id));
+                state["id"] = json!(id);
+                state
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    json!({"ok": true, "host": host, "client": client, "more_nests": more,
+        "most_nests": super::MOST_NESTS})
+}
+
+/// One nest this home backs up to, as the page shows it.
+fn client_state(place: &Place) -> Value {
+    match client::paired(place) {
         None => json!({"paired": false}),
         Some(invite) => json!({
             "paired": true,
@@ -184,13 +298,13 @@ pub fn state(place: &Place) -> Value {
             "settings": read(&place.client_file("settings.json")),
             "status": read(&place.client_file("status.json")),
             "check": read(&place.client_file("check.json")),
+            "browse": read(&place.client_file("browse.json")),
             "snapshots": read(&place.client_file("snapshots.json")),
             "restore": read(&place.client_file("restore.json")),
             "kit": read(&place.client_file("kit.json")),
             "kit_result": read(&place.client_file("kit-result.json")),
         }),
-    });
-    json!({"ok": true, "host": host, "client": client})
+    }
 }
 
 fn slot_create(place: &Place, request: &Value) -> Result<Value> {
@@ -338,6 +452,23 @@ fn preview(place: &Place, request: &Value) -> Result<Value> {
     start(place, "preview", "Making the dry run.")
 }
 
+/// "Stop backing up to this nest", for a nest added after the first: its pairing and
+/// this server's notes of it go; the backups at the nest stay there until its owner
+/// removes the slot. The first nest is changed by pairing again.
+fn forget(place: &Place) -> Result<Value> {
+    if place.nest.is_empty() {
+        return Err(Error::new(
+            "This is the first nest: pair with another invite to change it",
+        ));
+    }
+    let _lock = common::lock(&place.client_file("backup.lock")).map_err(|_| {
+        Error::new("A backup to this nest is at work; try again when it has finished")
+    })?;
+    let _ = std::fs::remove_file(place.pairing_file());
+    let _ = std::fs::remove_dir_all(place.client());
+    Ok(ok("This server no longer backs up to that nest. Its backups there stay until its owner removes the slot."))
+}
+
 fn pair(place: &Place, request: &Value) -> Result<Value> {
     paired_with(place, request["invite"].as_str().unwrap_or(""))?;
     start_check(place)?;
@@ -361,7 +492,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ));
     }
     let invite = Invite::from_text(text)?;
-    common::atomic_json(&place.private().join("client.json"), &invite.to_value())?;
+    common::atomic_json(&place.pairing_file(), &invite.to_value())?;
     let mut settings = read(&place.client_file("settings.json"));
     if settings["time"].is_null() {
         settings["time"] = json!("02:00");
@@ -406,8 +537,8 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
             named()
         ))
     })?;
-    // The folders a restore refuses too (client::system_folder): chosen here, one of them
-    // in a backup made the whole restore on a new server refuse (/root/Documents beside the
+    // The folders a restore refuses too (client::system_folder): one of them in a backup
+    // would make the whole restore on a new server refuse (/root/Documents beside the
     // photos, say). /tmp is never backed up either.
     if path.starts_with("/tmp") || client::system_folder(&path) {
         return Err(Error::new(&format!(
@@ -416,8 +547,8 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
         )));
     }
     // Inside the nest's own folders, or a folder that holds them (the media drive's top
-    // folder holds the families' slot images: chosen on a server that is a nest too, other
-    // families' backups, hundreds of GB, were sent into this home's slot).
+    // folder holds the families' slot images: chosen on a server that is a nest too, it
+    // would send other families' backups, hundreds of GB, into this home's slot).
     let nest_own = [&place.folder, &place.mounts, &place.images];
     if path == Path::new("/")
         || nest_own
@@ -479,7 +610,7 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
         }
         if size != invite.quota_gb {
             invite.quota_gb = size;
-            common::atomic_json(&place.private().join("client.json"), &invite.to_value())?;
+            common::atomic_json(&place.pairing_file(), &invite.to_value())?;
         }
     }
     Ok(ok("Saved."))
@@ -536,12 +667,10 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     )
 }
 
-/// The USB keys plugged in that the Recovery Kit may be saved on: removable, mounted,
-/// not one of NekoServer's own drives.
 /// The USB keys a Recovery Kit can be saved on: plugged in, with a filesystem, mounted or
-/// not. Only mounted ones were listed, and a server without a desktop mounts nothing by
-/// itself, so a key plugged into one was never offered ("No USB key is plugged in and
-/// mounted", on a test server). The kit job mounts one that is not (kit_requested).
+/// not, and not one of NekoServer's own drives. Unmounted keys count because a server
+/// without a desktop mounts nothing by itself; the kit job mounts one that is not
+/// (kit_requested).
 fn kit_drives(cfg: &Value) -> Result<Value> {
     let drives: Vec<Value> = usable_keys(cfg)?
         .into_iter()

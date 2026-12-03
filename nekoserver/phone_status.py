@@ -1,4 +1,4 @@
-"""The status rows of the "connect your phone" page (wizard specification P08): what setup
+"""The status rows of the "connect your phone" page: what setup
 can check by itself about Tailscale, the private HTTPS addresses, a phone and each app.
 
 Every check gives a row: {'id', 'status', 'reason', 'next'} and, for some, more fields.
@@ -425,7 +425,7 @@ def app_row(more, login_reason, answer):
 
 
 def route_may_open(app_row):
-    """T19: an app's address may be switched on only when its login check passed."""
+    """An app's address may be switched on only when its login check passed."""
     return app_row.get('login') == PASS
 
 
@@ -500,7 +500,7 @@ def remembered(config, addresses):
     """The rows kept from the last check that still stand on the same addresses, by id:
     what the page shows when it is opened again, before anything is checked (each has
     'checked_at'). A row whose addresses changed since is left out: that one has to be
-    checked again, the others do not (T23)."""
+    checked again, the others do not."""
     rows = _saved(config).get('rows')
     found = {}
     for row_id, old in (rows if isinstance(rows, dict) else {}).items():

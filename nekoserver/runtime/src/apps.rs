@@ -196,8 +196,8 @@ fn shared_lock(config: &Path) -> Result<PathBuf> {
     Ok(data.join("installer/recovery.lock"))
 }
 
-/// Said when a restart is refused for a drive: any drive of the settings, an Extra drive
-/// too (it named only the app drive and the media drive).
+/// Said when a restart is refused for a drive. It names no particular drive, because
+/// any drive of the settings can be the missing one, an Extra drive too.
 const DRIVE_NOT_THERE: &str = "A drive in your settings isn't connected, or another drive is in its place, so nothing was restarted. Server health shows which one.";
 
 pub struct Restart<'a> {
@@ -365,8 +365,7 @@ fn containers(app: &str) -> Result<BTreeMap<String, String>> {
     Ok(found)
 }
 /// Said when the docker program could not be run at all (not installed, not executable)
-/// or hung past its time: a restart said "Filesystem or process operation failed:
-/// Permission denied (os error 13)" before (deep check 161, Docker away).
+/// or hung past its time, in plain words instead of a raw operating-system error.
 const NO_DOCKER: &str = "Docker can't be run on this server or did not answer in time. Check Server health → Starts by itself, or run setup again (it installs Docker)";
 /// The docker program with `args`: its exit code and output.
 fn docker_run(args: &[&str], timeout: u64) -> Result<(i32, String)> {
@@ -517,8 +516,8 @@ impl Host {
     }
     /// The desktop app the process belongs to, when it also runs as that desktop's own
     /// user: a program started with sudo from the app (setup from a terminal, a system
-    /// update) stays in its group but runs as root, and is never closed from here (the
-    /// audit of 0.46.2: Force close killed them).
+    /// update) stays in its group but runs as root, and is never closed from here, so
+    /// Force close cannot kill it halfway.
     fn own_desktop(&self, pid: u32) -> Option<live::Desktop> {
         let desktop = self.desktop(pid)?;
         let status = fs::read_to_string(self.proc.join(format!("{pid}/status"))).ok()?;
@@ -657,8 +656,8 @@ impl Close<'_> {
 
 #[cfg(test)]
 mod tests {
-    /// Deep check 161 (Docker's program not runnable, the dashboard's Restart pressed): the
-    /// result said "Filesystem or process operation failed: Permission denied (os error 13)".
+    /// When Docker's program cannot be run, a restart says so in plain words, not as a raw
+    /// "Permission denied (os error 13)".
     #[test]
     fn docker_that_cant_be_run_is_said_in_plain_words() {
         let dir = std::env::temp_dir().join(format!("neko-no-docker-{}", std::process::id()));
@@ -988,8 +987,8 @@ mod tests {
 
     #[test]
     fn a_program_started_with_sudo_from_the_app_is_never_closed() {
-        // The audit of 0.46.2: setup or a system update started with sudo in Konsole sits
-        // in Konsole's group, and Force close killed it.
+        // Setup or a system update started with sudo in Konsole sits in Konsole's group,
+        // but runs as root: Force close must leave it running.
         let desk = Desk::new("sudo", "app-org.kde.konsole-88bb.scope");
         let mut mine = std::process::Command::new("sleep")
             .arg("30")

@@ -170,7 +170,7 @@ class StreamyfinTests(unittest.TestCase):
 
 
 class ExtrasSaidTests(unittest.TestCase):
-    """1.0.1: a search plugin that is not on was a line of a report nobody was shown."""
+    """A search plugin that is not on is said where the person sees it, not only in a report."""
 
     def test_an_extra_that_is_not_on_is_said_with_why(self):
         said = []
@@ -209,7 +209,7 @@ class ExtrasSaidTests(unittest.TestCase):
         ):
             rows = onboarding.extras_without_a_terminal(ctx, {})
         search.assert_called_once_with(client, '/nonexistent', True, True)
-        streaming.assert_called_once_with(client, '/nonexistent', True, True)  # P2P Stream too (1.2.0)
+        streaming.assert_called_once_with(client, '/nonexistent', True, True)  # P2P Stream too
         self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin', 'b'])
         self.assertTrue(client.closed)
 

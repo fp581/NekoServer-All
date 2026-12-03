@@ -1,7 +1,7 @@
 """Is what a finished step made still there? For "Continue unfinished setup" and
 "Retry this step", which skip a step whose last run finished: its saved "success" is only
-a note of what was true then. A container stopped since, or a drive no longer mounted,
-was not noticed until the finishing page.
+a note of what was true then. Without a look, a container stopped since, or a drive no
+longer mounted, would go unnoticed until the finishing page.
 
 `CHECKS` is the one table: for each step with a quick look, what it looks at. Every
 look only reads (a command that shows, a file, a sign-in that changes nothing), gives up
@@ -13,7 +13,7 @@ within seconds, and ends in one of three answers:
     unknown  could not look (a tool missing, not run as root, no answer in time). Never
              a reason to redo work or to mark a step failed: the saved result stands.
 
-A step not in `CHECKS` is trusted as before; `TRUSTED` says why for each one. What a
+A step not in `CHECKS` is trusted: its saved result stands; `TRUSTED` says why for each one. What a
 person confirmed (the phone, the TV, a playback) cannot be checked by a program and stays
 "confirmed by you earlier".
 """
@@ -247,7 +247,7 @@ CHECKS = {
     'accounts': (logins, 'No account is made again and no password is changed.'),
 }
 
-# The steps whose saved result is trusted, as before: no quick look that only reads can
+# The steps whose saved result is trusted: no quick look that only reads can
 # tell whether what they made is still right. (Those that depend on a step that is gone
 # are set up again with it all the same.)
 TRUSTED = {
@@ -276,6 +276,7 @@ TRUSTED = {
     'maintenance': OWN_REPORT,
     'backup_cards': 'cards printed or saved by you',
     'family_nest': 'its own jobs check their state each time they run',
+    'family_library': 'the dashboard\'s Family Nest page looks at its machine each time it is opened',
 }
 
 

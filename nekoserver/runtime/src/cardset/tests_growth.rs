@@ -1,5 +1,4 @@
-//! 0.52.0: how the inventory snapshots on a card grow (decision doc
-//! card-inventory-growth.md, both options): a new snapshot only when the catalogue
+//! How the inventory snapshots on a card grow: a new snapshot only when the catalogue
 //! changed since the last one on that card, and only the newest few kept, removed
 //! through staging/. A removal cut off at any step leaves a readable card.
 use super::commit;
@@ -128,7 +127,7 @@ fn a_catalogue_made_before_the_change_counter_gets_it() {
     let s = Scratch::new("grow-old");
     let path = s.path.join("catalogue.db");
     drop(Store::open(&path).unwrap());
-    // As 0.51 made it: no triggers, no counter, no marks.
+    // An older catalogue: no triggers, no counter, no marks.
     let conn = rusqlite::Connection::open(&path).unwrap();
     let triggers: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")

@@ -36,7 +36,7 @@ class Prowlarr:
     def __init__(self, guarded=(), proxies=(), sources=(), failing=(), stubborn=()):
         self.guarded, self.proxies, self.sources = set(guarded), list(proxies), [dict(s) for s in sources]
         self.failing, self.tags, self.calls = set(failing), [], []
-        # Sites Cloudflare turns away through Byparr too (it did on GitHub's computers).
+        # Sites Cloudflare turns away through Byparr too (it does from some networks).
         self.stubborn = set(stubborn)
 
     def through_byparr(self, entry):
@@ -93,8 +93,8 @@ class NewSourceTests(unittest.TestCase):
         self.assertIn({'name': 'host', 'value': 'http://byparr:8191/'}, proxy['fields'])
 
     def test_one_cloudflare_turns_away_through_byparr_too_is_added_all_the_same(self):
-        # The real-apps run of 2026-11-29: on GitHub's computers Cloudflare refused 1337x,
-        # EZTV and The Pirate Bay through Byparr too, and they were left to be added by hand.
+        # Cloudflare may refuse a site through Byparr too (1337x, EZTV, The Pirate Bay from
+        # some networks): it is still added, not left to be added by hand.
         prowlarr = Prowlarr(guarded={'EZTV'}, stubborn={'EZTV'})
         with mock.patch.object(connect, 'request', prowlarr), quiet():
             made = connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
@@ -105,8 +105,8 @@ class NewSourceTests(unittest.TestCase):
         self.assertIn(('POST', '/indexerproxy?forceSave=true'), prowlarr.calls)
 
     def test_a_site_prowlarr_sent_to_byparr_by_itself_is_added_all_the_same(self):
-        # The Pirate Bay in the real-apps run of 2026-11-29: refused at once with
-        # "Empty cookies returned by FlareSolverr", and left to be added by hand.
+        # A site refused at once with "Empty cookies returned by FlareSolverr" (The Pirate
+        # Bay, say) is still added, not left to be added by hand.
         prowlarr = Prowlarr(stubborn={'The Pirate Bay'})
         with mock.patch.object(connect, 'request', prowlarr), quiet():
             made = connect.created_indexer({'name': 'The Pirate Bay', 'tags': []}, 'The Pirate Bay', 'k')
@@ -218,8 +218,8 @@ class EarlierSourceTests(unittest.TestCase):
         self.assertEqual(prowlarr.proxies, [])
 
     def test_an_upgrade_tries_each_earlier_source_once(self):
-        # 1.1.0, the user's server: sites added by hand that had not failed a search yet
-        # were never tried, and Cloudflare still turned them away after the upgrade.
+        # Sites added by hand that have not failed a search yet are tried once at an upgrade,
+        # so one Cloudflare turns away gets the proxy's tag too.
         sources = [{'id': 1, 'name': '1337x', 'tags': []}, {'id': 2, 'name': 'YTS', 'tags': []}]
         prowlarr = Prowlarr(guarded={'1337x'}, sources=sources, failing=())
         with tempfile.TemporaryDirectory() as root:
@@ -253,7 +253,8 @@ class ComposeTests(unittest.TestCase):
         self.assertIn('image: ghcr.io/thephaseless/byparr:latest', byparr)
         self.assertNotIn('ports:', byparr)
         self.assertIn('no-new-privileges:true', byparr)
-        self.assertIn('- neko-media', byparr)
+        # Not on the apps' shared network: only Prowlarr, on a network of their own, reaches it.
+        self.assertNotIn('- neko-media', byparr)
 
     def test_byparr_says_it_is_healthy_soon_after_a_start(self):
         # Its image looks every 15 minutes: the monthly check and the update night, which

@@ -90,13 +90,12 @@ def waiting_link():
 
 
 def login_targets():
-    # The link comes from Tailscale's control server, which can take a while on the
-    # first contact (3 s was too short, and 15 s was once a second too short on the
-    # test VM). Bound the wait; the daemon retains the approval flow after this CLI
-    # exits, so when the CLI gave up first, its status still carries the link.
-    # A link Tailscale already holds is used as it is: asked for again with `tailscale up`
-    # on every "Not yet", the person waited up to 45 seconds each time with nothing on the
-    # screen, and what they typed meanwhile was lost (1.1.0, seen in a first install).
+    # The link comes from Tailscale's control server, which can be slow on first contact,
+    # so the wait is generous but bounded. The daemon keeps the sign-in going after this
+    # command exits, so when the command gives up first, its status still has the link.
+    # A link Tailscale already holds is reused: running `tailscale up` again on every
+    # "Not yet" would leave the person waiting up to 45 seconds with nothing on screen,
+    # and lose what they typed meanwhile.
     url = waiting_link()
     if not url:
         result = subprocess.run(

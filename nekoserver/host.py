@@ -33,12 +33,12 @@ from neko_common import atomic_write, stop_on_hangup
 
 OS_RELEASE = '/etc/os-release'
 # Every system package the apps need outside their containers, by NekoServer's names.
+# Samba and Caddy are installed by their own steps, only when shared folders or the home
+# gateway are wanted (modules/samba.py, gateway_tools.caddy_account).
 APP_PACKAGES = (
     'docker',
     'docker-compose',
     'tailscale',
-    'caddy',
-    'samba',
     'hdparm',
     'smartmontools',
     'qrencode',
@@ -72,114 +72,6 @@ def os_release(path=OS_RELEASE):
 
 def _words(release, key):
     return release.get(key, '').lower().split()
-
-
-# ---------- the updates waiting, read-only (the Updates page, System tab) ----------
-
-
-def apt_updates(text):
-    """`apt-get -s dist-upgrade`: "Inst libc6 [2.36-9] (2.36-9+deb12u4 Debian-Security:12/...)"."""
-    found = []
-    for line in text.splitlines():
-        match = re.match(r'^Inst (\S+) (?:\[([^\]]+)\] )?\((\S+) ([^)]*)\)', line)
-        if match:
-            found.append(
-                {'name': match[1], 'from': match[2] or '', 'to': match[3], 'security': 'security' in match[4].lower()}
-            )
-    return found
-
-
-def dnf_updates(text):
-    """`dnf -q check-update`: "kernel.x86_64   6.11.4-301.fc41   updates" (no current version).
-    dnf4 puts a long name on a line of its own and its version and source on the next,
-    indented one (the review of 0.47.0: those updates were left out of the count)."""
-    found = []
-    wrapped = None  # a name alone on its line, waiting for its version
-    for line in text.splitlines():
-        parts = line.split()
-        if wrapped and line.startswith(' ') and len(parts) == 2:
-            parts, wrapped = [wrapped, *parts], None
-        elif len(parts) == 1 and '.' in parts[0] and not line.startswith(' '):
-            wrapped = parts[0]
-            continue
-        else:
-            wrapped = None
-            if line.startswith(' '):
-                continue
-        if len(parts) == 3 and '.' in parts[0] and parts[0] != 'Obsoleting':
-            found.append({'name': parts[0].rsplit('.', 1)[0], 'from': '', 'to': parts[1], 'security': None})
-    return found
-
-
-def zypper_updates(text):
-    """`zypper list-updates`: "v | repo | name | current | available | arch"."""
-    found = []
-    for line in text.splitlines():
-        cells = [c.strip() for c in line.split('|')]
-        if len(cells) >= 6 and cells[0] == 'v':
-            found.append({'name': cells[2], 'from': cells[3], 'to': cells[4], 'security': None})
-    return found
-
-
-def pacman_updates(text):
-    """`checkupdates` (pacman-contrib, which reads a copy of the package lists): "pkg 1.0-1 -> 1.1-1"."""
-    found = []
-    for line in text.splitlines():
-        match = re.match(r'^(\S+) (\S+) -> (\S+)$', line.strip())
-        if match:
-            found.append({'name': match[1], 'from': match[2], 'to': match[3], 'security': None})
-    return found
-
-
-# A package's name from its full RPM name in an advisory list:
-# "openssl-libs-1:3.2.4-1.fc42.x86_64" -> "openssl-libs".
-RPM_NAME = re.compile(r'^(.+)-(?:\d+:)?[^-:]+-[^-]+\.(?:x86_64|aarch64|noarch|i686|ppc64le|s390x|armv7hl|riscv64)$')
-
-
-def dnf_security(text):
-    """`dnf updateinfo list --security --updates` (dnf4, and dnf5's alias of
-    `advisory list`): one advisory and package per line; the names of the packages."""
-    return {match[1] for line in text.splitlines() for word in line.split() if (match := RPM_NAME.match(word))}
-
-
-def arch_security(text):
-    """`arch-audit -u` (Arch's security tracker): "Package openssl is affected by
-    CVE-... Update to 3.4.1-1!"; the names of the packages a fixed version is out for."""
-    return {match[1] for line in text.splitlines() if (match := re.match(r'^Package (\S+) is affected by', line))}
-
-
-# Per family: the read-only query of which waiting updates fix a security issue, how to
-# read it, and why it may not be known. Debian and Ubuntu say so in the update list itself
-# (the repository's name); openSUSE's list of security patches names patches, not the
-# packages in it, so there it is not known.
-SECURITY_QUERIES = {
-    'fedora': (['dnf', '-q', 'updateinfo', 'list', '--security', '--updates'], (0,), dnf_security, None),
-    'rhel': (['dnf', '-q', 'updateinfo', 'list', '--security', '--updates'], (0,), dnf_security, None),
-    'arch': (
-        ['arch-audit', '-u'],
-        (0, 1),
-        arch_security,
-        'install arch-audit to see which updates fix a security issue (sudo pacman -S arch-audit)',
-    ),
-}
-SECURITY_UNKNOWN = {'suse': 'openSUSE lists security patches, not the packages in them'}
-
-
-# Per family: the read-only query of the updates waiting (the System tab,
-# system_updates.py), the exit codes that mean "it answered", how to read it, and what
-# to say when the query tool is missing. Never an install, a removal or a refresh.
-UPDATE_QUERIES = {
-    'debian': (['apt-get', '-s', '-o', 'Debug::NoLocking=true', 'dist-upgrade'], (0,), apt_updates, None),
-    'fedora': (['dnf', '-q', 'check-update'], (0, 100), dnf_updates, None),
-    'rhel': (['dnf', '-q', 'check-update'], (0, 100), dnf_updates, None),
-    'suse': (['zypper', '--non-interactive', '--no-refresh', 'list-updates'], (0,), zypper_updates, None),
-    'arch': (
-        ['checkupdates'],
-        (0, 2),
-        pacman_updates,
-        'install pacman-contrib to see the waiting updates (sudo pacman -S pacman-contrib)',
-    ),
-}
 
 
 # A package being set up together with this one: it meets any version asked of it.
@@ -332,8 +224,8 @@ def stale_lists(result):
 
 
 def no_source_answered(result):
-    """apt says "Hit:" or "Get:" for each source that answered: none means none did
-    (deep check 296: that was still "Some package sources could not be reached")."""
+    """apt says "Hit:" or "Get:" for each source that answered: none means none did,
+    which is worse than "Some package sources could not be reached"."""
     return not re.search(r'^(Hit|Get):', _output(result), re.MULTILINE)
 
 
@@ -436,8 +328,8 @@ def _why(exc):
 # that answers in its place says 403 through the proxy's tunnel).
 REFUSED = re.compile(r'tunnel connection failed|proxy|403|forbidden', re.IGNORECASE)
 # No name server answered at all (EAI_AGAIN), as with systemd-resolved switched off while
-# /etc/resolv.conf still points to it (deep check 266). A filter that blocks one site
-# answers "Name or service not known" instead, which stays with the causes above.
+# /etc/resolv.conf still points to it. A filter that blocks one site answers "Name or
+# service not known" instead, which stays with the causes above.
 NO_NAME_SERVICE = re.compile(r'temporary failure in name resolution', re.IGNORECASE)
 NO_NAME_SERVICE_WORDS = (
     ' Here no name server (DNS) answered when the site\'s name was looked up: if the PC is connected '
@@ -495,6 +387,9 @@ class Family:
     # settle() switches off again (NekoServer starts them itself)
     autostarted = MappingProxyType({})
     settings = ()  # this family's own host settings, kept in host backups
+    # The packages with the tools setup adds NekoServer's SELinux rules with
+    # (selinux_policy.py); none: SELinux is not set up on this family
+    selinux_packages = ()
     journal = None  # where an unfinished installation is recorded, for families
     # whose packages need tidying afterwards (settle)
     root = Path('/')  # where system files are (a folder in tests)
@@ -935,8 +830,8 @@ PACKAGE_LOCK = '/run/nekoserver-packages.lock'
 PACMAN_LOCK = '/var/lib/pacman/db.lck'
 # Where snapd mounts installed snaps: Ubuntu's folder, and other systems'.
 SNAP_FOLDERS = ('/snap', '/var/lib/snapd/snap')
-# Tried on Ubuntu: the snap's Docker takes over /run/docker.sock at once, and after it is
-# removed there is no socket until Docker is restarted.
+# On Ubuntu the snap's Docker takes over /run/docker.sock at once, and after it is removed
+# there is no socket until Docker is restarted.
 SNAP_DOCKER = (
     'Docker is installed here as a snap. Its Docker takes over the socket every docker command uses '
     '(/run/docker.sock), so NekoServer\'s backups, updates and setup would reach it instead of the '
@@ -1161,10 +1056,10 @@ class Debian(PackageLock, Family):
     conflicts = ('docker.io', 'docker-compose', 'docker-doc', 'podman-docker', 'containerd', 'runc')
     # A package a newer release folded into another, which only "Provides" the old name:
     # Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in mesa-libgallium.
-    # dpkg-query and apt-cache policy know only real packages, so the old name looked
-    # "not offered" and AMD's video driver was never installed. The new one is asked for
-    # only where the release has no package of the old name (Ubuntu 24.04, Debian 12
-    # and 13 still do).
+    # dpkg-query and apt-cache policy know only real packages, so the old name looks
+    # "not offered" and AMD's video driver would never be installed. The new one is asked
+    # for only where the release has no package of the old name (Ubuntu 24.04, Debian 12
+    # and 13 still have one).
     folded = MappingProxyType({'mesa-va-drivers': 'mesa-libgallium'})
 
     def __init__(self, run=run_command, release=None, fetch=_fetch):
@@ -1701,6 +1596,9 @@ class Fedora(PackageLock, Family):
     )
     # Fedora's own container packages that would conflict with Docker's.
     conflicts = ('moby-engine', 'podman-docker', 'containerd')
+    # checkmodule, and semanage (RHEL and openSUSE name them the same way); semodule_package,
+    # semodule and restorecon come with policycoreutils, which every system with SELinux has.
+    selinux_packages = ('checkpolicy', 'policycoreutils-python-utils')
 
     def __init__(self, run=run_command, release=None, fetch=_fetch):
         super().__init__(run, release)
@@ -1843,7 +1741,7 @@ class Rhel(Fedora):
     def matches(cls, release):
         """RHEL and its rebuilds. A Fedora derivative that also names rhel in ID_LIKE
         (Nobara, say: version 42) is not one: RHEL's repositories have no release of that
-        number (the audit of 0.46.2), so it is left to the Fedora check, or unsupported."""
+        number, so it is left to the Fedora check, or unsupported."""
         if not super().matches(release):
             return False
         if set(_words(release, 'ID')) & set(cls.ids):
@@ -2060,7 +1958,7 @@ def supported(path=OS_RELEASE):
 
 def family_or_default(path=OS_RELEASE):
     """For reading only (names of services and settings files): this system's family, or
-    Arch when it has none, which was NekoServer's only family before 0.28.0."""
+    Arch when it has none (Arch is the original family, so its names are the fallback)."""
     return detect(path) or Arch
 
 

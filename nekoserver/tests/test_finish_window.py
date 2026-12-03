@@ -1,4 +1,4 @@
-"""0.50.0, the wizard (P09 and P08 in the setup window): the finishing page is a page, not
+"""The finishing and phone pages in the setup window: the finishing page is a page, not
 the terminal's text in a box, and no page of the window tells a person to type a command
 where it has a button. The finishing page has a card for each app (address, how it
 stands, Open, Show login, a test that can be left for later); the phone page's app steps

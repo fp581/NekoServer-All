@@ -1,4 +1,4 @@
-"""Wizard specification T09: with a drive or a network share missing, no job writes into
+"""With a drive or a network share missing, no job writes into
 the empty folder it would have been mounted on (that folder is on the system disk).
 
 Every job of the runtime (each command of main.rs) is listed here with the chain of
@@ -17,8 +17,8 @@ What breaks each test (one line each):
   test_every_command_of_the_runtime_is_accounted_for;
 - removing the loop over common::drives_watched from backup::guard fails
   test_the_check_covers_both_drives_and_every_share_in_use;
-- a unit whose ExecStart runs `archive`, `copy` or `database` fails
-  test_the_commands_without_a_check_are_never_run_by_a_timer.
+- a unit whose ExecStart runs a command main.rs does not have fails
+  test_every_command_a_unit_starts_is_one_of_the_runtimes.
 
 The check itself refusing a folder with nothing mounted is tested in the runtime
 (backup.rs drive_check: "Another drive, or nothing mounted: refused as before").
@@ -35,7 +35,7 @@ import spec_sources  # noqa: E402
 
 GUARD = ('backup', 'guard')
 SSD_ONLY = ('backup', 'guard_data')
-# Bringing the apps back (gate run C9): the SSD and the HDD as GUARD checks them, and a
+# Bringing the apps back: the SSD and the HDD as GUARD checks them, and a
 # drive of a group's own either the one setup chose or away (its apps stay stopped).
 PRESENT = ('backup', 'guard_present')
 USB = ('backup', 'validate_external')
@@ -47,6 +47,9 @@ CHECKED = {
     'maintenance-resume': [('maintenance', 'run'), ('maintenance', 'mounts'), GUARD],
     'update-check': [('maintenance', 'check_updates'), ('maintenance', 'mounts'), GUARD],
     'update-apps': [('maintenance', 'update_apps'), ('maintenance', 'mounts'), GUARD],
+    'system-update': [('system_update', 'run'), GUARD],
+    # The System tab's daily answer, written on the app SSD.
+    'system-check': [('system_check', 'run'), SSD_ONLY],
     'hdd-policy': [('os_policy', 'run'), GUARD],
     'music-backup': [('music_backup', 'run'), *COORDINATE],
     'storage-guard': [('startup', 'run'), ('backup', 'open_job'), GUARD],
@@ -68,6 +71,8 @@ CHECKED = {
         SSD_ONLY,
     ],
     'cloud-resume': [('backup', 'cloud_resume'), ('backup', 'resume_paused'), ('backup', 'coordinate_data'), SSD_ONLY],
+    # Setup's VPN file kept on the app SSD (DOWNLOAD-VPN.md).
+    'download-vpn': [('download_vpn', 'keep_command'), SSD_ONLY],
     'control': [('control', 'run'), ('apps', 'finish_restarts_when_free'), ('apps', 'shared_lock'), GUARD],
 }
 # The weekly job also writes to the USB drive: that drive has its own check.
@@ -81,16 +86,16 @@ NOT_CHECKED = {
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
     'check-drives': 'it is the drive check, run by setup',
     'check-compose': "a check of an app's compose file, run by setup",
-    'archive': 'run by hand with the folders given on the command line; no timer runs it',
-    'copy': 'run by hand; with --apply the USB drive is checked by its UUID (validate_external in main.rs)',
-    'database': 'run by hand with the folders given on the command line; no timer runs it',
     'nest': (
         'Family Nest: its jobs need the app SSD (RequiresMountsFor in the unit) and write to '
         "the family's own slots, which are image files mounted under /srv, not to the drives"
     ),
     'nest-kit': 'opens a Recovery Kit given on the command line during setup; it writes to no drive',
+    'home-address': (
+        'reads the network and keeps its note under /run; the setup it starts when the address '
+        'changed checks the drives itself'
+    ),
 }
-BY_HAND = ('archive', 'copy', 'database')
 
 
 class MissingDriveTests(unittest.TestCase):
@@ -155,7 +160,7 @@ class MissingDriveTests(unittest.TestCase):
         self.assertIn('checked_drive(c, key, path)?', main)
         for body in (guard, self.functions[PRESENT]):
             self.assertIn('main_drives(&c, data, media)?', body)
-            # other drives, NFS shares, and drives holding only a made folder (part C)
+            # other drives, NFS shares, and drives holding only a made folder
             self.assertIn('for name in common::drives_watched(&c)', body)
             self.assertIn('checked_drive(&c, &name, &folder)?', body)
         # Only bringing the apps back lets a placed drive be away: nothing mounted there.
@@ -167,13 +172,12 @@ class MissingDriveTests(unittest.TestCase):
         for job in (('music_backup', 'run'), ('app_snapshot', 'snapshot'), ('host_snapshot', 'snapshot')):
             self.assertIn('common::expect_drive(', self.functions[job], job)
 
-    def test_the_commands_without_a_check_are_never_run_by_a_timer(self):
+    def test_every_command_a_unit_starts_is_one_of_the_runtimes(self):
         started = set()
         for unit in sorted((spec_sources.PROJECT / 'tests' / 'golden').glob('*/*.service')):
             started.update(re.findall(r'Exec\w+=\S*nekoserver-runtime ([a-z-]+)', unit.read_text(encoding='utf-8')))
         self.assertGreaterEqual(len(started), 15)
         self.assertLessEqual(started, set(self.commands))
-        self.assertEqual(started & set(BY_HAND), set())
 
 
 if __name__ == '__main__':

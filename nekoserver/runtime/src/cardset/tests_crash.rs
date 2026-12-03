@@ -1,5 +1,5 @@
-//! A crash at every point of the commit protocol, then recovery (format document
-//! section 10; acceptance cases A18 to A25). These are simulated crashes: the engine
+//! A crash at every point of the commit protocol, then recovery. These are simulated
+//! crashes: the engine
 //! stops where a killed process would; they are not power-loss tests.
 use super::catalogue::{Catalogue, CopyState, Memory};
 use super::commit::{self, Job, Outcome, Point};
@@ -157,7 +157,7 @@ fn crash_after_the_intent() {
 
 #[test]
 fn crash_in_the_middle_of_the_payload() {
-    // A18: a partial is never complete; the file starts again, the others are untouched.
+    // A partial is never complete; the file starts again, the others are untouched.
     let mut case = crashed("d3-mid", Point::PayloadStarted);
     assert!(staging(&case.card).iter().any(|n| n.ends_with(".partial")));
     let report = recover(&mut case);
@@ -176,7 +176,7 @@ fn crash_after_the_payload_and_after_the_check() {
 
 #[test]
 fn crash_after_the_verified_intent_continues_at_publication() {
-    // A19: the partial is hashed again before it is published.
+    // The partial is hashed again before it is published.
     let mut case = crashed("d4", Point::VerifiedWritten);
     assert_eq!(staging(&case.card).len(), 3);
     let report = recover(&mut case);
@@ -210,7 +210,7 @@ fn a_partial_damaged_after_the_verified_intent_is_not_published() {
 
 #[test]
 fn crash_after_publication_writes_the_record_without_a_recopy() {
-    // A20: final payload, verified intent, no record.
+    // Final payload, verified intent, no record.
     let mut case = crashed("d5", Point::Published);
     assert_eq!(files(&case.card, format::OBJECTS).len(), 2);
     let report = recover(&mut case);
@@ -220,7 +220,7 @@ fn crash_after_publication_writes_the_record_without_a_recopy() {
 
 #[test]
 fn a_published_payload_without_trusted_metadata_is_an_orphan() {
-    // A20, second half: the payload is kept where it is, never counted.
+    // The same, second half: the payload is kept where it is, never counted.
     for damage in ["payload", "verified"] {
         let mut case = crashed("d5-orphan", Point::Published);
         let stage = case.card.join(format::ROOT).join(format::STAGING);
@@ -271,7 +271,7 @@ fn a_published_payload_without_trusted_metadata_is_an_orphan() {
 
 #[test]
 fn crash_while_writing_the_record_keeps_every_earlier_record() {
-    // A21: the record's temporary file is never trusted; earlier records survive.
+    // The record's temporary file is never trusted; earlier records survive.
     let mut case = crashed("d6-tmp", Point::RecordTempWritten);
     assert!(staging(&case.card)
         .iter()
@@ -283,7 +283,7 @@ fn crash_while_writing_the_record_keeps_every_earlier_record() {
 
 #[test]
 fn crash_after_the_record_imports_it_without_a_recopy() {
-    // A22: committed on the card, not yet in the catalogue.
+    // Committed on the card, not yet in the catalogue.
     let mut case = crashed("d6", Point::RecordPublished);
     assert_eq!(case.cat.copies.len(), 1);
     let report = recover(&mut case);
@@ -294,7 +294,7 @@ fn crash_after_the_record_imports_it_without_a_recopy() {
 
 #[test]
 fn crash_after_the_catalogue_only_cleans_up() {
-    // A23: no false completion and nothing done twice.
+    // No false completion and nothing done twice.
     let mut case = crashed("d7", Point::CatalogueCommitted);
     assert_eq!(case.cat.copies.len(), 2);
     let report = recover(&mut case);
@@ -313,7 +313,7 @@ fn crash_after_cleanup_leaves_nothing_to_do() {
 
 #[test]
 fn a_record_whose_payload_was_damaged_is_never_counted() {
-    // A25: damage stays visible, the record is not rewritten, a replacement is made.
+    // Damage stays visible, the record is not rewritten, a replacement is made.
     let mut case = crashed("damaged", Point::RecordPublished);
     let recs = records(&case.card);
     let second = recs
@@ -422,7 +422,7 @@ fn a_torn_intent_proves_nothing_and_is_removed() {
 
 #[test]
 fn input_output_errors_fail_the_transaction() {
-    // A24: an error before publication undoes this transaction and defers the file.
+    // An error before publication undoes this transaction and defers the file.
     for point in [
         Point::IntentWritten,
         Point::PayloadWritten,

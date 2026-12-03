@@ -1,0 +1,59 @@
+# Contributing to NekoServer
+
+Thank you for helping. This page says how the project is built and tested, and what a change needs before it is merged.
+
+## Reporting a bug
+
+Open an [issue](https://github.com/fp581/NekoServer-All/issues) with:
+
+- your Linux and its version, and the NekoServer version (bottom of the dashboard);
+- what you did, what you expected, and what happened;
+- what the dashboard's **Needs attention** page says (a screenshot helps), and the step's log if setup failed (setup prints where it is). Leave passwords and keys out.
+
+For a security problem, do not open an issue: see [SECURITY.md](SECURITY.md).
+
+## How the code is organised
+
+NekoServer has two halves: **setup** in Python (`nekoserver/install.sh`, `installer.py`, `modules/`) and **the runtime** in Rust (`nekoserver/runtime/`), which does every job the server runs by itself. The [Architecture page](https://github.com/fp581/NekoServer-All/wiki/Architecture) explains how they fit together and where to start reading.
+
+## Checks a change must pass
+
+Run these from `nekoserver/`. CI runs the same and more.
+
+```bash
+# Python
+ruff format --check . && ruff check .
+TMPDIR=/var/tmp/neko python3 -m unittest discover -s tests
+
+# Rust
+cd runtime && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+
+# The web pages
+npx prettier@3.3.3 --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html}"
+```
+
+`TMPDIR` must be outside `/home`: NekoServer refuses drives under `/home`, so tests that make drives there fail.
+
+## Guidelines
+
+- **Small, focused changes**, one pull request each, with a clear title and a short description of what and why.
+- **Tests** for every fix and feature: small and fast. A fix comes with a test that fails without it.
+- **Comments say what the code does and why**, in the present tense. History belongs in the commit message and the changelog.
+- **Plain words** for everything a person reads: setup's questions, the dashboard, the guides.
+- **Jobs the server runs by itself are Rust**; Python sets them up.
+- **Never** format a drive, delete a person's files, open a port to the internet, or say a check passed that was not made.
+
+## Commit messages
+
+A short subject in the imperative (under about 70 characters), a blank line, then what changed and why:
+
+```
+Restore: leave SELinux labels to the computer
+
+A restore onto a system with SELinux reported every file as an error,
+because restic tried to remove each file's label to match the backup.
+```
+
+## Licence
+
+By contributing, you agree that your contribution is licensed under the project's licence, the [GNU GPL, version 3](LICENSE).

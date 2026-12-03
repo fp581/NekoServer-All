@@ -212,7 +212,7 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
             Mode::Fixed(pct)
         }
         "curve" => {
-            // "sensors" (since 1.1.0) or the one "sensor" saved before it.
+            // The list "sensors", or the single "sensor" that older settings files hold.
             let given: Vec<&Value> = match value["sensors"].as_array() {
                 Some(list) => list.iter().collect(),
                 None => vec![&value["sensor"]],
@@ -299,8 +299,6 @@ pub fn setting_json(s: &Setting) -> Value {
             hysteresis,
         } => {
             v["mode"] = json!("curve");
-            // "sensor" too, so a page or a runtime from before 1.1.0 still reads it.
-            v["sensor"] = json!(sensors.first());
             v["sensors"] = json!(sensors);
             v["hysteresis"] = json!(hysteresis);
             v["points"] = json!(points.iter().map(|(t, d)| [t, d]).collect::<Vec<_>>());
@@ -800,14 +798,14 @@ fn reading(t: &Channel) -> Option<f64> {
 }
 pub fn inventory_json(inv: &Inventory) -> Value {
     let one = |c: &Channel, value: Value| json!({"id": c.id, "label": c.label, "chip": c.chip, "value": value});
-    // A speed outside 0–255 is no speed (seen with a stand-in chip answering 300: the Fans
-    // page said "Now 118%"); the live readings leave it out the same way.
+    // A speed outside 0–255 is not one Linux can give (a chip answering 300 would show as
+    // "Now 118%"), so it is left out, as the live readings leave it out.
     let speed = |o: &Channel| number(&o.path("")).filter(|v| (0.0..=255.0).contains(v));
     json!({
         "outputs": inv.outputs.iter().map(|o| one(o, json!(speed(o).map(|v| (v * 100.0 / 255.0).round())))).collect::<Vec<_>>(),
         "fans": inv.fans.iter().map(|f| one(f, json!(number(&f.path("_input"))))).collect::<Vec<_>>(),
         // As fan control reads them: a probe with nothing connected (999,999 °C, 127 °C)
-        // has no reading on the Fans page either (deep check 308).
+        // has no reading on the Fans page either.
         "temps": inv.temps.iter().map(|t| one(t, json!(reading(t).map(|v| (v * 10.0).round() / 10.0)))).collect::<Vec<_>>(),
     })
 }
@@ -884,8 +882,8 @@ pub mod tests {
         }
     }
 
-    /// Deep check 160 (a stand-in chip answering 300, then -5): the Fans page said
-    /// "Now 118%" for an output whose speed is not one Linux can have.
+    /// An output speed Linux cannot give (300, or -5) is shown as no value, never as
+    /// "Now 118%".
     #[test]
     fn an_output_speed_outside_what_linux_gives_is_not_shown() {
         let b = Board::new("odd-speed");
@@ -899,8 +897,8 @@ pub mod tests {
         assert_eq!(inventory_json(&inv)["outputs"][0]["value"], json!(100.0));
     }
 
-    /// Deep check 308: a probe reading 999,999 °C reached the Fans page's sensor list
-    /// (and its curve marker), though fan control itself never uses it.
+    /// A probe reading 999,999 °C is not a temperature: the Fans page's sensor list (and
+    /// its curve marker) leaves it out, as fan control itself does.
     #[test]
     fn a_temperature_that_is_not_a_reading_is_not_shown() {
         let b = Board::new("odd-temperature");
@@ -1039,7 +1037,7 @@ pub mod tests {
         assert_eq!(b.get("pwm1"), "255", "within 3 °C of critical");
     }
 
-    /// 1.1.0: a curve can follow the hottest of several temperatures; if any of them
+    /// A curve can follow the hottest of several temperatures; if any of them
     /// can't be read, the fan runs at full speed (the unreadable one may be the hot one).
     #[test]
     fn a_curve_follows_the_hottest_of_its_temperatures() {
@@ -1069,7 +1067,7 @@ pub mod tests {
             .contains("can't be read"));
     }
 
-    /// 1.1.0: with hysteresis, a fan slows down only once its temperature has fallen that
+    /// With hysteresis, a fan slows down only once its temperature has fallen that
     /// far below the one it followed; it still speeds up at once.
     #[test]
     fn hysteresis_waits_for_real_cooling_before_slowing_down() {
@@ -1114,7 +1112,7 @@ pub mod tests {
         .unwrap();
         let saved = setting_json(&new);
         assert_eq!(saved["sensors"], json!(["a", "b"]));
-        assert_eq!(saved["sensor"], "a", "still readable by a page from before");
+        assert!(saved.get("sensor").is_none());
         assert_eq!(setting_from(&saved).unwrap(), new);
         for bad in [
             json!({"mode":"curve","sensors":[],"points":[[30,20],[70,100]]}),
@@ -1429,7 +1427,7 @@ mod stall_tests {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6).
+/// Tests for small edge cases that mutation testing showed were not covered.
 #[cfg(test)]
 mod split_tests {
     use super::*;

@@ -1,6 +1,5 @@
-"""The 1.0.0 wording round (the user: "Another fix to the wording of the installation
-please"): every setup screen says the same behaviour in the same words, in the terminal and
-in the setup window. Each test fails on the words before this round."""
+"""Setup's wording: every setup screen says the same behaviour in the same words, in the
+terminal and in the setup window."""
 
 import sys
 import unittest
@@ -134,6 +133,13 @@ class FinishStateTests(unittest.TestCase):
 
 
 class QuestionWordsTests(unittest.TestCase):
+    def test_the_nas_address_hint_explains_the_supported_format(self):
+        hint = questions.words('nas_address')['hint']
+        self.assertIn('IP address or network name', hint)
+        self.assertIn('Leave out http://, https:// and any path', hint)
+        self.assertIn(hint, questions.terminal('nas_address'))
+        self.assertEqual(questions.window('nas_address')['hint'], hint)
+
     def test_the_nas_button_and_the_other_folder_question(self):
         self.assertEqual(questions.words('nas_address')['send'], 'Find my NAS')
         for what in ('films', 'shows', 'music'):

@@ -148,9 +148,9 @@ def bundled_binary_current():
 
 class GeneratedCommandTests(unittest.TestCase):
     def test_a_backup_caught_up_at_boot_waits_for_its_resume_service(self):
-        # Seen on Fedora: a night missed while the PC was off is caught up at boot, at the
-        # same second the resume service runs with the same job lock; the backup failed
-        # ("Job already running or unsafe lock") unless it is ordered after the resume.
+        # A night missed while the PC was off is caught up at boot, at the same second the
+        # resume service runs with the same job lock; the backup must be ordered after the
+        # resume, or it fails with "Job already running or unsafe lock".
         texts = unit_texts()
         for backup, resume in (
             ('app_backup:nekoserver-app-backup.service', 'nekoserver-app-resume.service'),
@@ -172,7 +172,7 @@ class GeneratedCommandTests(unittest.TestCase):
         self.assertIn('WantedBy=multi-user.target', texts['photo_preservation_resume'])
         self.assertIn('After=docker.service', texts['photo_preservation_resume'])
         # It needs only the SSD (Immich's own drive): a HDD that dropped out mid-run does
-        # not keep Immich stopped (QA-01).
+        # not keep Immich stopped.
         self.assertIn('RequiresMountsFor=/srv/nekoserver\n', texts['photo_preservation_resume'])
         self.assertNotIn('/mnt/nekoserver-media', texts['photo_preservation_resume'])
 
@@ -438,8 +438,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.stdout.count('trying again'), 2)
         self.assertEqual(log.count('update'), 3)
         self.assertNotIn('START', log)
-        # It ended on apt's own lines alone: now it says what to do (seen in the Ubuntu lab
-        # behind a network that refused the archive).
+        # It does not end on apt's own lines alone: it says what to do (a network that
+        # refuses the archive, say).
         self.assertIn('still did not answer after 3 tries, so setup stopped here', result.stderr)
         self.assertIn('Check that this PC is online', result.stderr)
 
@@ -615,7 +615,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('Started as root', result.stdout)
 
     def test_another_processor_is_named_in_words(self):
-        # Deep check 272: a 32-bit PC (i686) was called "a Raspberry Pi or another ARM board".
+        # A 32-bit PC (i686) is not called "a Raspberry Pi or another ARM board".
         uname = self.root / 'bin/uname'
         for machine, words in (
             ('i686', 'this one is i686, a 32-bit PC.'),
@@ -628,7 +628,7 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('NekoServer runs on 64-bit Intel or AMD PCs (x86_64); ' + words, result.stderr)
                 self.assertNotIn('PACMAN', log)
-                # Deep check 297: --check said the configuration was valid there.
+                # --check must not say the configuration is valid there.
                 result, log = self.run_script(self.root, args=['--check'])
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('NekoServer runs on 64-bit Intel or AMD PCs (x86_64); ' + words, result.stderr)
@@ -637,7 +637,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('START --help', log)
 
     def test_without_sudo_on_a_pc_without_apt_apt_is_not_named(self):
-        # Deep check 270: an Arch PC without sudo was told to run  apt install sudo .
+        # A PC without sudo is told its own package manager's command, not  apt install sudo .
         no_sudo_no_apt = (
             ('if ((EUID != 0)); then\n    if command -v sudo', 'if ((1 != 0)); then\n    if command -v no-such-sudo'),
             ('command -v doas', 'command -v no-such-doas'),
@@ -654,8 +654,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('SUDO_USER=', result.stderr)
 
     def test_doas_names_the_account_as_sudo_does(self):
-        # Deep check 270: started with  doas bash install.sh  setup said "Started as root, not
-        # with sudo" and did not know whose account the server was for (doas sets DOAS_USER).
+        # Started with  doas bash install.sh , setup takes the account from DOAS_USER, as it
+        # does SUDO_USER with sudo, instead of saying "Started as root, not with sudo".
         started = ('exec python3 "$ROOT/installer.py" "$@"', 'echo "START $* for=${SUDO_USER:-}" >> "$LOG"')
         with mock.patch.dict(os.environ, {'SUDO_USER': '', 'DOAS_USER': 'neko'}):
             result, log = self.run_script(self.root, replace=(started,))
@@ -675,8 +675,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('START', log)
 
     def test_suse_goes_on_when_only_a_repository_was_skipped(self):
-        # One third-party repository that does not answer (a Packman mirror, say) used to stop
-        # setup before it started; a refresh where no repository answered still stops it.
+        # One third-party repository that does not answer (a Packman mirror, say) does not
+        # stop setup; a refresh where no repository answered still stops it.
         self.use_suse()
         zypper = self.root / 'bin/zypper'
         for code, last, ok in (
@@ -698,8 +698,9 @@ class InstallScriptTests(unittest.TestCase):
                 )  # warnings go to stderr
 
     def test_suse_updates_the_system_when_pythons_own_modules_do_not_load(self):
-        # Seen on Leap 16: a fresh Python met a libexpat too old for it (openSUSE's
-        # packages name the library, not its version), so xml.etree did not load.
+        # On openSUSE Leap a fresh Python can meet a libexpat too old for it (the packages
+        # name the library, not its version), so xml.etree does not load: setup then updates
+        # the system.
         imports = "import ssl, sqlite3, pyexpat, xml.etree.ElementTree, zlib, lzma, bz2, ctypes, hashlib'"
         for release, command in (
             ('ID=opensuse-leap\nID_LIKE="suse opensuse"\nVERSION_ID="16.0"\n', 'update'),
@@ -822,7 +823,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('START --wizard', log)
 
     def test_no_source_answering_is_not_called_some(self):
-        """Deep check 296: every source failing (apt still exits 0) said "Some package sources"."""
+        """Every source failing (apt still exits 0) is not called "Some package sources"."""
         self.use_debian()
         (self.root / 'bin/apt-get').write_text(
             '#!/bin/sh\necho "APT-GET $*" >> "$LOG"\n'
@@ -837,10 +838,10 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('Some package sources', result.stdout)
 
     def test_a_package_manager_is_read_in_english_on_a_pc_in_another_language(self):
-        """Deep check 829, seen with Ubuntu's apt in German: "W: Fehlschlag beim Holen von"
-        matched none of the patterns, so a source that did not answer was never tried
-        again or named, and neither was a wrong clock or another program's lock (host.py
-        already runs the package managers in English for that reason)."""
+        """apt in another language (German: "W: Fehlschlag beim Holen von") matches none of
+        the English patterns, so apt-get runs in English (LC_ALL=C), as host.py runs the
+        package managers: a source that did not answer, a wrong clock or another program's lock is
+        then tried again and named."""
         self.use_debian()
         (self.root / 'bin/apt-get').write_text(
             '#!/bin/sh\necho "APT-GET $*" >> "$LOG"\n'
@@ -890,8 +891,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('Fedora Linux 44 (Silverblue) keeps its system files read-only', result.stderr)
         self.assertEqual(log, '')
-        # Deep check 269: one without dnf was told "Automatic setup supports ... Fedora (with
-        # dnf)", as if Fedora were not what it runs.
+        # One without dnf is told why it is refused, not "Automatic setup supports ... Fedora
+        # (with dnf)", as if Fedora were not what it runs.
         (self.root / 'bin/dnf').unlink()
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 1)
@@ -1309,9 +1310,9 @@ class InterruptedSetupTests(unittest.TestCase):
             self.assertEqual(calls[-1][-2:], ['up', '-d'])
 
     def test_immich_follows_a_time_zone_changed_after_its_first_setup(self):
-        """Deep check 398: the PC's zone set right (or "timezone" changed) after the first
-        setup. The media apps and the schedules followed; Immich kept the zone written into
-        its .env at the first setup, which it uses for photos that carry no zone."""
+        """The PC's zone set right (or "timezone" changed) after the first setup reaches
+        Immich's .env too, like the media apps and the schedules: Immich uses it for photos
+        that carry no zone."""
         with tempfile.TemporaryDirectory() as d:
             data = Path(d)
             self.immich(data)
@@ -1389,8 +1390,8 @@ class InterruptedSetupTests(unittest.TestCase):
         return calls, writes
 
     def test_nextcloud_over_another_installs_data_says_which_folder_and_what_to_do(self):
-        # Deep check 186: the HDD's cloud/files (or the SSD's database) from another
-        # install. Setup said only "Existing Nextcloud data preserved; explicit recovery required".
+        # The HDD's cloud/files (or the SSD's database) from another install: setup says
+        # more than "Existing Nextcloud data preserved; explicit recovery required".
         for leftover in ('hdd/cloud/files/alice/files/photo.jpg', 'ssd/appdata/nextcloud/postgres/PG_VERSION'):
             with self.subTest(leftover), tempfile.TemporaryDirectory() as d:
                 data = Path(d)
@@ -1583,7 +1584,7 @@ class AccountCorrectionTests(unittest.TestCase):
 
 
 class RootUnitSandboxTests(unittest.TestCase):
-    """IT-14: the root services that had no sandboxing get what each can take. Drive
+    """The root services get the sandboxing each can take. Drive
     return unmounts a dead mount itself, so it gets nothing that makes a mount namespace
     of its own (the unmount would then never reach the real mount); nothing closes /dev
     (hdparm, blkid) or makes /etc read-only (the jobs' records)."""

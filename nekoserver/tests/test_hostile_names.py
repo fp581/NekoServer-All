@@ -1,5 +1,5 @@
 """Names that come from outside (a drive's label and model, a folder's name) never carry
-a terminal escape or a right-to-left mark onto the terminal as they are (deep check 228)."""
+a terminal escape or a right-to-left mark onto the terminal as they are."""
 
 import json
 import sys
@@ -58,8 +58,8 @@ class DriveNameTests(unittest.TestCase):
 
 class LookAlikeShareTests(unittest.TestCase):
     def test_a_share_name_mixing_latin_and_cyrillic_is_refused_with_its_codes(self):
-        """Deep check 239: "Меdia" (Cyrillic М and е) was taken beside "Media", two shares
-        no one could tell apart on the network."""
+        """A share name "Меdia" (Cyrillic М and е) is refused beside "Media": two shares no
+        one could tell apart on the network."""
         from modules import samba
 
         with self.assertRaises(RuntimeError) as said:
@@ -70,8 +70,8 @@ class LookAlikeShareTests(unittest.TestCase):
             self.assertEqual(str(samba.validate_share(name, 'Media')), 'Media', name)
 
     def test_a_share_name_or_folder_that_cannot_be_used_is_named_with_what_to_do(self):
-        """Deep check 486: "Invalid SMB share name" named neither the share nor the rule, and a
-        folder "Música" was refused as using something other than "letters"."""
+        """A refused share name is said with the share and the rule, and a folder "Música" is
+        taken: accented letters are letters."""
         from modules import samba
 
         with self.assertRaises(RuntimeError) as said:

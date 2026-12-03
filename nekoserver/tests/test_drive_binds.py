@@ -1,4 +1,4 @@
-"""Gate runs C9 and C16: with a group's own drive away, its apps stay stopped and nothing
+"""With a group's own drive away, its apps stay stopped and nothing
 is made in the drive's place. The Compose files bind every folder of your files in the
 long form with create_host_path false (Docker then refuses to start the app instead of
 making the folder on the disk Linux runs from), setup makes the folders those binds need
@@ -53,10 +53,10 @@ class ComposeBindTests(unittest.TestCase):
         """The long form changes how a missing folder is treated, not what is bound."""
         expected = {
             'jellyfin': {
-                # Films and shows are deleted from Jellyfin's apps (1.2.3): writable.
+                # Films and shows are deleted from Jellyfin's apps: writable.
                 (f'{FILMS}/library/movies', '/data/movies', False),
                 (f'{FILMS}/library/tv', '/data/tv', False),
-                # P2P Stream's cache of what plays (1.2.0): written, so not read-only.
+                # P2P Stream's cache of what plays: written, so not read-only.
                 (f'{FILMS}/library/streaming', '/data/streaming', False),
                 (f'{FILMS}/library/existing', '/data/existing', True),
             },
@@ -67,10 +67,10 @@ class ComposeBindTests(unittest.TestCase):
             'sonarr': {(f'{FILMS}/library', '/data', False), (f'{FILMS}/library/existing', '/data/existing', False)},
             'radarr': {(f'{FILMS}/library', '/data', False), (f'{FILMS}/library/existing', '/data/existing', False)},
             'lidarr': {(f'{MUSIC}/library', '/data', False), (f'{MUSIC}/library/existing', '/data/existing', False)},
+            # The downloads only: never the library or the person's own folders.
             'qbittorrent': {
-                (f'{FILMS}/library', '/data', False),
+                (f'{FILMS}/library/downloads', '/data/downloads', False),
                 (f'{MUSIC}/library/downloads/music', '/data/downloads/music', False),
-                (f'{FILMS}/library/existing', '/data/existing', False),
             },
         }
         for app, binds in expected.items():
@@ -126,7 +126,7 @@ class DriveReturnUnitTests(unittest.TestCase):
 
 
 class SharedFolderTests(unittest.TestCase):
-    """Gate run C8: a folder of yours on a NAS, used where it is. The runtime is told which
+    """A folder of yours on a NAS, used where it is. The runtime is told which
     one, where it is mounted into the library and which apps see it, so those stay stopped
     while the NAS does not answer (shared_folders.rs); the every-minute check runs then."""
 
@@ -163,7 +163,8 @@ class SharedFolderTests(unittest.TestCase):
                     'mount': '/mnt/tank',
                     'share': 'nas:/tank',
                     'point': FILMS + '/library/existing/movies',
-                    'apps': ['jellyfin', 'radarr', 'sonarr', 'qbittorrent'],
+                    # Not qBittorrent: it sees only the downloads folder.
+                    'apps': ['jellyfin', 'radarr', 'sonarr'],
                 }
             ],
         )
@@ -177,19 +178,19 @@ class SharedFolderTests(unittest.TestCase):
             self.assertNotIn('shared_folders', native_runtime.storage_config(self.config(fstype='ext4')))
 
     def test_a_folder_of_a_group_switched_off_stops_no_app_of_another(self):
-        """Review of 0.51.3: with Movies and shows switched off later, its NAS folder
-        stayed in the settings and was still guarded; of its apps only qBittorrent (kept
-        for Music) was left running, so the films' share going away stopped the music
-        downloads."""
+        """With Movies and shows switched off later, its NAS folder is no longer guarded:
+        of its apps only qBittorrent (kept for Music) runs, so the films' share going away
+        would stop the music downloads."""
         import native_runtime
 
         config = self.config(services=('navidrome', 'lidarr', 'prowlarr', 'qbittorrent'))
         config['media_apps'] = {'photos': True, 'movies': False, 'music': True}
         self.assertEqual(native_runtime.shared_folders(config), [])
         self.assertNotIn('shared_folders', native_runtime.storage_config(config))
-        # With the group on, the same folder is guarded with its apps.
+        # With the group on, the same folder is guarded with its apps: none of these sees
+        # it (qBittorrent sees only the downloads folder).
         config['media_apps']['movies'] = True
-        self.assertEqual(native_runtime.shared_folders(config)[0]['apps'], ['qbittorrent'])
+        self.assertEqual(native_runtime.shared_folders(config)[0]['apps'], [])
 
     def test_the_every_minute_check_runs_on_a_server_with_one(self):
         self.assertTrue(server_os.on_a_nas(self.config()))

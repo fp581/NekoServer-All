@@ -46,13 +46,7 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
         .as_array()
         .ok_or_else(|| Error::new("Invalid interface inventory"))?;
     for row in rows {
-        let name = row["ifname"].as_str().unwrap_or("");
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || internal_interface(name)
-        {
+        if !home_interface(row["ifname"].as_str().unwrap_or("")) {
             continue;
         }
         for info in row["addr_info"].as_array().into_iter().flatten() {
@@ -73,6 +67,14 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
 /// The saved home-network address is on none of this PC's connections (a new router, or
 /// one that gave the PC another address): the dashboard says so (collect.rs home_network).
 pub(crate) const LAN_GONE: &str = "Configured LAN interface is not active";
+/// A connection that may carry the home network: a plain name, not an internal one.
+pub(crate) fn home_interface(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        && !internal_interface(name)
+}
 /// Interfaces that are never the home network: the loopback, Docker's (docker0, and
 /// br-<12 hex> for each Docker network), Podman's, libvirt's virtual networks, container
 /// veths, Tailscale and VPN tunnels. A bridge of your own that carries the home network
@@ -275,8 +277,8 @@ pub fn copies_of(cfg: &Value, keys: &[&str]) -> Result<()> {
 }
 /// Why a start of Docker, Samba or the gateway is refused now, or None: the NAS check holds
 /// the apps while an app drive on the NAS fails writes, and it starts them itself once every
-/// drive takes writes. Before, any job that needs Docker (an update, a retry at :17, "Update
-/// now") started it again on the failing drive (the review of 0.47.0).
+/// drive takes writes. Without this, any job that needs Docker (an update, a retry at :17,
+/// "Update now") would start it again on the failing drive.
 fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
     let on_a_nas = ["data_ssd", "media_hdd"]
         .iter()
@@ -308,9 +310,10 @@ fn lan_wait() -> Duration {
 }
 /// `lan`, waiting up to `wait` for the saved home-network address to appear. After a
 /// power cut the PC is up before the router: the address comes a few minutes later.
-/// Refused at once, the gateway used up its six tries in about a minute, gave up, and the
-/// apps' home addresses stayed down until someone started it by hand. Any other refusal
-/// (settings that name no usable address, the connections unreadable) is at once.
+/// Refused at once, the gateway would use up its six tries in about a minute and give up,
+/// and the apps' home addresses would stay down until someone started it by hand. Any
+/// other refusal (settings that name no usable address, the connections unreadable) is at
+/// once.
 fn wait_for_lan(
     cfg: &Value,
     wait: Duration,
@@ -452,7 +455,7 @@ mod tests {
         assert!(look_alikes("btrfs", &two, ids(&pool)).is_empty());
         let copy = [("/dev/sdb1", "d-1"), ("/dev/sdc1", "d-1")];
         assert_eq!(look_alikes("btrfs", &two, ids(&copy)), two);
-        // A device ID that can't be read: today's behaviour, nothing is refused.
+        // A device ID that can't be read: nothing is refused.
         assert!(look_alikes("btrfs", &two, ids(&pool[..1])).is_empty());
         let text = copy_message("HDD", "u-1", &two);
         assert!(text.contains("Two drives look the same (one is probably a copy); unplug the copy"));

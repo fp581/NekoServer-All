@@ -126,9 +126,15 @@
      caption always says yes or no, in a fixed width, so nothing moves. */
   let moreSummary = null; // the heading of the first page's folded "More options"
   function showCards() {
+    // A card counts as on for another that needs it only while what it needs is on too
+    // (finding and downloading films, with Movies and shows switched off, does not).
+    const counts = id => {
+      const needs = cards.find(card => card.extra.id === id)?.extra.needs || [];
+      return switches[id] && (!needs.length || needs.some(counts));
+    };
     for (const card of cards) {
       const needs = card.extra.needs || [];
-      const offered = !needs.length || needs.some(id => switches[id]);
+      const offered = !needs.length || needs.some(counts);
       const on = switches[card.extra.id] && offered;
       card.input.checked = on;
       card.input.disabled = !offered;
@@ -138,7 +144,7 @@
     if (moreSummary) {
       const on = cards.filter(card => card.more && card.input.checked).length;
       moreSummary.textContent =
-        'More options: a TV, phone alerts, an AI assistant, a NAS, backup cards' +
+        'More options: Steam on your TV, phone alerts, an AI assistant, downloads through a VPN, a NAS, backup cards' +
         (on ? ' (' + on + ' switched on)' : ' (none switched on)');
     }
   }
@@ -177,7 +183,7 @@
   /* Why a card cannot be switched on now: the cards it needs, by their titles. */
   function needsSaid(extra, extras) {
     const titles = extras.filter(other => extra.needs.includes(other.id)).map(other => other.title);
-    return 'Needs ' + titles.join(' or ') + ' switched on.';
+    return 'Needs ' + (extra.needs_said || titles.join(' or ')) + ' switched on.';
   }
 
   /* One choice's card: its switch (saved when pressed), what it needs and installs, and
@@ -196,7 +202,7 @@
       const change = { [extra.id]: input.checked };
       saving = saving.then(() => save(change));
     });
-    // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
+    // A card of its own that needs another says so, always,
     // so it reads before the card goes grey and nothing moves when it does; a switch
     // inside its card needs no words, the card it is in says it.
     if (!parent && extra.needs?.length)
@@ -378,7 +384,7 @@
       problem: backupTimesProblem,
       send: () => 'Save these times',
       skip: true,
-      // Most people keep the times shown: said first (1.1.0 review: the note was about the terminal).
+      // Most people keep the times shown, so the note says that first.
       note: () => 'The times shown are good for most homes: Skip for now keeps them. Change a time, then Save.'
     },
     // A password or PIN chosen now: two hidden fields that must match.
@@ -843,9 +849,8 @@
       parts.push(address);
     }
     if (step.login) {
-      // The username and the password are on the step's own card from the start (1.0.1:
-      // the page that says which app to install and its address shows what to sign in
-      // with too); Hide takes them away.
+      // The username and the password are on the step's own card from the start, beside
+      // the app and its address, so the person sees what to sign in with; Hide takes them away.
       const { shown, button, note, show } = loginParts(step.login);
       parts.push(el('div', { class: 'row-inputs' }, button, note), shown);
       void show();
@@ -957,8 +962,8 @@
       choice.append(el('label', { class: 'pick-row' }, input, el('span', { class: 'pick-name', text: label })));
     }
     // The rows to fill in first (the backup password, an app with data already): with
-    // strong passwords made for you, the rest are one line under them, not a row each
-    // (1.1.0 review: the one box to fill came after thirteen rows that said the same).
+    // strong passwords made for you, the rest are one line under them, not a row each, so
+    // the one box to fill is not buried under rows that all say the same.
     const typedFirst = app => (app.always || app.existing ? 0 : 1);
     const apps = [...page.apps].sort((a, b) => typedFirst(a) - typedFirst(b));
     const rows = el('div', { class: 'storage accounts', id: 'ask-page-accounts' });
@@ -1103,8 +1108,7 @@
   /* How the chosen drive stands, under its line (it changes with the choice). */
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
-    // A caution that begins by saying what the drive is says it once ("the disk Linux runs
-    // from · It is the disk Linux runs from: …" was said twice).
+    // When the caution already names the drive's state, the state is not said again before it.
     const said = drive?.state && drive.caution?.includes(drive.state) ? '' : drive?.state;
     facts.textContent = drive ? [said, drive.caution].filter(Boolean).join(' · ') : '';
     if (drive) facts.append(driveDetails(drive));
@@ -1112,8 +1116,8 @@
 
   /* The drives no line of the storage page can use, each with why and how to make it
      usable (a new disk with no filesystem: the command to format it). The lists name such
-     a drive with the first sentence of why only, and it cannot be chosen there, so the way
-     to make it usable was said nowhere on the page but in the terminal's text above it. */
+     a drive with the first sentence of why only, and it cannot be chosen there, so this is
+     where the page says how to make it usable. */
   function unusableDrives(page) {
     const seen = new Map();
     for (const role of page.roles) {
@@ -1158,8 +1162,7 @@
       const facts = el('small', { class: 'drive-facts', id: 'ask-page-' + role.key + '-facts' });
       select.addEventListener('change', () => driveFacts(role, select, facts));
       driveFacts(role, select, facts);
-      // How the drive stands, inside its line (1.1.0 review: "ready to use" and Details
-      // stood under the line's box, apart from it).
+      // How the drive stands ("ready to use", Details) goes inside its line, not apart under it.
       const line = row(role.title, [select], 'For ' + role.holds + '. ' + role.needs);
       line.append(facts);
       rows.push(line);
@@ -1213,8 +1216,8 @@
   }
 
   /* "On a drive of their own: 2 · ..." is not on offer while drive 2 has a line of its own
-     above (the apps drive, say): it is said so, and cannot be chosen (1.1.0 review: it read
-     as a third drive beside the two already chosen). */
+     above (the apps drive, say): it is said so, and cannot be chosen, so it does not read
+     as a third drive beside the two already chosen. */
   function offTaken(page) {
     const taken = takenDrives(page);
     for (const place of page.places) {
@@ -1357,10 +1360,8 @@
     $('ask-page').replaceChildren(...page.apps.map(loginCard));
   }
 
-  /* A step that sends you to a page in your browser (guided_setup.handoff). Before 1.1.0
-     the window showed only its yes or no, the steps and the link were in the terminal
-     alone, and every "Not yet" opened the page again in a new tab. Now the page has, in
-     one place: what to do and why (the Tailscale steps), the address as a link to click
+  /* A step that sends you to a page in your browser (guided_setup.handoff). The window
+     shows, in one place: what to do and why (the Tailscale steps), the address as a link to click
      or copy (with its QR code there), "Open again", which asks setup to open it once
      more, "Check again", which runs the step's check without opening anything, and
      "Show login" for the step's saved login. Setup knows only that it opened the page,
@@ -1587,7 +1588,7 @@
 
   const ECHO = /\(from the setup window\)\s*$/;
 
-  /* ---- no terminal text in the window (1.1.0, from the person: "no spillage of CLI text").
+  /* ---- no terminal text in the window.
      The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
      skips", "Type 1 or 2, then press Enter"), its headings ("=== ... ==="), its echo of the
      window's answers, its numbered lists and Linux's device details. The window has its own
@@ -1636,8 +1637,8 @@
   /* A question in its own words (an 'ask' page) hides the terminal's text above it. What the
      terminal said back to the last answer is shown, though: why it was not taken ("D:/Movies
      is not a folder on this PC"), or why the next question comes ("... may read /srv/films
-     but not write there"). Before 1.1.0's review the window only emptied the box. Only the
-     lines after the window's last answer, and only a few: a list is not a reply. */
+     but not write there"). Only the lines after the window's last answer, and only a few:
+     a list is not a reply. */
   function showSaid(page, context) {
     let said = [];
     if (page?.form === 'ask' && !page.above) {
@@ -1690,8 +1691,8 @@
   function showContext(q, page) {
     const context = $('ask-context');
     // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
-    // the terminal's record, not news: a page answered all at once left a block of them above
-    // the next question (1.1.0 review: the accounts page under the backup times' echo).
+    // the terminal's record, not news, so it is left out: a page answered all at once would
+    // otherwise leave a block of them above the next question.
     const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
     const lines = plainLines(q.context, buttons);
     context.textContent = lines.join('\n');
@@ -1708,7 +1709,7 @@
   }
 
   // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
-  // The storage page is a page of choices, so its label says so (1.1.0 review).
+  // The storage page is a page of choices, so its label says so.
   function promptOf(q, page) {
     if (page) return PAGES[page.form].prompt(page);
     if (q.secret) return plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
@@ -1839,7 +1840,7 @@
   }
 
   function showCurrent(state, current) {
-    $('now-label').textContent = 'Step ' + (state.steps.indexOf(current) + 1) + ' of ' + state.total;
+    $('now-label').textContent = 'Step ' + (state.steps.indexOf(current) + 1) + ' of ' + state.steps.length;
     $('now-title').textContent = current.title;
     $('now-text').textContent = current.explanation;
     const box = $('now-packages');
@@ -2093,8 +2094,8 @@
         )
       : null;
     const note = page.reach_note && cards.length ? el('small', { class: 'muted', text: page.reach_note }) : null;
-    // What needs fixing or waits for you comes first, above the apps' cards (1.1.0 review:
-    // "Setup needs attention" was followed by every app before the thing to fix).
+    // What needs fixing or waits for you comes first, above the apps' cards, so it is not
+    // buried under every app.
     const first = [itemList('Needs fixing', page.attention), itemList('Still waiting for you', page.waiting)];
     const more = [
       portal,
@@ -2161,7 +2162,7 @@
   function renderFinished(state) {
     progress(state);
     // The run's one outcome (wizard.judge): the terminal's headline, this heading, the
-    // badge and the label all say it. Without it, setup's own verdict as before.
+    // badge and the label all say it. Without it, setup's own verdict is used.
     const outcome = state.outcome;
     const ready = outcome ? outcome.outcome === 'ready' : state.complete === true;
     const title = state.title || (ready ? 'NekoServer is ready' : 'NekoServer is almost ready');

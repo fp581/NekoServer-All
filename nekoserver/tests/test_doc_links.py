@@ -1,4 +1,4 @@
-"""Deep check plan 286: every relative link and #anchor in NekoServer's own guides leads
+"""Every relative link and #anchor in NekoServer's own guides leads
 somewhere, and a guide's section named in words (README.md, "Passwords") exists. A broken
 anchor opens the guide at its top, so the reader has to hunt for the part meant."""
 

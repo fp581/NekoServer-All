@@ -1,13 +1,12 @@
-"""0.50.0, item 5: everything connected to the PC is shown before the first drive question;
-each role is chosen by a row's number, with nothing typed back; and every
-later message names the drive as the list did, never by its Linux name alone.
+"""Everything connected to the PC is shown before the first drive question; each role is chosen by
+a row's number, with nothing typed back; and every later message names the drive as the list
+did, never by its Linux name alone.
 
-The words are held by a golden file (tests/golden/drive-questions.txt): the whole
-conversation of a first run, a rerun, and a PC with no drive to use. When a change to
-them is meant, write it again on purpose:
+The words are held by a golden file (tests/golden/drive-questions.txt): the whole conversation
+of a first run, a rerun, and a PC with no drive to use. When a change to them is meant, write it
+again on purpose:
 
-    NEKO_UPDATE_GOLDEN=1 python3 -m unittest tests.test_drive_table
-"""
+    NEKO_UPDATE_GOLDEN=1 python3 -m unittest tests.test_drive_table"""
 
 import copy
 import difflib
@@ -170,7 +169,7 @@ class TableTests(DriveListCase):
         # The disk Linux runs from (1) can hold the apps or the media, never the offline backup.
         self.assertEqual(can('data_ssd'), [1, 2, 3, 8])
         self.assertEqual(can('media_hdd'), [1, 2, 3, 7, 8])
-        # A disk on the NAS may hold the backup; the 15 GB stick (5) is too small for it (gate run B4).
+        # A disk on the NAS may hold the backup; the 15 GB stick (5) is too small for it.
         self.assertEqual(can('usb'), [2, 3, 4, 7, 8])
         self.assertEqual(drive_table.verdict(table[0], 'usb', config), drive_table.SYSTEM_NOT_OFFLINE)
         why = {row['number']: drive_table.verdict(row, 'data_ssd', config) for row in table}
@@ -183,8 +182,8 @@ class TableTests(DriveListCase):
         self.assertIn('sudo mkfs.ext4 /dev/sde  (this erases what is on it; setup never formats a drive)', why[6])
         self.assertTrue(why[7].startswith('it is on the NAS, and the apps drive must be connected'))
         self.assertIn('copy its files elsewhere first', why[9])
-        # The drive just chosen for the apps may hold the media and backups too (0.50.0: one
-        # drive works); it is never the offline backup as well.
+        # The drive just chosen for the apps may hold the media and backups too (one drive
+        # works); it is never the offline backup as well.
         config['storage'] = {'data_ssd': {'uuid': 'ssd-0001'}}
         self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), '')
         self.assertTrue(drive_table.verdict(table[1], 'usb', config))
@@ -383,7 +382,7 @@ class QuestionTests(DriveListCase):
         self.assertEqual(talk.lines[0], 'Everything connected to this PC:')
         self.assertIn(drive_table.NAMES_CHANGE, talk.lines)
         self.assertIn(drive_table.NEVER_FORMATS, talk.lines)
-        # A drive plugged in since: the list is shown again.
+        # A drive plugged in since the list was shown: the list is shown again.
         more = copy.deepcopy(INVENTORY)
         more['blockdevices'].append(disk('sdz', '1T', 'New', 'usb', True, part('sdz1', 'ext4', 'new-0001', '1T')))
         config['photos'] = {}
@@ -392,30 +391,31 @@ class QuestionTests(DriveListCase):
         self.assertEqual(again.lines[0], 'Everything connected to this PC:')
 
     def test_the_apps_are_never_recommended_onto_a_hard_disk_in_place_of_linuxs_ssd(self):
-        """1.1.0, seen on a real laptop (an SSD Linux runs from, and one hard disk): both
-        roles were recommended onto the hard disk, where every database write took so long
-        that the apps' accounts timed out and Nextcloud never finished installing."""
+        """With an SSD Linux runs from and one hard disk, the apps are not recommended onto the
+        hard disk: every database write there is so slow that the apps' accounts time out and
+        Nextcloud never finishes installing."""
         system = INVENTORY['blockdevices'][2]  # the NVMe SSD Linux runs from
         hard_disk, other_ssd = INVENTORY['blockdevices'][4], INVENTORY['blockdevices'][3]
         with mock.patch.object(drive_table, 'system_verdict', return_value=''):
             best = drive_table.recommended(self.table(inventory={'blockdevices': [system, hard_disk]}), dict(FOLDERS))
             self.assertTrue(best['data_ssd']['system'])
             self.assertEqual(best['media_hdd']['uuid'], 'hdd-0001')
-            # One SSD of its own still takes both, as before: it is no slower than Linux's.
+            # One SSD of its own still takes both: it is no slower than Linux's.
             best = drive_table.recommended(self.table(inventory={'blockdevices': [system, other_ssd]}), dict(FOLDERS))
             self.assertEqual((best['data_ssd']['uuid'], best['media_hdd']['uuid']), ('ssd-0001', 'ssd-0001'))
             # Linux itself on a hard disk: nothing is gained by keeping the apps there.
             slow = {**system, 'name': 'sdh', 'tran': 'sata', 'rota': True}
             best = drive_table.recommended(self.table(inventory={'blockdevices': [slow, hard_disk]}), dict(FOLDERS))
             self.assertEqual(best['data_ssd']['uuid'], 'hdd-0001')
-        # Linux's SSD with no room for the apps: the hard disk, as before.
+        # Linux's SSD with no room for the apps: the hard disk.
         with mock.patch.object(drive_table, 'system_verdict', return_value='it has too little room'):
             best = drive_table.recommended(self.table(inventory={'blockdevices': [system, hard_disk]}), dict(FOLDERS))
             self.assertEqual(best['data_ssd']['uuid'], 'hdd-0001')
 
     def test_the_drive_chosen_before_back_is_the_one_enter_takes(self):
-        """1.1.0: Back on the review asked for the drives again with setup's own choice
-        marked, so a drive chosen instead of it had to be found in the list again."""
+        """Back on the review asks for the drives again with the ones chosen before marked, so
+        Enter takes them; setup's own choice is offered only where the one chosen is not
+        connected."""
         self.addCleanup(drive_table.BEFORE_BACK.clear)
         drive_table.BEFORE_BACK.update(data_ssd='nvme-0002', media_hdd='hdd-0001', usb='no-such-drive')
         best = drive_table.recommended(self.table(), dict(FOLDERS))
@@ -444,7 +444,7 @@ class QuestionTests(DriveListCase):
         self.assertEqual(drive_table.recommended(self.table(saved), saved)['data_ssd']['uuid'], 'ssd-0001')
 
     def test_r_looks_again_only_on_a_page_that_can_be_made_again(self):
-        """1.1.0: r instead of a number, where the storage page offers it."""
+        """r instead of a number, where the storage page offers it."""
         table, config = self.table(), dict(FOLDERS)
         with setup_progress.page(drive_table.STORAGE_PAGE, {'data_ssd': ''}, again=True):
             talk = Conversation([' R '])
@@ -457,8 +457,8 @@ class QuestionTests(DriveListCase):
         self.assertIn('Type a number from 1 to', '\n'.join(talk.lines))
 
     def test_with_no_drive_for_a_role_the_page_waits_for_one_instead_of_stopping_setup(self):
-        """1.1.0: "No drive here can be ..." stopped setup, and all of it had to be run
-        again for a drive formatted a minute later."""
+        """The page "No drive here can be ..." lets setup wait while a drive is formatted, instead of
+        stopping so that all of it has to be run again."""
         why = 'No drive here can be the apps drive.\n  - drive 1: it is blank\nThen run  sudo bash install.sh  again.'
         said = []
         with setup_progress.page(drive_table.STORAGE_PAGE, {'data_ssd': ''}, again=True):
@@ -476,15 +476,14 @@ class QuestionTests(DriveListCase):
         self.assertIn('  - drive 1: it is blank', said[0])
         self.assertNotIn('Then run', said[0])  # setup waits: nothing to run again
         self.assertIn('Format or connect a drive now', said[1])
-        # Where the page cannot be made again, setup stops with the reason, as before.
+        # Where the page cannot be made again, setup stops with the reason.
         table = self.table(inventory={'blockdevices': []})
         with self.assertRaisesRegex(RuntimeError, 'No drive here can be'):
             storage.choose_new(dict(FOLDERS), table, 'data_ssd', None, said.append)
 
     def test_enter_alone_takes_the_recommended_drive_or_skips_the_usb_drive(self):
-        """0.50.0, the wizard (P02): every drive line comes with the recommended drive, so a
-        person who changes nothing gets a sensible layout (three drives: the one every
-        server before had)."""
+        """Every drive line comes with the recommended drive, so a person who changes nothing gets
+        a sensible layout (three drives)."""
         talk = Conversation(['', ''])
         config = self.first_run(talk)
         # The media and backups: the biggest drive in this PC (the HDD, before the bigger
@@ -557,7 +556,7 @@ class WindowFormTests(DriveListCase):
 
 
 class StoragePageTests(DriveListCase):
-    """0.50.0, the wizard (P02): the drives step's questions are one page in the window."""
+    """The drives step's questions are one page in the window."""
 
     def context(self, **more):
         config = {**FOLDERS, 'photos': {'deploy_immich': True}, **more}
@@ -653,10 +652,10 @@ class StoragePageTests(DriveListCase):
             self.assertEqual(
                 storage.asked_location(ctx, "Immich's photos", 'ssd', room, False, never, key='photos'), 'media'
             )
-            # The page offers drives 2 and 3 as "a drive of their own" too (the roles are
-            # chosen on the same page). Picked in the window once they became the apps drive
-            # and the backups' drive, they were refused with the terminal's "Type a number
-            # from 1 to 3" (seen in the Ubuntu lab): they are those two drives.
+            # The page offers drives 2 and 3 as "a drive of their own" too (the roles are chosen
+            # on the same page). Picked in the window once they are the apps drive and the
+            # backups' drive, they are those two drives, never refused with the terminal's "Type
+            # a number from 1 to 3".
             setup_progress._page['answers'].update({'photos': 'drive:3', 'movies': 'drive:2', 'music': 'drive:8'})
             asked = []
             with mock.patch.object(storage, 'page_fields', return_value=('photos', 'movies', 'music')):
@@ -716,9 +715,8 @@ class StoragePageTests(DriveListCase):
         self.assertEqual(storage.placed_on(again.config, row), 'media')
 
     def test_none_for_now_is_an_answer_for_the_offline_backup(self):
-        """Until the wizard of 0.50.0 a skipped USB drive was asked for again by the weekly
-        backup step, and waited as "needs you". Now it is a choice: saved, not asked
-        again, and the weekly copy is left out."""
+        """A skipped USB drive is a choice: saved, not asked again by the weekly backup step (which
+        would wait as "needs you"), and the weekly copy is left out."""
         ctx = self.context(storage={'data_ssd': {'uuid': 'ssd-0001'}, 'media_hdd': {'uuid': 'hdd-0001'}})
         ctx.persist_config = mock.Mock()
         said = []

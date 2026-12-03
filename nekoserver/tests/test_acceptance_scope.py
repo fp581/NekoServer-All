@@ -55,8 +55,8 @@ class ScopeTests(unittest.TestCase):
 
 class MovedDataTests(unittest.TestCase):
     def test_moving_an_apps_files_to_the_other_drive_makes_earlier_runs_outdated(self):
-        """The review of 0.47.2: moving the photos from the SSD to the HDD changed neither
-        fingerprint, so a restore witnessed before still passed."""
+        """Moving the photos from the SSD to the HDD changes the fingerprint, so a restore
+        witnessed before the move no longer passes."""
         import acceptance
 
         cfg = json.loads((ROOT / 'config.json').read_text())

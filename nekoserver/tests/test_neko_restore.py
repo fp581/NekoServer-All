@@ -1,8 +1,8 @@
-"""0.51.0 step 4: the standalone restore tool (neko_restore.py, on every card as
+"""The standalone restore tool (neko_restore.py, on every card as
 NekoBackup/tools/neko-restore.py): list, verify and restore one card with nothing but
-Python, never trusting the card, never overwriting without a named approval (V2 section
-12, A27, A32 to A35). The cards here are written by hand in archive format 1; the Rust
-tests run the same tool on cards the engine wrote."""
+Python, never trusting the card, never overwriting without a named approval. The cards
+here are written by hand in archive format 1; the Rust tests run the same tool on cards
+the engine wrote."""
 
 import errno
 import hashlib
@@ -198,8 +198,8 @@ class WhereACardMustBeTests(unittest.TestCase):
             self.assertIn('Example set - 001', said)
 
     def test_a_card_mounted_on_one_of_those_places_itself_is_read(self):
-        """The review of 0.51.0: a card mounted on /mnt itself was refused with "Mount the
-        card under /media or /mnt"."""
+        """A card mounted on /mnt itself is taken, not refused with "Mount the card under
+        /media or /mnt"."""
         Card(self.mounts)
         code, said = self.info(self.mounts)
         self.assertEqual(code, 0, said)
@@ -211,8 +211,8 @@ class WhereACardMustBeTests(unittest.TestCase):
         elsewhere = Card(self.tmp / 'home' / 'CARD')
         code, said = self.info(elsewhere.top)
         self.assertEqual(code, 2)
-        # Every place a card may be is named (deep check plan 380: /run/media, where Fedora,
-        # Arch and openSUSE desktops mount a card by themselves, was left out).
+        # Every place a card may be is named, /run/media too: Fedora, Arch and openSUSE
+        # desktops mount a card there by themselves.
         self.assertIn('is not where a card is mounted. Mount the card under /media, /run/media or /mnt', said)
         self.assertRegex(said, r'/mnt \(a desktop does that by itself\), or run this tool from the card(?!\w)')
 
@@ -263,7 +263,7 @@ class ListAndVerifyTests(Base):
         self.assertEqual(tool.check_copy(tool.Card(str(self.card.top)), good), 'ok')
 
     def test_links_on_the_card_are_never_followed(self):
-        # A27: a payload that is a link to a file elsewhere is not read through it.
+        # A payload that is a link to a file elsewhere is not read through it.
         secret = self.tmp / 'elsewhere.txt'
         secret.write_bytes(b'not on the card')
         rec = self.card.add('x.jpg', b'not on the card')
@@ -303,9 +303,9 @@ class RestoreTests(Base):
         self.assertEqual(leftovers, [])
 
     def test_two_restores_into_one_folder_at_once_both_end_well(self):
-        # Plan 369: a second restore started while the first writes the same file waited
-        # for nothing, removed the first one's half-written file (same name) and the first
-        # then failed it with "No such file or directory".
+        # A second restore started while the first writes the same file must not remove the
+        # first one's half-written file (same name) and make it fail with "No such file or
+        # directory".
         self.card.add(A_2001, SAND * 100000)
         real = tool.write_checked
         second, said = [], []
@@ -330,7 +330,6 @@ class RestoreTests(Base):
         self.assertEqual((self.dest / A_2001).read_bytes(), SAND * 100000)
 
     def test_a_damaged_file_leaves_no_output(self):
-        # A33.
         rec = self.card.add('broken.jpg', b'original bytes')
         self.card.payload(rec).write_bytes(b'Original bytes')
         self.assertEqual(self.run_tool('restore', str(self.dest)), 1)
@@ -338,7 +337,7 @@ class RestoreTests(Base):
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_nothing_is_overwritten_without_a_named_approval(self):
-        # A34: a file there, a name that differs only in case, a link in the way.
+        # A file there, a name that differs only in case, a link in the way.
         self.card.add(A_2001, b'card a')
         self.card.add('2001/b.jpg', b'card b')
         self.card.add('2001/c.jpg', b'card c')
@@ -367,7 +366,7 @@ class RestoreTests(Base):
         self.assertIn('skipped', said_text(self))
 
     def test_a_restore_over_several_cards_or_after_a_stop_never_copies_twice(self):
-        # A35: the progress file keeps what is done; a file that failed is not in it.
+        # The progress file keeps what is done; a file that failed is not in it.
         self.card.add(A_JPG, b'one')
         broken = self.card.add('b.jpg', b'two')
         good_bytes = self.card.payload(broken).read_bytes()
@@ -386,7 +385,7 @@ class RestoreTests(Base):
 
     def test_a_file_being_written_when_the_restore_was_killed_is_restored_next_time(self):
         # A restore killed (SIGKILL, a power cut) while writing a file leaves its
-        # half-written temporary file; the next run used to fail that file ("File exists").
+        # half-written temporary file; the next run still restores that file (no "File exists").
         rec = self.card.add(A_JPG, b'one')
         (self.dest / ('.neko-restore-%s.part' % rec['record_id'])).write_bytes(b'o')
         progress = self.tmp / 'progress.json'
@@ -424,9 +423,9 @@ DOC = 'docs/plan.txt'
 
 
 class VersionTests(Base):
-    """The review of 0.51.0: a file edited between two backups has two versions in the
-    set. The tool restored the oldest under the file's name and skipped the newer one as
-    "a file is there already"; over two cards with a progress file, too."""
+    """A file edited between two backups has two versions in the set. The newest is restored
+    under the file's name, not the oldest with the newer one skipped as "a file is there
+    already"; over two cards with a progress file, too."""
 
     def test_the_newest_version_on_a_card_gets_the_files_name(self):
         new = version(self.card, self.card.add(DOC, b'second draft'), 2, NEW_TIME, '2023-11-14T22:13:21Z')
@@ -460,9 +459,9 @@ class VersionTests(Base):
                 self.assertEqual((dest / DOC).read_bytes(), b'second draft')
 
     def test_a_restored_file_damaged_or_gone_since_is_restored_again(self):
-        """Review of 0.51.2 (P2): with --progress a file damaged since at the same size was
-        "done before", and an older version was left on the card as "a newer version is
-        restored" though that newer file was gone."""
+        """With --progress, a file damaged since at the same size is not "done before", and
+        an older version is not left on the card as "a newer version is restored" when that
+        newer file is gone."""
         second = Card(self.tmp / 'card2', seq=2, volume=VOLUME_2)
         version(self.card, self.card.add(DOC, b'first draft'), 1, OLD_TIME, '2001-02-03T04:05:08Z')
         version(second, second.add(DOC, b'second draft'), 2, NEW_TIME, '2023-11-14T22:13:21Z')
@@ -482,10 +481,9 @@ class VersionTests(Base):
         self.assertEqual((self.dest / DOC).read_bytes(), b'first draft')
 
     def test_an_entry_whose_file_was_replaced_since_does_not_keep_out_a_newer_version(self):
-        """Review of 0.52: the progress file can name two versions restored under the
-        file's name (the first deleted since, the second restored in its place). The tool
-        looked at the first in ID order, whose file is not there any more, found the
-        second's bytes under the name, and left the newest version on its card."""
+        """The progress file can name two versions restored under the file's name (the first
+        deleted since, the second restored in its place). The second's bytes under the name
+        count as that version, so the newest version is restored, not left on its card."""
         middle = Card(self.tmp / 'card2', seq=2, volume=VOLUME_2)
         newest = Card(self.tmp / 'card3', seq=3, volume='00000000-0000-4000-8000-000000000003')
         version(self.card, self.card.add(DOC, b'first draft'), 1, OLD_TIME, '2001-02-03T04:05:08Z')
@@ -507,8 +505,8 @@ class VersionTests(Base):
         self.assertEqual((self.dest / DOC).read_bytes(), b'third draft')
 
     def test_a_new_progress_file_overwrites_no_file_beside_it(self):
-        """Review of 0.51.2 (P2): the progress file was first written as "<name>.new", opened
-        for writing whatever was there."""
+        """Writing the progress file leaves alone a file of the person's that happens to be
+        named "<name>.new"."""
         self.card.add(A_2001, b'card a')
         progress = self.tmp / 'progress.json'
         mine = self.tmp / 'progress.json.new'
@@ -546,9 +544,8 @@ RENAMED_DIR = '_renamed'
 
 
 class ManyFilesTests(Base):
-    """The review of 0.51.0: every file restored listed its whole destination folder (to
-    find a name that differs only in case), so a folder of 8,000 photos took 23 seconds
-    and one of 100,000 about an hour. Each folder is now listed once per restore."""
+    """Each destination folder is listed once per restore (to find a name that differs only
+    in case), not once per file: per file, a folder of 100,000 photos takes about an hour."""
 
     def test_a_folder_is_listed_once_however_many_files_go_in(self):
         for n in range(300):
@@ -566,8 +563,8 @@ class ManyFilesTests(Base):
         self.assertLess(len(listed), 20, 'listings for 300 files')
 
     def test_the_progress_file_is_added_to_not_written_again_for_every_file(self):
-        """The same review: the whole progress file was written again after every file, so
-        8,000 files with --progress took seven minutes."""
+        """The progress file is not written again whole after every file, which would make
+        8,000 files with --progress take minutes."""
         for n in range(300):
             self.card.add('DCIM/IMG_%04d.jpg' % n, b'x')
         progress = self.tmp / 'progress.json'
@@ -610,9 +607,9 @@ class ManyFilesTests(Base):
         self.assertIn('not usable', said_text(self))
 
     def test_a_restore_that_goes_on_after_a_cut_off_line_leaves_a_usable_progress_file(self):
-        """A stop or a power cut while a line was written, then a run that restores more
-        files: its lines were added to the cut-off one, which then sat in the middle of the
-        file, so the run after that refused the file ("has a line that is not usable")."""
+        """A stop or a power cut while a line is written, then a run that restores more files:
+        its lines must not be added to the cut-off one, which would then sit in the middle of
+        the file and make the run after that refuse it ("has a line that is not usable")."""
         self.card.add(A_JPG, b'one')
         self.card.add('b.jpg', b'two')
         self.card.add('c.jpg', b'three')
@@ -628,9 +625,9 @@ class ManyFilesTests(Base):
         self.assertEqual(len(progress_done(progress)), 3)
 
     def test_a_name_an_exfat_stick_cannot_hold_is_skipped_or_renamed(self):
-        """Seen restoring onto exFAT (through FUSE): a name with ":" or "?" failed with "No
-        such file or directory", --rename or not. exFAT through FUSE says ENOENT to such a
-        name, Linux's own FAT and exFAT EINVAL; neither has links (EPERM)."""
+        """Restoring onto exFAT, a name with ":" or "?" is not possible: exFAT through FUSE
+        says ENOENT to such a name, Linux's own FAT and exFAT EINVAL; neither has links
+        (EPERM). Such a file is skipped as a name this destination cannot hold."""
         self.card.add('DCIM/meeting 10:30.jpg', b'colon')
         self.card.add('DCIM/fine.jpg', b'fine')
         real_rename = os.rename
@@ -659,8 +656,8 @@ class ManyFilesTests(Base):
         self.assertEqual([p for p in self.dest.rglob('.neko-restore-*')], [])
 
     def test_skipped_files_say_how_to_get_them_too(self):
-        """Seen restoring onto an exFAT stick: the run ended "restored 5, skipped 2" and
-        nothing said the two were still only on the card, or that --rename takes them."""
+        """Files skipped for their names are said to be still only on the card, with
+        --rename as the way to take them."""
         self.card.add(A_2001, b'card a')
         (self.dest / '2001').mkdir()
         (self.dest / A_2001).write_bytes(b'mine')
@@ -671,8 +668,8 @@ class ManyFilesTests(Base):
         self.assertNotIn(tool.SKIPPED_HINT, self.said)
 
     def test_a_file_already_restored_counts_as_done_without_a_progress_file(self):
-        """Seen on the same stick: the same restore run again (no --progress) skipped every
-        file it had restored, or with --rename made a second copy of each."""
+        """The same restore run again (no --progress) finds the files it restored are the
+        same files: none is skipped as taken, and --rename makes no second copy."""
         self.card.add(A_2001, b'card a')
         self.assertEqual(self.run_tool('restore', str(self.dest)), 0)
         self.assertEqual(self.run_tool('restore', str(self.dest), '--rename'), 0, said_text(self))
@@ -684,8 +681,8 @@ class ManyFilesTests(Base):
         self.assertIn('skipped     2001/a.jpg -> a file is there already', said_text(self))
 
     def test_nothing_is_restored_onto_the_card_itself(self):
-        """Seen on an ext4 card image mounted read-write: `restore /mnt` (the card) and even
-        `restore /mnt/NekoBackup` restored every file onto the card, among its records."""
+        """A restore into the card itself (`restore /mnt`, or even `restore /mnt/NekoBackup`)
+        is refused, so no file is written onto the card among its records."""
         self.card.add(A_2001, b'card a')
         before = sorted(str(p.relative_to(self.card.top)) for p in self.card.top.rglob('*'))
         for dest in (self.card.top, self.card.nb, self.card.nb / 'records'):
@@ -700,10 +697,8 @@ class ManyFilesTests(Base):
         self.assertEqual(self.run_tool('restore', str(self.dest)), 0)
 
     def test_the_second_check_reads_the_drive_not_linuxs_copy(self):
-        """The review of 0.51.0: the restored file was read back from Linux's page cache, so a
-        USB stick that kept other bytes passed (shown on an ext4 image whose bytes were
-        changed under the filesystem: the old tool said "restored"). Each readback now
-        drops the file's cached pages first."""
+        """Each readback drops the file's cached pages first. Read back from Linux's page
+        cache, a USB stick that kept other bytes than it was given would pass as "restored"."""
         self.card.add(A_2001, b'card a')
         dropped = []
         real = os.posix_fadvise
@@ -718,9 +713,9 @@ class ManyFilesTests(Base):
         self.assertIn((0, 0, os.POSIX_FADV_DONTNEED), dropped)
 
     def test_a_copy_missing_or_replaced_on_the_card_is_said_as_such(self):
-        """Seen on a hand-tampered card: restore said "No such file or directory (b/gone.jpg)"
-        (as if the destination were at fault) and "Too many levels of symbolic links", where
-        verify says missing and damaged."""
+        """On a tampered card, restore says missing and damaged as verify does, not "No such
+        file or directory (b/gone.jpg)" (as if the destination were at fault) or "Too many
+        levels of symbolic links"."""
         gone = self.card.add('b/gone.jpg', b'gone')
         linked = self.card.add('f/link.jpg', b'link')
         self.card.payload(gone).unlink()
@@ -752,9 +747,8 @@ class ManyFilesTests(Base):
         return mock.patch.object(tool.Card, 'open_payload', payload)
 
     def test_a_card_unplugged_mid_run_is_said_as_such_not_as_damage(self):
-        """Plan 145, a card on exFAT (FUSE) whose program was killed after two files:
-        the old tool said "failed ... its copy on the card is damaged" for each of the four
-        others, and verify said them damaged, as if the card had gone bad."""
+        """A card on exFAT (FUSE) whose program is killed after two files: restore and verify
+        say the card stopped answering, and do not call the other files damaged."""
         for n in range(4):
             self.card.add('2021/f%d.jpg' % n, b'photo %d' % n)
         with self.unplugged_after(2):
@@ -830,8 +824,8 @@ class WhereTests(Base):
         self.assertIn('a card written later may know more', said_text(self))
 
     def test_a_search_finds_accented_names_however_they_are_written(self):
-        """Plan 146: a name from a Mac or a phone writes "ü" as u and an accent (two
-        characters); "München" typed on Linux is one. list, restore and where found nothing.
+        """A name from a Mac or a phone writes "ü" as u and an accent (two characters);
+        "München" typed on Linux is one. list, restore and where find it either way.
         Characters a pattern would use are plain text."""
         mac_name = 'Urlaub/München [1].jpg'
         self.card.add(mac_name, b'photo')
@@ -848,8 +842,8 @@ class WhereTests(Base):
         self.assertEqual((self.dest / mac_name).read_bytes(), b'photo', 'restored under its own name')
 
     def test_a_search_finds_names_in_either_case(self):
-        """Deep check 488: a phone's or a PC's folder is "Beach Trip" or "IMG_0001.JPG";
-        "beach" or "img_0001" found nothing, as if the card did not have them."""
+        """Names are found whatever their case: "beach" finds "Beach Trip" and "img_0001"
+        finds "IMG_0001.JPG"."""
         name = '2021/Beach Trip/IMG_0001.JPG'
         self.card.add(name, b'photo')
         self.snapshot([{'path': name, 'byte_size': 5, 'copies': [{'volume_id': VOLUME, 'state': 'committed'}]}])
@@ -870,8 +864,8 @@ class WhereTests(Base):
 
 
 class GuardTests(Base):
-    """Deep check plan 288: changes to the tool that no test noticed (each check below
-    could be turned off, or turned round, and every other test still passed)."""
+    """Checks of the tool that no other test would notice if they were turned off or
+    turned round."""
 
     def test_only_the_records_named_are_restored(self):
         self.card.add(A_2001, b'card a')

@@ -10,8 +10,8 @@ from neko_common import app_port, local_opener
 
 
 QBITTORRENT_PORT = app_port('qbittorrent')
-# The most one request may take, its answer read whole (an answer dripping a byte at a
-# time kept every read within the socket's timeout, and setup waiting for good).
+# The most one request may take, its answer read whole: an answer dripping a byte at a
+# time keeps every read within the socket's timeout, and would keep setup waiting for good.
 REQUEST_TIME_LIMIT = 60
 # The qBittorrent download-client field that holds the category, per app: each app
 # names it after its own media (there is no field called "category"). Shared by the
@@ -130,10 +130,10 @@ def automatic_mode(preferences, categories=('music',)):
 # or 7 days, whichever comes first. Sonarr, Radarr and Lidarr remove a download (and its
 # files in the downloads folder) only once qBittorrent has stopped it at such a limit
 # (their qBittorrent client: "pausedUP"/"stoppedUP" and the limit reached), and
-# qBittorrent has no limit unless one is set: every download was shared for good. Its
-# files then stayed in the downloads folder: a second full copy where films are copied
-# into a folder of the person's, and with hard links the space of every film or episode
-# deleted or replaced by a better copy was never freed. The drive filled over the months.
+# qBittorrent has no limit unless one is set: without one every download is shared for
+# good and its files stay in the downloads folder. That is a second full copy where films
+# are copied into a folder of the person's, and with hard links the space of every film or
+# episode deleted or replaced by a better copy is never freed: the drive fills over months.
 SHARE_LIMITS = {
     'max_ratio_enabled': True,
     'max_ratio': 2,
@@ -155,6 +155,15 @@ def share_limits(preferences):
     return dict(SHARE_LIMITS)
 
 
+def no_upnp(preferences):
+    """The preference change that stops qBittorrent opening ports on the router by itself
+    (UPnP / NAT-PMP), or {} when it is off already (or the answer has no such setting).
+    The one port other peers may reach is the peer port setup publishes on purpose."""
+    if preferences.get('upnp', False) is False:
+        return {}
+    return {'upnp': False}
+
+
 def retained(verified, actual, changes, categories, desired):
     """qBittorrent kept what setup asked for: the download folders, automatic mode (when
     Lidarr needs it) and each category's folder."""
@@ -164,6 +173,7 @@ def retained(verified, actual, changes, categories, desired):
         and ('temp_path' not in changes or path(verified.get('temp_path', '')) == changes['temp_path'])
         and ('music' not in categories or verified.get('auto_tmm_enabled') is True)
         and ('max_ratio_enabled' not in changes or verified.get('max_ratio_enabled') is True)
+        and ('upnp' not in changes or verified.get('upnp') is False)
         and all(c in actual and category_ok(c, path(actual[c].get('savePath', '')), desired) for c in categories)
     )
 
@@ -207,6 +217,7 @@ def configure(username, password, apply=False, categories=('tv', 'movies', 'musi
         # This changes only how new torrents start; existing torrents keep their mode.
         changes.update(automatic_mode(preferences, categories))
         changes.update(share_limits(preferences))
+        changes.update(no_upnp(preferences))
         fix = category_fixes(client, existing, categories, desired)
         output('qBittorrent: login verified; download paths/categories ' + ('APPLY' if apply else 'PREVIEW'))
         if apply:

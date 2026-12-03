@@ -1,4 +1,4 @@
-"""1.0.1 (coordinator, T1-18's question): a move that puts the backups on the drive that
+"""A move that puts the backups on the drive that
 holds the photos or the music, or the photos or the music on the backups' drive, backs
 them up on their own drive. The move window says which, that the weekly USB copy is the
 one that survives that drive (music is not in it), and needs its own tick; the job
@@ -53,7 +53,7 @@ class BesideTests(Jobs):
         self.assertIn('Music is not in the weekly USB copy', music)
 
     def test_music_alone_is_one_thing_in_the_words(self):
-        # "Your music would then be backed up on the drive they are on" (T3 on bd05f7b).
+        # "it is on", never "they are on", for music alone.
         music = {t['to']: t for t in storage_jobs.targets(self.config, 'music', 0)}['d3']['beside_words']
         self.assertIn('Your music would then be backed up on the drive it is on.', music)
         both = storage_jobs.beside_words(self.config, ['photos', 'music'])

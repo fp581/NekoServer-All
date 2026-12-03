@@ -108,8 +108,8 @@ impl Folders {
         self.folder.join(fact("result"))
     }
     /// The service is at work (systemd says so), or the extra-room timer's run of the
-    /// same code (media_locations.overflow): it writes the same answer, and while it told
-    /// the apps the page said "stopped before it finished" and let a second change start.
+    /// same code (media_locations.overflow): it writes the same answer, so while it tells
+    /// the apps the page must not call the change stopped or let a second one start.
     fn running(&self) -> bool {
         let (_, said) = (self.run)(&[
             "systemctl",
@@ -299,7 +299,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
                 .ok_or("Which folder?")?;
             asked["slot"] = json!(slot);
         }
-        // "A folder on this Extra drive" (1.0.1, part C): the drive by its name (that it
+        // "A folder on this Extra drive": the drive by its name (that it
         // is one of this server's Extra drives, connected, is media_locations.py's to say).
         "make" => {
             let drive = request["drive"]
@@ -318,7 +318,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             if backup.is_boolean() && kind == "music" {
                 asked["backup"] = backup.clone();
             }
-            // "Add as extra room" (1.1.0): the folder takes new downloads once the place
+            // "Add as extra room": the folder takes new downloads once the place
             // they go to now is full, not before; never both that and "from now on".
             let when_full = &request["when_full"];
             if !when_full.is_null() && !when_full.is_boolean() {
@@ -393,8 +393,8 @@ fn own_folders(cfg: &Value) -> Vec<String> {
         .filter(|p| p.starts_with('/') && *p != "/")
         .map(str::to_string)
         .collect();
-    // A kind of data the Drives page moved to an Extra drive (1.0.1): its folders there,
-    // as existing_media.own_on_drives refuses them (T3-101-2).
+    // A kind of data the Drives page moved to an Extra drive: its folders there, as
+    // existing_media.own_on_drives refuses them.
     let backups = ["backups", "photos/archive"];
     for what in ["photos", "music", "cloud", "movies", "backups"] {
         let Some(drive) = cfg["locations"][what].as_str() else {
@@ -421,7 +421,7 @@ fn is_own(path: &str, own: &[String]) -> bool {
     own.iter()
         .any(|o| path == o || path.starts_with(&format!("{o}/")))
 }
-/// The folders the Drives page's jobs make at a drive's top (contract §5): an old copy, a
+/// The folders the Drives page's jobs make at a drive's top: an old copy, a
 /// copy under way, one being deleted. Never offered, nor anything inside them.
 const JOB_FOLDERS: [&str; 3] = ["nekoserver-old-", "nekoserver-new-", "nekoserver-deleting-"];
 fn is_job_folder(name: &str) -> bool {
@@ -551,9 +551,9 @@ fn names_in(path: &Path, limit: usize) -> std::result::Result<(Vec<String>, bool
         }
         names.push(name);
     }
-    // Names left unread are said as "more": a folder of a few thousand songs and the
-    // folders beside them showed only some of them, or "No folders in it", with no word
-    // that there were more (deep check 850).
+    // Names left unread are said as "more": in a folder of a few thousand songs with a few
+    // folders beside them, the folders may be among the names not read, and the page must
+    // not say "No folders in it" then.
     let mut more = listing.next().is_some();
     names.sort();
     if names.len() > limit {
@@ -742,7 +742,8 @@ mod tests {
 
     #[test]
     fn a_folder_made_on_an_extra_drive_names_the_drive_only() {
-        // 1.0.1, part C: no path goes on (media_locations.py makes <drive>/media/<kind>).
+        // A folder on an Extra drive: no path goes on (media_locations.py makes
+        // <drive>/media/<kind>).
         let make = json!({"change": "make", "kind": "music", "drive": "d4", "downloads": false,
             "backup": true, "path": "/etc", "how": "copy"});
         assert_eq!(
@@ -752,7 +753,7 @@ mod tests {
         let mut films = make.clone();
         films["kind"] = json!("movies");
         assert!(checked(&films).unwrap().get("backup").is_none());
-        // 1.1.0, "Add as extra room": it takes new downloads once their drive is full, so
+        // "Add as extra room": it takes new downloads once their drive is full, so
         // never together with "new downloads go there" now.
         films["when_full"] = json!(true);
         assert_eq!(checked(&films).unwrap()["when_full"], true);
@@ -870,8 +871,8 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// The owner's decision 3 on PR 89: a copy into the library shows how far it is, the
-    /// same for every browser (the job's own file, never the page's memory).
+    /// A copy into the library shows how far it is, the same for every browser (from the
+    /// job's own file, never the page's memory).
     #[test]
     fn a_copy_at_work_hands_its_progress_to_the_page() {
         let (f, systemd, folder) = folders("progress");
@@ -932,7 +933,7 @@ mod tests {
 
     #[test]
     fn the_folders_a_move_put_on_an_extra_drive_are_never_offered() {
-        // T3-101-2: photos moved to d4 (and the backups): their folders there are
+        // Photos moved to d4 (and the backups): their folders there are
         // NekoServer's own, as Media folders refuses them.
         let cfg = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
             "storage": {"d4": {"uuid": "x"}, "d5": {"uuid": "y"}},

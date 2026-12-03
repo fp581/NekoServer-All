@@ -1,14 +1,14 @@
-"""1.0 round T1-R19: a server on one drive that is an mdadm mirror (md0, RAID1 over two
-disks, both roles on it) did not start when one disk of the mirror was missing at power-on:
-emergency mode, root locked, no ssh, though STORAGE.md says the array "runs on its
-remaining drive by itself". Two things went wrong:
+"""A server on one drive that is an mdadm mirror (md0, RAID1 over two disks, both roles on
+it) still starts when one disk of the mirror is missing at power-on, as STORAGE.md promises
+("runs on its remaining drive by itself"), instead of ending in emergency mode with root
+locked and no ssh. Two things stand in the way:
 - the boot's own scripts (Debian's and Ubuntu's initramfs) put the remaining disk in md0
   and leave it waiting ("inactive"); they start a waiting array only while they wait for
   the disk Linux runs from, and mdadm's own 30-second last resort is never asked for: in
   the initramfs there is no systemd to ask, and after it the disk is already taken. So md0
-  never started and its mount timed out after 90 s;
-- the two folders of that drive (the apps', the media's) are bind-mounted from fstab lines
-  without `nofail`, so their failed mount failed local-fs.target, and the boot with it.
+  never starts and its mount times out after 90 s;
+- the two folders of that drive (the apps', the media's) are bind-mounted from fstab; a
+  line without `nofail` fails local-fs.target when its mount fails, and the boot with it.
 """
 
 import sys

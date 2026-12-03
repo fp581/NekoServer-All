@@ -57,8 +57,8 @@ impl Default for Live {
 }
 
 /// A small text file from /proc or /sys (they never need more than this). Read as bytes:
-/// a process naming itself with a byte that is not UTF-8 must still be listed (the audit
-/// of 0.46.2: read as text it came back empty, and the process was left out).
+/// a process naming itself with a byte that is not UTF-8 must still be listed, and read
+/// as text its name would come back empty and the process would be left out.
 fn read(path: &Path) -> String {
     let mut bytes = vec![];
     if let Ok(file) = fs::File::open(path) {
@@ -683,9 +683,8 @@ impl Live {
             }));
         }
         // Every process is counted; past MAX_PROCESSES only the busiest are listed (by
-        // processor, then memory). Cutting the list off at the 5000th process number left
-        // out the newest ones, a runaway program among them (deep check 163: 5,107 running,
-        // the page said "5000 running" and could not show the busiest).
+        // processor, then memory). Cutting the list off by process number instead would
+        // leave out the newest processes, a runaway program among them, and miscount.
         let count = rows.len();
         if count > MAX_PROCESSES {
             let load = |r: &Value| {
@@ -1253,9 +1252,8 @@ mod tests {
         assert_eq!(container_of("0::/user.slice/user-1000.slice"), None);
     }
 
-    /// Deep check 163: with more than MAX_PROCESSES running, the list stopped at the
-    /// 5000th process number, so a busy program started later was never shown, and the
-    /// count said 5000.
+    /// With more than MAX_PROCESSES running, every process is still counted and the
+    /// busiest are listed, even one started after the first MAX_PROCESSES.
     #[test]
     fn with_too_many_processes_the_busiest_are_listed_and_all_counted() {
         let t = Tree::new("many");
@@ -1388,7 +1386,7 @@ mod tests {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the split-out sensor readers.
+/// Tests of the sensor readers' edge cases.
 #[cfg(test)]
 mod split_tests {
     use super::*;

@@ -1,4 +1,6 @@
 //! Scheduled, GET-only local API audit. Never persists credentials or raw responses.
+//! Its one HTTP client (`call`) also serves the family library (nest/library.rs), which
+//! makes and removes family members' logins in the same apps.
 use crate::{
     backup,
     common::{self, Error, Result, MEDIA_APPS},
@@ -55,42 +57,73 @@ fn decoded_chunks(mut bytes: &[u8]) -> Result<Vec<u8>> {
 }
 /// A key the app does not (or no longer) accept: setup renews it, checks only report it.
 const REJECTED: &str = "API rejected the key";
+/// What was asked for is not there (404): a family member's login removed by hand in the
+/// app is gone already, which is what removing it wanted.
+pub(crate) const NOT_THERE: &str = "API: not there";
 fn success(code: Option<u16>) -> Result<()> {
     match code {
-        Some(200) => Ok(()),
+        // 204: a change Jellyfin made, with nothing to say.
+        Some(200 | 201 | 204) => Ok(()),
         Some(401 | 403) => Err(Error::new(REJECTED)),
+        Some(404) => Err(Error::new(NOT_THERE)),
         _ => Err(Error::new("API returned non-success status")),
     }
+}
+/// Not a real header: Jellyfin's sign-in with a password (/Users/AuthenticateByName)
+/// takes the client's MediaBrowser header without a token. The family library signs in as
+/// the administrator so that Jellyfin knows who shares its playlist (an API key is no user).
+pub(crate) const JELLYFIN_SIGN_IN: &str = "Jellyfin-Sign-In";
+/// Jellyfin's MediaBrowser header, with the session's token once there is one.
+fn media_browser(token: Option<&str>) -> String {
+    let token = token
+        .map(|t| format!(", Token=\"{t}\""))
+        .unwrap_or_default();
+    format!(
+        "Authorization: MediaBrowser Client=\"NekoServer\", Device=\"Runtime\", DeviceId=\"nekoserver-runtime\", Version=\"{}\"{token}\r\n",
+        crate::VERSION
+    )
 }
 /// The request's credential headers: the API key as the app wants it, checked first.
 fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
     let Some((header, key)) = auth else {
         return Ok(String::new());
     };
-    if !["X-Api-Key", "X-Emby-Token"].contains(&header)
+    if header == JELLYFIN_SIGN_IN {
+        return Ok(media_browser(None));
+    }
+    if !["X-Api-Key", "X-Emby-Token", "X-ND-Authorization"].contains(&header)
         || key.is_empty()
         || !key.bytes().all(|b| b.is_ascii_graphic())
     {
         return Err(Error::new("Invalid local credential"));
     }
-    let mut headers = format!("{header}: {key}\r\n");
+    // Navidrome's session token goes in its own header, as a bearer token.
+    let bearer = if header == "X-ND-Authorization" {
+        "Bearer "
+    } else {
+        ""
+    };
+    let mut headers = format!("{header}: {bearer}{key}\r\n");
     if header == "X-Emby-Token" {
         // Jellyfin 12 no longer reads a key from X-Emby-Token alone (401); it wants
         // it in the MediaBrowser Authorization header. Older Jellyfin takes either.
-        headers.push_str(&format!(
-            "Authorization: MediaBrowser Client=\"NekoServer\", Device=\"Runtime\", DeviceId=\"nekoserver-runtime\", Version=\"{}\", Token=\"{key}\"\r\n",
-            crate::VERSION
-        ));
+        headers.push_str(&media_browser(Some(key)));
     }
     Ok(headers)
 }
-/// The whole answer, read within 5 seconds of `start`: (its bytes, where its headers end).
-fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Option<usize>)> {
+/// How long a request may take, whole answer read: the checks ask small questions.
+pub(crate) const QUICK: Duration = Duration::from_secs(5);
+/// The whole answer, read within `wait` of `start`: (its bytes, where its headers end).
+fn read_answer(
+    stream: &mut TcpStream,
+    start: Instant,
+    wait: Duration,
+) -> Result<(Vec<u8>, Option<usize>)> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 8192];
     let mut header_end = None;
     loop {
-        let left = Duration::from_secs(5)
+        let left = wait
             .checked_sub(start.elapsed())
             .ok_or_else(|| Error::new("API deadline"))?;
         stream.set_read_timeout(Some(left))?;
@@ -114,19 +147,43 @@ fn read_answer(stream: &mut TcpStream, start: Instant) -> Result<(Vec<u8>, Optio
     }
 }
 fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
+    call(app, "GET", endpoint, auth, None, QUICK)
+}
+/// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
+/// when one is given, answered within `wait`; its JSON answer, or null for an answer with
+/// nothing in it.
+pub(crate) fn call(
+    app: &str,
+    method: &str,
+    endpoint: &str,
+    auth: Option<(&str, &str)>,
+    body: Option<&Value>,
+    wait: Duration,
+) -> Result<Value> {
     if !endpoint.starts_with('/') || endpoint.starts_with("//") || endpoint.contains(['\r', '\n']) {
         return Err(Error::new("Invalid local endpoint"));
+    }
+    if !["GET", "POST", "PUT", "DELETE"].contains(&method) {
+        return Err(Error::new("Invalid local method"));
     }
     let port = port(app)?;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut request=format!("GET {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer-MediaHealth\r\n");
+    let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer\r\n");
     request.push_str(&auth_headers(auth)?);
+    let sent = body.map(Value::to_string).unwrap_or_default();
+    if body.is_some() {
+        request.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            sent.len()
+        ));
+    }
     request.push_str("\r\n");
+    request.push_str(&sent);
     stream.write_all(request.as_bytes())?;
-    let (bytes, header_end) = read_answer(&mut stream, start)?;
+    let (bytes, header_end) = read_answer(&mut stream, start, wait)?;
     let end = header_end.ok_or_else(|| Error::new("Incomplete HTTP response"))?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut response = httparse::Response::new(&mut headers);
@@ -169,6 +226,9 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
         }
         raw.to_vec()
     };
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
     serde_json::from_slice(&body).map_err(Into::into)
 }
 fn arr_key(data: &Path, app: &str) -> Option<String> {
@@ -320,7 +380,7 @@ fn chosen_folder(cfg: &Value, app: &str) -> Option<String> {
             Value::Bool(new_files) => *new_files,
             _ => return None,
         };
-        // Settings saved by 0.51 have no slot: the one 0.51 gave (existing_media.slot).
+        // Older settings have no slot: use the slot they imply (existing_media.slot).
         let slot = match &entry["slot"] {
             Value::Null if used == "in_place" => holds.to_string(),
             Value::Null => format!("{holds}-new"),
@@ -395,8 +455,8 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     };
     // A folder chosen for new ones before, and taken back since (setup names it, and
     // the folder to choose in Seerr instead), no longer takes new files: a request
-    // saved there is downloaded and never arrives. It passed on its path alone (deep
-    // check 429; setup's own check is told the folder since deep check 391).
+    // saved there is downloaded and never arrives, so a matching path alone is not
+    // enough.
     if chosen.is_some_and(|chosen| chosen != folder) {
         return Ok(false);
     }
@@ -451,7 +511,7 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     }
     Ok(true)
 }
-fn encoded(value: &str) -> String {
+pub(crate) fn encoded(value: &str) -> String {
     value
         .bytes()
         .map(|b| {
@@ -527,7 +587,7 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
 /// Jellyfin's own NekoServer key (`secrets/jellyfin-readiness.key`, written by setup);
 /// Seerr's saved link to this server only as a fallback. Jellyfin alone never needs
 /// Seerr. Same rules as `media_readiness.jellyfin_key` in Python.
-fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
+pub(crate) fn jellyfin_key(data: &Path, saved: &Value, server_id: &str) -> Option<String> {
     let own = common::safe(&data.join("secrets/jellyfin-readiness.key"))
         .ok()
         .filter(|p| p.is_file())
@@ -710,7 +770,7 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
     rows
 }
 /// Apps that import, move, rename or delete files in the media library. Jellyfin is one
-/// of them since 1.2.3: you delete films and shows from its apps.
+/// of them: you delete films and shows from its apps.
 pub(crate) const LIBRARY_WRITERS: [&str; 4] = ["sonarr", "radarr", "lidarr", "jellyfin"];
 /// The mount's writability is what the app needs; while a monthly update checks the
 /// apps, a library writer's writable library may be read-only instead.
@@ -719,10 +779,9 @@ fn writable_as_expected(app: &str, expected: bool, actual: &Value, checking: boo
         || (checking && expected && LIBRARY_WRITERS.contains(&app) && *actual == false)
 }
 /// The app's own data folder (`expected`) is mounted where the app keeps it, writable:
-/// its settings and database are written there. Read-only, the folder was the right one
-/// and the app still could not work, and this passed on the path alone (the review of
-/// 0.51.2 found the same in the acceptance check; deep check 428 here). A monthly update
-/// never makes it read-only (maintenance.rs quarantined leaves /config as it is).
+/// its settings and database are written there. Mounted read-only, the folder is the
+/// right one and the app still cannot work, so the path alone is not enough. A monthly
+/// update never makes it read-only (maintenance.rs quarantined leaves /config as it is).
 fn own_data_mounted(app: &str, mounts: &[Value], expected: &Path) -> bool {
     let target = match app {
         "seerr" => "/app/config",
@@ -761,9 +820,13 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     let health = item["State"]["Health"]["Status"]
         .as_str()
         .unwrap_or("not_defined");
-    let network = item["NetworkSettings"]["Networks"]
-        .get("nekoserver-media")
-        .is_some();
+    let network = on_apps_network(item, &|id| {
+        let (code, raw) = common::command(&["docker", "inspect", id], 10).ok()?;
+        (code == 0)
+            .then(|| serde_json::from_str::<Value>(&raw).ok())
+            .flatten()
+            .and_then(|v| v.get(0).cloned())
+    });
     let mounts = array(&item["Mounts"])?;
     let appdata = own_data_mounted(app, mounts, &data.join(format!("appdata/{app}")));
     let expected_media = match app {
@@ -771,7 +834,9 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
         "navidrome" => vec![("music", "/music", false)],
         // Lidarr only handles music: one SSD mount keeps downloads and library on the same mount.
         "lidarr" => vec![("", "/data", true)],
-        "sonarr" | "radarr" | "qbittorrent" => vec![("", "/data", true)],
+        "sonarr" | "radarr" => vec![("", "/data", true)],
+        // qBittorrent sees only the downloads (the music's checked below).
+        "qbittorrent" => vec![("downloads", "/data/downloads", true)],
         _ => vec![],
     };
     let media_ok = expected_media.iter().all(|(folder, dest, rw)| {
@@ -805,6 +870,26 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     Ok(
         json!({"result":if running&&health!="unhealthy"&&network&&appdata&&media_ok&&reachable {"pass"}else{"fail"},"container":item["State"]["Status"],"docker_health":health,"network":network,"appdata_mount":appdata,"media_mount":media_ok,"http_status":http_status}),
     )
+}
+/// The container is on the apps' network (nekoserver-media), itself or, for qBittorrent
+/// behind the download VPN, through the VPN container whose network it runs in
+/// (`network_mode: service:gluetun`; Docker shows it as "container:<id>"). `inspect`
+/// gives what `docker inspect` says of a container.
+fn on_apps_network(item: &Value, inspect: &dyn Fn(&str) -> Option<Value>) -> bool {
+    let on = |v: &Value| {
+        v["NetworkSettings"]["Networks"]
+            .get("nekoserver-media")
+            .is_some()
+    };
+    if on(item) {
+        return true;
+    }
+    item["HostConfig"]["NetworkMode"]
+        .as_str()
+        .and_then(|mode| mode.strip_prefix("container:"))
+        .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(inspect)
+        .is_some_and(|vpn| on(&vpn))
 }
 fn reachability(app: &str) -> Option<u16> {
     port(app).ok().and_then(answers)
@@ -849,8 +934,8 @@ pub(crate) fn answers(port: u16) -> Option<u16> {
 }
 /// The apps to check: those of media.services whose groups are on (common::media_services).
 /// A group switched off at a later setup run (Music, say) stays in the list, its apps
-/// stopped and their data kept: checked anyway, they failed every hour on the dashboard,
-/// and the monthly update, which needs this check to pass, never ran again (deep check 750).
+/// stopped and their data kept, so it is skipped: checked, its stopped apps would fail
+/// every hour, and the monthly update, which needs this check to pass, would never run.
 fn checked_apps(cfg: &Value) -> Result<Vec<&str>> {
     let listed = cfg["media"]["services"]
         .as_array()
@@ -921,8 +1006,8 @@ pub fn run(a: &Args) -> Result<()> {
         ));
     }
     // An update's own check (before it is committed) waits for an hourly check at work
-    // to end: failing at once would undo a good update (the audit of 0.45.6). The hourly
-    // check itself simply skips its hour.
+    // to end: failing at once would undo a good update. The hourly check itself simply
+    // skips its hour.
     let lock = Path::new("/run/nekoserver-media-health.lock");
     let _lock = if a.flag("checking") {
         common::lock_wait(lock, std::time::Duration::from_secs(10 * 60))?
@@ -973,9 +1058,9 @@ mod tests {
             .map(|(n, v)| json!({"name": n, "value": v}))
             .collect::<Vec<_>>())
     }
-    /// Deep check 750: Music switched off at a later setup run. Navidrome and Lidarr were
-    /// stopped, still listed, and checked as failed every hour, which also held every
-    /// monthly update back (maintenance needs this check to pass).
+    /// Music switched off at a later setup run: Navidrome and Lidarr are stopped but still
+    /// listed, and must not be checked, or they fail every hour and hold every monthly
+    /// update back (maintenance needs this check to pass).
     #[test]
     fn apps_of_a_group_switched_off_are_not_checked() {
         let all = json!([
@@ -1001,7 +1086,7 @@ mod tests {
                 "qbittorrent"
             ]
         );
-        // A server from before the groups checks its whole list, as before.
+        // Settings without groups check the whole list.
         let before = json!({"media": {"services": all}});
         assert_eq!(checked_apps(&before).unwrap().len(), 8);
         // A name it does not know is still refused, even in a group that is off.
@@ -1026,7 +1111,7 @@ mod tests {
             request_folder("sonarr", "/data/existing/tv-new"),
             Some("/data/existing/tv-new")
         );
-        // 0.52: a second or third folder of films takes the new ones.
+        // A second or third folder of films may take the new ones.
         assert_eq!(
             request_folder("radarr", "/data/existing/movies-2"),
             Some("/data/existing/movies-2")
@@ -1111,6 +1196,8 @@ mod tests {
     #[test]
     fn a_rejected_key_is_told_apart_from_other_errors() {
         assert!(success(Some(200)).is_ok());
+        assert!(success(Some(204)).is_ok());
+        assert_eq!(success(Some(404)).unwrap_err().to_string(), NOT_THERE);
         for code in [401, 403] {
             assert_eq!(success(Some(code)).unwrap_err().to_string(), REJECTED);
         }
@@ -1145,7 +1232,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&root);
         }
     }
-    /// Deep check 429: the folder the settings save new ones in, as setup reads them
+    /// The folder the settings save new ones in, as setup reads them
     /// (`tests/test_seerr_folders.py` runs the same cases against Python).
     #[test]
     fn the_chosen_folder_matches_the_shared_fixture() {
@@ -1166,8 +1253,8 @@ mod tests {
         }
         assert_eq!(chosen_folder(&json!({}), "lidarr"), None);
     }
-    /// Deep check 428 (the real check run against a stand-in Docker): Radarr's and
-    /// Seerr's own data mounted read-only passed, on its path alone.
+    /// An app's own data mounted read-only does not count as its data mounted, even at
+    /// the right path.
     #[test]
     fn app_data_the_app_cannot_write_to_is_not_its_data_mounted() {
         let data = Path::new("/srv/nekoserver/appdata");
@@ -1250,6 +1337,43 @@ mod tests {
 }
 
 #[cfg(test)]
+mod vpn_network_tests {
+    use super::*;
+    /// qBittorrent behind the download VPN has no network of its own: it is on the apps'
+    /// network through the VPN container's, which is asked; any other is not.
+    #[test]
+    fn qbittorrent_behind_the_vpn_is_on_the_apps_network_through_it() {
+        let on = json!({"NetworkSettings": {"Networks": {"nekoserver-media": {}}}});
+        let none = |_: &str| -> Option<Value> { panic!("nothing else is asked") };
+        assert!(on_apps_network(&on, &none));
+        let behind = json!({"HostConfig": {"NetworkMode": "container:4f1c2a9b"},
+            "NetworkSettings": {"Networks": {}}});
+        let asked = std::cell::RefCell::new(vec![]);
+        let vpn = |id: &str| {
+            asked.borrow_mut().push(id.to_string());
+            Some(on.clone())
+        };
+        assert!(on_apps_network(&behind, &vpn));
+        assert_eq!(*asked.borrow(), ["4f1c2a9b"]);
+        // The VPN container off the apps' network, or not found: not on it.
+        let elsewhere = |_: &str| Some(json!({"NetworkSettings": {"Networks": {"bridge": {}}}}));
+        assert!(!on_apps_network(&behind, &elsewhere));
+        assert!(!on_apps_network(&behind, &|_| None));
+        // Another network mode, or a name that is not a container's ID, is never followed.
+        for mode in [
+            "host",
+            "bridge",
+            "container:../x",
+            "container:",
+            "service:gluetun",
+        ] {
+            let item =
+                json!({"HostConfig": {"NetworkMode": mode}, "NetworkSettings": {"Networks": {}}});
+            assert!(!on_apps_network(&item, &none), "{mode}");
+        }
+    }
+}
+#[cfg(test)]
 mod status_line_tests {
     use super::*;
     /// A page whose text is cut inside a character by the 4096-byte read still answers.
@@ -1268,8 +1392,8 @@ mod status_line_tests {
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): what the split-out helpers of the
-/// media checks do, each told apart from what a changed condition would do.
+/// Tests of the media checks' helpers, each told apart from what a changed condition
+/// would do.
 #[cfg(test)]
 mod split_tests {
     use super::*;
@@ -1291,6 +1415,17 @@ mod split_tests {
             "{jellyfin}"
         );
         assert!(jellyfin.ends_with("Token=\"abc123\"\r\n"), "{jellyfin}");
+        // Jellyfin's sign-in: the client's header, without a token.
+        let sign_in = auth_headers(Some((JELLYFIN_SIGN_IN, "x"))).unwrap();
+        assert!(
+            sign_in.starts_with("Authorization: MediaBrowser Client="),
+            "{sign_in}"
+        );
+        assert!(!sign_in.contains("Token"), "{sign_in}");
+        assert_eq!(
+            auth_headers(Some(("X-ND-Authorization", "abc123"))).unwrap(),
+            "X-ND-Authorization: Bearer abc123\r\n"
+        );
         for (header, key) in [
             ("Cookie", "abc123"),
             ("X-Api-Key", ""),
@@ -1331,7 +1466,7 @@ mod split_tests {
             stream.write_all(&answer[20..]).unwrap();
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let (bytes, header_end) = read_answer(&mut stream, Instant::now()).unwrap();
+        let (bytes, header_end) = read_answer(&mut stream, Instant::now(), QUICK).unwrap();
         app.join().unwrap();
         assert_eq!(bytes, answer.to_vec());
         assert_eq!(header_end, Some(answer.len() - "{\"Id\":\"x\"}".len()));
@@ -1346,7 +1481,7 @@ mod split_tests {
             let _ = stream.write_all(&answer);
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let read = read_answer(&mut stream, Instant::now());
+        let read = read_answer(&mut stream, Instant::now(), QUICK);
         drop(stream);
         app.join().unwrap();
         read

@@ -30,7 +30,7 @@ OBSERVED = 'observed'  # a person saw it happen
 NOT_TESTED = 'not_tested'  # nobody has seen it happen yet
 
 # What a "no" from the server means, told apart because each asks something else of the
-# person (gate run C12): only a wrong address asks for the address again.
+# person: only a wrong address asks for the address again.
 WRONG_ADDRESS = 'wrong_address'  # 404 or 410: nothing is at this address
 BUSY = 'busy'  # 429 or 503: the server asks to try again later
 SERVER_ERROR = 'server_error'  # any other 5xx: their server has a problem right now
@@ -52,8 +52,8 @@ def kind(happened, status):
 
 
 # What the last test of a saved address found is kept beside the address, in the same
-# root-only file, so that a retry tests it again instead of calling the step done
-# (gate run C12), and asks for the address again only when the address was wrong.
+# root-only file, so that a retry tests it again instead of calling the step done, and
+# asks for the address again only when the address was wrong.
 
 
 def _saved(private):
@@ -66,8 +66,8 @@ def _saved(private):
 
 def untested(private):
     """The saved address has no passed test: a run cut off after saving it, a test the
-    server did not take, or a destination changed since. Addresses saved before 0.50.0
-    have no record either way: those stand."""
+    server did not take, or a destination changed since. Addresses saved before tests
+    were recorded have no record either way: those stand."""
     return _saved(private).get('tested') is False
 
 

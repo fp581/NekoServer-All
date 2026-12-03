@@ -8,10 +8,12 @@ mod cardset;
 mod collect;
 mod common;
 mod control;
+mod download_vpn;
 mod drive_return;
 mod drives;
 mod fans;
 mod heartbeat;
+mod home_address;
 mod host_snapshot;
 mod inventory;
 mod ledger;
@@ -33,6 +35,8 @@ mod serve;
 mod shared_folders;
 mod startup;
 mod storage;
+mod system_check;
+mod system_update;
 mod updates;
 mod usb_app_settings;
 use common::{Error, Result};
@@ -97,7 +101,7 @@ fn main() {
 }
 /// What runtime/build.py looks for in the binary it copies: the mark it gave this build
 /// (NEKOSERVER_BUILD_MARK), so a binary another build put in a shared build folder is
-/// never copied as this one (deep check plan 210). `--build-mark` shows it.
+/// never copied as this one. `--build-mark` shows it.
 const BUILD_MARK: Option<&str> = option_env!("NEKOSERVER_BUILD_MARK");
 fn entry() -> Result<()> {
     let mut argv = env::args().skip(1);
@@ -122,20 +126,23 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, check-compose, check-drives, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
         "storage-guard" | "gateway-guard" | "drive-return" | "nas-watch" | "heartbeat"
-        | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume" | "cloud-resume"
-        | "seal-passwords" => {
+        | "home-address" | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume"
+        | "cloud-resume" | "seal-passwords" => {
             vec!["config"]
         }
         "music-backup" | "app-snapshot" | "app-resume" | "maintenance" | "maintenance-resume"
         | "update-check" | "cards" => vec!["config"],
         "update-apps" => vec!["config", "app"],
+        "system-update" => vec!["config", "kind"],
+        "system-check" => vec!["config"],
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
+        "download-vpn" => vec!["config", "file", "login"],
         "job-states" => vec!["config"],
         "nest" => vec!["config", "job"],
         "nest-kit" => vec!["kit", "find"],
@@ -151,8 +158,6 @@ fn entry() -> Result<()> {
         ],
         "control" => vec!["restore", "set-pin", "no-lights", "no-fans", "config"],
         "collect" => vec!["config", "output", "state"],
-        "archive" => vec!["source", "archive", "min-age", "apply"],
-        "copy" => vec!["source", "dest", "uuid", "apply"],
         "preservation" => vec![
             "config",
             "data",
@@ -172,7 +177,6 @@ fn entry() -> Result<()> {
             "data",
             "cloud",
         ],
-        "database" => vec!["compose", "env", "dest", "apply"],
         _ => return Err(Error::new("Unknown command")),
     };
     let mut a = Args::default();
@@ -194,8 +198,7 @@ fn entry() -> Result<()> {
         if !allowed.contains(&key) || a.0.contains_key(key) {
             return Err(Error::new("Unknown or repeated option"));
         }
-        let value = if key == "apply"
-            || key == "db-backup"
+        let value = if key == "db-backup"
             || key == "test"
             || key == "restore"
             || key == "set-pin"
@@ -220,9 +223,12 @@ fn entry() -> Result<()> {
         "maintenance" => maintenance::run(&a, false),
         "maintenance-resume" => maintenance::run(&a, true),
         "update-check" => maintenance::check_updates(&a),
+        "system-update" => system_update::run(&a),
+        "system-check" => system_check::run(&a),
         "update-apps" => maintenance::update_apps(&a),
         "check-compose" => maintenance::check_compose(&a),
         "check-drives" => backup::check_drives(&a),
+        "download-vpn" => download_vpn::keep_command(&a),
         "job-states" => collect::job_states(&a),
         "nest" => nest::run(&a),
         "nest-kit" => kit::read_command(&a),
@@ -235,6 +241,7 @@ fn entry() -> Result<()> {
         "drive-return" => drive_return::run(&a),
         "nas-watch" => nas_watch::run(&a),
         "heartbeat" => heartbeat::run(&a),
+        "home-address" => home_address::run(&a),
         "host-snapshot" => host_snapshot::run(&a),
         "host-resume" => host_snapshot::resume_command(&a),
         "app-snapshot" => app_snapshot::run(&a),
@@ -243,43 +250,11 @@ fn entry() -> Result<()> {
         "serve" => serve::run(&a),
         "control" => control::run(&a),
         "collect" => collect::run(&a),
-        "archive" => {
-            backup::archive(
-                &a.path("source")?,
-                &a.path("archive")?,
-                a.flag("apply"),
-                a.number("min-age", 600)?,
-                // Manual runs are rare: compare every existing copy by checksum.
-                backup::Check::Full,
-            )?;
-            Ok(())
-        }
-        "copy" => {
-            if a.flag("apply") {
-                backup::validate_external(&a.path("dest")?, a.get("uuid")?)?;
-            }
-            backup::copy_tree(
-                &a.path("source")?,
-                &a.path("dest")?,
-                a.flag("apply"),
-                backup::Check::Full,
-            )?;
-            Ok(())
-        }
         "preservation" => backup::preservation(&a),
         "immich-resume" => backup::immich_resume(&a),
         "cloud-resume" => backup::cloud_resume(&a),
         "seal-passwords" => backup::seal_passwords(&a),
         "weekly" => backup::weekly(&a),
-        "database" => {
-            backup::database(
-                &a.path("compose")?,
-                &a.path("env")?,
-                &a.path("dest")?,
-                a.flag("apply"),
-            )?;
-            Ok(())
-        }
         _ => unreachable!(),
     }
 }

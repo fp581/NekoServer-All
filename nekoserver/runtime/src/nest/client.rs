@@ -51,13 +51,13 @@ pub enum Why {
 
 /// The invite this home was paired with, or None before pairing.
 pub fn paired(place: &Place) -> Option<Invite> {
-    Invite::from_value(&read(&place.private().join("client.json")))
+    Invite::from_value(&read(&place.pairing_file()))
 }
 
 /// The pairing for a job that reaches the nest, at the nest's address now: Tailscale is
 /// asked for the address of the nest's name, and a new one (the nest added to Tailscale
-/// again) is followed and kept. The invite, and the Recovery Kit, hold the old address,
-/// and the family's backups stopped with "connection lost" for good.
+/// again) is followed and kept. The invite and the Recovery Kit hold the old address,
+/// so without this the backups would fail with "connection lost" for good.
 fn paired_now(place: &Place) -> Option<Invite> {
     let mut invite = paired(place)?;
     if invite.host_name.is_empty() {
@@ -72,7 +72,7 @@ fn paired_now(place: &Place) -> Option<Invite> {
             invite.host_name, invite.address
         );
         invite.address = now;
-        let _ = common::atomic_json(&place.private().join("client.json"), &invite.to_value());
+        let _ = common::atomic_json(&place.pairing_file(), &invite.to_value());
     }
     Some(invite)
 }
@@ -127,9 +127,9 @@ pub fn due(
 /// server stopped, the service was killed): it waits to be tried again at once.
 pub fn cut_off(mut status: Value, now: u64) -> Value {
     if RUNNING.contains(&status["state"].as_str().unwrap_or("")) {
-        // Counted as a try: a backup that stops the same way before restic even runs (its
-        // status not written, restic not starting) was started again every 10 minutes
-        // for ever, saying "cut off, starts again now".
+        // Counted as a try, so a backup that keeps stopping before restic even runs (its
+        // status not written, restic not starting) runs out of tries instead of starting
+        // again every 10 minutes for ever.
         let attempt = status["attempt"].as_u64().unwrap_or(0) + 1;
         status["attempt"] = json!(attempt);
         if retry_wait(attempt as usize).is_none() {
@@ -239,8 +239,8 @@ impl<'a> Backup<'a> {
         if why == Why::Scheduled {
             self.status["last_scheduled_day"] = json!(super::local_now().0);
         }
-        // Said on the page: missing or too old, it failed in the journal only, and the
-        // tick tried again every 10 minutes while the page still said "Backed up".
+        // A missing or too old restic is said on the page, not only in the journal, so the
+        // page never keeps saying "Backed up" while every backup fails.
         if let Err(e) = restic::new_enough(&self.place.restic) {
             self.status["error_kind"] = json!("restic");
             self.say("failed", &format!("{e}. Run  sudo bash install.sh  on this server: setup installs a restic Family Nest can use."))?;
@@ -263,9 +263,8 @@ impl<'a> Backup<'a> {
             .collect::<Vec<_>>());
         let mut present = present;
         loop {
-            // Read again before each try: a speed limit changed while it waited counts, and
-            // so do the folders (one removed while it waited was still backed up, one added
-            // was not).
+            // Read again before each try, so a speed limit or a folder added or removed
+            // during the wait counts for this try.
             let fresh = read(&self.place.client_file("settings.json"));
             if !folders(&fresh).is_empty() {
                 self.settings = fresh;
@@ -432,8 +431,8 @@ impl<'a> Backup<'a> {
     /// Wait and try again, or give up when there are no tries left. False: given up.
     fn try_again(&mut self, ended: &Ended) -> Result<bool> {
         // Stopped by the 20-hour limit of one run: not a failure. A big first backup (1 TB
-        // at a 10 Mbps limit takes days) used up every try that way and then "gave up"; it
-        // goes on now, each run sending what the nest does not have yet.
+        // at a 10 Mbps limit takes days) would otherwise use up every try and give up; it
+        // goes on instead, each run sending what the nest does not have yet.
         let ran = super::now().saturating_sub(self.status["started_at"].as_u64().unwrap_or(0));
         if ended.kind == Kind::Interrupted && ran + 60 >= BACKUP_LIMIT.as_secs() {
             self.status["attempt"] = json!(0);
@@ -457,8 +456,8 @@ impl<'a> Backup<'a> {
         };
         let at = super::now() + wait.as_secs();
         self.status["next_retry_at"] = json!(at);
-        // error_kind says why a backup *failed*; a wait to try again is not that, and the
-        // kind of an earlier failure ("no_repository") was left beside "Trying again".
+        // error_kind says why a backup *failed*; a wait to try again is not a failure, so
+        // an earlier failure's kind must not stay beside "Trying again".
         self.status["error_kind"] = Value::Null;
         let words = match ended.kind {
             Kind::Locked => "The nest is tidying up its backups. This backup tries again by itself.".to_string(),
@@ -527,10 +526,9 @@ pub fn usage_value(used: u64, quota_gb: u64) -> Value {
     json!({"bytes": used, "quota_gb": quota_gb, "percent": (share * 1000.0).round() / 10.0, "nearly_full": share >= NEARLY_FULL})
 }
 
-/// The folders that are there, and those that are not.
 /// The chosen folders that are there, and those that are not. An empty folder counts as
-/// not there: on a drive that is not connected only its empty mount point is left, and it
-/// was backed up empty as "Backed up"; a week of those and the nest's tidy-up dropped the
+/// not there: on a drive that is not connected only its empty mount point is left, and
+/// backing that up as "Backed up" would, after a week, let the nest's tidy-up drop the
 /// good daily restore points.
 fn split_present(wanted: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     wanted.iter().cloned().partition(|p| {
@@ -590,6 +588,84 @@ pub fn restore_points(listed: &Value) -> Vec<Value> {
 pub fn snapshots(place: &Place) -> Result<()> {
     let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
     refresh_snapshots(place, &invite)
+}
+
+/// The most entries one folder's listing keeps for the page.
+pub const BROWSE_LIMIT: usize = 2000;
+
+/// A restore point's folder as the page may ask for it: absolute, with no "..", no NUL
+/// and no trailing "/" (but "/" itself).
+pub fn browse_path(path: &str) -> Option<String> {
+    let trimmed = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
+    let plain = trimmed.starts_with('/')
+        && !trimmed.contains('\0')
+        && trimmed.len() <= 4096
+        && !trimmed.split('/').any(|part| part == ".." || part == ".");
+    plain.then(|| trimmed.to_string())
+}
+
+/// The entries of `folder` in what `restic ls --json <snapshot> <folder>` printed (one
+/// JSON object a line: the snapshot first, then the folder itself and what is directly in
+/// it): folders first, then files, by name; at most `BROWSE_LIMIT` (and whether some were
+/// left out).
+pub fn folder_entries(printed: &str, folder: &str) -> (Vec<Value>, bool) {
+    let mut entries: Vec<Value> = printed
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|node| node["struct_type"] == "node")
+        .filter(|node| {
+            let path = node["path"].as_str().unwrap_or("");
+            Path::new(path).parent() == Some(Path::new(folder)) && path != folder
+        })
+        .map(|node| {
+            json!({"name": node["name"], "path": node["path"], "type": node["type"],
+                "size": node["size"], "mtime": node["mtime"]})
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        (a["type"] != "dir", a["name"].as_str()).cmp(&(b["type"] != "dir", b["name"].as_str()))
+    });
+    let cut = entries.len() > BROWSE_LIMIT;
+    entries.truncate(BROWSE_LIMIT);
+    (entries, cut)
+}
+
+/// nekoserver-nest@browse.service: one folder of a restore point, for "Bring back one
+/// file".
+/// restic lists only what is directly in a folder it is given, so a big backup is looked
+/// through folder by folder, never all at once.
+pub fn browse(place: &Place) -> Result<()> {
+    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let request = read(&place.client_file("browse-request.json"));
+    let snapshot = request["snapshot"].as_str().unwrap_or("").to_string();
+    let folder = browse_path(request["path"].as_str().unwrap_or(""));
+    let result = place.client_file("browse.json");
+    let (Some(folder), true) = (
+        folder,
+        !snapshot.is_empty() && snapshot.bytes().all(|c| c.is_ascii_hexdigit()),
+    ) else {
+        return write(
+            &result,
+            &json!({"at": super::now(), "error": "Choose a restore point and a folder"}),
+        );
+    };
+    let restic = restic_for(place, &invite);
+    let done = restic.run(
+        &restic::args(&["ls", "--json", "--no-lock", &snapshot, &folder]),
+        Duration::from_secs(600),
+    )?;
+    let found = if done.code == 0 {
+        let (entries, cut) = folder_entries(&done.stdout, &folder);
+        json!({"at": super::now(), "snapshot": snapshot, "path": folder, "entries": entries, "cut": cut})
+    } else {
+        json!({"at": super::now(), "snapshot": snapshot, "path": folder,
+            "error": restic::reason(&done.stderr, &secrets(&invite))})
+    };
+    write(&result, &found)
 }
 
 /// nekoserver-nest@check.service: the connection test (connect.rs).
@@ -654,17 +730,18 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
         if !folder.is_absolute() {
             return Err(Error::new("A backed-up folder is not a full path"));
         }
-        // The folders come from the snapshot, which the nest stores: a made-up one naming
-        // /usr/local/sbin or /root/.ssh (empty on a new server) was restored there as root.
-        // Family Nest backs up the home's own folders, never the system's.
+        // The folders come from the snapshot, which the nest stores, so they are not
+        // trusted: a made-up one naming /usr/local/sbin or /root/.ssh (empty on a new
+        // server) would be restored there as root. Family Nest backs up the home's own
+        // folders, never the system's.
         if system_folder(folder) {
             return Err(Error::new(&format!(
                 "The backup names {path}, one of the system's own folders: Family Nest never backs those up, so this restore is refused"
             )));
         }
         // Its folder's parent missing: the drive it lived on (or the account) is not on this
-        // server. Restored in its place, restic made the whole path on the system disk and
-        // could fill it: refused, with what to do.
+        // server. Restored in its place, restic would make the whole path on the system
+        // disk and could fill it, so it is refused, with what to do.
         if !folder.parent().is_some_and(Path::is_dir) {
             return Err(Error::new(&format!(
                 "{path} was on a drive (or in an account) this server does not have. Connect that drive and try again, or restore it from the dashboard's Family Nest page into a folder you choose"
@@ -707,7 +784,19 @@ fn restore_into(
     if target != Path::new("/") {
         common::directory(target, 0o750)?;
     }
-    let mut args = restic::args(&["restore", snapshot, "--json", "--verify", "--target"]);
+    // The SELinux label belongs to this computer, not the backup, so restores leave it
+    // alone: otherwise restic removes the label from files a backup from a system without
+    // SELinux brings back, SELinux refuses, and the restore fails though every byte is in
+    // place. --exclude-xattr needs restic 0.17 (minimum_restic).
+    let mut args = restic::args(&[
+        "restore",
+        snapshot,
+        "--json",
+        "--verify",
+        "--exclude-xattr",
+        "security.selinux",
+        "--target",
+    ]);
     args.push(target.display().to_string());
     for path in includes {
         args.extend(["--include".to_string(), path.clone()]);
@@ -721,9 +810,39 @@ fn restore_into(
         }
     })?;
     if done.code != 0 {
-        return Err(Error::new(&restic::reason(&done.stderr, &secrets(invite))));
+        // What restic said about the files themselves, not only its last line ("There
+        // were 18 errors" says nothing about what went wrong).
+        let reason = restic::reason(&done.stderr, &secrets(invite));
+        return Err(Error::new(&match restore_problems(&done.stderr) {
+            Some(problems) => format!("{reason}: {problems}"),
+            None => reason,
+        }));
     }
     Ok(last)
+}
+
+/// restic's per-file restore errors, said in a line: how many, and the first one in its
+/// own words (JSON "error" messages, or the plain "ignoring error for <file>: <why>").
+pub fn restore_problems(stderr: &str) -> Option<String> {
+    let found: Vec<String> = stderr
+        .lines()
+        .filter_map(|line| {
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                if v["message_type"] == "error" {
+                    let item = v["item"].as_str().unwrap_or("");
+                    let why = v["error"]["message"].as_str().unwrap_or("");
+                    return Some(format!("{item}: {why}"));
+                }
+                return None;
+            }
+            line.strip_prefix("ignoring error for ").map(str::to_string)
+        })
+        .collect();
+    let first = found.first()?;
+    Some(match found.len() {
+        1 => crate::common::sanitize(first),
+        n => format!("{n} files, the first: {}", crate::common::sanitize(first)),
+    })
 }
 
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
@@ -948,5 +1067,54 @@ mod tests {
             .to_string()
             .contains("not empty"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_lists_what_is_directly_in_it_folders_first() {
+        let printed = [
+            r#"{"time":"2026-12-02T10:00:00Z","struct_type":"snapshot","id":"ab"}"#,
+            r#"{"name":"photos","type":"dir","path":"/srv/photos","struct_type":"node"}"#,
+            r#"{"name":"b.jpg","type":"file","path":"/srv/photos/b.jpg","size":20,"struct_type":"node"}"#,
+            r#"{"name":"2025","type":"dir","path":"/srv/photos/2025","struct_type":"node"}"#,
+            r#"{"name":"a.jpg","type":"file","path":"/srv/photos/a.jpg","size":10,"struct_type":"node"}"#,
+            r#"{"name":"deep.jpg","type":"file","path":"/srv/photos/2025/deep.jpg","struct_type":"node"}"#,
+        ]
+        .join("\n");
+        let (entries, cut) = folder_entries(&printed, "/srv/photos");
+        let names: Vec<_> = entries
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["2025", "a.jpg", "b.jpg"]);
+        assert!(!cut);
+        assert_eq!(entries[1]["path"], "/srv/photos/a.jpg");
+    }
+
+    #[test]
+    fn only_a_plain_absolute_folder_is_browsed() {
+        assert_eq!(browse_path("/srv/photos/").as_deref(), Some("/srv/photos"));
+        assert_eq!(browse_path("/").as_deref(), Some("/"));
+        for bad in ["srv/photos", "/srv/../etc", "/srv/./x", ""] {
+            assert_eq!(browse_path(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_restore_s_errors_are_said_in_restic_s_own_words() {
+        let json_errors = [
+            r#"{"message_type":"error","error":{"message":"xattr.LRemove: permission denied"},"during":"restore","item":"/srv/a.txt"}"#,
+            r#"{"message_type":"error","error":{"message":"xattr.LRemove: permission denied"},"during":"restore","item":"/srv/b.txt"}"#,
+            "Fatal: There were 2 errors",
+        ]
+        .join("\n");
+        assert_eq!(
+            restore_problems(&json_errors).unwrap(),
+            "2 files, the first: /srv/a.txt: xattr.LRemove: permission denied"
+        );
+        let plain = "ignoring error for /srv/a.txt: xattr.LRemove /x security.selinux: permission denied\nFatal: There were 1 errors";
+        assert!(restore_problems(plain)
+            .unwrap()
+            .starts_with("/srv/a.txt: xattr.LRemove"));
+        assert_eq!(restore_problems("Fatal: wrong password"), None);
     }
 }

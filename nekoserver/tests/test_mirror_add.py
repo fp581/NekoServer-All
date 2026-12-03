@@ -1,4 +1,4 @@
-"""Job D of the Drives page (mirror_add.py, 1.0.1 contract §7): a replacement drive added
+"""Job D of the Drives page (mirror_add.py): a replacement drive added
 to a mirror that lost one, mdadm and Btrfs, and the boot job after a power cut.
 
 On stand-in /sys and /dev folders and a stand-in runner that notes every command: no disk,
@@ -175,7 +175,7 @@ class Md(unittest.TestCase):
         self.assertEqual(stand.cleared, 1)
 
     def test_a_mirror_whose_drive_is_away_is_refused_before_anything_is_erased(self):
-        """T1-18: every drive a job uses is checked to be there, and the same one, before it
+        """Every drive a job uses is checked to be there, and the same one, before it
         starts: the mirror's own (where it is mounted), with the same words as every job."""
         mounted = {'findmnt -n -o TARGET --source /dev/md0': (0, '/mnt/nekoserver-media\n')}
         for said in ('missing', 'other'):
@@ -256,7 +256,7 @@ class Md(unittest.TestCase):
             self.assertEqual(array['rebuilding'], at_work, action)
 
     def test_names_and_counts_are_read_in_one_pass(self):
-        """Sonar S8786: no backtracking pattern on what /sys or Btrfs says."""
+        """No backtracking pattern on what /sys or Btrfs says: a long line must not take ages."""
         for kname, disk in (
             ('sdb1', 'sdb'),
             ('sdb', 'sdb'),
@@ -381,8 +381,8 @@ class Btrfs(unittest.TestCase):
         self.assertEqual([a['id'] for a in mirror_add.degraded(stand.run, '/nonexistent')], [f'btrfs-{UUID}'])
 
     def test_a_pool_open_degraded_names_no_size_for_its_missing_device(self):
-        """Job D's loop test (btrfs-progs v7.1): mounted degraded, as a replace needs it, the
-        missing device is "size 0 used 0 path  MISSING". The room the new drive needs is
+        """Mounted degraded, as a replace needs it, btrfs-progs lists the missing device as
+        "size 0 used 0 path  MISSING". The room the new drive needs is
         then the largest device left (a raid1 member's), never 0 ("no drive left")."""
         opened = (
             "Label: none  uuid: 1b2c3d4e-0000-4000-8000-000000000001\n"
@@ -450,7 +450,7 @@ class Btrfs(unittest.TestCase):
 
     def test_a_replace_that_never_starts_is_a_failure_not_a_copy(self):
         """`replace start` without -B returns before the kernel began or refused it: a
-        replace still "Never started" after the wait copied nothing (T6-101-1)."""
+        replace still "Never started" after the wait copied nothing."""
         stand = Stand('/nonexistent', self.dev, answers=self.answers())
         result = mirror_add.run_job(POOL, stand.ctx)
         self.assertEqual(result['state'], 'failed', result)
@@ -462,7 +462,7 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.cleared, 1, 'nothing is copying: no journal holds the page')
 
     def test_every_replace_status_is_one_state(self):
-        """btrfs-progs cmds/replace.c prints one line per kernel state (T6-101-4)."""
+        """btrfs-progs cmds/replace.c prints one line per kernel state."""
         at = 'Started on 24.Nov 10:00:00, {} on 24.Nov 10:30:00{}, 0 write errs, 0 uncorr. read errs\n'
         for rc, said, state, at_work in (
             (0, 'Never started\n', 'never', False),
@@ -515,7 +515,7 @@ class Btrfs(unittest.TestCase):
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))
 
     def test_a_rebuild_whose_pool_lost_its_drive_waits_and_is_not_counted(self):
-        """T5 on 57eb40c: the pool's drive unplugged, Btrfs lists no such pool at all: that
+        """The pool's drive unplugged, Btrfs lists no such pool at all: that
         start waits for the drive (journal kept, not one of HOLD_RUNS), as one finding the
         drive away does; a pool that is listed but not open still counts."""
         gone = {f'btrfs filesystem show --raw {UUID}': (1, 'ERROR: not a valid btrfs filesystem')}
@@ -551,7 +551,7 @@ class Btrfs(unittest.TestCase):
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked))
 
     def test_a_replace_with_read_errors_does_not_say_all_is_copied(self):
-        """A finished replace still reports what it could not read (T6-101-2)."""
+        """A finished replace still reports what it could not read."""
         errs = (0, 'Started on 1.Dec, finished on 1.Dec, 0 write errs, 3 uncorr. read errs\n')
         stand = Stand(
             '/nonexistent',
@@ -572,7 +572,7 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.erased, [])
 
     def test_a_cut_off_rebuild_waits_while_the_pools_drive_is_away(self):
-        """T1-18: at the start, what needs a drive that is away waits for it: the pool's
+        """At the start, what needs a drive that is away waits for it: the pool's
         balance writes to it, so the journal stays, and nothing is run on it."""
         journal = {'request': POOL, 'phase': 'rebuild', 'committed': True, 'undo': {'member': 'ata-NEW_S9'}}
         stand = Stand('/nonexistent', self.dev, answers=self.answers(**shows(HEALED)), away=['missing'])
@@ -599,7 +599,7 @@ class Btrfs(unittest.TestCase):
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))
         self.assertTrue(any(a.startswith('btrfs balance start') for a in stand.asked))
         # resume, given a rebuild anyway, finishes it the same way (never {'again': ...},
-        # which storage_jobs does not read: T6-101-3).
+        # which storage_jobs does not read).
         again = mirror_add.resume(cut, stand.ctx)
         self.assertEqual(again['state'], 'done', again)
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))

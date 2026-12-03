@@ -39,9 +39,8 @@ def status(**parts):
 @unittest.skipUnless(NODE, 'node is not installed')
 class DashboardPageTests(unittest.TestCase):
     def test_each_waiting_version_says_when_it_really_installs(self):
-        # Found in the lab: a version that had waited long enough said "installs from
-        # Nov 1" on Nov 3, and every waiting version said it installs, though the update
-        # night installs one: the one you chose, else the newest that has waited.
+        # The update night installs one version: the one you chose, else the newest that
+        # has waited long enough. Only that one says it installs, and never on a past date.
         now, day = 1_800_000_000, 86400
         old = {'version': '10.11.2', 'first_seen': now - 9 * day, 'installs_from': now - 2 * day}
         older = {'version': '10.11.1', 'first_seen': now - 12 * day, 'installs_from': now - 5 * day}
@@ -63,8 +62,8 @@ class DashboardPageTests(unittest.TestCase):
         self.assertIn('an update, an upgrade) need your PIN', (ROOT / 'dashboard/app.js').read_text())
 
     def test_the_temperatures_badge_counts_the_temperatures_shown(self):
-        # Deep check 308: "6 found" above one temperature (the fans and voltages were
-        # counted too), and a probe with no reading was listed on the Fans page as is.
+        # The count above the temperatures counts temperatures only (not fans or voltages),
+        # and a probe with no reading is not listed on the Fans page.
         one = [{'kind': 'temperature', 'label': 'CPU', 'value': 45}]
         said = page(
             ('sensorBadge', {'live': {'generated_at': 1}, 'temps': one, 'fresh': True}),
@@ -77,8 +76,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertIn("sensorBadge({ live, temps, fresh: liveFresh() })", source)
 
     def test_one_of_something_is_said_in_the_singular(self):
-        # Deep checks 158 and 168: readings a day old said "Showing readings from 1 days
-        # ago", and a board with one fan output "1 outputs".
+        # Counts are worded in the singular for one: "1 day ago", "1 output".
         now = time.time()
         one = {'fans': {'inventory': {'outputs': [{'id': 'a'}]}}}
         two = {'fans': {'inventory': {'outputs': [{'id': 'a'}, {'id': 'b'}]}}}
@@ -94,9 +92,8 @@ class DashboardPageTests(unittest.TestCase):
             self.assertNotIn(counted, source)  # counted with plural() too
 
     def test_lists_of_words_are_shown_not_dropped(self):
-        # Found in the lab (0.45.4): the restart's reason read "not known: ." and an
-        # update that restarts Docker never said so. `list` keeps objects (rows) only,
-        # so every list of words passed through it came back empty (since 0.41.1).
+        # Lists of words go through `words`, not `list`: `list` keeps objects (rows) only,
+        # so a restart's reasons (such as an update that restarts Docker) would vanish.
         answers = page(
             ('words', ['Docker (every app restarts)', 3, '', {'x': 1}, None]),
             ('words', None),
@@ -109,10 +106,9 @@ class DashboardPageTests(unittest.TestCase):
             self.assertNotIn(f'list({field})', source)
 
     def test_the_page_uses_nothing_newer_than_the_browsers_it_runs_in(self):
-        # 0.52.2 test round (T3-01): ASK.log.findLast (Chrome 97, Firefox 104) came in with a
-        # clean-up. Ask Neko needs Object.hasOwn (Chrome 93, Firefox 92) and <dialog> for the
-        # PIN (Firefox 98), so in Chrome 93-96 and Firefox 98-103 it worked and then sent no
-        # question at all.
+        # The page's floor is Object.hasOwn (Chrome 93, Firefox 92) and <dialog> for the PIN
+        # (Firefox 98). Anything newer, such as findLast (Chrome 97, Firefox 104), would
+        # break Ask Neko in the browsers between, where the page loads but sends nothing.
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn('Object.hasOwn(', source)  # what the page needs to load at all
         for newer in (
@@ -226,10 +222,9 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(next(i for i in issues if i['id'] == 'app:jellyfin')['title'], 'Jellyfin · Not responding')
 
     def test_the_upgrade_has_no_schedule_to_be_off(self):
-        """Seen on the rig (0.47.5): after an upgrade that worked, Home listed "NekoServer
-        upgrade schedule is off: no new copies are made" for good, the Backups page said
-        "Not all checked", and the upgrade finishing was celebrated as a backup copy. The
-        upgrade runs when you choose it; the server says so ("scheduled": false)."""
+        """The upgrade runs only when you choose it ("scheduled": false), so it is never
+        listed as a switched-off schedule, never keeps the Backups page at "Not all checked",
+        and its finishing is not celebrated as a backup copy."""
         off = {'installed': False, 'active': False}
         on = {'installed': True, 'active': True}
         upgrade = {
@@ -260,8 +255,8 @@ class DashboardPageTests(unittest.TestCase):
         self.assertIn('row["scheduled"] = json!(false)', source)
 
     def test_the_updates_page_says_a_jobs_state_in_the_pages_words(self):
-        """Seen on the rig (0.47.5): "Update night: unknown (No recorded successful run)" on
-        a server whose first update night is still to come, and "last upgrade: pass"."""
+        """An update night that has not run yet is said to be still to come, not "unknown"
+        or "No recorded successful run"."""
         said = page(
             (
                 'jobLine',
@@ -287,10 +282,9 @@ class DashboardPageTests(unittest.TestCase):
         )
 
     def test_only_backups_in_use_say_whether_your_copies_are_fine(self):
-        """Seen on the rig (0.47.6): Home said "Backups: Not all checked yet" and listed
-        "Weekly app updates has not succeeded yet" on a server whose backups had all
-        passed, because the update night had not run yet. With the music backup switched
-        off, Home could never say all was fine. Neither copies anything."""
+        """Home's backup verdict counts only jobs that copy something: the update night not
+        having run yet, or the music backup switched off, never keeps it from saying all
+        is fine."""
         on = {'installed': True, 'active': True}
         good = {'id': 'applications', 'name': 'Apps', 'status': 'pass', 'last_success': 1000.0, 'timer': on}
         rows = [
@@ -317,10 +311,9 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(sorted(i['id'] for i in issues), ['job:updates'])
 
     def test_a_new_server_is_getting_started_not_in_need_of_a_look(self):
-        """The user's choice after the VM installs: a new server said "2 things need a
-        look" (its backups had not run yet, the server check was not done), though nothing
-        was wrong. They are a "Getting started" note now: no item to review, Home stays
-        green, the Backups tile says when the first run is due."""
+        """On a new server, backups not run yet and a server check not done yet are a
+        "Getting started" note, not items to review: Home stays green and the Backups tile
+        says when the first run is due."""
         on = {'installed': True, 'active': True}
         new = [
             {'id': job, 'name': name, 'status': 'unknown', 'timer': {**on, 'next_run_at': at}}
@@ -353,7 +346,7 @@ class DashboardPageTests(unittest.TestCase):
 
     def test_the_professional_theme_says_it_plainly_and_moonlit_neko_keeps_its_cat(self):
         """The Professional theme (DASHBOARD.md, "Themes") shows no cat, so its words don't
-        speak as one: "Neko can take it easy" became "Nothing needs your attention right now"."""
+        speak as one: "Nothing needs your attention right now", not "Neko can take it easy"."""
         done = status(backups=[{'name': 'app-backup', 'status': 'pass', 'last_success': 1.0}])
         issue = [{'level': 'warning', 'title': 'The USB backup drive is not connected'}]
         cat, plain, cat_first, plain_first, plain_issue = page(
@@ -373,8 +366,8 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual((cat[0], cat[3], cat[4]), (plain[0], plain[3], plain[4]))
 
     def test_the_usb_copy_says_the_app_settings_come_back_too(self):
-        """1.0.0 (T1-R4): the weekly USB copy carries the newest app settings; its card on
-        the Backups page says what the USB drive brings back after losing both drives."""
+        """The weekly USB copy carries the newest app settings; its card on the Backups page
+        says what the USB drive brings back after losing both drives."""
         usb, nightly = page(('backupHolds', {'id': 'external'}), ('backupHolds', {'id': 'applications'}))
         self.assertIn('the newest app settings', usb)
         self.assertIn('the list of app passwords', usb)
@@ -382,8 +375,8 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(nightly, '')
 
     def test_once_backups_have_run_the_one_still_to_run_is_no_first_run(self):
-        """Seen on the phone after an upgrade: five backups had passed and only the monthly
-        check was still to come, yet the Backups tile said "First run Tue, Dec 1"."""
+        """Once backups have passed, a check still to come (such as the monthly one) does not
+        make the Backups tile say "First run ..."."""
         on = {'installed': True, 'active': True}
         ran = [
             {'id': job, 'name': job, 'status': 'pass', 'last_success': 1000.0, 'timer': on}
@@ -420,8 +413,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(kept, {'min': 40, 'value': 60, 'fixed': 60})
 
     def test_a_point_is_added_where_the_chart_is_clicked_and_the_picked_one_is_removed(self):
-        # Before 1.1.0, "− Point" always took away the second-to-last point, whichever
-        # one you meant.
+        # "− Point" takes away the point you picked, not always the second-to-last one.
         curve = [[30, 20], [60, 60], [80, 100]]
         added, taken, same_temperature, full, picked, too_few, none = page(
             ('insertPoint', [curve, [45, 30]]),
@@ -446,19 +438,26 @@ class DashboardPageTests(unittest.TestCase):
         )
         self.assertEqual((hottest, unread, one), (71.5, None, 55))
 
-    def test_a_curve_from_before_keeps_its_sensor_and_a_save_never_sends_fan_links(self):
-        # A save used to send the fans Detect fans had linked when the card was drawn, so
-        # saving after a detection run put the old links back.
+    def test_a_saved_curve_keeps_its_sensors_and_a_save_never_sends_fan_links(self):
+        # A save never sends fan links: links taken when the card was drawn would undo a
+        # later Detect fans run.
         temps = [{'id': 'cpu', 'value': 50}, {'id': 'gpu', 'value': 60}]
-        old = {'mode': 'curve', 'sensor': 'gpu', 'points': [[30, 20], [80, 100]], 'fans': ['f1'], 'min': 30}
-        [draft, new] = page(('draftFrom', [old, temps]), ('draftFrom', [None, temps]))
+        saved = {
+            'mode': 'curve',
+            'sensors': ['gpu'],
+            'hysteresis': 0,
+            'points': [[30, 20], [80, 100]],
+            'fans': ['f1'],
+            'min': 30,
+        }
+        [draft, new] = page(('draftFrom', [saved, temps]), ('draftFrom', [None, temps]))
         self.assertEqual((draft['sensors'], draft['hysteresis']), (['gpu'], 0))
         self.assertNotIn('fans', draft)
         self.assertEqual((new['sensors'], new['hysteresis'], new['mode']), (['cpu'], 2, 'auto'))
         draft['sensors'] = ['gpu', 'cpu']
         [setting] = page(('settingFrom', draft))
         self.assertEqual(setting['sensors'], ['gpu', 'cpu'])
-        self.assertEqual(setting['sensor'], 'gpu', 'a control service from before reads this one')
+        self.assertNotIn('sensor', setting)
         self.assertNotIn('fans', setting)
 
     def fans(self):
@@ -567,12 +566,11 @@ def hdd_missing():
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class UserPanelFindingsTests(unittest.TestCase):
-    """What the 0.40.1 user panel and Dana found on the dashboard (UP-xx, D10)."""
+    """What the dashboard says while a drive is missing, and how it shows refusals and waits."""
 
     def test_a_job_you_start_yourself_is_not_said_to_run_again_by_itself(self):
-        # D14: with a drive missing the upgrade's card said "so this backup can't run"
-        # (the collector's words, collect.rs blocked_words) and "Runs again once the
-        # drive is back"; an upgrade is started by you.
+        # With a drive missing, the upgrade's card does not use the backups' words ("so this
+        # backup can't run", "Runs again once the drive is back"): an upgrade is started by you.
         away = 'The Media HDD is missing, so NekoServer can’t be upgraded until it is back.'
         upgrade, nightly = page(
             ('blockedNext', {'id': 'upgrade', 'scheduled': False, 'blocked': away}),
@@ -582,8 +580,8 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(nightly, 'Runs again once the drive is back.')
 
     def test_a_missing_hdd_never_shows_backups_as_ok_and_raises_one_alert(self):
-        # UP-03 and UP-04: no "All recent copies OK" or "Checksums match" while the HDD is
-        # missing, and the apps it stopped are not eight more items.
+        # No "All recent copies OK" or "Checksums match" while the HDD is missing, and the
+        # apps it stopped are not listed as items of their own.
         scene = hdd_missing()
         summary, recent, intact, archive, usb, issues = page(
             ('backupSummary', scene),
@@ -611,7 +609,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertIn('app:jellyfin', [i['id'] for i in issues])
 
     def test_a_rolled_back_update_is_a_warning_that_opens_the_updates_guide(self):
-        # UP-05: the collector marks it "partial" with rolled_back; the page says so.
+        # The collector marks it "partial" with rolled_back; the page says so.
         job = {
             'id': 'maintenance',
             'name': 'Monthly backup and updates',
@@ -637,7 +635,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(guide, 'updates')
 
     def test_long_reasons_are_shortened_at_a_sentence_never_mid_word(self):
-        # UP-06: the start stays whole; "Show more" (longText) gives the rest.
+        # The start stays whole; "Show more" (longText) gives the rest.
         sentence = 'Backup copies failed their checksum check: 1 Nextcloud file no longer matches. '
         long = sentence + 'To settle it, run sudo bash install.sh --recover and choose the repair option ' * 3
         short, words, kept = page(('shortText', long), ('shortText', 'word ' * 80), ('shortText', 'Short.'))
@@ -646,7 +644,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(kept, 'Short.')
 
     def test_pin_refusals_say_the_tries_left_and_until_when_to_wait(self):
-        # UP-07: what the control service sends is shown, with the wait as a local time.
+        # What the control service sends is shown, with the wait as a local time.
         noon = 1793534400000  # 2026-11-01 12:00 UTC
         tries, locked, old = page(
             (
@@ -677,7 +675,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(old, 'E44 · Wrong PIN.')
 
     def test_the_pin_dialog_shows_its_own_refusals(self):
-        # UP-01: a toast sits under the modal dialog's backdrop, so the refusal is written
+        # A toast sits under the modal dialog's backdrop, so the refusal is written
         # inside the dialog, and any toast moves into an open dialog.
         app = (ROOT / 'dashboard/app.js').read_text()
         unlock = app[app.index('function unlockDialog(') : app.index('function lockAgain(')]
@@ -687,7 +685,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertIn("$('dialog').open ? $('dialog') : document.body", app)
 
     def test_next_runs_are_shown_in_the_households_time(self):
-        # UP-11: 03:00 UTC is 05:00 in Israel; the systemd text is only a fallback.
+        # 03:00 UTC is 05:00 in Israel; the systemd text is only a fallback.
         at = 1793502000  # Sun 2026-11-01 03:00:00 UTC
         local, fallback = page(
             ('nextRun', {'installed': True, 'next_run': 'Sun 2026-11-01 03:00:00 UTC', 'next_run_at': at}),
@@ -699,7 +697,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(fallback, 'Next run: Sun 2026-11-01 03:00:00 UTC')
 
     def test_apps_setup_never_reached_are_not_set_up_yet(self):
-        # D10: one item to finish setup, not "try opening it" for each app.
+        # One item to finish setup, not "try opening it" for each app.
         apps = [
             {'id': 'jellyfin', 'name': 'Jellyfin', 'state': 'not_set_up'},
             {'id': 'immich', 'name': 'Immich', 'state': 'not_set_up'},
@@ -722,7 +720,7 @@ class UserPanelFindingsTests(unittest.TestCase):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class RoundTwoTests(unittest.TestCase):
-    """What QA found left after the 0.40.2 fixes."""
+    """App cards set up by the TV step, and the dashboard's layout and contrast."""
 
     def test_counts_agree_with_their_noun(self):
         now = time.time()
@@ -742,7 +740,7 @@ class RoundTwoTests(unittest.TestCase):
         self.assertEqual(two, ['fail', '2 files'])
 
     def test_steam_is_offered_only_where_the_tv_was_set_up(self):
-        # D10: collect.rs says whether the TV step set Steam up; older readings don't say.
+        # collect.rs says whether the TV step set Steam up; older readings don't say.
         shown = page(
             ('shownApps', status(tv={'set_up': False})),
             ('shownApps', status(tv={'set_up': True})),
@@ -751,7 +749,7 @@ class RoundTwoTests(unittest.TestCase):
         self.assertEqual([('steam' in ids) for ids in shown], [False, True, True])
 
     def test_apps_not_set_up_have_nothing_to_open_or_restart(self):
-        # D10: no "Open" link and no ⋯ restart menu (nor right-click) on such a card.
+        # No "Open" link and no ⋯ restart menu (nor right-click) on such a card.
         app = (ROOT / 'dashboard/app.js').read_text()
         card = app[app.index('function appCard(') : app.index('function noAppsMessage(')]
         self.assertIn(
@@ -764,15 +762,15 @@ class RoundTwoTests(unittest.TestCase):
 
 class PhoneLayoutTests(unittest.TestCase):
     def test_the_app_filter_chips_wrap_on_a_phone(self):
-        # UP-14: a side-scrolling row with a hidden scrollbar cut "Management" off.
+        # The navigation wraps: a side-scrolling row with a hidden scrollbar would hide
+        # "Management".
         css = (ROOT / 'dashboard/style.css').read_text()
         phone = css[css.index('@media (max-width: 700px)') :]
         self.assertNotIn('.chips { flex-wrap: nowrap', phone)
 
     def test_a_greyed_out_menu_items_note_stays_readable(self):
-        # Measured in Lamplight: "App controls aren't reachable right now" under a greyed-out
-        # "Restart app" was 2.3:1, as every disabled button is half see-through. The note
-        # says what to do, so only the item's label is dimmed.
+        # Every disabled button is half see-through, which leaves a note under it too faint to
+        # read (2.3:1 in Lamplight). The note says what to do, so only the item's label is dimmed.
         css = (ROOT / 'dashboard/style.css').read_text()
 
         def rule(selector):
@@ -783,16 +781,15 @@ class PhoneLayoutTests(unittest.TestCase):
         self.assertIn('opacity: 0.5;', rule('.menu-item:disabled > span'))
 
     def test_a_long_address_in_an_alerts_title_wraps_on_a_phone(self):
-        # Seen at 390 px wide: "Your shared folder //nas-familyhome.local/Photos_and_Videos_
-        # Backup_2019-2024 does not answer" ran off the screen and the page scrolled sideways;
-        # the alert's detail below it wrapped. Titles and details wrap alike now.
+        # An alert's title wraps like its detail, so a long share name on a 390 px phone
+        # screen never runs off the screen or makes the page scroll sideways.
         css = (ROOT / 'dashboard/style.css').read_text()
         for selector in ('.issue h3', '.issue p'):
             rule = css[css.index('\n' + selector + ' {') :]
             self.assertIn('overflow-wrap: anywhere;', rule[: rule.index('}')], selector)
 
     def test_the_fans_page_says_the_same_heat_rule_as_the_code_and_docs(self):
-        # UP-15: five minutes above 95 °C (fans.rs EMERGENCY_C, HOT_FOR), 105 °C at once.
+        # Five minutes above 95 °C (fans.rs EMERGENCY_C, HOT_FOR), 105 °C at once.
         page_text = (ROOT / 'dashboard/index.html').read_text()
         fans = (ROOT / 'runtime/src/fans.rs').read_text()
         self.assertIn('const EMERGENCY_C: f64 = 95.0;', fans)
@@ -855,9 +852,8 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(self.moods(self.readings()), self.PACKAGE)
 
     def test_each_page_names_one_cat_where_the_package_puts_it(self):
-        """The owner's review of 0.47.1: Home showed the cats of the panels it shares with
-        Your apps and Needs attention, grooming sat at the drives, and Updates and Help had
-        none. Each page names one cat, on its own route, in the section the package says."""
+        """Each page names one cat, on its own route, in the section the package says: Home
+        does not borrow the cats of panels it shares, and every page has one."""
         html = (ROOT / 'dashboard/index.html').read_text()
         named = dict(
             re.findall(r'data-cat="([a-z]+)">\s*<div>\s*<span class="eyebrow">[^<]*</span>\s*<h2>([^<]*)</h2>', html)
@@ -879,9 +875,9 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual((failed['backups'], failed['attention']), ('afraid', 'afraid'))
 
     def test_a_page_keeps_its_cat_and_a_problem_outlines_its_panel(self):
-        """The package: a page's cat is its identity, not a verdict. A problem marks the
-        panel (and the issue says what is wrong); a reading that can't be fetched (fan
-        control away, E21) keeps the breeze cat beside its error."""
+        """A page's cat is its identity, not a verdict. A problem marks the panel (and the
+        issue says what is wrong); a reading that can't be fetched (fan control away) keeps
+        the breeze cat beside its error."""
         gone = self.readings()
         gone['storage'][0]['status'] = 'missing'
         self.assertEqual(self.moods(gone)['health'], 'grooming')
@@ -903,9 +899,8 @@ class CatCompanionTests(unittest.TestCase):
                 self.assertTrue((ROOT / 'dashboard' / name).is_file(), name)
 
     def test_the_theme_switch_is_its_own_and_set_on_the_root(self):
-        """The owner's review of 0.47.1: the switch did nothing in the live preview, whose
-        host page keeps its own data-theme on the root. The switch uses a name of its own
-        and sets the colour scheme on the root itself."""
+        """The theme switch uses an attribute name of its own and sets the colour scheme on
+        the root itself, so it works inside a host page that keeps its own data-theme."""
         app = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn('document.documentElement.dataset.nekoTheme = shown', app)
         self.assertIn('document.documentElement.style.colorScheme = shown', app)
@@ -922,8 +917,8 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(page(('newlyFinished', [first, same, newer, again])), [[None, None, 'app-backup', None]])
 
     def test_a_first_good_copy_is_celebrated_and_jobs_that_are_not_backups_never_are(self):
-        """The review of 0.47.0: a backup's very first good copy was never celebrated, and the
-        daily update check finishing was celebrated as a backup ("its last good copy")."""
+        """A backup's very first good copy is celebrated; the daily update check finishing
+        is not celebrated as a backup."""
         never, first = self.readings(last_success=None), self.readings(last_success=1000.0)
         self.assertEqual(page(('newlyFinished', [never, first])), [[None, 'app-backup']])
         check = lambda at: status(
@@ -932,8 +927,8 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(page(('newlyFinished', [check(1000.0), check(2000.0)])), [[None, None]])
 
     def test_an_apps_name_and_ports_are_the_ones_the_server_sends(self):
-        """The review of 0.47.1: the page kept its own names, descriptions and ports for
-        the apps (worded differently from setup's); they come from each app's row now."""
+        """The apps' names, descriptions and ports come from each app's row, so the page
+        words them as setup does."""
         row = {'id': 'jellyfin', 'name': 'Jellyfin', 'description': 'Movies & shows', 'port': 8096, 'tailnet': 8443}
         spec, odd, shortcut = page(
             ('appSpec', {'id': 'jellyfin', 'app': row}),
@@ -948,10 +943,8 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(shortcut['name'], 'YouTube')
 
     def test_apps_held_by_the_nas_check_are_one_alert_not_one_per_app(self):
-        """The review of 0.47.0: the collector said the apps were held, and nothing showed
-        it. Then the 0.47.1 preview: each held app was its own "Stopped, try opening it"
-        item, listed before the cause. The collector decides which apps are held (`held`)
-        and says the hold once; the page shows that, and no item per held app."""
+        """The collector decides which apps are held (`held`) and says the hold once; the
+        page shows that, with no "Stopped, try opening it" item per held app."""
         held = self.readings()
         held['storage'][0].update(network=True, held_by_nas_watch=True)
         held['applications'] = [
@@ -971,8 +964,8 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('app:jellyfin', [i['id'] for i in page(('collectIssues', held))[0]])
 
     def test_an_upgrade_started_here_shows_at_once_until_the_next_reading(self):
-        """Seen on a VM: for a minute after Upgrade, the NekoServer tab offered the button
-        again, until the next reading said an upgrade was at work."""
+        """Right after Upgrade is pressed, the NekoServer tab does not offer the button again
+        while it waits for the next reading to say an upgrade is at work."""
         before, started, newer, said = page(
             ('upgradeAtWork', [{}, {'generated_at': 100}, None]),
             ('upgradeAtWork', [{}, {'generated_at': 100}, 100]),
@@ -1014,7 +1007,7 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('shown["upgrade_progress"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
     def test_the_nekoserver_tab_shows_the_channel_and_stable_when_none_is_read(self):
-        # 1.0.0: "stable" is the default channel; a reading with none says so, not "beta".
+        # "stable" is the default channel; a reading with none says so, not "beta".
         def reading(release):
             return status(nekoserver_release=release, backups=[])
 
@@ -1024,6 +1017,15 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('Channel: beta', beta)
         self.assertIn('Channel: stable', unread)
+
+    def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
+        unchecked, checked = page(
+            ('nekoserverWords', status(nekoserver_release={}, backups=[])),
+            ('nekoserverWords', status(nekoserver_release={'checked_at': time.time()}, backups=[])),
+        )
+        self.assertIn('No release check has completed yet.', unchecked)
+        self.assertNotIn('Up to date.', unchecked)
+        self.assertIn('No newer release is listed for this channel.', checked)
 
     def test_each_cat_has_its_animation_and_the_page_serves_every_one(self):
         files = page(
@@ -1071,12 +1073,12 @@ class AskNekoPageTests(unittest.TestCase):
     def test_the_answer_is_shown_without_its_action_line_and_bug_report(self):
         answer = 'The disk is full.\nFree some space.\nACTION: run_job:host\nBUG REPORT: the cleanup never ran'
         self.assertEqual(page(('shownAnswer', answer))[0], 'The disk is full.\nFree some space.')
-        # Dressed up in Markdown, as a small model wrote it on the 0.49.0 gate.
+        # Dressed up in Markdown, as a small model writes it.
         dressed = '**ACTION: restart_app:jellyfin:**  \nJellyfin stopped; restart it.'
         self.assertEqual(page(('shownAnswer', dressed))[0], 'Jellyfin stopped; restart it.')
 
     def test_markdown_marks_are_not_shown(self):
-        """The page shows text as it is, and a small model writes Markdown (the 0.49.0 gate)."""
+        """The page shows text as it is, and a small model writes Markdown."""
         answer = (
             'Jellyfin is **running too slow**.\n\n## What to do\n*   Restart it\n- Run `sudo bash install.sh`\n'
             '2 * 3 is 6, and __pycache__ stays.\n\n**BUG REPORT:**\n*   **What failed:** the check'
@@ -1101,7 +1103,7 @@ class AskNekoPageTests(unittest.TestCase):
         report = page(('bugReport', entry))[0]
         self.assertIn('NekoServer ', report)
         self.assertIn('Question (known passwords and keys removed): Why did it fail?', report)
-        # A cut-off answer (the review of 0.49.0) has no whole report to copy.
+        # A cut-off answer has no whole report to copy.
         self.assertIsNone(page(('bugReport', {**entry, 'error': 'the answer was cut off'}))[0])
         self.assertIn('What the server showed (known passwords and keys removed):', report)
         self.assertIn('<removed> written', report)
@@ -1109,8 +1111,8 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertIsNone(page(('bugReport', {'question': 'q', 'answer': 'no report here'}))[0])
 
     def test_copy_says_so_when_the_browser_has_no_clipboard(self):
-        """The review of 0.49.0: over plain http there is no Clipboard API, and Copy on a
-        bug report then neither copied nor selected the text, and said nothing."""
+        """Over plain http there is no Clipboard API: Copy on a bug report then selects the
+        text and says so."""
         self.assertEqual(page(('copied', 'works'), ('copied', 'missing'), ('copied', 'refuses')), [True, False, False])
         app = (ROOT / 'dashboard/app.js').read_text()
         self.assertNotIn('navigator.clipboard?.writeText(report)', app)
@@ -1125,8 +1127,8 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertIn('not set up on this server', page(('askIntro', {'status': status()}))[0])
 
     def test_before_the_first_readings_the_page_does_not_say_the_assistant_is_missing(self):
-        # T3 loop, dashboard API and page: in a server's first minute (/api/status E10) Ask
-        # Neko said "The AI assistant is not set up on this server", set up or not.
+        # In a server's first minute, before /api/status has a reading, Ask Neko makes no
+        # claim that the assistant is not set up.
         self.assertEqual(page(('askIntro', {}))[0], 'Waiting for the server’s first readings…')
 
     def test_without_a_pin_the_page_says_so_instead_of_asking_for_one(self):
@@ -1173,8 +1175,7 @@ class AskNekoPageTests(unittest.TestCase):
     # looking for the lines in app.js.
 
     def test_a_question_waiting_for_the_pin_stays_in_its_box(self):
-        # Deep check 165 (five wrong PINs, then Ask): the PIN dialog opened and the question
-        # box was already empty, so a question typed during the lockout was lost.
+        # A question typed during a PIN lockout (five wrong PINs, then Ask) stays in the box.
         [flow] = page(('askSignedOut', 'Why did the weekly backup fail?'))
         self.assertEqual(flow, {'box': 'Why did the weekly backup fail?', 'dialog': True, 'sent': []})
         # Once it is sent (signed in), the box is emptied as before.
@@ -1182,8 +1183,8 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual(asked['sent'][0], ['/api/control/ask', {'question': 'Why?'}])
 
     def test_a_follow_up_is_sent_with_the_question_and_answer_before_it(self):
-        """Deep check 642: "Why did the backup fail?", then "How do I fix that?". Each question
-        reached Neko alone, so it never knew what "that" was."""
+        """Each question is sent with the conversation before it, so Neko knows what "that"
+        means in "How do I fix that?"."""
         why = 'Why did the backup fail?'
         said = 'The Host and user snapshot failed: the HDD is full.'
         first, second, third = page(
@@ -1213,8 +1214,8 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertTrue(('א\U0001f431' * 1500).startswith(answer), 'cut at a whole character')
 
     def test_a_long_question_and_an_empty_one_are_said(self):
-        """The deep check: a pasted question over 500 characters was cut without a word (the
-        box's maxlength), and Ask with only spaces in the box did nothing and said nothing."""
+        """A pasted question over 500 characters is not cut silently by the box, and Ask with
+        only spaces in the box says why nothing was sent."""
         long = 'Why did the backup fail? ' + 'x' * 600
         [cut] = page(('askTyped', {'typed': long, 'limit': 500}))
         self.assertIn(f'Your question is {len(long)} characters long. Neko reads only the first 500', cut['typing'])
@@ -1232,8 +1233,8 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertNotIn('maxlength', re.search(r'<textarea id="ask-input"[^>]*>', html).group(0))
 
     def test_the_page_keeps_and_shows_the_servers_copy_of_the_question(self):
-        """Review of 0.49.0: a password typed into the question went into the bug report
-        as typed. The page keeps the server's copy of the question (secrets removed)."""
+        """A password typed into a question never reaches the bug report: the page keeps the
+        server's copy of the question (secrets removed)."""
         typed = 'Jellyfin refuses ' + '-'.join(('Blue', 'Horse', '77')) + ': why?'
         kept = 'Jellyfin refuses <removed> why?'
         flow = page(('askFlow', {'typed': typed, 'kept': kept, 'answer': 'It is a bug.\nBUG REPORT: the login step.'}))[
@@ -1250,7 +1251,7 @@ class AskNekoPageTests(unittest.TestCase):
             self.assertNotIn('Blue-Horse-77', flow[where], where)
 
     def test_approve_sends_the_cards_version_and_a_changed_one_makes_the_card_again(self):
-        """Review of 0.49.0: Approve ran whatever version was newest when pressed."""
+        """Approve runs the version shown on the card, not whatever is newest when pressed."""
         shown, newer = 'a' * 16, 'b' * 16
         # A newer version arrived since the card was shown.
         flow = page(('approveFlow', {'shown': shown, 'waiting': newer}))[0]
@@ -1273,7 +1274,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual(len(same['sent']), 1)
 
     def test_an_answer_that_failed_part_way_is_marked_and_offers_nothing(self):
-        """Review of 0.49.0: an answer cut off part-way looked complete."""
+        """An answer cut off part-way is shown as cut off, not as complete."""
         text = 'Restart it.\nACTION: restart_app:jellyfin\nBUG REPORT: the retention st'
         failed = "Neko's answer was cut off: it stopped before it ended; ask again"
         # Even if a repair came with it, a failed answer never offers one.
@@ -1297,7 +1298,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertNotIn('cut off', whole['shown'])
 
     def test_copy_on_a_bug_report_selects_it_when_the_browser_cannot_copy(self):
-        """Review of 0.49.0: without a Clipboard API, Copy did nothing and said nothing."""
+        """Without a Clipboard API, Copy selects the text and says so."""
         works, missing, refuses = page(('bugBoxCopy', 'works'), ('bugBoxCopy', 'missing'), ('bugBoxCopy', 'refuses'))
         self.assertEqual((works['selected'], works['said']), (False, 'Copied.'))
         for cannot in (missing, refuses):
@@ -1311,12 +1312,12 @@ class AskNekoPageTests(unittest.TestCase):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class WhatShouldIDoTests(unittest.TestCase):
-    """0.51.2 user check on a phone: each alert's "What should I do?" tapped, with a
-    reading that holds every kind of alert the collector raises."""
+    """Each alert's "What should I do?" link, with a reading that holds every kind of alert
+    the collector raises."""
 
     def test_each_alert_opens_the_guide_about_it(self):
-        """A setup step, Tailscale and a shared folder opened the general guide (missing
-        drives, stopped apps), and the update night's alert opened "Check a backup"."""
+        """A setup step, Tailscale and a shared folder each open their own guide, not the
+        general one, and the update night's alert does not open "Check a backup"."""
         ids = {
             'setup:photos': 'setup',
             'setup:notifications': 'setup',
@@ -1338,7 +1339,7 @@ class WhatShouldIDoTests(unittest.TestCase):
 
     def test_an_overdue_app_check_is_one_item(self):
         """The server's "media-stale" alert and the page's own item for the same overdue
-        check were listed both."""
+        check are listed once."""
         reading = status(
             alerts=[{'id': 'media-stale', 'level': 'warning', 'title': 'App checks are out of date', 'detail': 'x'}],
             media={'status': 'stale', 'checks': []},
@@ -1347,7 +1348,7 @@ class WhatShouldIDoTests(unittest.TestCase):
         self.assertEqual([i['id'] for i in issues if 'media' in i['id']], ['media-stale'])
 
     def test_help_named_in_a_guide_is_a_help_card(self):
-        """The general guide sent people to "Dashboard readings" in Help: no card had that name."""
+        """The general guide names a Help card that exists."""
         source = (ROOT / 'dashboard' / 'app.js').read_text(encoding='utf-8')
         cards = set(re.findall(r"^  \['[a-z]+', '([^']+)',", source, re.M))
         named = re.findall(r'follow “([^”]+)” in Help', source)
@@ -1414,8 +1415,8 @@ class MediaFoldersPageTests(unittest.TestCase):
     """The Media folders page (dashboard_harness.mjs: mediaFlow, mediaSignedOut)."""
 
     def test_a_look_that_does_not_reach_the_server_is_tried_again(self):
-        """Review of 0.52: one look at a change at work that failed (a network hiccup)
-        stopped the page looking, and it said "Working on it" for ever."""
+        """One failed look at a change at work (a network hiccup) does not stop the page
+        looking, so it never says "Working on it" for ever."""
         (flow,) = page(('mediaHiccup', {}))
         self.assertIn('Working on it', flow['during'])
         self.assertTrue(flow['looksAgain'])
@@ -1467,7 +1468,7 @@ class MediaFoldersPageTests(unittest.TestCase):
             {'change': 'add', 'kind': 'movies', 'path': '/mnt/nas/new films', 'how': 'in_place', 'downloads': True},
         )
         # A slash at the end (as a terminal completes a folder) names the same folder: the
-        # server refused it as "Type the folder as a full path, starting with /".
+        # server must not refuse it as "Type the folder as a full path, starting with /".
         (slash,) = page(
             ('mediaFlow', {'result': media_result(), 'add': {'path': '/mnt/nas/films//', 'downloads': False}})
         )
@@ -1506,16 +1507,15 @@ class MediaFoldersPageTests(unittest.TestCase):
                 ['warning', 'Partly done', 'Connected. Not every step.'],
             ],
         )
-        # A step that did not finish is named under What to do next (the owner's decision 5).
+        # A step that did not finish is named under What to do next.
         jellyfin = "Jellyfin's library was not updated: it did not answer. Check that Jellyfin runs (Your apps)."
         (flow,) = page(('mediaFlow', {'result': media_result(state='partial', next=[jellyfin])}))
         self.assertIn('Partly done', flow['page'])
         self.assertIn(jellyfin, flow['page'])
 
     def test_a_look_the_server_refuses_is_said_never_shown_as_no_media(self):
-        # Seen for real with the app SSD unplugged: the look was refused (E47) and the page
-        # said "This server plays no films, shows or music", or, with an earlier answer,
-        # showed every folder Ready, the SSD's too, and never said the SSD was away.
+        # With the app SSD unplugged the look is refused: the page says the SSD is away,
+        # never "This server plays no films, shows or music" or every folder Ready.
         ssd = {
             'ok': False,
             'error': 'E47',
@@ -1536,8 +1536,8 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertIn('Working', busy['page'])
 
     def test_the_folders_stay_shown_while_a_change_is_at_work(self):
-        # Seen for real: while a change was at work (a copy into the library takes hours)
-        # the page showed no folder at all, only "Looking at your folders…".
+        # While a change is at work (a copy into the library takes hours) the page still
+        # shows the folders, not only "Looking at your folders…".
         working = {'format': 'neko-media-folders-v1', 'state': 'working', 'message': 'Copying… Telling the apps…'}
         before = {'ok': True, 'working': False, 'result': media_result()}
         (flow,) = page(('mediaFlow', {'result': working, 'working': True, 'before': before}))
@@ -1546,7 +1546,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertNotIn('Looking at your folders', flow['page'])
 
     def test_music_used_where_it_is_is_asked_about_the_backup_in_setups_words(self):
-        # The owner's decision 4 on PR 89: the question setup asks, with its words (sent by
+        # The backup question setup asks, with its words (sent by
         # the server: existing_page.backup_question), and the answer sent with the folder.
         sys.path.insert(0, str(ROOT))
         import existing_page
@@ -1573,7 +1573,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertNotIn('backup', films['formSent'][-1])
 
     def test_a_copy_at_work_shows_how_far_it_is_and_that_backups_wait(self):
-        # The owner's decision 3 on PR 89: the copy's progress comes from the server (the
+        # The copy's progress comes from the server (the
         # job's own file), so a reload or a second browser shows the same.
         said = 'Copying /mnt/nas/shows into the library. Backups and monthly updates wait until the copy is done.'
         working = {'format': 'neko-media-folders-v1', 'state': 'working', 'message': said}
@@ -1596,9 +1596,8 @@ class MediaFoldersPageTests(unittest.TestCase):
 @unittest.skipUnless(NODE, 'node is not installed')
 class MonitorCardTests(unittest.TestCase):
     def test_a_check_in_switched_off_shows_not_set_up_not_its_old_result(self):
-        # T3 loop, dashboard API and page: the heartbeat switched off in setup leaves its
-        # last result in /run (collect.rs reads it with the timer gone), and Server health
-        # showed "Passed" beside "Not set up. This is optional."
+        # A heartbeat switched off in setup leaves its last result in /run (collect.rs reads
+        # it with the timer gone); Server health must not show "Passed" beside "Not set up".
         gone = {'status': 'pass', 'timer': {'installed': False, 'active': False}}
         off = {'status': 'fail', 'timer': {'installed': True, 'active': False}}  # setup: wanted false
         on = {'status': 'fail', 'timer': {'installed': True, 'active': True}}
@@ -1608,3 +1607,84 @@ class MonitorCardTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class DownloadVpnCardTests(unittest.TestCase):
+    """The Downloads through a VPN card on the Apps page (DOWNLOAD-VPN.md)."""
+
+    def card(self, vpn, **asked):
+        return page(['vpnCard', {'status': status(download_vpn=vpn), **asked}])[0]
+
+    def test_up_it_says_so_with_the_address_it_shows_outside(self):
+        said = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'address': '185.159.157.9'})
+        words = said['words']
+        self.assertIn('Connected', words)
+        self.assertIn('Outside, downloads come from 185.159.157.9, not your home address.', words)
+        self.assertIn('VPN file: WireGuard.', words)
+        self.assertIn('Free VPN plans usually forbid', words)
+        self.assertIn('Switch off', words)
+        self.assertIn('Use this file', words)
+
+    def test_down_it_says_downloads_are_stopped_and_nothing_leaves_from_home(self):
+        words = self.card({'state': 'down', 'on': True, 'wanted': True, 'file': 'openvpn'})['words']
+        self.assertIn('Not connected', words)
+        self.assertIn('downloads are stopped until it connects', words)
+        self.assertIn('Nothing goes out from your home address', words)
+
+    def test_streaming_in_jellyfin_is_said_to_use_the_home_address_with_how_to_switch_it_off(self):
+        words = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'streaming': True})['words']
+        self.assertIn("doesn't use this VPN: what it streams still comes from your home address", words)
+        self.assertIn('P2P Stream and choose Disable', words)
+        self.assertIn('"streaming": false under "onboarding"', words)
+        self.assertNotIn('P2P Stream', self.card({'state': 'off', 'file': None})['words'])
+
+    def test_off_without_a_file_it_offers_only_the_file(self):
+        said = self.card({'state': 'off', 'on': False, 'wanted': False, 'file': None})
+        self.assertIn('Off', said['words'])
+        self.assertIn('qBittorrent downloads from your home address.', said['words'])
+        self.assertIn('VPN file: none yet.', said['words'])
+        self.assertNotIn('Switch on', said['words'])
+        self.assertIn('Use this file and switch on', said['words'])
+
+    def test_no_card_without_qbittorrent_and_no_buttons_with_the_drive_away(self):
+        self.assertIsNone(page(['vpnCard', {'status': status()}])[0])
+        words = self.card({'state': 'unknown'})['words']
+        self.assertIn('Not known while the apps drive is away.', words)
+        self.assertNotIn('Use this file', words)
+
+    def test_the_switch_sends_on_or_off(self):
+        said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='Switch on')
+        self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
+        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, press='Switch off')
+        self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'off'}])
+
+    def test_a_new_file_is_sent_with_its_login_and_the_password_is_cleared(self):
+        text = 'client\nremote 1.2.3.4 1194\nauth-user-pass\n'
+        said = self.card(
+            {'state': 'off', 'wanted': False, 'file': None},
+            file={'text': text},
+            user='me',
+            password='secret',
+        )
+        self.assertEqual(
+            said['sent'][0],
+            ['/api/control/download-vpn', {'file': text, 'switch': 'on', 'user': 'me', 'password': 'secret'}],
+        )
+        self.assertEqual(said['password'], '')
+        # No login typed: none is sent (the one kept before is used).
+        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, file={'text': '[Interface]\n'})
+        self.assertEqual(said['sent'][0][1], {'file': '[Interface]\n', 'switch': 'on'})
+
+    def test_no_file_or_one_too_big_is_said_and_nothing_sent(self):
+        said = self.card({'state': 'off', 'file': None}, file={})
+        self.assertEqual(said['sent'], [])
+        self.assertIn('Choose the file you downloaded', said['said'])
+        said = self.card({'state': 'off', 'file': None}, file={'text': 'x', 'size': 40000})
+        self.assertEqual(said['sent'], [])
+        self.assertIn('too big for a VPN file', said['said'])
+
+    def test_its_alert_opens_the_vpns_own_guide(self):
+        alert = {'id': 'download-vpn:down', 'level': 'warning', 'title': 'Downloads stopped', 'detail': 'x'}
+        issues = page(['issueDetails', status(alerts=[alert])])[0]
+        self.assertEqual([i['guide'] for i in issues if i['id'] == 'download-vpn:down'], ['vpn'])

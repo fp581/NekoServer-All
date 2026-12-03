@@ -1,5 +1,5 @@
-"""Setup's drive check covers the drives the runtime's guard watches (coordinator, after
-T2's 8d62a8c): a drive that holds only a folder the Media folders page made (part C) is
+"""Setup's drive check covers the drives the runtime's guard watches: a drive that holds
+only a folder the Media folders page made is
 checked too, so another disk in its place is refused at setup's re-run as it is at a
 job's start. neko_common.drives_watched follows common::drives_watched: the drives in use,
 then those holding only a made folder."""

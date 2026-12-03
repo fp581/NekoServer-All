@@ -1,7 +1,7 @@
-"""Gate run B8 (VM2): `bash uninstall.sh --dry-run` as a normal user, which the README says
-needs no password, stopped with a PermissionError traceback on /run/nekoserver-control (a
-folder of setup's that only root may read). The dry run now lists what this account can
-read and says in plain words what it could not, without sudo."""
+"""`bash uninstall.sh --dry-run` as a normal user, which the README says needs no password:
+/run/nekoserver-control is a folder of setup's that only root may read, so the dry run lists
+what this account can read and says in plain words what it could not, never a
+PermissionError traceback."""
 
 import sys
 import tempfile

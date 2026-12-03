@@ -1,5 +1,5 @@
-"""Deep check 292: a mistyped settings key ("media.servics", "typo_key") was taken
-silently, so the setting it was meant to change stayed at its default."""
+"""A mistyped settings key ("media.servics", "typo_key") is named, with the key it was
+probably meant to be, not taken silently while that setting stays at its default."""
 
 import contextlib
 import io

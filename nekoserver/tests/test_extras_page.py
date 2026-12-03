@@ -1,5 +1,4 @@
-"""The extras page's own parts (wizard specification P06 C and D, and the alert-topic
-change of A): the assistant's models as a person can judge them, what the TV extra
+"""The extras page's own parts: the assistant's models as a person can judge them, what the TV extra
 installs and cannot do, the four TV tests, and a topic change shown without the topic.
 """
 
@@ -27,8 +26,8 @@ class ModelNamesTests(unittest.TestCase):
     """Setup's names for the assistant's models match the models there are."""
 
     def test_every_model_has_its_plain_name(self):
-        """The review of 0.51.0: the names were paired with assistant.MODELS by zip(), so a
-        model added to that list without a name here was silently never offered."""
+        """Every model in assistant.MODELS has a name here: pairing them by zip() would
+        silently never offer a model added without one."""
         self.assertEqual(len(extras_page.PLAIN_NAMES), len(extras_page.assistant.MODELS))
         sizes = [model[1] for model in extras_page.assistant.MODELS]
         self.assertEqual(sizes, sorted(sizes), 'smallest first, as the names say')
@@ -192,8 +191,8 @@ class TvPlanTests(Base):
         return extras_page.tv_plan(self.config, family or FakeLinux(), has_desktop, list(vendors), has_browser, flatpak)
 
     def test_a_flatpak_steam_already_here_is_used_not_a_second_one(self):
-        """Deep check 310: the TV step installed the distribution's Steam beside a Flatpak
-        Steam the PC already had (and asked for its repository first)."""
+        """A Flatpak Steam the PC already has counts as Steam: the TV step does not install
+        the distribution's Steam beside it (nor ask for its repository)."""
         with tempfile.TemporaryDirectory() as tmp:
             home, system = Path(tmp) / 'home', Path(tmp) / 'flatpak'
             which = lambda name, path=None: '/usr/bin/flatpak' if name == 'flatpak' and path is None else None
@@ -233,6 +232,9 @@ class TvPlanTests(Base):
         quiet = self.plan()
         self.assertNotIn('bluez', quiet['packages'])
         self.assertFalse([line for line in quiet['installs'] if 'Bluetooth' in line or 'sleep' in line])
+        self.assertFalse([line for line in quiet['installs'] if 'Big Picture when' in line])
+        self.config['tv'] = {'big_picture': True}
+        self.assertIn('Steam starting in Big Picture when this PC starts.', self.plan()['installs'])
         nvidia = self.plan(vendors=('nvidia',))
         self.assertFalse([line for line in nvidia['installs'] if 'Vulkan' in line])
         self.assertIn("NVIDIA graphics: its maker's driver, installed your Linux's own way.", nvidia['not_automatic'])
@@ -263,10 +265,9 @@ class TvPlanTests(Base):
         ):
             self.assertEqual((found['possible'], found['installs'], found['packages']), (False, [], []))
             self.assertIn(why, found['reason'])
+        # Steam on your TV needs none of the apps.
         self.config['media_apps'] = {'movies': False}
-        off = self.plan()
-        self.assertFalse(off['possible'])
-        self.assertIn('Movies and shows is switched off', off['reason'])
+        self.assertTrue(self.plan()['possible'])
 
     def test_steam_not_offered_yet_says_what_the_person_switches_on(self):
         for family in (FakeLinux(i386=False), FakeLinux(offered=False)):

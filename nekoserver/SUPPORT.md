@@ -29,7 +29,7 @@ Not every way of setting up NekoServer has been tried equally hard. NekoServer 1
 | **Ubuntu 24.04** | **Tested** | Every release's automatic tests run on it, and the NAS test lab is an Ubuntu 24.04 machine. |
 | **openSUSE Tumbleweed** | **Tested** | The test rig the recordings on the front page come from. |
 | **Arch Linux** / **Nyarch**, **Debian 12** or newer, other Ubuntu-based systems | **Experimental** | The automatic tests cover their package handling; less often tried end to end. |
-| **Fedora**, **RHEL** (Rocky, AlmaLinux), **openSUSE Leap** | **Experimental** | Tried only in a test setup without SELinux. PORTING.md says how each one is handled. |
+| **Fedora**, **RHEL** (Rocky, AlmaLinux), **openSUSE Leap** | **Experimental** | SELinux may stay enforcing: setup adds the rules NekoServer needs (SERVER-OS.md, "SELinux"). PORTING.md says how each one is handled. |
 | Anything else, or a processor that isn't x86-64 | **Not supported** | Setup checks this first and stops before changing anything. |
 
 ## When something moves between levels

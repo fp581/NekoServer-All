@@ -1,5 +1,5 @@
-"""Desktop shortcuts: the dashboard, the browser, Steam and the installed apps, and no
-Steam Big Picture at login."""
+"""Desktop shortcuts: the dashboard, the browser, Steam and the installed apps, and Steam
+Big Picture at login only when the TV step was asked for it."""
 
 import os
 import pwd
@@ -56,8 +56,8 @@ class DesktopShortcutTests(unittest.TestCase):
         self.assertNotIn('nekoserver-nextcloud.desktop', names)
 
     def test_an_app_switched_off_gets_no_shortcut_though_its_folder_is_kept(self):
-        """Review of 0.51.2: Nextcloud switched off, and Immich with only its own switch
-        (photos.deploy_immich) off, kept their shortcuts: their Compose files stay."""
+        """Nextcloud switched off, and Immich with only its own switch (photos.deploy_immich)
+        off, lose their shortcuts even though their Compose files stay."""
         self.set_up('immich', 'nextcloud')
         both = {'nekoserver-immich.desktop', 'nekoserver-nextcloud.desktop'}
         self.assertLessEqual(both, set(self.files()))  # on (Nextcloud: unless switched off)
@@ -88,8 +88,8 @@ class DesktopShortcutTests(unittest.TestCase):
         self.assertTrue((home / 'Desktop/nekoserver-jellyfin.desktop').is_file())
 
     def test_a_shortcut_taken_away_is_said_once(self):
-        """Sweep J05: "Desktop: took away the Lidarr shortcut" was printed twice, once for
-        the menu's copy and once for the Desktop's."""
+        """The line "Desktop: took away the Lidarr shortcut" is said once, not once for the
+        menu's copy and again for the Desktop's."""
         self.set_up('nextcloud')
         home = self.root / 'home'
         (home / 'Desktop').mkdir(parents=True)
@@ -131,7 +131,7 @@ class DesktopShortcutTests(unittest.TestCase):
 
     def test_a_desktop_set_to_the_home_folder_gets_menu_entries_only(self):
         # xdg-user-dirs points DESKTOP at the home folder once ~/Desktop is deleted; the
-        # step failed ("must be a non-symlink directory inside the user home").
+        # step must not fail on it ("must be a non-symlink directory inside the user home").
         home = self.root / 'home'
         home.mkdir()
         me = pwd.getpwuid(os.getuid())
@@ -154,11 +154,11 @@ class DesktopShortcutTests(unittest.TestCase):
 
     def test_old_shortcuts_are_updated_and_big_picture_no_longer_starts_at_login(self):
         home = self.root / 'home'
-        autostart = home / desktop.OLD_AUTOSTART
+        autostart = home / tv.AUTOSTART
         autostart.parent.mkdir(parents=True)
         autostart.write_text(tv.desktop_entry('Steam Big Picture', '/usr/bin/steam -gamepadui', 'steam'))
         (home / 'Desktop').mkdir()
-        # Written by the TV step before 0.28.7, and one the user made.
+        # Written by an older TV step, and one the user made.
         (home / 'Desktop/nekoserver-jellyfin.desktop').write_text(
             tv.desktop_entry('Jellyfin', '/usr/bin/firefox --new-window http://127.0.0.1:8096/', 'x')
         )
@@ -175,11 +175,24 @@ class DesktopShortcutTests(unittest.TestCase):
 
     def test_an_autostart_someone_else_made_is_kept(self):
         home = self.root / 'home'
-        autostart = home / desktop.OLD_AUTOSTART
+        autostart = home / tv.AUTOSTART
         autostart.parent.mkdir(parents=True)
         autostart.write_text('[Desktop Entry]\nExec=steam -bigpicture\n')
         self.run_step(home)
         self.assertTrue(autostart.exists())
+
+    def test_big_picture_at_login_stays_when_it_was_asked_for(self):
+        home = self.root / 'home'
+        autostart = home / tv.AUTOSTART
+        autostart.parent.mkdir(parents=True)
+        autostart.write_text(tv.desktop_entry('Steam Big Picture', '/usr/bin/steam -gamepadui', 'steam'))
+        self.config['tv'] = {'big_picture': True}
+        self.run_step(home)
+        self.assertTrue(autostart.exists())
+        # The TV switched off: Steam no longer starts at login.
+        self.config['tv'] = {'big_picture': True, 'wanted': False}
+        self.run_step(home)
+        self.assertFalse(autostart.exists())
 
 
 class TvSleepTests(unittest.TestCase):
@@ -208,9 +221,9 @@ if __name__ == '__main__':
 
 
 class TvLauncherUpdateTests(unittest.TestCase):
-    """The reported case: the TV step's YouTube launcher named Chromium; after Firefox was
-    installed every later run stopped with "custom shortcut preserved", although the
-    launcher was NekoServer's own."""
+    """The TV step's YouTube launcher may name Chromium; once Firefox is installed, later
+    runs update that launcher as NekoServer's own instead of stopping with "custom
+    shortcut preserved"."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

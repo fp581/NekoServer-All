@@ -1,7 +1,7 @@
-"""An installation drive for a group (0.50.0): the apps of Photos, Movies and shows, Music
-or Nextcloud keep their settings and databases on another drive than the apps' own. The
-folders stay where they are for every other part of NekoServer: each app's folder on its
-drive is mounted at its usual place."""
+"""An installation drive for a group: the apps of Photos, Movies and shows, Music or Nextcloud keep
+their settings and databases on another drive than the apps' own. The folders stay where they
+are for every other part of NekoServer: each app's folder on its drive is mounted at its usual
+place."""
 
 import os
 import sys
@@ -199,7 +199,7 @@ class DockerTests(unittest.TestCase):
         self.assertIn(
             'After=srv-nekoserver.mount mnt-nekoserver-media.mount srv-nekoserver-appdata-immich.mount\n', placed
         )
-        # Needed and bound to: the two drives only, as before.
+        # Needed and bound to: the two drives only.
         for text in (plain, placed):
             self.assertIn('RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media\n', text)
             self.assertIn('BindsTo=srv-nekoserver.mount mnt-nekoserver-media.mount\n', text)
@@ -219,13 +219,13 @@ class PageTests(unittest.TestCase):
         self.addCleanup(drive_table.INSTALL_AHEAD.clear)
         self.said = []
         self.context = SimpleNamespace(config=settings(), log=self.said.append)
-        # The offer is off in 0.50.0 (moves to 0.51.x); the code it uses is tested with it on.
+        # The offer is switched off for now; the code it uses is tested with it on.
         offer = mock.patch.object(storage, 'OFFER_GROUP_INSTALLS', True)
         offer.start()
         self.addCleanup(offer.stop)
 
     def test_0_50_0_offers_no_installation_drive_for_one_group(self):
-        # Gate runs C9 and C16 failed on it: the page offers one drive for all the apps.
+        # The page offers one drive for all the apps.
         with mock.patch.object(storage, 'OFFER_GROUP_INSTALLS', False):
             with mock.patch.object(storage, 'page_fields', return_value={'photos': 'x', 'music': 'x'}):
                 self.assertEqual(storage.installs_asked(settings()), [])
@@ -333,7 +333,7 @@ class GivenUpTests(unittest.TestCase):
         storage.installation_drives_connected(settings(), str(self.root) + '/no-such-')
 
     def test_a_lost_drive_is_given_up_when_the_person_says_so(self):
-        # Gate run C10: the person is asked, never told to edit the settings file.
+        # The person is asked, never told to edit the settings file.
         asked = []
 
         def lost(apps, uuid):
@@ -455,8 +455,8 @@ class UninstallTests(unittest.TestCase):
 
 
 class SealedMountFolderTests(unittest.TestCase):
-    """Gate runs C9 and C16: with the drive of a group away at the start, Docker made the
-    apps' folders on the system disk under its mount folder, and Lidarr started there."""
+    """With the drive of a group away at the start, Docker must not make the apps' folders on the
+    system disk under its mount folder and start the apps there."""
 
     def test_the_empty_folder_of_a_drive_beyond_the_two_is_closed_before_mounting(self):
         calls = []

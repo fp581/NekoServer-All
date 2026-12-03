@@ -1,4 +1,4 @@
-"""Wizard specification T31: the recovery menu and the drive repair never appear on the
+"""The recovery menu and the drive repair never appear on the
 way through an install or an update. Only  install.sh --recover  opens them.
 
 What breaks each test (one line each):
