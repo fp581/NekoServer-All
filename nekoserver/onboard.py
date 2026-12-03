@@ -38,7 +38,6 @@ OPENER = local_opener()
 
 APPS = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
 PORTS = app_ports(MEDIA_APPS)
-LIBRARIES = {'movies': '/data/movies', 'tv': '/data/tv', 'music': '/music'}
 
 
 def mount_ok(path):

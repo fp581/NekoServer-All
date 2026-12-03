@@ -424,11 +424,6 @@ def app_row(more, login_reason, answer):
     return row('app:' + app, PASS, why, route_reason='', **more)
 
 
-def route_may_open(app_row):
-    """An app's address may be switched on only when its login check passed."""
-    return app_row.get('login') == PASS
-
-
 # ----- rows 5 and 6: what is kept between runs, and the person's own observation
 
 

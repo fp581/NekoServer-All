@@ -179,16 +179,6 @@ def is_signed_in(browser, app):
         return False
 
 
-def wait_signed_in(browser, app, seconds, clock=time.monotonic, sleep=time.sleep):
-    end = clock() + seconds
-    while True:
-        if is_signed_in(browser, app):
-            return True
-        if clock() >= end:
-            return False
-        sleep(0.5)
-
-
 def type_login(browser, username, password):
     """Type the login into the sign-in boxes on the page now. False: no boxes (yet)."""
     try:
