@@ -86,7 +86,9 @@ const CALLS = new Set([
   'fanTargets',
   'groupState',
   'fanRows',
-  'groupableOutputs'
+  'groupableOutputs',
+  // Family Nest: the folder a file brought back goes into.
+  'withoutTrailingSlashes'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */

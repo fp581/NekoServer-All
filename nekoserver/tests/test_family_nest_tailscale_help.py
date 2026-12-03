@@ -228,6 +228,18 @@ class BringBackOneFileTests(unittest.TestCase):
             ],
         )
 
+    def test_only_the_slashes_at_the_end_of_the_folder_are_left_out(self):
+        # A long run of slashes that does not end the path is kept, and answered at once.
+        long_run = '/srv' + '/' * 50000 + 'r'
+        answers = page(
+            ('withoutTrailingSlashes', '/srv/r///'),
+            ('withoutTrailingSlashes', '/srv/r'),
+            ('withoutTrailingSlashes', '///'),
+            ('withoutTrailingSlashes', ''),
+            ('withoutTrailingSlashes', long_run),
+        )
+        self.assertEqual(answers, ['/srv/r', '/srv/r', '', '', long_run])
+
     def test_a_second_nest_s_card_says_which_nest(self):
         # docs/family-sharing-design.md idea 5: each nest's cards send its id ("" for the first).
         [answer] = page(

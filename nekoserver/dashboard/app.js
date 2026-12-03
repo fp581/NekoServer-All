@@ -3531,7 +3531,54 @@ function fileTarget(folder, name) {
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/^[.-]+/, '')
     .slice(0, 60);
-  return text(folder).replace(/\/+$/, '') + '-' + (plain || 'file');
+  return withoutTrailingSlashes(text(folder)) + '-' + (plain || 'file');
+}
+/* The path without the slashes at its end. A loop does this in one pass, where a regular
+   expression would try again from every slash in a long run of them. */
+function withoutTrailingSlashes(path) {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') {
+    end -= 1;
+  }
+  return path.slice(0, end);
+}
+/* The folder being looked through, with a button to the folder above it (never above a
+   backed-up folder) and one to each other backed-up folder. */
+function nestBrowseCrumbs(seen, tops, into) {
+  const atTop = tops.includes(seen.path) || seen.path === '/';
+  const crumbs = el('div', 'dialog-actions');
+  crumbs.append(el('strong', '', text(seen.path)));
+  if (!atTop) {
+    crumbs.append(button('Up', () => into(seen.path.replace(/\/[^/]*$/, '') || '/'), 'button small secondary'));
+  }
+  if (tops.length > 1) {
+    for (const top of tops.filter(t => t !== seen.path)) {
+      crumbs.append(button(top, () => into(top), 'text-button'));
+    }
+  }
+  return crumbs;
+}
+/* One row of the folder's list: a folder opens, and a file has a button that brings it back. */
+function nestBrowseEntry(c, point, target, entry, into) {
+  const row = el('div', 'dialog-actions');
+  if (entry.type === 'dir') {
+    row.append(button(text(entry.name) + '/', () => into(text(entry.path)), 'text-button'));
+    return row;
+  }
+  row.append(
+    el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
+    button(
+      'Bring back',
+      () =>
+        void askFor(c, 'nest-restore', {
+          snapshot: point.id,
+          target: fileTarget(target.value, entry.name),
+          paths: [text(entry.path)]
+        }),
+      'button small'
+    )
+  );
+  return row;
 }
 /* "Bring back one file" (docs/family-sharing-design.md idea 4): a restore point looked through one
    folder at a time (the browse job, client.rs browse), and one file brought back into the
@@ -3554,18 +3601,7 @@ function nestBrowseBox(c, point, target) {
     box.append(el('p', '', 'Looking inside ' + text(seen.path) + '…'));
     return box;
   }
-  const atTop = tops.includes(seen.path) || seen.path === '/';
-  const crumbs = el('div', 'dialog-actions');
-  crumbs.append(el('strong', '', text(seen.path)));
-  if (!atTop) {
-    crumbs.append(button('Up', () => into(seen.path.replace(/\/[^/]*$/, '') || '/'), 'button small secondary'));
-  }
-  if (tops.length > 1) {
-    for (const top of tops.filter(t => t !== seen.path)) {
-      crumbs.append(button(top, () => into(top), 'text-button'));
-    }
-  }
-  box.append(crumbs);
+  box.append(nestBrowseCrumbs(seen, tops, into));
   if (seen.error) {
     box.append(el('p', 'reason', 'This folder could not be listed: ' + text(seen.error)));
     return box;
@@ -3575,25 +3611,7 @@ function nestBrowseBox(c, point, target) {
     box.append(el('p', '', 'Nothing in this folder.'));
   }
   for (const entry of entries) {
-    const row = el('div', 'dialog-actions');
-    if (entry.type === 'dir') {
-      row.append(button(text(entry.name) + '/', () => into(text(entry.path)), 'text-button'));
-    } else {
-      row.append(
-        el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
-        button(
-          'Bring back',
-          () =>
-            void askFor(c, 'nest-restore', {
-              snapshot: point.id,
-              target: fileTarget(target.value, entry.name),
-              paths: [text(entry.path)]
-            }),
-          'button small'
-        )
-      );
-    }
-    box.append(row);
+    box.append(nestBrowseEntry(c, point, target, entry, into));
   }
   if (seen.cut) {
     box.append(hint('Only the first 2,000 are listed here. Restore the whole folder to see every file.'));
@@ -3625,7 +3643,7 @@ function nestKitCard(c) {
   if (saved.saved_at) {
     card.append(el('p', '', 'Saved on a USB key ' + when(saved.saved_at) + '.'));
   }
-  if (NEST.kit && NEST.kit.nest === text(c.id)) {
+  if (NEST.kit?.nest === text(c.id)) {
     card.append(
       ...copyBox(NEST.kit.text),
       hint('Anyone with this line can read your backups. Do not send it by email.')
@@ -3950,7 +3968,8 @@ function nestMachineShareHelp(slot, machine) {
   const who = text(slot.name, 'the family member');
   const name = text(machine.name, 'the nest machine');
   const box = el('details');
-  box.open = !(Number(object(slot.usage).used) > 64e6);
+  // The help stays open until backups have come in; no usage counts as none.
+  box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   const rule = el('details');
   rule.append(
     el('summary', '', 'Only if your Tailscale policy is strict'),
@@ -4007,7 +4026,7 @@ function nestReachHelp(h, slot) {
   const login = text(slot.login);
   const box = el('details');
   // An empty slot shows some 18 MB (its file system): open until backups have come in.
-  box.open = !(Number(object(slot.usage).used) > 64e6);
+  box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   box.append(
     el('summary', '', 'Let ' + who + ' reach this server (Tailscale)'),
     hint(
@@ -4300,6 +4319,16 @@ function libraryAddedCard(added) {
   );
   return card;
 }
+/* The films and shows shared with a family member, by the way they are shared. */
+function filmsShared(way, films, marked) {
+  if (way === 'all') {
+    return 'Everything in ' + films;
+  }
+  if (way === 'except') {
+    return films + (marked ? ', except ' + marked : ', nothing hidden yet');
+  }
+  return marked ? plural(marked, 'title') + ' chosen' : 'No films or shows chosen yet';
+}
 /* Which films and shows a family member sees, in a few words. */
 function libraryShares(m) {
   const names = app =>
@@ -4310,15 +4339,7 @@ function libraryShares(m) {
   const marked = words(m.marked).length;
   const parts = [];
   if (films) {
-    parts.push(
-      m.way === 'all'
-        ? 'Everything in ' + films
-        : m.way === 'except'
-          ? films + (marked ? ', except ' + marked : ', nothing hidden yet')
-          : marked
-            ? plural(marked, 'title') + ' chosen'
-            : 'No films or shows chosen yet'
-    );
+    parts.push(filmsShared(m.way, films, marked));
   }
   if (names('navidrome').length) {
     parts.push('Music: ' + names('navidrome').join(' and '));
@@ -4439,39 +4460,57 @@ function libraryPicker(m) {
     box.append(el('p', '', 'Nothing matches.'));
   }
   if (items.length) {
-    const ids = items.map(i => text(i.id));
-    box.append(
-      hint(
-        (items.length >= (found.most || 200) ? 'The first ' : '') +
-          plural(items.length, 'title') +
-          ' shown. ' +
-          (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
-      ),
-      button(picked ? 'Share all shown' : 'Show them all shown', () => mark(ids, picked)),
-      button(picked ? 'Unshare all shown' : 'Hide all shown', () => mark(ids, !picked))
-    );
-    const ticks = el('div', 'checks');
-    for (const item of items) {
-      const tick = inputOf('checkbox', text(item.id));
-      // Picked: ticked is shared (marked). Except: ticked is seen (not marked).
-      tick.checked = item.marked === picked;
-      tick.addEventListener('change', () => mark([text(item.id)], tick.checked === picked));
-      const label = el(
-        'label',
-        'check',
-        joined([text(item.name), numeric(item.year) ? String(item.year) : '', item.kind === 'Series' ? 'series' : ''])
-      );
-      label.prepend(tick);
-      ticks.append(label);
-    }
-    box.append(ticks);
+    box.append(...libraryPickerResults(items, found, picked, mark));
   }
   return box;
+}
+/* The titles found for the picker: how many, a button for all of them each way, and a
+   tick for each one. */
+function libraryPickerResults(items, found, picked, mark) {
+  const ids = items.map(i => text(i.id));
+  const ticks = el('div', 'checks');
+  for (const item of items) {
+    ticks.append(libraryTitleTick(item, picked, mark));
+  }
+  return [
+    hint(
+      (items.length >= (found.most || 200) ? 'The first ' : '') +
+        plural(items.length, 'title') +
+        ' shown. ' +
+        (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
+    ),
+    button(picked ? 'Share all shown' : 'Show them all shown', () => mark(ids, picked)),
+    button(picked ? 'Unshare all shown' : 'Hide all shown', () => mark(ids, !picked)),
+    ticks
+  ];
+}
+/* One title's tick in the picker, with its name, year and whether it is a series. */
+function libraryTitleTick(item, picked, mark) {
+  const tick = inputOf('checkbox', text(item.id));
+  // Picked: ticked is shared (marked). Except: ticked is seen (not marked).
+  tick.checked = item.marked === picked;
+  tick.addEventListener('change', () => mark([text(item.id)], tick.checked === picked));
+  const label = el(
+    'label',
+    'check',
+    joined([text(item.name), numeric(item.year) ? String(item.year) : '', item.kind === 'Series' ? 'series' : ''])
+  );
+  label.prepend(tick);
+  return label;
+}
+/* The streaming quality a family member is held to, in words, or nothing when no limit is set. */
+function qualityLimit(lib, m) {
+  const quality = LIBRARY_QUALITY.find(([v]) => v === m.quality_mbps);
+  if (!quality) {
+    return '';
+  }
+  // The cap holds only once Jellyfin counts the library machine as outside the home.
+  const waiting = m.quality_mbps && lib.quality_cap !== true;
+  return quality[1] + (waiting ? ' (not in force yet)' : '');
 }
 function libraryMemberCard(lib, m) {
   const card = el('article', 'card');
   const who = text(m.name, 'Family member');
-  const quality = LIBRARY_QUALITY.find(([v]) => v === m.quality_mbps);
   card.append(
     cardHeading(who, badge('neutral', libraryShares(m) || 'Nothing shared')),
     el(
@@ -4480,8 +4519,7 @@ function libraryMemberCard(lib, m) {
       joined([
         'Login: ' + text(m.login),
         plural(numeric(m.streams) ? m.streams : 1, 'device') + ' signed in at once',
-        // The cap holds only once Jellyfin counts the library machine as outside the home.
-        quality ? quality[1] + (m.quality_mbps && lib.quality_cap !== true ? ' (not in force yet)' : '') : ''
+        qualityLimit(lib, m)
       ])
     )
   );
@@ -4562,6 +4600,41 @@ function libraryCards() {
   }
   return nodes;
 }
+/* The box on the Family Nest page that someone is typing in, or null when there is none. */
+function nestTypingIn() {
+  const page = document.getElementById('nest-page');
+  const typing = document.activeElement;
+  if (page && typing && page.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) {
+    return typing;
+  }
+  return null;
+}
+/* This home's side of Family Nest: its backup cards for each nest it backs up to, or the
+   card that pairs it with a first one. */
+function nestClientNodes(c) {
+  const nodes = [el('h3', '', 'This home’s backups')];
+  if (c.paired) {
+    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
+  } else {
+    nodes.push(nestPairCard());
+  }
+  // The nests added after the first (docs/family-sharing-design.md idea 5): each with its own cards.
+  const more = list(NEST.answer.more_nests);
+  for (const m of more.filter(m => m.paired)) {
+    nodes.push(
+      el('h3', '', 'Also backing up to ' + text(object(m.nest).from, 'another nest')),
+      nestBackupCard(m),
+      nestSettingsCard(m),
+      nestRestoreCard(m),
+      nestKitCard(m),
+      nestForgetCard(m)
+    );
+  }
+  if (c.paired && more.length + 1 < (numeric(NEST.answer.most_nests) ? NEST.answer.most_nests : 4)) {
+    nodes.push(nestMoreCard());
+  }
+  return nodes;
+}
 function renderNest() {
   if (!nestOn()) {
     put('nest-page', [
@@ -4591,9 +4664,8 @@ function renderNest() {
   // Not while someone types on the page: during an upload the state changes every few
   // seconds, and every redraw wiped the Folders box, the restore folder and the kit's
   // passphrase. The page is drawn again once the box is left.
-  const page = document.getElementById('nest-page');
-  const typing = document.activeElement;
-  if (page && typing && page.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) {
+  const typing = nestTypingIn();
+  if (typing) {
     typing.addEventListener('blur', () => setTimeout(renderNest, 0), { once: true });
     return;
   }
@@ -4607,30 +4679,7 @@ function renderNest() {
   }
   const c = NEST.answer.client,
     h = NEST.answer.host;
-  const nodes = [];
-  if (c) {
-    nodes.push(el('h3', '', 'This home’s backups'));
-    if (c.paired) {
-      nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
-    } else {
-      nodes.push(nestPairCard());
-    }
-    // The nests added after the first (docs/family-sharing-design.md idea 5): each with its own cards.
-    const more = list(NEST.answer.more_nests);
-    for (const m of more.filter(m => m.paired)) {
-      nodes.push(
-        el('h3', '', 'Also backing up to ' + text(object(m.nest).from, 'another nest')),
-        nestBackupCard(m),
-        nestSettingsCard(m),
-        nestRestoreCard(m),
-        nestKitCard(m),
-        nestForgetCard(m)
-      );
-    }
-    if (c.paired && more.length + 1 < (numeric(NEST.answer.most_nests) ? NEST.answer.most_nests : 4)) {
-      nodes.push(nestMoreCard());
-    }
-  }
+  const nodes = c ? nestClientNodes(c) : [];
   if (h) {
     nodes.push(
       el('h3', '', 'Family backups kept here'),
