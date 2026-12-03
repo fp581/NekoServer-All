@@ -142,11 +142,6 @@ THEIRS = (
 ONLY_SSD = 'The settings copy on the SSD was saved; {path} was not there to save in, so setup there has the old choice.'
 
 
-def settings_words(path):
-    """A settings file as the person knows it."""
-    return str(path) if path else 'the settings'
-
-
 # ---- the request ---------------------------------------------------------------------------
 
 

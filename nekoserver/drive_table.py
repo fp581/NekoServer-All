@@ -676,18 +676,6 @@ def usable(table, key, config):
     return [row for row in table if not verdict(row, key, config)]
 
 
-def can_be(row, config):
-    """What the full list says under a drive: the role it has, the roles it can have, or
-    why it can have none."""
-    has = role_of(row, config)
-    if has:
-        return f'Chosen as {role(has)}.'
-    roles = [role(key) for key in ROLES if not verdict(row, key, config)]
-    if not roles:
-        return f"Cannot be used: {verdict(row, 'media_hdd', config)}."
-    return 'Can be ' + (', '.join(roles[:-1]) + ' or ' + roles[-1] if len(roles) > 1 else roles[0]) + '.'
-
-
 _last_shown = None  # the list last printed in this run (show_once)
 
 

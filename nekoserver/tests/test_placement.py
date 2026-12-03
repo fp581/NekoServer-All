@@ -49,7 +49,6 @@ class DerivedTests(unittest.TestCase):
                 'usb': {'uuid': golden.USB_UUID, 'fstype': 'ext4'},
             },
         )
-        self.assertTrue(placement.is_default(config))
 
     def test_the_places_a_server_chose_itself_are_kept_and_no_usb_drive_is_none(self):
         config = configuration('media-drive')  # photos, music and cloud on the media drive, no USB
@@ -61,7 +60,6 @@ class DerivedTests(unittest.TestCase):
             {k: TODAY[k] for k in ('core', 'movies', 'backup')},
         )
         self.assertNotIn('usb', placement.drives(config))
-        self.assertTrue(placement.is_default(config))
 
     def test_folders_a_nas_shares_are_drives_like_any_other(self):
         config = configuration('nfs-folders')
@@ -80,7 +78,6 @@ class DerivedTests(unittest.TestCase):
                 table = placement.table(config)
                 self.assertEqual(set(table), {row for row, *_ in placement.ROWS})
                 self.assertEqual(config, before, 'reading the table writes nothing')
-                self.assertTrue(placement.is_default(config))
                 for line in placement.said(config):
                     self.assertRegex(line, r'^[A-Z].*: (installed on|its|the backup|a copy)')
 
@@ -102,21 +99,23 @@ class RowTests(unittest.TestCase):
         )
         self.assertEqual(placement.apps_of('music'), ['navidrome', 'lidarr'])
         self.assertEqual(placement.apps_of('cloud'), ['nextcloud'])
-        self.assertEqual(placement.install_folders('photos'), ['compose/immich', 'appdata/immich'])
-        self.assertIn('docker-engine', placement.install_folders('core'))
         # Every app is installed with exactly one row.
         placed = [app for row in ('photos', 'movies', 'music', 'cloud') for app in placement.apps_of(row)]
         self.assertEqual(sorted(placed), sorted(neko_common.APPS))
 
     def test_what_each_rows_data_is(self):
         config = configuration('defaults')
-        self.assertEqual(placement.data_of(config, 'photos'), ('ssd', ['photos/immich-library']))
-        self.assertEqual(
-            placement.data_of(config, 'movies'), ('media', ['library/movies', 'library/tv', 'library/downloads'])
-        )
-        self.assertEqual(placement.data_of(config, 'music'), ('ssd', ['library/music', 'library/downloads/music']))
-        self.assertEqual(placement.data_of(config, 'cloud'), ('media', ['cloud/files']))
-        self.assertEqual(placement.data_of(config, 'backup'), ('media', ['backups', 'photos/archive']))
+        expected = {
+            'photos': ('ssd', ('photos/immich-library',)),
+            'movies': ('media', ('library/movies', 'library/tv', 'library/downloads')),
+            'music': ('ssd', ('library/music', 'library/downloads/music')),
+            'cloud': ('media', ('cloud/files',)),
+            'backup': ('media', ('backups', 'photos/archive')),
+        }
+        for row, (drive, folders) in expected.items():
+            with self.subTest(row=row):
+                self.assertEqual(placement.drive_of(config, row, 'data'), drive)
+                self.assertEqual(tuple(placement.DATA_FOLDERS[row]), folders)
         self.assertTrue(placement.has('backup', 'data'))
         self.assertFalse(placement.has('backup', 'install'))
         self.assertFalse(placement.has('core', 'data'))
@@ -148,7 +147,6 @@ class SavedTableTests(unittest.TestCase):
         config = self.saved(photos={'install': 'ssd', 'data': 'd3'}, offline={'data': None})
         self.assertEqual(placement.drive_of(config, 'photos', 'data'), 'd3')
         self.assertIsNone(placement.drive_of(config, 'offline', 'data'))
-        self.assertFalse(placement.is_default(config))
         self.assertEqual(placement.used(config)['d3'], [('photos', 'data')])
 
     def test_a_table_that_cannot_be_trusted_stops_with_the_reason(self):

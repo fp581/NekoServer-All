@@ -660,7 +660,6 @@ class InstallTests(unittest.TestCase):
                     'model_ready': False,
                 },
             )
-            self.assertTrue(neko_common.assistant_installed({**config, 'assistant': {'wanted': True}}))
             self.assertTrue(any('Ask Neko' in line for line in ctx.said))
 
     def test_the_answer_threads_are_the_processor_share(self):
@@ -693,7 +692,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(ran[0][-1], 'down')
             self.assertNotIn('-v', ran[0])
             self.assertTrue(models.is_dir())
-            self.assertFalse(neko_common.assistant_installed({'data_mount': tmp, 'assistant': {'wanted': True}}))
+            self.assertFalse((Path(tmp) / 'compose/assistant/compose.yaml').exists())
             report = json.loads((Path(tmp) / 'reports/assistant.json').read_text())
             self.assertIsNone(report['model'])
 
@@ -782,18 +781,6 @@ class OthersComeFirstTests(unittest.TestCase):
         self.assertIn('assistant', full)
         self.assertLess(full.index('dashboard'), full.index('assistant'))
         self.assertTrue(callable(assistant.dashboard_step().runtime_binary))
-
-
-class InstalledTests(unittest.TestCase):
-    def test_wanted_and_set_up(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config = {'data_mount': tmp, 'assistant': {'wanted': True}}
-            self.assertFalse(neko_common.assistant_installed(config))
-            installed_project(tmp)
-            self.assertTrue(neko_common.assistant_installed(config))
-            for other in ({'wanted': False}, {}, [], None):
-                with self.subTest(other=other):
-                    self.assertFalse(neko_common.assistant_installed({'data_mount': tmp, 'assistant': other}))
 
 
 class ModelIsDownloadedTests(unittest.TestCase):

@@ -52,10 +52,6 @@ ROWS = (
 )
 INSTALL, DATA = 'install', 'data'
 
-# What a row's installation drive holds, under the app folder (data_mount): for the
-# groups, the settings and database of each of its apps (their programs are Docker
-# images, kept with NekoServer itself).
-CORE_FOLDERS = ('docker-engine', 'installer', 'reports', 'secrets', 'appdata/assistant', 'compose/assistant')
 # What a row's data drive holds, as folders of the drive it is on by default.
 DATA_FOLDERS = {
     'photos': LOCATIONS['photos'][1],
@@ -118,13 +114,6 @@ def apps_elsewhere(config):
         if drive != SSD:
             found.update(dict.fromkeys(apps_of(row), drive))
     return found
-
-
-def install_folders(row):
-    """What a row's installation drive holds, as folders of the app folder."""
-    if row == CORE:
-        return list(CORE_FOLDERS)
-    return [f'{kind}/{app}' for app in apps_of(row) for kind in ('compose', 'appdata')]
 
 
 def applies(config, row):
@@ -258,24 +247,6 @@ def used(config):
             if has(row, choice) and current[row].get(choice):
                 found.setdefault(current[row][choice], []).append((row, choice))
     return found
-
-
-def data_of(config, row):
-    """A row's data as (drive, its folders on that drive)."""
-    return drive_of(config, row, DATA), list(DATA_FOLDERS.get(row, ()))
-
-
-def is_default(config):
-    """The table is the layout every server before 0.50.0 has (the app SSD and the media
-    drive, each a drive of its own): nothing is mounted over a folder, and every unit and
-    settings file is what it always was."""
-    current = table(config)
-    for row, _name, installs, data in ROWS:
-        if installs and current[row].get(INSTALL) != SSD:
-            return False
-        if data is not None and row != OFFLINE and current[row].get(DATA) not in (SSD, MEDIA):
-            return False
-    return {SSD, MEDIA} <= set(drives(config))
 
 
 def said(config):

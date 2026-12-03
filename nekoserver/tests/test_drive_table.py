@@ -188,7 +188,7 @@ class TableTests(DriveListCase):
         self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), '')
         self.assertTrue(drive_table.verdict(table[1], 'usb', config))
         self.assertEqual(drive_table.verdict(table[1], 'data_ssd', config), '')
-        self.assertEqual(drive_table.can_be(table[1], config), 'Chosen as the apps drive.')
+        self.assertEqual(drive_table.role_of(table[1], config), 'data_ssd')
 
     def test_a_drive_in_use_elsewhere_and_two_roles_on_one_disk_are_refused(self):
         inventory = copy.deepcopy(INVENTORY)
@@ -235,7 +235,7 @@ class TableTests(DriveListCase):
         self.assertEqual((row['number'], row['name'], row['type']), (10, export, 'network folder (NFS)'))
         self.assertEqual(drive_table.brief(row), 'drive 10 (a folder the NAS shares (/volume1/media))')
         self.assertEqual(drive_table.details(row), 'Details: the NAS shares it at nas.lan:/volume1/media')
-        self.assertEqual(drive_table.can_be(row, config), 'Chosen as the media and backups drive.')
+        self.assertEqual(drive_table.role_of(row, config), 'media_hdd')
         self.assertEqual(drive_table.verdict(row, 'usb', config), 'it is already the media and backups drive')
 
     def test_what_is_no_drive_is_left_out_and_a_disk_of_reserved_partitions_is_never_one_to_format(self):

@@ -246,16 +246,6 @@ OPTIONAL_STEPS = frozenset((ASSISTANT,))
 OLLAMA_PORT = 11434
 
 
-def assistant_installed(config):
-    """The AI assistant is wanted and its Compose file is in place (setup writes it last,
-    once the rest of its files are there). False for any settings that say otherwise."""
-    options = config.get(ASSISTANT)
-    if not isinstance(options, dict) or options.get('wanted') is not True:
-        return False
-    data = config.get('data_mount')
-    return isinstance(data, str) and (Path(data) / 'compose' / ASSISTANT / 'compose.yaml').is_file()
-
-
 def dashboard_port(config):
     """The dashboard's local port as configured, or None when the setting isn't a usable port."""
     port = config.get('dashboard', {}).get('port', DASHBOARD_DEFAULT_PORT)

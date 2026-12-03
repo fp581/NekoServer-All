@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- Code nothing used is gone: two unused setup files (before_install.py, extras_page.py), a few functions only their own tests called, and an unused dashboard picture.
+
 ## v2.0.0-rc.4
 
 A fix for upgrading to rc.3, found by the soak on its first day.
