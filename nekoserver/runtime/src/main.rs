@@ -13,6 +13,7 @@ mod drive_return;
 mod drives;
 mod fans;
 mod heartbeat;
+mod home_address;
 mod host_snapshot;
 mod inventory;
 mod ledger;
@@ -124,13 +125,13 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
         "storage-guard" | "gateway-guard" | "drive-return" | "nas-watch" | "heartbeat"
-        | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume" | "cloud-resume"
-        | "seal-passwords" => {
+        | "home-address" | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume"
+        | "cloud-resume" | "seal-passwords" => {
             vec!["config"]
         }
         "music-backup" | "app-snapshot" | "app-resume" | "maintenance" | "maintenance-resume"
@@ -237,6 +238,7 @@ fn entry() -> Result<()> {
         "drive-return" => drive_return::run(&a),
         "nas-watch" => nas_watch::run(&a),
         "heartbeat" => heartbeat::run(&a),
+        "home-address" => home_address::run(&a),
         "host-snapshot" => host_snapshot::run(&a),
         "host-resume" => host_snapshot::resume_command(&a),
         "app-snapshot" => app_snapshot::run(&a),

@@ -46,13 +46,7 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
         .as_array()
         .ok_or_else(|| Error::new("Invalid interface inventory"))?;
     for row in rows {
-        let name = row["ifname"].as_str().unwrap_or("");
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || internal_interface(name)
-        {
+        if !home_interface(row["ifname"].as_str().unwrap_or("")) {
             continue;
         }
         for info in row["addr_info"].as_array().into_iter().flatten() {
@@ -73,6 +67,14 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
 /// The saved home-network address is on none of this PC's connections (a new router, or
 /// one that gave the PC another address): the dashboard says so (collect.rs home_network).
 pub(crate) const LAN_GONE: &str = "Configured LAN interface is not active";
+/// A connection that may carry the home network: a plain name, not an internal one.
+pub(crate) fn home_interface(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        && !internal_interface(name)
+}
 /// Interfaces that are never the home network: the loopback, Docker's (docker0, and
 /// br-<12 hex> for each Docker network), Podman's, libvirt's virtual networks, container
 /// veths, Tailscale and VPN tunnels. A bridge of your own that carries the home network

@@ -12,6 +12,7 @@ The installer and configuration modules remain Python. The dashboard browser UI 
 | preservation | Weekly original-photo archive and Immich database dump |
 | weekly | Scheduled mounted external add-only photo copy |
 | hdd-policy | Guarded media SATA standby setup at installation/boot |
+| home-address | Every five minutes (`nekoserver-home-address.timer`): whether the server's home-network address changed; only when a new one is still there a minute later does it start `home_address.py move`, which runs setup again (setup is Python) |
 | notify | Background ntfy notifications and durable deduplication/retry tracking |
 | app-snapshot | Nightly private media app state snapshots on the separate HDD |
 | app-resume | Restart original containers after failure/interruption or reboot |

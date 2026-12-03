@@ -10,6 +10,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A settings file without a photo backup schedule gets the weekly one everywhere.** Setup already set such a server up with the weekly photo backup, but the dashboard's settings, the setup window and the job check took the older schedule, so the check could look for a job that was never set up. "weekly" is now the one default, in one place.
 - Code that only helped servers older than 1.2.0 is gone: the conversion of lighting names from before 0.38, the move of a pre-1.0 "beta" channel to stable, the old upgrade-record and runtime-hiding workarounds for releases before 0.47.10, the pre-0.39.5 table of steps added to the profiles, the move of unit copies left by 0.46.0 to 0.46.2, and the extra single-sensor field fan curves were saved with for pages before 1.1.0. Every server that can upgrade (1.2.0 or newer) has already been through each of them.
 - The dashboard's cat animations are about a fifth of their size (6.3 MB to 1.1 MB for the nine large ones), with the same frames, timing and look.
+- **The look for a changed home address runs in the background program.** Every five minutes it no longer starts Python: the runtime looks itself (`home-address`), with the same rules and messages, and starts `home_address.py` only to run setup again when the address really changed. Setup replaces the old job.
 
 ## v2.0.0-rc.2
 
