@@ -60,7 +60,8 @@ class GuardTests(unittest.TestCase):
     def test_writes_under_the_systems_folders_are_stopped(self):
         self.assertStopped('/etc/samba/nekoserver.conf', open, '/etc/samba/nekoserver.conf', 'w')
         self.assertStopped('/srv/nekoserver/x', Path('/srv/nekoserver/x').write_text, '')
-        self.assertStopped('/mnt/nekoserver-media/library', os.makedirs, '/mnt/nekoserver-media/library')
+        # The first folder made is stopped: /mnt/nekoserver-media itself where it isn't there yet.
+        self.assertStopped('/mnt/nekoserver-media', os.makedirs, '/mnt/nekoserver-media/library')
         self.assertStopped('/var/lib/nekoserver', os.open, '/var/lib/nekoserver', os.O_WRONLY | os.O_CREAT)
         self.assertStopped('/usr/local/bin/x', os.replace, '/tmp/x', '/usr/local/bin/x')
         self.assertStopped('/etc/systemd/system/x.timer', os.unlink, '/etc/systemd/system/x.timer')

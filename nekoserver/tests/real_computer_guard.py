@@ -198,8 +198,18 @@ def guarded_open(original):
     return guarded
 
 
+def without_accessor(args):
+    """The arguments of an os function called as a method: Python 3.8's pathlib keeps
+    os.mkdir, os.open and others as methods of its path accessor, so a guarded function
+    there is called with the accessor first. That extra first argument is dropped."""
+    if args and type(args[0]).__name__.endswith('Accessor'):
+        return args[1:]
+    return args
+
+
 def guarded_os_open(original):
-    def guarded(path, flags, *args, dir_fd=None, **kwargs):
+    def guarded(*args, dir_fd=None, **kwargs):
+        path, flags, *args = without_accessor(args)
         if flags & WRITE_FLAGS:
             check_write(path, dir_fd)
         return original(path, flags, *args, dir_fd=dir_fd, **kwargs)
@@ -211,6 +221,7 @@ def guarded_change(original, *checked):
     """os.<name> with the path arguments at the positions `checked` (and their dir_fd) checked."""
 
     def change(*args, **kwargs):
+        args = without_accessor(args)
         for position, (name, fd_name) in checked:
             if position < len(args):
                 check_write(args[position], kwargs.get(fd_name), original.__name__)
