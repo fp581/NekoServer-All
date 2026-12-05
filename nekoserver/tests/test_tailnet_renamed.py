@@ -5,6 +5,7 @@ and given a "-1" name) while its Serve routes are still stored under the old nam
 "Access from anywhere" treats a route already absent under the current name as no
 failure, and a real failure says tailscale's own reason."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys

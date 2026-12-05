@@ -1,5 +1,6 @@
 """The app password list in backups opens only with the backup password."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import shutil

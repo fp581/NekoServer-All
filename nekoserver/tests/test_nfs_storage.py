@@ -3,6 +3,7 @@
 and the recovery menu do with one). showmount, mount and the NAS's answers are stood in
 for; the checks of a shared folder run on a real folder of this machine."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import subprocess
 import sys

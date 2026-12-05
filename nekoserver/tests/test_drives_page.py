@@ -2,6 +2,7 @@
 says, the line each disk is shown with, and the typed confirm compared as the server
 compares it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

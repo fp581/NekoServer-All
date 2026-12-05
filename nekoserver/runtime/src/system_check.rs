@@ -14,7 +14,11 @@ use crate::{
 };
 use regex::Regex;
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::Path, sync::LazyLock};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    path::Path,
+    sync::LazyLock,
+};
 
 const FORMAT: &str = "neko-system-check-v1";
 /// Packages listed at most (the count is always exact).
@@ -111,13 +115,80 @@ fn dnf_updates(text: &str) -> Vec<Value> {
             }
         }
         if parts.len() == 3 && parts[0].contains('.') && parts[0] != "Obsoleting" {
-            let name = parts[0]
-                .rsplit_once('.')
-                .map_or(parts[0].as_str(), |(n, _)| n);
-            found.push(update(name, "", &parts[1], None));
+            let (name, arch) = parts[0].rsplit_once('.').unwrap_or((&parts[0], ""));
+            let mut package = update(name, "", &parts[1], None);
+            package["arch"] = json!(arch); // for `dnf_installed`, which takes it away
+            found.push(package);
         }
     }
     found
+}
+
+/// The installed versions of the packages dnf lists (`dnf check-update` names only the
+/// new ones), asked of rpm in one call, so that each update shows what it replaces. A
+/// package that is not installed (a new dependency) keeps "" as its "from". The version is
+/// written as dnf writes the new one: "epoch:version-release" when either has an epoch,
+/// "version-release" when neither has.
+fn dnf_installed(found: &mut [Value], call: Call) {
+    let names: BTreeSet<String> = found
+        .iter()
+        .filter_map(|package| package["name"].as_str().map(str::to_string))
+        .collect();
+    let mut argv = vec!["rpm", "-q", "--qf", RPM_FORMAT];
+    argv.extend(names.iter().map(String::as_str));
+    // rpm exits with the number of names it did not find, and still lists the others.
+    let installed = if names.is_empty() {
+        HashMap::new()
+    } else {
+        match call(&argv, QUERY_TIMEOUT) {
+            (MISSING | TIMED_OUT, _) => HashMap::new(),
+            (_, text) => rpm_versions(&text),
+        }
+    };
+    for package in found.iter_mut() {
+        let arch = package
+            .as_object_mut()
+            .and_then(|fields| fields.remove("arch"));
+        let key = (
+            package["name"].as_str().unwrap_or("").to_string(),
+            arch.as_ref()
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        );
+        if let Some(from) = installed.get(&key) {
+            let epoch_shown = package["to"].as_str().is_some_and(|to| to.contains(':'));
+            let from = match from.strip_prefix("0:") {
+                Some(plain) if !epoch_shown => plain,
+                _ => from,
+            };
+            package["from"] = json!(from);
+        }
+    }
+}
+
+/// rpm's query format: "openssl-libs 1:3.2.2-3.fc42.x86_64", with "(none)" for no epoch.
+const RPM_FORMAT: &str = "%{NAME} %{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}\\n";
+
+/// rpm's answer, read: (name, arch) -> "epoch:version-release", with epoch 0 where rpm
+/// says "(none)". The lines "package x is not installed" are left out. Of a package
+/// installed in more than one version (the kernel), the last one rpm lists, the most
+/// recently installed, is kept.
+fn rpm_versions(text: &str) -> HashMap<(String, String), String> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, full) = line.trim().split_once(' ')?;
+            let (version, arch) = full.rsplit_once('.')?;
+            let (epoch, version) = version.split_once(':')?;
+            let epoch = if epoch == "(none)" { "0" } else { epoch };
+            (!full.contains(' ')).then(|| {
+                (
+                    (name.to_string(), arch.to_string()),
+                    format!("{epoch}:{version}"),
+                )
+            })
+        })
+        .collect()
 }
 
 /// `zypper list-updates`: "v | repo | name | current | available | arch".
@@ -295,14 +366,80 @@ fn mark_security(family: &str, found: &mut [Value], call: Call) -> Option<String
         .map(|why| format!("Which updates fix a security issue is not known: {why}"))
 }
 
-/// What the system's own restart check answers, by family: the command, and its exit
-/// codes for "a restart is needed" and "it is not". Any other answer (the tool missing,
-/// an error) is "not known", never "not needed".
-fn restart_check(family: &str) -> Option<(&'static [&'static str], i32, i32)> {
+/// A system's own restart check: the command, its exit codes for "a restart is needed"
+/// and "it is not", whether a "needed" must come with its verdict printed, and the
+/// package it comes with when that is not the package manager's own. Any other answer
+/// (the tool missing, an error) is no answer, never "not needed".
+struct RestartCheck {
+    argv: &'static [&'static str],
+    yes: i32,
+    no: i32,
+    printed: bool,
+    package: Option<&'static str>,
+}
+
+impl RestartCheck {
+    /// The command without its options: "dnf needs-restarting".
+    fn named(&self) -> String {
+        self.argv
+            .iter()
+            .filter(|word| !word.starts_with('-'))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// The restart check by family. `dnf needs-restarting` comes with dnf5-plugins on Fedora
+/// 41 and newer (dnf5) and with dnf-plugins-core on RHEL (dnf4). Without it dnf5 exits
+/// with 2 and dnf4 with 1, each saying so on its error output only: so a 1 means "needed"
+/// only with the verdict printed.
+fn restart_check(family: &str) -> Option<RestartCheck> {
     match family {
-        "fedora" | "rhel" => Some((&["needs-restarting", "-r"], 1, 0)),
-        "suse" => Some((&["zypper", "--non-interactive", "needs-rebooting"], 102, 0)),
+        "fedora" | "rhel" => Some(RestartCheck {
+            argv: &["dnf", "needs-restarting", "-r"],
+            yes: 1,
+            no: 0,
+            printed: true,
+            package: Some(if family == "fedora" {
+                "dnf5-plugins"
+            } else {
+                "dnf-plugins-core"
+            }),
+        }),
+        "suse" => Some(RestartCheck {
+            argv: &["zypper", "--non-interactive", "needs-rebooting"],
+            yes: 102,
+            no: 0,
+            printed: false,
+            package: None,
+        }),
         _ => None,
+    }
+}
+
+/// What the system's own check answers: Ok(true) needed, Ok(false) not, or why it gave no
+/// answer.
+fn asked_restart(check: &RestartCheck, call: Call) -> std::result::Result<bool, String> {
+    let (code, verdict) = call(check.argv, RESTART_TIMEOUT);
+    if code == check.yes && !(check.printed && verdict.trim().is_empty()) {
+        Ok(true)
+    } else if code == check.no {
+        Ok(false)
+    } else if code == MISSING {
+        Err(format!(
+            "{} is not installed, so the system's own check could not be asked",
+            check.argv[0]
+        ))
+    } else {
+        let from = check
+            .package
+            .map(|package| format!(": it comes with {package}"))
+            .unwrap_or_default();
+        Err(format!(
+            "{} did not answer (exit code {code}){from}",
+            check.named()
+        ))
     }
 }
 
@@ -319,11 +456,20 @@ struct Kernels<'a> {
 }
 
 /// Whether the computer needs a restart now (an update installed earlier waits for one):
-/// REQUIRED, NOT_REQUIRED or UNKNOWN, with the reasons (why it is needed, or why it
-/// could not be told).
+/// REQUIRED, NOT_REQUIRED or UNKNOWN, with the reasons (why it is needed, why it could
+/// not be told, or how far "not needed" was checked).
+///
+/// The installed kernels are compared with the running one on Debian, which has no
+/// check of its own, and on Fedora and RHEL when dnf's check gives no answer: both keep
+/// the running kernel's modules when a newer kernel is installed.
 fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str, Vec<String>) {
-    let (mut needed, mut unknown) = (Vec::new(), Vec::new());
+    let (mut needed, mut unknown, mut partly) = (Vec::new(), Vec::new(), Vec::new());
+    let check = restart_check(family);
+    let own = check.as_ref().map(|check| asked_restart(check, call));
+    let compared =
+        family == "debian" || (matches!(family, "fedora" | "rhel") && matches!(own, Some(Err(_))));
     let running = kernels.running;
+    let mut kernels_answer = false;
     if !kernels.modules.is_dir() {
         unknown.push(format!(
             "{} is not there, so the installed kernels cannot be compared with the running one",
@@ -333,10 +479,7 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
         needed.push(format!(
             "the running Linux kernel ({running}) was replaced by an update"
         ));
-    } else if family == "debian" {
-        // Debian keeps the running kernel's modules when a newer kernel is installed, and
-        // writes /run/reboot-required only with update-notifier: a newer kernel of the
-        // same kind waiting is a restart needed too.
+    } else if compared && kernel_parts(running).is_some() {
         let installed: Vec<String> = std::fs::read_dir(kernels.modules)
             .into_iter()
             .flatten()
@@ -344,6 +487,7 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
             .filter(|entry| entry.path().is_dir())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
+        kernels_answer = true;
         if let Some(newer) = newer_kernel(running, &installed) {
             needed.push(format!(
                 "a newer Linux kernel ({newer}) is installed and starts at the next restart"
@@ -353,24 +497,18 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
     if family == "debian" && kernels.flag.exists() {
         needed.push("the system says so (/run/reboot-required)".to_string());
     }
-    if let Some((argv, yes, no)) = restart_check(family) {
-        let code = call(argv, RESTART_TIMEOUT).0;
-        if code == yes {
-            needed.push(format!(
-                "the system says so ({} {})",
-                argv[0],
-                argv[argv.len() - 1]
-            ));
-        } else if code == MISSING {
-            unknown.push(format!(
-                "{} is not installed, so the system's own check could not be asked",
-                argv[0]
-            ));
-        } else if code != no {
-            unknown.push(format!(
-                "{} did not answer (exit code {code})",
-                argv.join(" ")
-            ));
+    if let (Some(check), Some(own)) = (check, own) {
+        match own {
+            Ok(true) => needed.push(format!("the system says so ({})", check.named())),
+            Ok(false) => {}
+            Err(why) if kernels_answer => {
+                partly.push(
+                    "no newer Linux kernel is installed (only the kernels were compared)"
+                        .to_string(),
+                );
+                partly.push(why);
+            }
+            Err(why) => unknown.push(why),
         }
     }
     if !needed.is_empty() {
@@ -378,13 +516,14 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
     } else if !unknown.is_empty() {
         (UNKNOWN, unknown)
     } else {
-        (NOT_REQUIRED, Vec::new())
+        (NOT_REQUIRED, partly)
     }
 }
 
 /// A kernel version as /usr/lib/modules names it, as numbers and kind: ((6, 1, 0, 26),
 /// "amd64") from "6.1.0-26-amd64" (Debian 12, Ubuntu), and ((6, 12, 48, 0), "amd64") from
-/// "6.12.48+deb13-amd64" (Debian 13: its release tag after a +); None for another form.
+/// "6.12.48+deb13-amd64" (Debian 13: its release tag after a +), and ((6, 17, 8, 300),
+/// "x86_64") from "6.17.8-300.fc45.x86_64" (Fedora, RHEL); None for another form.
 fn kernel_parts(name: &str) -> Option<(Vec<u64>, &str)> {
     let decimal = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let (version, rest) = name.split_once('-').unwrap_or((name, ""));
@@ -395,6 +534,15 @@ fn kernel_parts(name: &str) -> Option<(Vec<u64>, &str)> {
             return None;
         }
         numbers.push(n.parse().ok()?);
+    }
+    // Fedora and RHEL: the release's leading numbers count ("503.11.1" of
+    // "5.14.0-503.11.1.el9_5.x86_64"), the distribution's tag does not, and the kind is
+    // the architecture with its variant ("x86_64+debug").
+    if let (false, Some((release, kind))) = (rest.contains('-'), rest.rsplit_once('.')) {
+        for n in release.split('.').take_while(|n| decimal(n)) {
+            numbers.push(n.parse().ok()?);
+        }
+        return Some((numbers, kind));
     }
     let (build, kind) = rest.split_once('-').unwrap_or((rest, ""));
     let (build, kind) = if decimal(build) {
@@ -407,7 +555,7 @@ fn kernel_parts(name: &str) -> Option<(Vec<u64>, &str)> {
 }
 
 /// The newest of `installed` that is of the running kernel's kind (amd64, rt-amd64,
-/// generic...) and newer than it, or None.
+/// generic, x86_64...) and newer than it, or None.
 fn newer_kernel(running: &str, installed: &[String]) -> Option<String> {
     let (mine, kind) = kernel_parts(running)?;
     installed
@@ -451,6 +599,9 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     let family = family.unwrap_or_default();
     let (found, why) = match pending(&query, call) {
         Ok(mut found) => {
+            if matches!(family, "fedora" | "rhel") {
+                dnf_installed(&mut found, call);
+            }
             if let Some(note) = mark_security(family, &mut found, call) {
                 result["security_note"] = json!(note);
             }
@@ -641,11 +792,11 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             ["dnf", "-q", "updateinfo", ..] => {
                 (0, "FEDORA-2026-1a2b3c  Important/Sec.  openssl-libs-1:3.2.4-1.fc42.x86_64\n".into())
             }
+            ["dnf", "needs-restarting", ..] => (0, String::new()),
             ["dnf", ..] => (
                 100,
                 "openssl-libs.x86_64  1:3.2.4-1.fc42  updates\nbash.x86_64  5.2.37-1.fc42  updates\n".into(),
             ),
-            ["needs-restarting", ..] => (0, String::new()),
             _ => (MISSING, String::new()),
         }
         };
@@ -834,27 +985,34 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
     fn a_restart_check_that_cannot_answer_is_not_known_never_not_needed() {
         let dir = scratch("unknown");
         let modules = dir.join("modules");
-        std::fs::create_dir_all(modules.join("6.8.0-49-generic")).unwrap();
+        // A running kernel whose name has no version to compare: Fedora and RHEL then
+        // have no way left to tell.
+        for name in ["6.8.0-49-generic", "custom"] {
+            std::fs::create_dir_all(modules.join(name)).unwrap();
+        }
         let flag = dir.join("flag");
         let at = |running| Kernels {
             running,
             modules: &modules,
             flag: &flag,
         };
-        for (family, code) in [
-            ("fedora", MISSING),
-            ("rhel", 2),
-            ("suse", MISSING),
-            ("suse", 4),
+        for (family, code, running) in [
+            ("fedora", MISSING, "custom"),
+            ("rhel", 2, "custom"),
+            ("suse", MISSING, "6.8.0-49-generic"),
+            ("suse", 4, "6.8.0-49-generic"),
         ] {
             let answer = move |_: &[&str], _: u64| (code, String::new());
-            let (state, why) = restart_needed(family, &answer, &at("6.8.0-49-generic"));
+            let (state, why) = restart_needed(family, &answer, &at(running));
             assert_eq!(state, UNKNOWN, "{family} {code}");
             assert!(
                 why[0].contains("not installed") || why[0].contains("did not answer"),
                 "{why:?}"
             );
         }
+        // Nor with no kernel folders to compare.
+        let missing = |_: &[&str], _: u64| (MISSING, String::new());
+        assert_eq!(restart_needed("fedora", &missing, &no_kernels()).0, UNKNOWN);
         // Their own "not needed": not needed.
         let quiet = |_: &[&str], _: u64| (0, String::new());
         assert_eq!(
@@ -862,7 +1020,6 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             NOT_REQUIRED
         );
         // A needed restart wins over a check that could not answer.
-        let missing = |_: &[&str], _: u64| (MISSING, String::new());
         assert_eq!(
             restart_needed("fedora", &missing, &at("6.8.0-1-generic")).0,
             REQUIRED
@@ -870,6 +1027,205 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         // No kernel folders to compare: not known either.
         assert_eq!(restart_needed("arch", &quiet, &no_kernels()).0, UNKNOWN);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fedora_and_rhel_ask_dnf_and_else_compare_the_kernels() {
+        let dir = scratch("fedora");
+        let modules = dir.join("modules");
+        for name in [
+            "6.17.7-300.fc45.x86_64",
+            "6.17.8-300.fc45.x86_64",
+            "6.17.9-300.fc45.x86_64+debug",
+        ] {
+            std::fs::create_dir_all(modules.join(name)).unwrap();
+        }
+        let flag = dir.join("flag");
+        let at = |running| Kernels {
+            running,
+            modules: &modules,
+            flag: &flag,
+        };
+        let answer = |code: i32, said: &'static str| {
+            move |argv: &[&str], _: u64| {
+                assert_eq!(argv, ["dnf", "needs-restarting", "-r"]);
+                (code, said.to_string())
+            }
+        };
+        // dnf5's needs-restarting (dnf5-plugins) and dnf4's say it in the same words.
+        let needed = answer(
+            1,
+            "Core libraries or services have been updated since boot-up:\n  * kernel\n\n\
+             Reboot is required to fully utilize these updates.\n",
+        );
+        assert_eq!(
+            restart_needed("fedora", &needed, &at("6.17.8-300.fc45.x86_64")),
+            (
+                REQUIRED,
+                vec!["the system says so (dnf needs-restarting)".to_string()]
+            )
+        );
+        let not_needed = answer(
+            0,
+            "No core libraries or services have been updated since boot-up.\n\
+             Reboot should not be necessary.\n",
+        );
+        assert_eq!(
+            restart_needed("rhel", &not_needed, &at("6.17.7-300.fc45.x86_64")),
+            (NOT_REQUIRED, vec![]),
+            "dnf's answer is taken over the kernels'"
+        );
+        // dnf5 without dnf5-plugins exits with 2: the kernels are compared instead.
+        let no_plugin = answer(2, "");
+        let (state, why) = restart_needed("fedora", &no_plugin, &at("6.17.7-300.fc45.x86_64"));
+        assert_eq!(state, REQUIRED);
+        assert!(why[0].contains("(6.17.8-300.fc45.x86_64)"), "{why:?}");
+        assert_eq!(
+            restart_needed("fedora", &no_plugin, &at("6.17.8-300.fc45.x86_64")),
+            (
+                NOT_REQUIRED,
+                vec![
+                    "no newer Linux kernel is installed (only the kernels were compared)"
+                        .to_string(),
+                    "dnf needs-restarting did not answer (exit code 2): it comes with dnf5-plugins"
+                        .to_string()
+                ]
+            ),
+            "the debug kernel is another kind"
+        );
+        // dnf4 without the plugin exits with 1, saying nothing on its output: no answer.
+        let (state, why) = restart_needed("rhel", &answer(1, ""), &at("6.17.8-300.fc45.x86_64"));
+        assert_eq!(state, NOT_REQUIRED);
+        assert!(
+            why[1].ends_with("it comes with dnf-plugins-core"),
+            "{why:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fedora_and_rhel_kernel_names_are_compared() {
+        assert_eq!(
+            kernel_parts("6.17.8-300.fc45.x86_64"),
+            Some((vec![6, 17, 8, 300], "x86_64"))
+        );
+        assert_eq!(
+            kernel_parts("5.14.0-503.11.1.el9_5.x86_64+debug"),
+            Some((vec![5, 14, 0, 503, 11, 1], "x86_64+debug"))
+        );
+        let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            newer_kernel(
+                "6.17.8-300.fc45.x86_64",
+                &names(&[
+                    "6.17.8-300.fc45.x86_64",
+                    "6.17.10-200.fc45.x86_64",
+                    "6.17.12-300.fc45.x86_64+debug"
+                ])
+            )
+            .as_deref(),
+            Some("6.17.10-200.fc45.x86_64")
+        );
+        // After an upgrade to the next Fedora release, its kernel waiting.
+        assert_eq!(
+            newer_kernel(
+                "6.17.8-200.fc44.x86_64",
+                &names(&["6.17.8-200.fc44.x86_64", "6.17.8-300.fc45.x86_64"])
+            )
+            .as_deref(),
+            Some("6.17.8-300.fc45.x86_64")
+        );
+        // RHEL counts the numbers of the release; another architecture does not count.
+        assert_eq!(
+            newer_kernel(
+                "5.14.0-503.11.1.el9_5.x86_64",
+                &names(&[
+                    "5.14.0-503.9.1.el9_5.x86_64",
+                    "5.14.0-503.15.1.el9_5.x86_64",
+                    "5.14.0-503.16.1.el9_5.aarch64"
+                ])
+            )
+            .as_deref(),
+            Some("5.14.0-503.15.1.el9_5.x86_64")
+        );
+        // A release candidate is older than its release.
+        assert_eq!(
+            newer_kernel(
+                "6.18.0-0.rc3.31.fc45.x86_64",
+                &names(&["6.18.0-1.fc45.x86_64"])
+            )
+            .as_deref(),
+            Some("6.18.0-1.fc45.x86_64")
+        );
+    }
+
+    #[test]
+    fn dnf_updates_show_the_installed_version_from_rpm() {
+        let installed = "bash (none):5.2.37-1.fc45.x86_64\n\
+                         openssl-libs 1:3.5.1-2.fc45.x86_64\n\
+                         glibc (none):2.42-4.fc45.i686\n\
+                         glibc (none):2.42-5.fc45.x86_64\n\
+                         tzdata (none):2025a-1.fc45.noarch\n\
+                         package python3-newdep is not installed\n";
+        let versions = rpm_versions(installed);
+        let key = |name: &str, arch: &str| (name.to_string(), arch.to_string());
+        assert_eq!(versions[&key("bash", "x86_64")], "0:5.2.37-1.fc45");
+        assert_eq!(versions[&key("openssl-libs", "x86_64")], "1:3.5.1-2.fc45");
+        assert_eq!(versions.len(), 5, "{versions:?}");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let dnf = |argv: &[&str], _: u64| match argv {
+            ["rpm", ..] => {
+                asked.borrow_mut().push(argv.join(" "));
+                (1, installed.to_string())
+            }
+            ["dnf", "-q", "check-update"] => (
+                100,
+                "bash.x86_64          5.2.37-2.fc45   updates\n\
+                 openssl-libs.x86_64  1:3.5.1-3.fc45  updates\n\
+                 glibc.i686           2.42-5.fc45     updates\n\
+                 tzdata.noarch        1:2025b-1.fc45  updates\n\
+                 python3-newdep.noarch 1.0-1.fc45     updates\n"
+                    .to_string(),
+            ),
+            _ => (0, String::new()),
+        };
+        let found = status(&os("fedora"), &dnf, &no_kernels(), 0.0);
+        let shown: Vec<_> = found["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| {
+                (
+                    u["name"].as_str().unwrap(),
+                    u["from"].as_str().unwrap(),
+                    u["to"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("bash", "5.2.37-1.fc45", "5.2.37-2.fc45"),
+                ("openssl-libs", "1:3.5.1-2.fc45", "1:3.5.1-3.fc45"),
+                ("glibc", "2.42-4.fc45", "2.42-5.fc45"),
+                ("tzdata", "0:2025a-1.fc45", "1:2025b-1.fc45"),
+                ("python3-newdep", "", "1.0-1.fc45"),
+            ]
+        );
+        assert!(found["updates"][0].get("arch").is_none());
+        // One rpm call, each name once.
+        assert_eq!(
+            *asked.borrow(),
+            ["rpm -q --qf %{NAME} %{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}\\n bash glibc openssl-libs python3-newdep tzdata"]
+        );
+        // Without rpm's answer every update is still listed, its "from" empty.
+        let no_rpm = |argv: &[&str], _: u64| match argv[0] {
+            "rpm" => (TIMED_OUT, String::new()),
+            _ => dnf(argv, 0),
+        };
+        let found = status(&os("fedora"), &no_rpm, &no_kernels(), 0.0);
+        assert_eq!(found["count"], 5);
+        assert_eq!(found["updates"][1]["from"], "");
     }
 
     #[test]

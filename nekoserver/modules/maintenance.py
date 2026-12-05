@@ -7,8 +7,10 @@ import re
 import subprocess
 import sys
 
+import host
 import native_runtime
 from neko_common import (
+    SYSTEMD_UNITS,
     VERSION,
     atomic_json,
     refresh_settings,
@@ -35,6 +37,10 @@ UPDATES_TIMER = 'nekoserver-updates.timer'
 CHECK_TIMER = 'nekoserver-update-check.timer'
 SYSTEM_TIMER = 'nekoserver-system-check.timer'
 UPGRADE_RESUME = 'nekoserver-upgrade-resume.service'
+# Streaming in Jellyfin: what the plugin writes into its two libraries' folders is brought
+# into Jellyfin (streaming_sync.rs), started by the folders changing.
+STREAMING_WATCH = 'nekoserver-streaming-sync.path'
+STREAMING_SYNC = 'nekoserver-streaming-sync.service'
 UPGRADE_JOURNAL = str(RECOVERY['upgrade'][0])
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
@@ -188,8 +194,9 @@ def definitions(config, binary, guard):
         + ONESHOT_HALF_HOUR
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/media-connect.py --config {bundle}/config.json'
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
-        # The TMDB key pasted on the dashboard (control.rs keeps it in the SSD's secrets),
-        # given to streaming in Jellyfin; p2p_stream.py removes it once read.
+        # The TMDB key pasted on the dashboard (control.rs keeps it in its own folder in the
+        # SSD's secrets, shared.json "streaming_key"), given to streaming in Jellyfin;
+        # p2p_stream.py removes it once read.
         'nekoserver-streaming-key.service': '[Unit]\nDescription=NekoServer give streaming in Jellyfin its TMDB key\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
@@ -228,7 +235,50 @@ def definitions(config, binary, guard):
         f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'
         f'OnCalendar=*-*-* 13:41:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
+        **(streaming_units(config, binary, guard) if streaming_on(config) else {}),
     }
+
+
+def streaming_on(config):
+    """Streaming in Jellyfin is set up (p2p_stream.wanted)."""
+    import p2p_stream
+
+    return p2p_stream.wanted(config)
+
+
+def streaming_units(config, binary, guard):
+    """A search in Jellyfin makes P2P Stream write what it found into its two folders, and
+    the plugin's own quick scan does not always bring it into Jellyfin. Each new entry in
+    either folder starts the runtime's check, which asks Jellyfin to scan that library when
+    something is missing (streaming_sync.rs). A folder's changes only: nothing runs on a
+    timer."""
+    import p2p_stream
+
+    catalog = Path(config['data_mount']).joinpath(*p2p_stream.CATALOG_ON_SSD)
+    watched = ''.join(f'PathChanged={catalog / folder}\n' for folder, _, _ in p2p_stream.LIBRARIES)
+    return {
+        STREAMING_WATCH: '[Unit]\nDescription=NekoServer watch for films and shows found in Jellyfin\'s search\n'
+        + f'[Path]\n{watched}Unit={STREAMING_SYNC}\n[Install]\nWantedBy=paths.target\n',
+        STREAMING_SYNC: '[Unit]\nDescription=NekoServer bring films and shows found in Jellyfin\'s search into its libraries\n'
+        + f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nNice=10\nTimeoutStartSec=10min\n'
+        + f'ExecStart={binary} jellyfin-streaming-sync --config {guard}\n',
+    }
+
+
+def streaming_watch(config, run=subprocess.run):
+    """The folder watch on while streaming in Jellyfin is set up; switched off (and its
+    files removed) when it no longer is."""
+    if streaming_on(config):
+        run(['systemctl', 'enable', '--now', STREAMING_WATCH], check=True, capture_output=True, timeout=120)
+        return
+    watch = safe_path(SYSTEMD_UNITS / STREAMING_WATCH)
+    if not watch.exists():
+        return
+    run(['systemctl', 'disable', '--now', STREAMING_WATCH], check=False, capture_output=True, timeout=120)
+    for name in (STREAMING_WATCH, STREAMING_SYNC):
+        safe_path(SYSTEMD_UNITS / name).unlink(missing_ok=True)
+    run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=120)
 
 
 GUARD = Path('/etc/nekoserver-backups/maintenance.json')
@@ -268,6 +318,7 @@ def run(ctx):
     backup_key(ctx)
     atomic_json(guard, guard_settings(config))
     write_units(units)
+    restart_check(ctx.log)
     for args in (
         ['systemctl', 'daemon-reload'],
         ['systemctl', 'enable', '--now', '--no-block', RESUME_SERVICE],
@@ -279,6 +330,7 @@ def run(ctx):
         ['systemctl', 'enable', UPGRADE_RESUME],
     ):
         subprocess.run(args, check=True, capture_output=True, timeout=1200)
+    streaming_watch(config)
     opts = options(ctx.config)
     ctx.log(
         'App updates enabled: a daily check for new versions; on '
@@ -290,6 +342,18 @@ def run(ctx):
         + str(opts.get('keep_snapshots', 3) or 'all')
         + ' complete monthly snapshots are kept.'
     )
+
+
+def restart_check(log, family=None):
+    """On Fedora and RHEL, the package with dnf needs-restarting, which the System tab asks
+    whether the computer needs a restart (runtime system_check.rs). Without it the tab
+    compares the installed kernels with the running one, so a failed install is only said."""
+    try:
+        family = family or host.current()
+        if family.name in ('fedora', 'rhel'):
+            family.install(['needs-restarting'])
+    except RuntimeError as exc:
+        log(f'System updates: the restart check (dnf needs-restarting) was not installed: {exc}')
 
 
 def backup_key(ctx):

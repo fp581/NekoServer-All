@@ -3,6 +3,7 @@ the app's JSON (a web page, an object where a list belongs) is said plainly and 
 other apps are still connected, never a Python traceback that stops the step.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import tempfile

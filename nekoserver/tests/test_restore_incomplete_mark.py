@@ -3,6 +3,7 @@ with only some of the files, and a kill cannot print a warning. The restore mark
 incomplete while it writes, and the menu, when it starts, names any folder still marked, with
 the words Ctrl+C uses."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

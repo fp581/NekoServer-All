@@ -3,6 +3,7 @@ or a question comes and goes, measured in a real browser (headless Chrome, Chrom
 Edge; skipped where none is installed), its Night / Lamplight switch, and the contrast
 of its text in both themes."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import re

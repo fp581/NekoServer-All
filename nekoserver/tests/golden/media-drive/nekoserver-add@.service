@@ -1,0 +1,9 @@
+[Unit]
+Description=NekoServer add %i (from the dashboard)
+RequiresMountsFor=/srv/nekoserver
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.5/add_apps.py run %i --config /srv/nekoserver/installer/releases/v2.0.0-rc.5/config.json --also "/home/amy/NekoServer All/nekoserver/my-config.json"

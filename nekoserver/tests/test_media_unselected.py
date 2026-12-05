@@ -2,6 +2,7 @@
 containers removed with `docker compose down`, never its volumes); its settings, data
 and Compose file stay, so adding it back starts it as it was."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

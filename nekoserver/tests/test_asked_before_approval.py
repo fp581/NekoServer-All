@@ -6,6 +6,7 @@ run still asks when nothing was answered ahead (an older install run again, no w
 and no accounts page). All of it simulated: no drive is opened and no key is made for
 real here, except in a folder of the test's own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import json
 import sys

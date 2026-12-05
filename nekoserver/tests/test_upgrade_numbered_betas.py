@@ -2,6 +2,7 @@
 1.x ones. Read as no release at all, a beta "is not newer than this release", and no 1.x
 server could move to it from the dashboard."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

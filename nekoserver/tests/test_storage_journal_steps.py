@@ -5,6 +5,7 @@ start finish a move whose data never reached its new place; one that said it too
 would undo a move whose settings already name the new place. The copies, the stops and
 setup are migrate.py's, faked as in test_storage_jobs."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import sys
 import unittest

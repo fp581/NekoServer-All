@@ -2,6 +2,7 @@
 below is the shape it writes with loop drives and stand-in systemctl/docker/smartctl), read by
 the page's own code in Node."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import unittest
 

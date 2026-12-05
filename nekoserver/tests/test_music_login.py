@@ -4,6 +4,7 @@ non-admin "listener" stays NekoServer's own account for checking the music libra
 older server keeps the listener on its phones and is told of both
 (tests/test_phone_guide.py, tests/test_show_login.py)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

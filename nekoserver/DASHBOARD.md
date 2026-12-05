@@ -31,6 +31,7 @@ Installing needs the secure Tailscale address (https) or the server's own addres
 | **Home** | Overall status (with the cat, below), the three most urgent things, apps, storage, uptime and live processor, memory, temperature and network. On a new server it says **Getting started** while the first backups are still to come and the server check isn't done: when the first backup is due, and to finish the check. That is information, not a problem, and it goes away once both are done. |
 | **Ask Neko** | Only with the AI assistant set up (ASSISTANT.md): ask what a reading means or what to do about a problem; each item under **Needs attention** has **Ask Neko about this**. A fix it suggests runs only when you press **Approve**; asking needs the PIN on every device, the server too. |
 | **Your apps** | Every installed app with its health, processor and memory use, and an Open link. Star favourites to keep them first. Right-click an app (on a phone, tap ⋯) to restart it. With qBittorrent installed, the **Downloads through a VPN** card says whether the download VPN is on and connected, and the address it shows outside, and switches it on or off or takes a new VPN file, with the PIN ([DOWNLOAD-VPN.md](DOWNLOAD-VPN.md)). |
+| **Add apps** | Every app and extra of setup's first page, in its words: what it does, what it needs, and whether it is installed. **Add** sets up one you left out (with the PIN), the same way setup does, and the page shows how far it is; see **Add apps** below. |
 | **Backups** | Each scheduled backup, whether its copies were checked and found intact, and whether a restore was tried. |
 | **Hardware** | Processor (total, each core, clock, waiting work), memory, every graphics card and AI chip, network traffic, drive activity, batteries and UPS. Updates every 4 seconds. |
 | **Sensors** | Every temperature sensor (grouped: processor, graphics, drives, motherboard…), fan speeds, power use and voltages. |
@@ -150,6 +151,19 @@ On a computer, right-click an app on **Your apps**, or a program on **Processes*
 
 **"Not responding"** means the app's own health check failed. Without a health check, a running app shows as *Running*: try opening it. A busy processor never counts as "not responding": converting a video can rightly keep every core at 100%.
 
+## Add apps
+
+**Add apps** lists what setup's first page offers, in the same words: the apps (Photos with Immich, Movies and shows with Jellyfin, Music with Navidrome, Personal files with Nextcloud) and the extras (Steam on your TV, phone alerts, outage warnings, Ask Neko, Downloads through a VPN, Family Nest, a NAS, backup cards). Each card says what it does, what it needs (room on a drive, a TV and a desktop, Tailscale signed in, a VPN file), and whether this server has it: **Installed**, **Installed, needs you** (with what is left), **Not finished**, or **Not added**. An app counts as installed the way **Your apps** sees it: setup has set it up. The list comes from the server: setup writes it when it runs, so a server set up with an older release shows it after its next upgrade or setup run.
+
+- **Add** (it asks for your PIN) sets the app or extra up. Movies and shows and Music have the tick **Also find and download new ones** before Add (Seerr, Sonarr, Radarr, Prowlarr and qBittorrent, or Lidarr); Steam on your TV has **Start Steam in Big Picture when this PC starts**. A part inside a card (finding and downloading, once the app is there) has an Add of its own.
+- **There is no second installer.** Add switches the part on in your settings, under the same key setup's first page uses, then runs setup itself in the background, with your saved settings and the steps this server is set up with, as an upgrade does. Setup's own steps install the app, make its account (a strong password, kept with your other logins: ACCOUNT-SETUP.md), connect it to the other apps (a new Sonarr to Jellyfin, Prowlarr and qBittorrent, say), give it its addresses at home and on Tailscale, add it to the nightly backups and show it on the dashboard. The system's own packages are not updated: on Arch, an extra that needs a new package (Steam, say) says to run `sudo bash install.sh` in a terminal, which updates the system first.
+- **While it runs**, the page shows the step setup is on (step 9 of 35, say) and the last lines setup wrote. Closing the page stops nothing. At the end it says **is added**, **is added, and still needs you** (each thing left, with why, such as signing in to Steam on the TV or signing the server in to Tailscale, with the link), or **did not finish** (the step and its reason). Press Add again to try again: setup carries on where it stopped.
+- **One add at a time**, and never beside setup, an upgrade, a drive move, a backup or the monthly check: Add is refused while one of those is at work, and while an add runs they wait. An add needs every drive connected.
+- **Some parts are added in a terminal**, because setup asks for something only you can type at the server: phone alerts (the topic's address), outage warnings (the check-in address), Ask Neko (which model fits this PC's memory) and a NAS (its address and its disks). Their card says so: run `sudo bash install.sh` and switch it on on the first page. **Downloads through a VPN** is switched on with your VPN file on its card on **Your apps**. A part this PC can't have says why instead of offering Add (Steam on your TV on a server with no desktop, say).
+- **To remove an app or an extra**, run setup again in a terminal and switch it off on its first page. Its data is kept.
+
+Nothing asked at a keyboard can hold an add up: setup runs without one, so every question ends at once, and each step takes its default (a strong password for a new app; Big Picture as you ticked it; no restore for Family Nest) or stops with **needs setup** and a plain reason. The add runs as `nekoserver-add@<item>.service`; its report is `reports/jobs/add.json` and setup's words are in `installer/adds/add.log` on the apps drive.
+
 ## Media folders
 
 The films, shows and music you already had are asked about during setup. **Media folders** does the same after setup, at any time: it shows, for films, shows and music, NekoServer's own library and each folder of yours connected to it (**Ready**, or why it is not there now), and which one new downloads go to. Everything on this page needs your PIN, on the server too.
@@ -253,7 +267,7 @@ There is nothing to configure. The dashboard reads what Linux reports:
 To see everything the dashboard can read on this computer:
 
 ```bash
-/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.4/nekoserver-runtime hardware
+/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.5/nekoserver-runtime hardware
 ```
 
 ### Fan control in detail
@@ -299,7 +313,7 @@ The dashboard is part of the normal setup (the full profile installs it). To ins
 sudo bash install.sh --profile dashboard --apply
 ```
 
-Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.4` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
+Setup refreshes its service definitions and its menu entry. Its files are kept per release under `/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.5` (one folder per release, and when a setup run has finished, the folders of earlier releases that no service uses any more are removed; a changed file there stops setup rather than being overwritten). A menu entry or launcher you wrote yourself at the same place is kept.
 
 ### What runs, and what it can see
 

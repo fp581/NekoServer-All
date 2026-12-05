@@ -1,6 +1,7 @@
 """Re-runs do not repeat finished steps, optional extras can be skipped,
 and recovery never shares the USB drive with a running backup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import json
 import os
@@ -67,10 +68,12 @@ class TvTests(unittest.TestCase):
     )
 
     def test_vulkan_driver_matches_the_graphics(self):
-        self.assertEqual(tv.graphics(self.LSPCI), ['intel', 'amd'])
+        # From lspci alone: this computer's own graphics (/sys/class/drm) are not the test's.
+        no_drm = Path('/nonexistent/drm')
+        self.assertEqual(tv.graphics(self.LSPCI, no_drm), ['intel', 'amd'])
         self.assertEqual(tv.vulkan_packages(['amd']), ['vulkan-radeon', 'lib32-vulkan-radeon'])
         self.assertEqual(tv.vulkan_packages(['nvidia']), [])
-        self.assertEqual(tv.graphics('01:00.0 "3D controller" "NVIDIA Corporation" "GA107"'), ['nvidia'])
+        self.assertEqual(tv.graphics('01:00.0 "3D controller" "NVIDIA Corporation" "GA107"', no_drm), ['nvidia'])
 
     def test_confirmed_tests_are_remembered(self):
         with tempfile.TemporaryDirectory() as folder:

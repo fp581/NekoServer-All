@@ -11,6 +11,7 @@ release bump changes the paths), the expected files are written again on purpose
 tests/golden/README.md says what each file stands for and which path it is written to.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import difflib
 import json
 import os

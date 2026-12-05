@@ -2,6 +2,7 @@
 Navidrome on this server; both are proved where they are used, and what a person sees
 stays the same."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

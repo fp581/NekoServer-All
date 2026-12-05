@@ -3,6 +3,7 @@ holds Nextcloud's files, so a plain first install refuses ("already holds files"
 first-time user has no way on. Setup offers to bring this server's own Nextcloud back from
 its backup on the HDD, and only that."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import io

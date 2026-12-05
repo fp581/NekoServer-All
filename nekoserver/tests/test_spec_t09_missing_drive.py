@@ -24,6 +24,7 @@ The check itself refusing a folder with nothing mounted is tested in the runtime
 (backup.rs drive_check: "Another drive, or nothing mounted: refused as before").
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest
@@ -82,6 +83,7 @@ NOT_CHECKED = {
     'serve': 'the dashboard: it shows what the collector saved and writes to no drive',
     'collect': "the dashboard's collector: it reads the drives' state and saves it under /run",
     'job-states': 'a read for the dashboard',
+    'jellyfin-streaming-sync': "it reads the streaming folders on the SSD and asks Jellyfin to scan; its state is under /run",
     'notify': 'phone alerts: its state is under /var/lib and /run, on the system disk by design',
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
     'check-drives': 'it is the drive check, run by setup',

@@ -1,5 +1,6 @@
 """Setup wizard, capacity check and recovery wizard."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import json
 import os

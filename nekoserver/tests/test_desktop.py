@@ -1,6 +1,8 @@
 """Desktop shortcuts: the dashboard, the browser, Steam and the installed apps, and Steam
 Big Picture at login only when the TV step was asked for it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import functools
 import os
 import pwd
 import sys
@@ -26,6 +28,15 @@ class DesktopShortcutTests(unittest.TestCase):
             'media': {'services': ['jellyfin', 'navidrome', 'sonarr']},
             'photos': {'deploy_immich': True},
         }
+        # The browser sign-in job is looked for among the test's own (empty) units, and
+        # systemd is a stand-in: this computer's are not the test's.
+        self.systemctl = mock.Mock()
+        for patch in (
+            mock.patch.object(desktop, 'SYSTEMD_UNITS', self.root / 'units'),
+            mock.patch.object(desktop, 'finish_later', functools.partial(desktop.finish_later, run=self.systemctl)),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def set_up(self, *apps):
         """The folder an app's own step leaves on the SSD (kept when it is switched off)."""

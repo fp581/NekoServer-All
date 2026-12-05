@@ -16,6 +16,7 @@ What breaks each test (one line each):
 - a firewall rule with '-t', 'nat' fails test_no_command_forwards_a_port.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest

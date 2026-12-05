@@ -1,6 +1,7 @@
 """The uninstaller (uninstall.sh, uninstaller.py): what it finds, what it asks, what it
 removes, and what it never touches."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import fcntl
 import io
@@ -1251,6 +1252,9 @@ class EntryTests(unittest.TestCase):
                 mock.patch.object(uninstaller, 'Plan', return_value=system.plan()),
                 mock.patch.object(uninstaller.os, 'geteuid', return_value=0),
                 mock.patch.object(uninstaller, 'busy', return_value=(None, [])),
+                # No setup window on this computer's desktop, and its own settings are not the test's.
+                mock.patch.object(uninstaller, 'window_session', return_value=contextlib.nullcontext()),
+                mock.patch.object(uninstaller, 'find_settings', return_value=(SETTINGS, 'my-config.json')),
                 mock.patch('builtins.input', side_effect=['', 'no']),
                 mock.patch('builtins.print'),
             ):
@@ -1376,6 +1380,9 @@ class FollowUpTests(unittest.TestCase):
             mock.patch.object(uninstaller.os, 'geteuid', return_value=0),
             mock.patch.object(uninstaller, 'busy', return_value=(None, [])),
             mock.patch.object(uninstaller, 'remove', return_value=['/etc/nekoserver-gateway']),
+            # No setup window on this computer's desktop, and its own settings are not the test's.
+            mock.patch.object(uninstaller, 'window_session', return_value=contextlib.nullcontext()),
+            mock.patch.object(uninstaller, 'find_settings', return_value=(SETTINGS, 'my-config.json')),
             mock.patch('builtins.input', side_effect=['', 'yes', 'remove NekoServer']),
             mock.patch('builtins.print', side_effect=lambda *a, **k: shown.append(' '.join(map(str, a)))),
         ):
@@ -1656,6 +1663,8 @@ class ExclusionTests(unittest.TestCase):
             mock.patch.object(uninstaller, 'choose', return_value=self.ALL),
             mock.patch.object(uninstaller, 'confirm', side_effect=confirmed),
             mock.patch.object(uninstaller, 'remove', side_effect=lambda plan, chosen, out: self.remove(chosen)),
+            # No setup window on this computer's desktop.
+            mock.patch.object(uninstaller, 'window_session', return_value=contextlib.nullcontext()),
             mock.patch('builtins.print', side_effect=lambda *a, **k: shown.append(' '.join(map(str, a)))),
         ):
             self.assertEqual(uninstaller.main([]), 1)

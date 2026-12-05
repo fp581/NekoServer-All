@@ -1,5 +1,6 @@
 """music-setup.py, the music listener's check and set-up."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import importlib.util
 import io

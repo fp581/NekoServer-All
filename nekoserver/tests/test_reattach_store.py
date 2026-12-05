@@ -2,6 +2,7 @@
 empty folder tree in /var/lib/docker (the same test setup uses), and still refuses a
 default store with containers, images or volumes in it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import platform

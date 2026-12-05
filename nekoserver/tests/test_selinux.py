@@ -2,6 +2,7 @@
 SELinux is on; the policy module's rules, each one narrow; and what the uninstaller takes
 away again."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import sys

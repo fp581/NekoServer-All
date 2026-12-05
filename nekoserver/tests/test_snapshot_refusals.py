@@ -2,6 +2,7 @@
 and host-recovery.py) refuses, with the words it says, and what its report holds: a
 person restoring after a dead drive reads these words, and the report is the proof."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import io

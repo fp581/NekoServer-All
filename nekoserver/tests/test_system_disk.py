@@ -7,6 +7,7 @@ The drive list's side of it (the row can be chosen, with what that means) is in
 tests/test_drive_table.py, and the runtime's in common.rs
 (two_roles_share_a_filesystem_only_as_folders_of_the_system_disk)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

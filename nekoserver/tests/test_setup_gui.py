@@ -1,6 +1,7 @@
 """The setup window: the words it shows, the events setup feeds it, its little server,
 and the wizard's approval that the window can answer."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import builtins
 import contextlib
 import json

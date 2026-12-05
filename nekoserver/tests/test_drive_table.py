@@ -8,6 +8,7 @@ again on purpose:
 
     NEKO_UPDATE_GOLDEN=1 python3 -m unittest tests.test_drive_table"""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import difflib
 import os
@@ -74,8 +75,9 @@ INVENTORY = {
 }  # fmt: skip
 FOLDERS = {
     'data_mount': '/nonexistent/nekoserver-test',
-    'media_mount': '/mnt/nekoserver-media',
-    'external_backup_mount': '/mnt/nekoserver-photos',
+    # Folders no computer has: a server's own media drive (with photos on it, say) is not the test's.
+    'media_mount': '/nonexistent/nekoserver-media',
+    'external_backup_mount': '/nonexistent/nekoserver-photos',
 }
 # What looking into each drive finds: (how full in percent, whether it holds files).
 INSIDE = {'sda1': (1, None), 'sdb1': (40, True), 'sdc1': (None, None), 'sdd1': (3, None), 'nvme1n1p1': (None, None)}
@@ -188,7 +190,7 @@ class TableTests(DriveListCase):
         self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), '')
         self.assertTrue(drive_table.verdict(table[1], 'usb', config))
         self.assertEqual(drive_table.verdict(table[1], 'data_ssd', config), '')
-        self.assertEqual(drive_table.can_be(table[1], config), 'Chosen as the apps drive.')
+        self.assertEqual(drive_table.role_of(table[1], config), 'data_ssd')
 
     def test_a_drive_in_use_elsewhere_and_two_roles_on_one_disk_are_refused(self):
         inventory = copy.deepcopy(INVENTORY)
@@ -235,7 +237,7 @@ class TableTests(DriveListCase):
         self.assertEqual((row['number'], row['name'], row['type']), (10, export, 'network folder (NFS)'))
         self.assertEqual(drive_table.brief(row), 'drive 10 (a folder the NAS shares (/volume1/media))')
         self.assertEqual(drive_table.details(row), 'Details: the NAS shares it at nas.lan:/volume1/media')
-        self.assertEqual(drive_table.can_be(row, config), 'Chosen as the media and backups drive.')
+        self.assertEqual(drive_table.role_of(row, config), 'media_hdd')
         self.assertEqual(drive_table.verdict(row, 'usb', config), 'it is already the media and backups drive')
 
     def test_what_is_no_drive_is_left_out_and_a_disk_of_reserved_partitions_is_never_one_to_format(self):

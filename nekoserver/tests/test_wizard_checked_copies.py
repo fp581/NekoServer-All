@@ -3,6 +3,7 @@ saved copies count as checked, left out or given up on, where a listed file's co
 found again, what the restore's closing summary says, and the NOT-RESTORED.txt list it
 writes into the restore folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import hashlib
 import json

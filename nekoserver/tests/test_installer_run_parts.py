@@ -1,6 +1,7 @@
 """The setup driver's own parts: the settings groups it checks, where it keeps its state,
 which steps run, what an inspection run writes, and what a step that waits says."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import functools
 import json

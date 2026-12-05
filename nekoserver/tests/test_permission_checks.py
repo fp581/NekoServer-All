@@ -2,6 +2,7 @@
 a folder's mode an account gets, whether it may reach and use a folder, and which
 folders are checked for the media apps and the shares."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile

@@ -12,6 +12,7 @@
 Recovery never appears on the install path, and exact targets are always shown (here
 for restores; for drives in ReadOnlyCheckTests)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import hashlib
 import io

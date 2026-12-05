@@ -6,6 +6,7 @@ worked out with the few rules of Prowlarr's Cardigann engine it uses (flat "if .
 ... end", "or", plain variables; the "split" and "regexp" filters; a magnet link made
 from the info hash of a public definition), so a mistake in the templates shows here."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import importlib.util
 import os

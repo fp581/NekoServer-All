@@ -2,6 +2,7 @@
 folder NekoServer uses is listed with what is on it; with "all" chosen, a group's drive is
 cleaned like the SSD and the HDD, and the person's own folders and shares are kept."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

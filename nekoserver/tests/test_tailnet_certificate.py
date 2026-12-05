@@ -7,6 +7,7 @@ instead of ending as if all were well.
 
 The status and log shapes below are Tailscale 1.104.5's while the certificate is refused."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import datetime as dt
 import socket
 import sys

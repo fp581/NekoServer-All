@@ -3,6 +3,7 @@ Tailscale itself says, and unknown is never shown as pass. Tailscale is a fake h
 no tailnet is joined and no certificate is asked for.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json
@@ -261,7 +262,6 @@ class AppRowTests(Base):
             )
             self.assertEqual((one['address'], one['route_reason']), (addresses()[app], ''))
             self.assertEqual(one['title'], gateway_tools.APPS[app][0])
-            self.assertTrue(phone_status.route_may_open(one))
 
     def test_a_route_stays_off_with_the_reason_while_the_login_is_not_verified(self):
         """An unknown login is as unsafe as a failed one: the route stays off either way."""
@@ -270,16 +270,13 @@ class AppRowTests(Base):
         self.assertEqual((failed['status'], failed['login'], failed['route']), ('fail', 'fail', 'off'))
         self.assertIn('could not sign in', failed['route_reason'])
         self.assertIn('stays off until its login is verified', failed['route_reason'])
-        self.assertFalse(phone_status.route_may_open(failed))
         del self.logins['immich']
         missing = self.rows(routes={PORT['jellyfin']})['immich']
         self.assertEqual((missing['status'], missing['login']), ('unknown', 'unknown'))
-        self.assertFalse(phone_status.route_may_open(missing))
         account_store.enabled.return_value = False  # (patched in setUp)
         for one in self.rows(routes=set()).values():
             self.assertEqual((one['status'], one['login'], one['route']), ('unknown', 'unknown', 'off'))
             self.assertIn('does not keep the logins', one['route_reason'])
-            self.assertFalse(phone_status.route_may_open(one))
 
     def test_a_login_that_cannot_be_read_is_unknown(self):
         with mock.patch.object(account_store, 'get', side_effect=RuntimeError('store damaged')):

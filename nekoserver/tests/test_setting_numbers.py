@@ -1,6 +1,7 @@
 """A number in my-config.json out of its range stops setup with the setting's name, the file and
 the range it takes, never a bare "ERROR: Invalid maintenance.keep_snapshots"."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

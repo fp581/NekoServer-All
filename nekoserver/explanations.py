@@ -73,6 +73,7 @@ PACKAGES = {
     'nfs-utils': 'Opens the folders your NAS shares (NFS)',
     'restic': 'Makes the encrypted Family Nest backups, and restores them',
     'openssl': 'Encrypts the Family Nest Recovery Kit on a USB key',
+    'needs-restarting': 'Tells the Updates page when the computer needs a restart after an update',
 }
 
 # Setup's first page, "What would you like this server to do?": every part a person can
@@ -80,6 +81,11 @@ PACKAGES = {
 # `section`/`key` is where the choice is saved in my-config.json. `part` is the heading it
 # is listed under (PARTS). `on_default` is what a server set up before has when nothing
 # was saved; `new_default` what a new server is offered (an extra is an opt-in there).
+# The dashboard's Add apps page (add_apps.py) lists the same parts in the same words, with
+# what each one needs (`requires`) and how it is added there (`dashboard`): "add" (its Add
+# button runs setup for it), "terminal" (setup asks something only a person at the server
+# can answer) or "card" (another card of the dashboard takes what it needs), said in
+# `dashboard_why`. `guide` is the guide that comes with it, beside setup.
 PAGE_TITLE = 'What would you like this server to do?'
 PAGE_HINT = (
     'Backups, the dashboard and access through your private Tailscale network are always set up. '
@@ -106,6 +112,8 @@ FINDING_SWITCH = {
         'title': 'Also find and download new ones',
         'explanation': 'Finds and downloads ' + what + ' you are entitled to, and adds them to your library. '
         'You choose where it searches later.',
+        'requires': 'Room for what is downloaded. You choose the download sources in Prowlarr.',
+        'dashboard': 'add',
         'installs': (),
     }
     for group, what in (('movies', 'films and shows'), ('music', 'music'))
@@ -124,6 +132,8 @@ EXTRAS = (
         'step': 'photos',
         'title': 'Photos and phone backup - Immich',
         'explanation': 'Store and browse your photos and back them up from your phone.',
+        'requires': 'Room on the apps drive for your photos, and the free Immich app on your phone.',
+        'dashboard': 'add',
         'installs': (),
     },
     {
@@ -137,6 +147,8 @@ EXTRAS = (
         'title': 'Movies and shows - Jellyfin',
         'explanation': 'Watch your movies and shows.',
         'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.',
+        'requires': 'Room on the media and backups drive for your films and shows.',
+        'dashboard': 'add',
         'installs': (),
     },
     {
@@ -150,6 +162,9 @@ EXTRAS = (
         'title': 'Music - Navidrome',
         'explanation': 'Stream your music collection.',
         'small': 'Navidrome. With finding and downloading: Lidarr, Prowlarr and qBittorrent.',
+        'requires': 'Room on the apps drive for your music.',
+        'dashboard': 'add',
+        'guide': 'MUSIC.md',
         'installs': (),
     },
     {
@@ -161,6 +176,9 @@ EXTRAS = (
         'step': 'nextcloud',
         'title': 'Personal files - Nextcloud',
         'explanation': 'Access your files from your devices.',
+        'requires': 'Room on the media and backups drive for your files.',
+        'dashboard': 'add',
+        'guide': 'NEXTCLOUD.md',
         'installs': (),
     },
     # Drawn inside their cards (`under`); listed here after the cards themselves.
@@ -177,6 +195,9 @@ EXTRAS = (
         'title': 'Steam on your TV',
         'explanation': 'For a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your '
         'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this PC has no TV.',
+        'requires': 'A TV plugged into this PC, and a desktop (a graphical session) on it. A controller is optional.',
+        'dashboard': 'add',
+        'guide': 'TV-SETUP.md',
         'installs': ('steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'firefox', 'bluez'),
     },
     {
@@ -189,6 +210,11 @@ EXTRAS = (
         'step': 'notifications',
         'title': 'Send alerts to my phone',
         'explanation': 'A message on your phone, through the free ntfy app, when a backup or an app fails.',
+        'requires': 'The free ntfy app on your phone, and the address of your alerts topic.',
+        'dashboard': 'terminal',
+        'dashboard_why': 'Setup asks for the address of your alerts topic, so phone alerts are added by running '
+        'setup again in a terminal on the server.',
+        'guide': 'NOTIFICATIONS.md',
         'installs': (),
     },
     {
@@ -202,6 +228,11 @@ EXTRAS = (
         'title': 'Warn me if the server stops checking in',
         'explanation': 'This server checks in with an outside service you choose (Healthchecks.io, say). When the '
         'check-ins stop, after a power cut for example, that service warns you.',
+        'requires': 'A free account at an outside check-in service (Healthchecks.io, say), and its check-in address.',
+        'dashboard': 'terminal',
+        'dashboard_why': 'Setup asks for the check-in address of your outage service, so outage warnings are added '
+        'by running setup again in a terminal on the server.',
+        'guide': 'HEARTBEAT.md',
         'installs': (),
     },
     {
@@ -215,6 +246,11 @@ EXTRAS = (
         'explanation': 'Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a '
         'problem, and can suggest a fix that runs only when you approve it. Its model runs on this PC; setup '
         'shows how much memory each model needs before you choose one.',
+        'requires': 'Several GB of free memory for its model, and room for it on the apps drive.',
+        'dashboard': 'terminal',
+        'dashboard_why': 'Setup shows how much memory each model needs and asks which one to use, so the assistant '
+        'is added by running setup again in a terminal on the server.',
+        'guide': 'ASSISTANT.md',
         'installs': (),
     },
     # Downloads through a VPN (download_vpn.py): off until switched on, also on a server
@@ -235,6 +271,10 @@ EXTRAS = (
         "for your provider's WireGuard or OpenVPN file.",
         'small': 'Needs a paid VPN plan that allows torrents: free plans usually forbid them. Streaming in Jellyfin '
         'still uses your home address.',
+        'requires': "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
+        'dashboard': 'card',
+        'dashboard_why': 'Switch it on with your VPN file on the Downloads through a VPN card, on Your apps.',
+        'guide': 'DOWNLOAD-VPN.md',
         'installs': (),
     },
     # Family Nest: read everywhere through neko_common.nest_enabled. Off until
@@ -251,6 +291,9 @@ EXTRAS = (
         'room here for theirs. Backups are encrypted, travel over Tailscale only, and old ones are tidied up by '
         'the server that keeps them. You set it up on the dashboard.',
         'small': 'Both homes need NekoServer and Tailscale. No ports are opened on your router.',
+        'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',
+        'dashboard': 'add',
+        'guide': 'FAMILY-NEST.md',
         'installs': ('restic', 'openssl'),
     },
     {
@@ -266,6 +309,11 @@ EXTRAS = (
         'the two it offers, and asks which disks or folders to use; it never formats one, and tries a shared '
         'folder out before using it. '
         'Experimental: tried in a test lab, not yet on many real NAS boxes (SUPPORT.md).',
+        'requires': 'A NAS on your home network that offers iSCSI disks or NFS shared folders.',
+        'dashboard': 'terminal',
+        'dashboard_why': "Setup asks for the NAS's address and which of its disks or folders to use, so a NAS is "
+        'added by running setup again in a terminal on the server.',
+        'guide': 'STORAGE.md',
         # One of the two, by what the NAS offers.
         'installs': ('open-iscsi', 'nfs-utils'),
     },
@@ -285,6 +333,9 @@ EXTRAS = (
         'next one. You choose the cards on the dashboard. The copies are not encrypted: keep the cards safe.',
         'small': "Immich's original photos and videos, and Nextcloud's files. Cards formatted ext4 or exFAT; "
         'NekoServer never formats one.',
+        'requires': 'SD cards or USB sticks, formatted ext4 or exFAT.',
+        'dashboard': 'add',
+        'guide': 'BACKUP-CARDS.md',
         'installs': (),
     },
 )
@@ -313,10 +364,11 @@ def extra_chosen(config, extra):
     return own
 
 
-def extra_state(config, extra):
+def extra_state(config, extra, server=None):
     """Whether this extra is on: its saved answer; with none, what a server set up
     before has (`on_default`), or what a new server is offered (`new_default`). The
-    download VPN: the dashboard's switch, when it was used, wins (download_vpn.py)."""
+    download VPN: the dashboard's switch, when it was used, wins (download_vpn.py).
+    `server`: whether a server is set up here already (None: looked at on this PC)."""
     import neko_common
 
     if extra['id'] == 'download_vpn':
@@ -326,7 +378,8 @@ def extra_state(config, extra):
         if choice is not None:
             return choice
     chosen = extra_chosen(config, extra)
-    if not chosen and not neko_common.server_exists(config) and not extra.get('new_default', extra['on_default']):
+    here = neko_common.server_exists(config) if server is None else server
+    if not chosen and not here and not extra.get('new_default', extra['on_default']):
         return False
     if extra.get('group'):
         return neko_common.media_group(config, extra['key'])

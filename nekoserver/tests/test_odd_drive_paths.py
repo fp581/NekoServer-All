@@ -1,6 +1,7 @@
 """Odd drive paths in a hand-written settings file. Each path is checked where it is used,
 and each odd one is still refused in plain words before anything runs."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import importlib.util
 import os

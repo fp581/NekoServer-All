@@ -2,6 +2,7 @@
 every part chosen once, the downloads a switch of their own, one approval. The same in
 the window (setup_gui) and in the terminal (wizard)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

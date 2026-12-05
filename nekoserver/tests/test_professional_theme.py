@@ -3,6 +3,7 @@
 The colours are read from dashboard/theme.css itself, so a change there is measured again.
 WCAG 2.2 asks 4.5:1 for text (1.4.3) and 3:1 for the shapes that show a status (1.4.11)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

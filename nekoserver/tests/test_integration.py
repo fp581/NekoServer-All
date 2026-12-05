@@ -2,6 +2,7 @@
 command the installer writes into a systemd unit, checked against the Rust program's
 own option table and, when it matches its sources, the bundled binary itself."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import os
@@ -594,13 +595,19 @@ class InstallScriptTests(unittest.TestCase):
 
     def test_without_sudo_it_says_how_to_get_it_or_how_to_run_as_root(self):
         # Debian set up with a root password: no sudo, so "Run it with sudo" led nowhere.
+        # Neither sudo nor doas, and apt-get there (a stand-in: Debian), whatever this computer has.
         no_sudo = (
             (
                 'if ((EUID != 0)); then\n    if command -v sudo',
                 'if ((1 != 0)); then\n    if command -v no-such-sudo',
             ),
+            ('elif command -v doas', 'elif command -v no-such-doas'),
         )
+        apt = self.root / 'bin/apt-get'
+        apt.write_text('#!/bin/sh\nexit 0\n')
+        apt.chmod(0o755)
         result, log = self.run_script(self.root, replace=no_sudo)
+        apt.unlink()
         self.assertEqual(result.returncode, 1)
         self.assertIn('this PC has no sudo yet', result.stderr)
         self.assertIn('apt install sudo', result.stderr)

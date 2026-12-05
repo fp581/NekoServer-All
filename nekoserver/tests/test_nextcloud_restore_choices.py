@@ -3,6 +3,7 @@ which backup and which database copy are taken, which
 snapshots count as keeping Nextcloud, what is unpacked and with which modes and owners,
 and the waits and commands of the restore steps. Fixtures: tests/test_nextcloud_restore.py."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

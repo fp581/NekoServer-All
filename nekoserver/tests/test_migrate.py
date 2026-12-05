@@ -2,6 +2,7 @@
 The old drive is only ever read; a copy that does not match, file for file by checksum,
 stops the move with the apps back on the old drive."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

@@ -1,5 +1,6 @@
 """The shared nightly-snapshot verify/restore used by app-recovery.py and host-recovery.py."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import io

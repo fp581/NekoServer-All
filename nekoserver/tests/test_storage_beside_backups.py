@@ -4,6 +4,7 @@ them up on their own drive. The move window says which, that the weekly USB copy
 one that survives that drive (music is not in it), and needs its own tick; the job
 refuses the move without it, and the Drives page shows "same drive" for that kind after."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

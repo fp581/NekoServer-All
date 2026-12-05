@@ -1,6 +1,7 @@
 """Odd answers from outside services, from a stand-in web server on this PC: setup's downloads say
 what went wrong in plain words."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import http.server
 import sys
 import threading

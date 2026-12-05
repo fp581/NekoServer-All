@@ -3,6 +3,7 @@ update night installs each app's version once it has settled (one app at a time,
 snapshot of it first, checks after, undone on failure), "Update now" on the dashboard
 goes through the same steps, and the monthly run is a check of every backup copy."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import sys
@@ -254,6 +255,33 @@ class SignInTests(unittest.TestCase):
     def test_without_sudo_nothing_is_tried(self):
         with mock.patch.object(self.tool.os, 'geteuid', return_value=1000):
             self.assertEqual(self.signin(), self.tool.NO_LOGIN)
+
+
+class RestartCheckTests(unittest.TestCase):
+    """The System tab asks dnf needs-restarting on Fedora and RHEL; setup installs it."""
+
+    def test_each_family_names_its_package(self):
+        import host
+
+        self.assertEqual(host.Fedora.packages['needs-restarting'], 'dnf5-plugins')
+        self.assertEqual(host.Rhel.packages['needs-restarting'], 'dnf-plugins-core')
+        self.assertEqual(host.Rhel.packages['docker'], host.Fedora.packages['docker'])
+
+    def test_installed_on_fedora_and_rhel_only(self):
+        for name, installs in (('fedora', True), ('rhel', True), ('debian', False), ('arch', False)):
+            family = mock.Mock()
+            family.name = name
+            maintenance.restart_check(print, family)
+            self.assertEqual(family.install.call_args_list, [mock.call(['needs-restarting'])] if installs else [])
+
+    def test_a_failed_install_is_said_and_setup_goes_on(self):
+        family = mock.Mock()
+        family.name = 'fedora'
+        family.install.side_effect = RuntimeError('Installing needs-restarting failed: no network')
+        said = []
+        maintenance.restart_check(said.append, family)
+        self.assertEqual(len(said), 1)
+        self.assertIn('no network', said[0])
 
 
 if __name__ == '__main__':

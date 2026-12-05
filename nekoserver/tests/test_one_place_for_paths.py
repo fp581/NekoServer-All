@@ -6,6 +6,7 @@ Setup may put each on the SSD or the media drive, so a path built by hand (such 
 "SSD + library/music") misses them when they are on the media drive, and connecting the
 apps never finishes. This test fails when a path to those folders is written by hand."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

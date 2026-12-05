@@ -1,5 +1,6 @@
 """An unfinished monthly update: finished by a later release, and tried again every hour."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

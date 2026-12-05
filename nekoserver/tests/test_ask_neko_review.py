@@ -2,6 +2,7 @@
 a model needs, and the model already downloaded. The Rust side is in the runtime's own
 tests (assist.rs)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

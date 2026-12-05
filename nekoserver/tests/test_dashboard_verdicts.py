@@ -2,6 +2,7 @@
 on the monthly full check, a complete server check stays complete when it is a day old,
 and the fan speed slider never goes below the control service's floor."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import shutil

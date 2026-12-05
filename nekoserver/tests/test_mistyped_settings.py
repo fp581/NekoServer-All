@@ -1,6 +1,7 @@
 """A mistyped settings key ("media.servics", "typo_key") is named, with the key it was
 probably meant to be, not taken silently while that setting stays at its default."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json

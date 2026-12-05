@@ -2,6 +2,7 @@
 odd file names, smb3 and automount shares, FAT and exFAT drives whose inode numbers
 change, existing logins with dots or spaces, and Seerr without Sonarr and Radarr."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

@@ -2,6 +2,7 @@
 asks for it). Everything here runs on folders of its own with stand-ins for
 findmnt, the apps' account, mount and the apps' APIs: no Docker, no network."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import os
 import sys

@@ -1,6 +1,7 @@
 """install.sh looks for a newer NekoServer release than its folder holds, and offers to
 get it (release_folder.py), so a folder never brought up to date still finds the update."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import subprocess

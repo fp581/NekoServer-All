@@ -5,6 +5,7 @@ int() refuses, so `answer.isdigit() and int(answer)` would end setup's questions
 recovery menu and the uninstaller in a traceback. str.isdecimal() is true exactly for what int()
 reads (also "١٢", Arabic-Indic twelve, which int() reads as 12)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import sys
 import unittest

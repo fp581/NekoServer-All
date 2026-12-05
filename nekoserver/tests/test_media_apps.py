@@ -7,6 +7,7 @@ These tests are of every group off together, as "wanted": false in a settings fi
 reads; tests/test_media_groups.py has each group
 on its own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -289,6 +290,13 @@ class StepTests(unittest.TestCase):
         root = mock.patch('os.geteuid', return_value=0)
         root.start()
         self.addCleanup(root.stop)
+        # This computer's systemd units are not the test's: onboarding looks for its
+        # schedules in an empty folder.
+        units = tempfile.TemporaryDirectory()
+        self.addCleanup(units.cleanup)
+        schedules = mock.patch.object(onboarding, 'SYSTEMD_UNITS', Path(units.name))
+        schedules.start()
+        self.addCleanup(schedules.stop)
 
     def test_media_sets_nothing_up_on_a_new_server(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -413,7 +421,11 @@ class StepTests(unittest.TestCase):
             config = settings(False)
             config['media_mount'] = hdd
             ctx = context(config)
-            with mock.patch.object(samba.host, 'current'):
+            with (
+                mock.patch.object(samba.host, 'current'),
+                # This computer's own share file is not the test's: none was written here.
+                mock.patch.object(samba, 'SHARE_FILE', str(Path(hdd, 'nekoserver.conf'))),
+            ):
                 self.assertIsNone(samba.run(ctx))
         self.assertTrue(any(line.startswith('Shared folders: nothing to share') for line in ctx.logs))
 

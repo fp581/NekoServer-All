@@ -6,6 +6,7 @@ each step, which side of the commit point (the settings write) the job is on: a 
 before it is undone at the next start, one after it is finished. The copies, the stops and
 setup are migrate.py's, faked here; the folders are real (a temporary folder per drive)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import shutil
@@ -586,6 +587,8 @@ class WhatTheToolReadsTests(unittest.TestCase):
                 mock.patch('neko_common.read_settings', return_value={}),
                 mock.patch('neko_common.take_places'),
                 mock.patch.object(storage_jobs, 'run_request', side_effect=RuntimeError('cut off')),
+                # The dashboard's readings are asked of a stand-in, not this computer's systemd.
+                mock.patch('neko_common.fresh_readings'),
                 self.assertRaises(RuntimeError),
             ):
                 storage_jobs.main(['run', '--config', 'x.json', '--request', str(path)])

@@ -35,6 +35,7 @@ mod serve;
 mod shared_folders;
 mod startup;
 mod storage;
+mod streaming_sync;
 mod system_check;
 mod system_update;
 mod updates;
@@ -126,7 +127,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -135,8 +136,14 @@ fn entry() -> Result<()> {
         | "cloud-resume" | "seal-passwords" => {
             vec!["config"]
         }
-        "music-backup" | "app-snapshot" | "app-resume" | "maintenance" | "maintenance-resume"
-        | "update-check" | "cards" => vec!["config"],
+        "music-backup"
+        | "app-snapshot"
+        | "app-resume"
+        | "maintenance"
+        | "maintenance-resume"
+        | "update-check"
+        | "cards"
+        | "jellyfin-streaming-sync" => vec!["config"],
         "update-apps" => vec!["config", "app"],
         "system-update" => vec!["config", "kind"],
         "system-check" => vec!["config"],
@@ -247,6 +254,7 @@ fn entry() -> Result<()> {
         "app-snapshot" => app_snapshot::run(&a),
         "app-resume" => app_snapshot::resume_command(&a),
         "media-health" => media::run(&a),
+        "jellyfin-streaming-sync" => streaming_sync::run(&a),
         "serve" => serve::run(&a),
         "control" => control::run(&a),
         "collect" => collect::run(&a),

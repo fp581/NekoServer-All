@@ -5,6 +5,7 @@ the same drive); a "Move back" from a lost drive is the way out; the start finis
 cut-off job without a drive that is away; and a job the start cannot finish can be tried again
 or given up, never holding up every other job."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

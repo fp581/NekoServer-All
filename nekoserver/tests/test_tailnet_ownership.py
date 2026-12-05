@@ -3,6 +3,7 @@ at, not by the server's name or the dashboard's port: a renamed server, a dashbo
 moved to another port, or a route of your own on another port never stops remote-access
 setup, and a route of your own is never touched."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

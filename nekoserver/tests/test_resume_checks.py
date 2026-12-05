@@ -4,6 +4,7 @@ that only reads says whether what it made is still there. Gone: the step is set 
 with the steps that need it, in order, and one plain line says so. Could not look: nothing
 changes. No look: trusted, as before. All simulated: no real Docker, drive or app."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import json
 import sys

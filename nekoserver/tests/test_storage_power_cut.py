@@ -8,6 +8,7 @@ reached with such writes is what the power cut would lose. And a resume of a com
 whose new place lost its files undoes it from the old place instead of finishing it over an
 empty folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import shutil

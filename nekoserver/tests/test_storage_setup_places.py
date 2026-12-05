@@ -7,6 +7,7 @@
 - a kind moved to another drive passes setup's check that the files are where the
   settings say (same_place): the old copy was renamed out of the apps' way."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

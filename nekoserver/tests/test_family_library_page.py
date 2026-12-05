@@ -3,6 +3,7 @@ draws it (dashboard_harness.mjs): the library machine's sign-in, a family member
 with the steps in their own names, adding one (their login shown once), and picking
 their films and shows. Never an example name: the machine's and the member's own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import unittest
 

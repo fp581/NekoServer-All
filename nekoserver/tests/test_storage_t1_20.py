@@ -4,6 +4,7 @@ or setup fails "Wrong filesystem already mounted at /mnt/nekoserver-drives/d4" a
 start and every job is refused for good. A finish that cannot succeed is shown with "Try
 again" and "Give it up", and giving up an added drive takes it out of the settings."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

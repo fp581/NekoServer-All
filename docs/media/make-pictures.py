@@ -6,7 +6,6 @@ done, backup cards in):
   looks-side-by-side.gif  Moonlit Neko beside Professional on the same pages, dark then light (animated)
   setup-window.webp    The setup window: apps, review, progress, a question, finish (animated)
   setup-terminal.webp  The terminal setup's first page
-  dashboard-tour.webp  Home, drives, backups, backup cards, media folders, Ask Neko, updates (animated)
 
 nekoserver-overview.webp is drawn by hand and is not made here.
 
@@ -27,7 +26,7 @@ Needs:
 
 Run (from the repository):
   python3 docs/media/make-pictures.py                    # capture + assemble, every picture
-  python3 docs/media/make-pictures.py --only looks       # one of them (terminal, setup, tour, looks)
+  python3 docs/media/make-pictures.py --only looks       # one of them (terminal, setup, looks)
   python3 docs/media/make-pictures.py --step capture --work /tmp/neko-pics
   python3 docs/media/make-pictures.py --step assemble --work /tmp/neko-pics
 The two steps can run on different computers (ffmpeg on one, Linux and Chromium on the
@@ -53,7 +52,6 @@ SERVER = REPO / 'nekoserver'
 DRIVER = HERE / 'make-pictures.mjs'
 VERSION = '0.52.3'
 
-MOVING = {'width': 1000, 'height': 680}  # the animations' frames
 SIDE = {'width': 800, 'height': 620}  # each look of looks-side-by-side, shown at 640 px wide
 PANEL = 640
 MOST_BYTES = 3 * 1024 * 1024 - 64 * 1024  # each animation stays under 3 MB
@@ -442,18 +440,6 @@ def dashboard(runtime, folder):
         control.server.close()
 
 
-TOUR = [
-    ('home', 'Home', None),
-    ('health', 'Server health: drives', None),
-    ('backups', 'Backups', None),
-    ('backups', 'Backups: checksums and backup cards', 'scroll:#integrity'),
-    ('cards', 'Backup cards', None),
-    ('media', 'Media folders', None),
-    ('ask', 'Ask Neko', 'ask'),
-    ('updates', 'Updates', None),
-]
-
-
 def drive(job):
     """Runs make-pictures.mjs with one job; returns what it printed (JSON)."""
     done = subprocess.run(
@@ -480,20 +466,9 @@ SIDE_LOOKS = [('neko', 'Moonlit Neko'), ('professional', 'Professional')]
 SIDE_THEMES = ('dark', 'light')
 
 
-def tour_frame(n):
-    return f'tour-{n:02d}.png'
-
-
 def side_frame(theme, n, look=None):
     """One frame of looks-side-by-side, or (with `look`) one of its two halves."""
     return f'side-{theme}-{n}-{look}.png' if look else f'side-{theme}-{n}.png'
-
-
-def tour_shots(work):
-    return [
-        {'route': route, 'look': 'neko', 'theme': 'dark', **MOVING, 'action': action, 'out': str(work / tour_frame(n))}
-        for n, (route, _, action) in enumerate(TOUR)
-    ]
 
 
 def side_shots(work):
@@ -527,16 +502,14 @@ def put_side_by_side(work):
     drive({'kind': 'pages', 'pages': pages, 'width': 2 * PANEL + 3 * 12, 'height': 200, 'full': True})
 
 
-def capture_dashboard(runtime, work, parts):
-    """The dashboard's pictures: the tour and/or the two looks side by side. Returns what
-    the browser found on each page."""
+def capture_dashboard(runtime, work):
+    """The dashboard's picture: the two looks side by side. Returns what the browser
+    found on each page."""
     with tempfile.TemporaryDirectory() as folder, dashboard(runtime, Path(folder)) as address:
-        shots = (tour_shots(work) if 'tour' in parts else []) + (side_shots(work) if 'looks' in parts else [])
         found = drive({'kind': 'dashboard', 'address': address, 'live': live_readings(time.time()), 'ask': ASK,
-                       'shots': shots})  # fmt: skip
+                       'shots': side_shots(work)})  # fmt: skip
     warn_spoiled(found)
-    if 'looks' in parts:
-        put_side_by_side(work)
+    put_side_by_side(work)
     return found
 
 
@@ -773,8 +746,6 @@ def animations(parts):
     made = []
     if 'setup' in parts:
         made.append(('setup-window', [(setup_frame(name), 2.0) for name in SETUP_FRAMES], False))
-    if 'tour' in parts:
-        made.append(('dashboard-tour', [(tour_frame(n), 1.8) for n in range(len(TOUR))], False))
     if 'looks' in parts:
         frames = [(side_frame(theme, n), 2.0) for theme in SIDE_THEMES for n in range(len(SIDE_PAGES))]
         made.append(('looks-side-by-side', frames, True))
@@ -856,7 +827,7 @@ def assemble(work):
         print(f'{out.relative_to(REPO)}: {out.stat().st_size // 1024} KB')
 
 
-PARTS = ('terminal', 'setup', 'tour', 'looks')
+PARTS = ('terminal', 'setup', 'looks')
 
 
 def check_capture(args):
@@ -879,8 +850,8 @@ def capture(args, work):
         capture_terminal(work)
     if 'setup' in parts:
         capture_setup(work)
-    if 'tour' in parts or 'looks' in parts:
-        plan['dashboard'] = capture_dashboard(args.runtime, work, parts)
+    if 'looks' in parts:
+        plan['dashboard'] = capture_dashboard(args.runtime, work)
     (work / 'plan.json').write_text(json.dumps(plan, indent=1), encoding='utf-8')
     print('Frames in', work)
 

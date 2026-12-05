@@ -3,6 +3,7 @@ read, on the stand-in /sys, /dev and runner of test_mirror_add. A member read wr
 would lay the new drive out like the wrong disk, offer a drive too small, or tell a
 restart that an add happened when it did not (or the other way round)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

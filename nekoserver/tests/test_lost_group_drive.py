@@ -7,6 +7,7 @@ the approval passes; the group's apps are made again on the new drive (which get
 its own) with empty settings, and the finishing page says so; empty folders left in a mount
 folder (which would block mounting the new drive) are taken out, files never."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

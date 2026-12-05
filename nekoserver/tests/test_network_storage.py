@@ -1,6 +1,7 @@
 """Drives on a NAS over iSCSI: the connection step
 (modules/network_storage.py) and what the drive step does with such a disk."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import json
 import os

@@ -3,6 +3,7 @@ steps for the phone, each ending in the same "Have you completed this step
 successfully?"), and every step's own question says what it asks.
 In the setup window a part is one page with a sliding yes for each step."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import json
 import sys
@@ -237,6 +238,8 @@ class PhoneTests(unittest.TestCase):
             mock.patch.object(gateway_tailnet.gateway_tools, 'selected'),
             mock.patch.object(gateway_tailnet.gateway_tools, 'configure', return_value=True),
             mock.patch.object(gateway_tailnet, 'secure_addresses', return_value=result),
+            # What setup sees of the phone: nothing yet (not this computer's own Tailscale account).
+            mock.patch.object(gateway_tailnet, 'phone_rows', return_value=[]),
             mock.patch.object(gateway_tailnet.phone_guide, 'write_page', return_value=Path(folder) / 'page.html'),
             mock.patch.object(gateway_tailnet.phone_guide, 'instructions', return_value=['Open the app.']),
             mock.patch.object(gateway_tailnet.phone_guide, 'login_of', side_effect=lambda config, app: app),

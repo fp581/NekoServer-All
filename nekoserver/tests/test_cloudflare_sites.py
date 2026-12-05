@@ -6,6 +6,7 @@ tag to the site alone: every other site is still reached directly. A source adde
 (an upgrade) that Prowlarr marks as failing for the same reason gets the tag too.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import tempfile

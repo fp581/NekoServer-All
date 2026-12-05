@@ -91,10 +91,16 @@ def setting(config):
     return isinstance(section, dict) and section.get(KEY) is True
 
 
+def can_use(config):
+    """There is something to download with: the download apps are on and qBittorrent is one
+    of them, so the VPN can be switched on (in setup or on the dashboard)."""
+    return bool(media_group(config, 'downloads')) and 'qbittorrent' in media_services(config)
+
+
 def wanted(config, data=None):
     """Downloads through a VPN is switched on (the dashboard's switch first), and there is
-    something to download with: the download apps are on and qBittorrent is one of them."""
-    if not media_group(config, 'downloads') or 'qbittorrent' not in media_services(config):
+    something to download with (can_use)."""
+    if not can_use(config):
         return False
     choice = dashboard_choice(data) if data is not None else None
     return choice if choice is not None else setting(config)

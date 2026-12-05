@@ -1,6 +1,7 @@
 """The install and first-setup flow: which settings file the commands
 in the docs use, and the questions and screens on the way."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import shutil
 import sys

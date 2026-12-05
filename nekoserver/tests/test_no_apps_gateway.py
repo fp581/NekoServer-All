@@ -1,6 +1,7 @@
 """With every app off, the home-addresses step has nothing to do and is done: it never
 fails with "No app for the gateway" and leaves setup "almost ready"."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib
 import sys
 import types

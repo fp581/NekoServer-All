@@ -65,6 +65,40 @@ map names the findings row of each run instead.
 **Lab (before a release, when the code it covers changed).** `lab/nas_lab.py`: the iSCSI
 interruption tests, which need a kernel with iSCSI and a VM; run by hand as root.
 
+## Sealed off from the real computer
+
+The Python tests never touch the computer they run on. They pass the same way on CI's
+runners, on a developer's laptop and on a PC that runs NekoServer itself, and they never
+change that NekoServer. A test does not start the real systemctl, docker, mount or a package
+manager, does not write under `/etc`, `/srv`, `/mnt`, `/usr` or `/var/lib`, and does not
+depend on what this computer happens to have: its drives and mounts, its graphics, its
+desktop, its Tailscale account, its systemd units, whether sudo is installed, or where
+`TMPDIR` points. Each of those is given to the code under test as a stand-in instead: a
+`mock.patch`, a temporary folder, or a small stand-in program the test writes into its
+temporary folder and puts first on `PATH`.
+
+A guard stops a test that tries anyway. Every test file imports `tests/real_computer_guard.py`
+first of all (a test in `tests/test_real_computer_guard.py` checks that each one does). For
+the whole run, the guard checks every program a test starts and every file it writes:
+
+- Starting systemctl, docker (and docker compose), runuser, mount, umount, semanage,
+  semodule, setsebool, apt, apt-get, dnf, pacman, zypper, sudo or doas stops the test at
+  once, with the whole command in the message. The guard also looks past `env`, `nice` and
+  `timeout`, and into `sh -c` and `bash -c` command lines. A stand-in of the same name in the
+  test's temporary folder or in this repository is let through. So is `docker compose config`,
+  which only reads and checks a compose file and never talks to Docker itself.
+- Writing, creating, removing or renaming anything under `/etc`, `/srv`, `/mnt`, `/usr` or
+  `/var/lib` stops the test at once, with the path in the message.
+- Everything else runs as usual: python3, node, git, `bash -n`, the coreutils, and reading
+  any file.
+
+The guard lists the dangerous programs rather than the harmless ones: the tests start many
+harmless programs, and a list of those would have to grow with every new test, while the
+programs that change a system are few and known. The test stops with
+`TouchedTheRealComputer`, which the code under test can't catch with `except Exception` and
+carry on. Add a program to the guard's list when NekoServer starts using a new one that
+changes the system.
+
 ## The fourteen user journeys
 
 The same fourteen journeys are run for every release (J10 to J14 since 0.50.0). Each has a record in

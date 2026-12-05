@@ -2,6 +2,7 @@
 backup password, not the one the new setup chose. The recovery texts say so, or a person
 told "the backup password chosen during setup" types the new one."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import sys
 import tempfile

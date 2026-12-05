@@ -3098,6 +3098,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
     vpn_alerts(&mut out, s);
+    streaming_key_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
     json!(out.0)
@@ -3765,6 +3766,22 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
 }
 /// The alert of a download VPN that is down (notify.rs gives it its phone label).
 pub(crate) const VPN_DOWN: &str = "download-vpn:down";
+/// Streaming in Jellyfin is set up but has no TMDB key (p2p_stream.py says so): what the
+/// server does not have cannot be looked up, so it never plays. The Apps page's card takes
+/// the key; this says so where problems are looked for, and to the phone.
+fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
+    if s["streaming_key_needed"] == true {
+        out.add(
+            STREAMING_KEY_NEEDED.into(),
+            "warning",
+            "Streaming in Jellyfin needs a free TMDB key".into(),
+            "Films and shows the server doesn't have keep loading in Jellyfin and never play until it has the key. To get one: on themoviedb.org, make a free account, then open Settings, API, and copy the API Key. Paste it on Your apps, in the card \"Streaming in Jellyfin needs a TMDB key\".",
+        );
+    }
+}
+/// The alert of streaming in Jellyfin without its TMDB key (notify.rs gives it its phone
+/// label).
+pub(crate) const STREAMING_KEY_NEEDED: &str = "jellyfin:streaming-key";
 /// The phone alerts' last delivery check is overdue (over 3 minutes old, or dated ahead):
 /// only while their timer runs. A timer switched off by choice ("wanted": false) is not
 /// an overdue delivery check.
@@ -4019,6 +4036,9 @@ pub fn run(a: &Args) -> Result<()> {
         result["download_vpn"] = vpn;
     }
     result["tv"] = tv(&cfg, ok.then_some(data));
+    // The Add apps page: each part of setup's first page, whether it is here, and the add
+    // at work or the last one.
+    result["add_apps"] = add_apps(&cfg, ok.then_some(data), &add_running);
     result["assistant"] = assistant(&cfg, ok.then_some(data));
     // The apps the Tailscale gateway really publishes (its own report): only those get an
     // "Open" link on a phone; the others' addresses lead nowhere.
@@ -4153,6 +4173,295 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
         }) } else { Value::Null },
     })
 }
+/// The Add apps page: the list setup wrote into the collector's settings (add_apps.py
+/// catalogue), each part with its state now, read the way Your apps reads the apps (an
+/// app is here once setup wrote its Compose file) and, for an extra, from its setup step's
+/// record; and the add at work or the last one. Not said while the SSD is missing.
+fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> Value {
+    let Some(data) = data else {
+        return Value::Null;
+    };
+    let states = common::json(&data.join("installer/state/state.json"), 2_000_000);
+    let items = cfg["add_apps"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let (state, reason) = add_state(item, &states, data);
+            let mut shown = item.clone();
+            shown["state"] = json!(state);
+            shown["reason"] = json!(reason);
+            shown
+        })
+        .collect::<Vec<_>>();
+    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, &states, active)})
+}
+/// One part's state: "installed", "needs_you" (set up, with something left that only a
+/// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
+/// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
+/// added: "addable", "terminal" (setup asks something at the server) or "card" (another
+/// card of the dashboard takes what it needs).
+fn add_state(item: &Value, states: &Value, data: &Path) -> (&'static str, Option<String>) {
+    if let Some(why) = item["not_here"].as_str() {
+        return ("not_here", Some(chars(why, 400)));
+    }
+    let record = &states[text(&item["step"])];
+    let status = text(&record["status"]);
+    let reason = record["reason"].as_str().map(|r| chars(r, 400));
+    if status == "unavailable" {
+        return ("not_here", reason);
+    }
+    if item["on"] == true {
+        let apps = item["apps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let here = if apps.is_empty() {
+            matches!(status, "success" | "needs_setup")
+        } else {
+            apps.iter().all(|app| set_up(data, text(app)))
+        };
+        return match (here, status) {
+            (true, "needs_setup") => ("needs_you", reason),
+            (true, _) => ("installed", None),
+            (false, _) => ("unfinished", reason),
+        };
+    }
+    if let Some(needs) = item["needs"].as_str() {
+        return ("needs_first", Some(chars(needs, 200)));
+    }
+    match text(&item["way"]) {
+        "add" => ("addable", None),
+        "card" => ("card", None),
+        _ => ("terminal", None),
+    }
+}
+/// The add at work, or the last one, from its report (add_apps.py): what is added and how
+/// it ended, what to do next, and while it runs the step setup is on (of the steps it
+/// runs) with the last lines setup said. `active`: whether its service is still at work;
+/// an add a restart cut off left its report saying "running", and is "stopped".
+fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value {
+    let facts = &common::SHARED["add_apps"];
+    let report = common::json(&data.join(text(&facts["report"])), 200_000);
+    if report["format"] != facts["format"] {
+        return Value::Null;
+    }
+    let unit = text(&report["unit"]);
+    let own = unit.starts_with(text(&facts["unit"]))
+        && unit.ends_with(".service")
+        && unit
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_@:.".contains(&b));
+    let mut status = text(&report["status"]);
+    if status == "running" && !(own && active(unit)) {
+        status = "stopped";
+    }
+    let plan = report["plan"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| Some((row[0].as_str()?, row[1].as_str()?)))
+        .collect::<Vec<_>>();
+    let step = (status == "running")
+        .then(|| {
+            plan.iter()
+                .position(|(id, _)| states[*id]["status"] == "running")
+        })
+        .flatten()
+        .map(|at| json!({"index": at + 1, "count": plan.len(), "title": chars(plan[at].1, 120)}));
+    let said = report["said"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .take(12)
+        .map(|line| chars(line, 700))
+        .collect::<Vec<_>>();
+    let links = report["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| text(&l["url"]).starts_with("https://"))
+        .take(4)
+        .map(|l| json!({"label": chars(text(&l["label"]), 80), "url": chars(text(&l["url"]), 300)}))
+        .collect::<Vec<_>>();
+    let guide = report["guide"]
+        .as_str()
+        .filter(|g| g.starts_with("https://github.com/fp581/NekoServer-All/"));
+    json!({"item": report["item"], "title": chars(text(&report["title"]), 120), "status": status,
+        "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
+        "said": said, "links": links, "guide": guide,
+        "log": log_tail(&data.join(text(&facts["log"])), 12)})
+}
+/// The last `lines` lines of a log, each cut short, with what looks like a secret taken
+/// out (common::sanitize); empty when it can't be read.
+fn log_tail(path: &Path, lines: usize) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return vec![];
+    };
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut buf = vec![];
+    if file
+        .seek(SeekFrom::Start(size.saturating_sub(16_384)))
+        .is_err()
+        || file.read_to_end(&mut buf).is_err()
+    {
+        return vec![];
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let all = text
+        .lines()
+        .map(common::sanitize)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>();
+    all[all.len().saturating_sub(lines)..]
+        .iter()
+        .map(|l| chars(l, 200))
+        .collect()
+}
+/// Whether the add's service is still at work.
+fn add_running(unit: &str) -> bool {
+    probe(&["systemctl", "is-active", "--quiet", unit], 10).0 == 0
+}
+#[cfg(test)]
+mod add_apps_tests {
+    use super::*;
+
+    fn item(id: &str, step: &str, apps: &[&str], on: bool, way: &str) -> Value {
+        json!({"id": id, "title": id, "step": step, "apps": apps, "on": on, "way": way,
+            "needs": null, "not_here": null})
+    }
+
+    #[test]
+    fn each_part_says_whether_it_is_here_and_how_it_is_added() {
+        let data = std::env::temp_dir().join(format!("neko-add-apps-{}", std::process::id()));
+        fs::create_dir_all(data.join("compose/navidrome")).unwrap();
+        fs::write(
+            data.join("compose/navidrome/compose.yaml"),
+            "services: {}\n",
+        )
+        .unwrap();
+        let states = json!({"media": {"status": "success"}, "tv": {"status": "needs_setup",
+            "reason": "Sign in to Steam on the TV"}, "family_nest": {"status": "failed",
+            "reason": "restic did not install"}, "backup_cards": {"status": "unavailable",
+            "reason": "Not on this Linux"}});
+        let state = |i: &Value| add_state(i, &states, &data);
+        // An app is here once setup wrote its Compose file, as on Your apps.
+        assert_eq!(
+            state(&item("media_music", "media", &["navidrome"], true, "add")).0,
+            "installed"
+        );
+        assert_eq!(
+            state(&item("media_photos", "photos", &["immich"], true, "add")).0,
+            "unfinished"
+        );
+        assert_eq!(
+            state(&item("media_photos", "photos", &["immich"], false, "add")).0,
+            "addable"
+        );
+        // An extra by its step's record: set up with something left for you, or not finished.
+        let tv = state(&item("tv", "tv", &[], true, "add"));
+        assert_eq!(tv, ("needs_you", Some("Sign in to Steam on the TV".into())));
+        let nest = state(&item("family_nest", "family_nest", &[], true, "add"));
+        assert_eq!(nest.0, "unfinished");
+        assert_eq!(
+            state(&item("backup_cards", "backup_cards", &[], false, "add")).0,
+            "not_here"
+        );
+        // What this PC can't have says why, before anything else.
+        let mut steam = item("tv", "tv", &[], false, "add");
+        steam["not_here"] = json!("No desktop on this PC");
+        assert_eq!(
+            state(&steam),
+            ("not_here", Some("No desktop on this PC".into()))
+        );
+        // Added another way, or only once what it needs is on.
+        assert_eq!(
+            state(&item(
+                "notifications",
+                "notifications",
+                &[],
+                false,
+                "terminal"
+            ))
+            .0,
+            "terminal"
+        );
+        assert_eq!(
+            state(&item("download_vpn", "media", &[], false, "card")).0,
+            "card"
+        );
+        let mut vpn = item("download_vpn", "media", &[], false, "card");
+        vpn["needs"] = json!("Also find and download new ones");
+        assert_eq!(state(&vpn).0, "needs_first");
+        // The page's list comes from the settings setup wrote, and nothing without the SSD.
+        let cfg = json!({"add_apps": {"items": [item("media_music", "media", &["navidrome"], true, "add")],
+            "remove": "To remove an app, run setup again"}});
+        let shown = add_apps(&cfg, Some(&data), &|_| false);
+        assert_eq!(shown["items"][0]["state"], "installed");
+        assert_eq!(shown["remove"], "To remove an app, run setup again");
+        assert_eq!(shown["job"], Value::Null);
+        assert_eq!(add_apps(&cfg, None, &|_| false), Value::Null);
+        fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn an_add_at_work_shows_its_step_and_the_last_lines_of_its_log() {
+        let data = std::env::temp_dir().join(format!("neko-add-job-{}", std::process::id()));
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        fs::create_dir_all(data.join("installer/adds")).unwrap();
+        let report = json!({"format": "neko-add-v1", "item": "media_music", "title": "Music - Navidrome",
+            "unit": "nekoserver-add@media_music:downloads.service", "status": "running",
+            "started_at": 100.0, "plan": [["system", "System check"], ["media", "Movie, TV and music apps"],
+            ["music", "Music"]], "said": [], "links": [{"label": "x", "url": "javascript:alert(1)"}],
+            "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/MUSIC.md"});
+        fs::write(data.join("reports/jobs/add.json"), report.to_string()).unwrap();
+        let log = (1..=30)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\npassword=hunter2\n";
+        fs::write(data.join("installer/adds/add.log"), log).unwrap();
+        let states = json!({"system": {"status": "success"}, "media": {"status": "running"}});
+        let job = add_job(&data, &states, &|unit| {
+            unit == "nekoserver-add@media_music:downloads.service"
+        });
+        assert_eq!(job["status"], "running");
+        assert_eq!(
+            job["step"],
+            json!({"index": 2, "count": 3, "title": "Movie, TV and music apps"})
+        );
+        let tail = job["log"].as_array().unwrap();
+        assert_eq!(tail.len(), 12);
+        assert_eq!(tail[0], "line 20");
+        assert_eq!(tail[11], "password=<removed>");
+        assert_eq!(job["links"], json!([]), "only https links");
+        assert!(job["guide"].as_str().unwrap().ends_with("MUSIC.md"));
+        // Its service gone (a restart cut it off): stopped, with no step to show.
+        let cut = add_job(&data, &states, &|_| false);
+        assert_eq!(cut["status"], "stopped");
+        assert_eq!(cut["step"], Value::Null);
+        // Ended: how it ended and what to do next, as the report says.
+        let done = json!({"format": "neko-add-v1", "item": "tv", "title": "Steam on your TV",
+            "unit": "nekoserver-add@tv.service", "status": "needs_you", "plan": [],
+            "said": ["Steam on your TV: Sign in to Steam on the TV"],
+            "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
+        fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
+        let ended = add_job(&data, &states, &|_| false);
+        assert_eq!(ended["status"], "needs_you");
+        assert_eq!(
+            ended["said"][0],
+            "Steam on your TV: Sign in to Steam on the TV"
+        );
+        assert_eq!(ended["links"][0]["label"], "Tailscale machines");
+        // Another file's format is no add of this page's.
+        fs::write(
+            data.join("reports/jobs/add.json"),
+            r#"{"format":"x","status":"running"}"#,
+        )
+        .unwrap();
+        assert_eq!(add_job(&data, &states, &|_| true), Value::Null);
+        fs::remove_dir_all(&data).unwrap();
+    }
+}
 #[cfg(test)]
 mod upgrade_progress_tests {
     use super::*;
@@ -4194,6 +4503,54 @@ mod upgrade_progress_tests {
         // The file build.py and upgrade.py write is the one shared.json names.
         assert!(common::shared_text("upgrade_progress").starts_with("/run/"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod streaming_key_tests {
+    use super::*;
+    /// Streaming in Jellyfin without its TMDB key: Needs attention (and the phone) says
+    /// what goes wrong, how to get the key and where to paste it. With a key: nothing.
+    #[test]
+    fn streaming_in_jellyfin_without_its_key_needs_attention() {
+        let raised = |needed: Value| {
+            alerts(&json!({"streaming_key_needed": needed}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == STREAMING_KEY_NEEDED)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let needed = raised(json!(true));
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0]["id"], "jellyfin:streaming-key");
+        assert_eq!(needed[0]["level"], "warning");
+        assert_eq!(
+            needed[0]["title"],
+            "Streaming in Jellyfin needs a free TMDB key"
+        );
+        let detail = needed[0]["detail"].as_str().unwrap();
+        for said in [
+            "keep loading",
+            "themoviedb.org",
+            "make a free account",
+            "Settings, API",
+            "Your apps",
+            "\"Streaming in Jellyfin needs a TMDB key\"",
+        ] {
+            assert!(detail.contains(said), "{said}: {detail}");
+        }
+        assert!(raised(json!(false)).is_empty());
+        assert!(alerts(&json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["id"] != STREAMING_KEY_NEEDED));
+        // Its phone label: an alert without one is never sent.
+        assert_eq!(
+            crate::notify::label_of(STREAMING_KEY_NEEDED).as_deref(),
+            Some("Streaming in Jellyfin needs a free TMDB key")
+        );
     }
 }
 #[cfg(test)]

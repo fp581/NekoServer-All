@@ -1,6 +1,7 @@
 """ "Save new ones here too" reaches Seerr: a request made in Seerr is saved in the
 person's own folder when they chose one for new films or shows, not in the library's."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

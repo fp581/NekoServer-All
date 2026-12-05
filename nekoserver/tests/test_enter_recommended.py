@@ -1,5 +1,6 @@
 """Enter alone takes the "(recommended)" answer, everywhere a choice has one."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

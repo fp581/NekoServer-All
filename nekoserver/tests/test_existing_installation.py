@@ -5,6 +5,7 @@ the page.
 What is found, and which choices apply, is install_state's (tests/test_install_state.py);
 here: the words, the choosing, and what setup does with the choice."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

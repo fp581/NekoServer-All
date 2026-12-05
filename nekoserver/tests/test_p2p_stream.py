@@ -1,6 +1,7 @@
 """Streaming in Jellyfin what the server does not have: P2P Stream installed, and given
 Prowlarr's download sources (Torrentio among them), its cache folder and its libraries."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import sys
@@ -43,6 +44,8 @@ class Jellyfin:
         self.repositories = []
         self.settings = json.loads(json.dumps(settings if settings is not None else FRESH))
         self.libraries = [{'Name': 'Films', 'Locations': ['/data/movies'], 'ItemId': 'a'}]
+        # How many items Jellyfin lists in each library (by its ID).
+        self.counts = {}
         self.calls = []
 
     def call(self, endpoint, method='GET', payload=None):
@@ -71,6 +74,12 @@ class Jellyfin:
         if endpoint.startswith('/Library/VirtualFolders?') and method == 'POST':
             query = dict(urllib.parse.parse_qsl(endpoint.split('?', 1)[1]))
             self.libraries.append({'Name': query['name'], 'Locations': [query['paths']], 'ItemId': query['name']})
+            return None
+        if endpoint.startswith('/Items?') and method == 'GET':
+            query = dict(urllib.parse.parse_qsl(endpoint.split('?', 1)[1]))
+            self.count_asked = (query['Recursive'], query['Limit'])
+            return {'Items': [], 'TotalRecordCount': self.counts.get(query['ParentId'], 0)}
+        if endpoint == '/Library/Refresh' and method == 'POST':
             return None
         raise AssertionError(endpoint)
 
@@ -152,6 +161,35 @@ class StreamingTests(unittest.TestCase):
         self.connect(jellyfin)
         self.assertEqual(len([c for c in jellyfin.calls if c[0] == 'POST']), posts)
 
+    def test_libraries_made_now_are_scanned_once(self):
+        jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
+        self.connect(jellyfin)
+        self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
+        self.assertIn('jellyfin: scanning the libraries, so what you find and stream appears in them', self.said)
+        # Made and listing their titles: never scanned again.
+        self.connect(jellyfin)
+        self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
+
+    def test_a_library_that_lists_nothing_while_its_folder_holds_titles_is_scanned(self):
+        # Made while empty, Jellyfin never made its folder, and the plugin's quick scan
+        # never reached what it wrote there: a show, with its seasons and episodes.
+        jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
+        self.connect(jellyfin)
+        jellyfin.calls.clear()
+        show = self.root / 'appdata/jellyfin/p2pstream/P2P Shows/Dark (2017) [tmdbid-70523]'
+        for season, episode in (('Season 01', 'Dark S01E01.strm'), ('Season 02', 'Dark S02E01.strm')):
+            (show / season).mkdir(parents=True)
+            (show / season / episode).write_text('http://jellyfin:8096/P2PStream/play/x/tv/70523/1/1\n')
+        jellyfin.counts = {'Streaming films': 0, 'Streaming shows': 0}
+        self.connect(jellyfin)
+        self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
+        self.assertEqual(jellyfin.count_asked, ('true', '0'))
+        # Once Jellyfin lists them, nothing more; an empty folder needs no scan either.
+        jellyfin.calls.clear()
+        jellyfin.counts = {'Streaming films': 0, 'Streaming shows': 3}
+        self.connect(jellyfin)
+        self.assertNotIn(('POST', '/Library/Refresh'), jellyfin.calls)
+
     def test_without_a_tmdb_key_it_says_how_to_get_one(self):
         [row] = self.connect(Jellyfin(), typed='')
         self.assertEqual(row['status'], 'needs_setup')
@@ -220,6 +258,54 @@ class RefreshTests(unittest.TestCase):
             self.assertIn('could not be set up yet', said[-1])
 
 
+class LibrarySyncUnitTests(unittest.TestCase):
+    """What search adds reaches Jellyfin's libraries: the runtime's check starts whenever
+    either search folder changes, only while streaming in Jellyfin is set up."""
+
+    def setUp(self):
+        from modules import maintenance
+
+        self.maintenance = maintenance
+        self.config = json.loads((ROOT / 'config.json').read_text())
+        self.config['media'] = {'services': ['jellyfin', 'prowlarr']}
+
+    def units(self, config):
+        return self.maintenance.definitions(config, Path('/r/nekoserver-runtime'), Path('/etc/g.json'))
+
+    def test_the_folders_are_watched_and_the_runtime_checks_them(self):
+        units = self.units(self.config)
+        watch = units['nekoserver-streaming-sync.path']
+        for folder in ('P2P Movies', 'P2P Shows'):
+            self.assertIn(f'PathChanged=/srv/nekoserver/appdata/jellyfin/p2pstream/{folder}\n', watch)
+        self.assertIn('Unit=nekoserver-streaming-sync.service\n', watch)
+        self.assertIn('WantedBy=paths.target', watch)
+        sync = units['nekoserver-streaming-sync.service']
+        self.assertIn('ExecStart=/r/nekoserver-runtime jellyfin-streaming-sync --config /etc/g.json\n', sync)
+        self.assertIn('"jellyfin-streaming-sync" => streaming_sync::run', (ROOT / 'runtime/src/main.rs').read_text())
+        off = self.units({**self.config, 'onboarding': {'streaming': False}})
+        self.assertFalse([name for name in off if 'streaming-sync' in name])
+
+    def test_switched_off_the_watch_is_removed(self):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(self.maintenance, 'SYSTEMD_UNITS', Path(d)):
+            self.maintenance.streaming_watch(self.config, run)
+            self.assertEqual(calls, [['systemctl', 'enable', '--now', 'nekoserver-streaming-sync.path']])
+            calls.clear()
+            for name in ('nekoserver-streaming-sync.path', 'nekoserver-streaming-sync.service'):
+                (Path(d) / name).write_text('[Unit]\nDescription=NekoServer x\n')
+            self.maintenance.streaming_watch({**self.config, 'onboarding': {'streaming': False}}, run)
+            self.assertEqual(calls[0], ['systemctl', 'disable', '--now', 'nekoserver-streaming-sync.path'])
+            self.assertEqual(calls[-1], ['systemctl', 'daemon-reload'])
+            self.assertEqual(list(Path(d).iterdir()), [])
+            calls.clear()
+            self.maintenance.streaming_watch({**self.config, 'onboarding': {'streaming': False}}, run)
+            self.assertEqual(calls, [])
+
+
 class DashboardKeyTests(unittest.TestCase):
     """Setup asks for the TMDB key only at a terminal, so an upgrade does not: the dashboard
     asks for it when the plugin has none, and gives it to the plugin."""
@@ -268,6 +354,34 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
         self.assertIn('No TMDB key is waiting', said[-1])
 
+    def test_a_key_left_where_older_releases_put_it_is_taken_too(self):
+        old = self.root.joinpath(*p2p_stream.KEY_OLD)
+        old.parent.mkdir(parents=True)
+        old.write_text('0123456789abcdef0123456789abcdef\n')
+        jellyfin = Jellyfin()
+        said = []
+        self.assertEqual(self.give(jellyfin, said), 0)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+        self.assertFalse(old.exists())
+
+    def test_the_new_place_wins_and_both_are_removed(self):
+        old = self.root.joinpath(*p2p_stream.KEY_OLD)
+        self.waiting.parent.mkdir(parents=True)
+        old.write_text('ffffffffffffffffffffffffffffffff')
+        self.waiting.write_text('0123456789abcdef0123456789abcdef')
+        jellyfin = Jellyfin()
+        self.assertEqual(self.give(jellyfin, []), 0)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+        self.assertFalse(old.exists())
+        self.assertFalse(self.waiting.exists())
+        self.assertTrue(self.waiting.parent.is_dir())  # the folder stays for the next key
+
+    def test_streaming_is_set_up_with_jellyfin_unless_switched_off(self):
+        on = {'media': {'services': ['jellyfin', 'prowlarr']}}
+        self.assertTrue(p2p_stream.wanted(on))
+        self.assertFalse(p2p_stream.wanted({**on, 'onboarding': {'streaming': False}}))
+        self.assertFalse(p2p_stream.wanted({'media': {'services': ['navidrome']}}))
+
     def test_the_dashboard_service_gives_it(self):
         from modules import maintenance
 
@@ -275,8 +389,10 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertIn('p2p_stream.py set-key --config', text)
         self.assertTrue(hasattr(maintenance, 'run'))
         rust = (ROOT / 'runtime/src/control.rs').read_text()
-        self.assertIn('"secrets/streaming-tmdb-key"', rust)
-        self.assertEqual('/'.join(p2p_stream.KEY_WAITING), 'secrets/streaming-tmdb-key')
+        # One place for where the key waits (shared.json), read by both halves.
+        self.assertIn('SHARED["streaming_key"]', rust)
+        self.assertEqual('/'.join(p2p_stream.KEY_WAITING), 'secrets/streaming-key/tmdb-key')
+        self.assertEqual('/'.join(p2p_stream.KEY_OLD), 'secrets/streaming-tmdb-key')
         self.assertIn('nekoserver-streaming-key.service', rust)
         collect = (ROOT / 'runtime/src/collect.rs').read_text()
         self.assertIn('/'.join(p2p_stream.NEEDS_KEY), collect)

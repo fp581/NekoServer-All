@@ -1,6 +1,7 @@
 """Recovery messages that say what to do next, acceptance text that matches this
 release, and user guides that start with the user."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import subprocess
 import sys

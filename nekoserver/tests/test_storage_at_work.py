@@ -3,6 +3,7 @@ NekoServer's data hold a move up (migrate.QUIET names the others). The job's own
 is "activating" while it runs, and a LAN gateway may be waiting for its address: neither
 is "at work", or every move would time out waiting for it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest

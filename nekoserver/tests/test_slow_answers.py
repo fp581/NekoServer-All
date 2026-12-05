@@ -4,6 +4,7 @@ media-connect.py and qbit_setup.py wait for good. Every request has a time limit
 (neko_common.TimeLimit) and says so plainly when it runs out.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import threading

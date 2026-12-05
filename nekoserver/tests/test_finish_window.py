@@ -4,6 +4,7 @@ where it has a button. The finishing page has a card for each app (address, how 
 stands, Open, Show login, a test that can be left for later); the phone page's app steps
 have the address with its QR code and Show login."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import sys

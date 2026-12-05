@@ -13,6 +13,7 @@ from neko_common import (
     VERSION,
     check_units,
     apps_to_connect,
+    atomic_json,
     media_services,
     remember_answer,
     safe_path,
@@ -167,6 +168,8 @@ def run(ctx):
     import download_vpn
 
     download_vpn.prowlarr_proxy(ctx.config, download_vpn.deployed(ctx.config['data_mount']), ctx.log)
+    if not result:
+        remember_connected(ctx.config)
     if result:
         # Something to fix, said with its reason: a row of the finishing page, never a
         # question here: nothing is asked after the one approval that does not need the
@@ -230,11 +233,33 @@ def follow_favourite_shows(ctx, run=subprocess.run):
 
 
 def connected_before(ctx):
-    """Whether an earlier run finished connecting the apps (True when that is not known)."""
+    """Whether an earlier run finished connecting the apps there are now. An app added since
+    (on the dashboard's Add apps page, or by a setup run without a terminal) is not
+    connected yet, so the apps are connected again; so are they when no record says which
+    apps were connected."""
     previous = getattr(ctx, 'previous', None)
-    if not isinstance(previous, dict):
-        return True
-    return previous.get('onboarding', {}).get('status') == 'success'
+    if isinstance(previous, dict) and previous.get('onboarding', {}).get('status') != 'success':
+        return False
+    connected = connected_apps(ctx.config)
+    return connected is not None and set(media_services(ctx.config)) <= connected
+
+
+# The apps the connecting program last connected, on the app SSD.
+CONNECTED_RECORD = 'reports/connected-apps.json'
+
+
+def connected_apps(config):
+    """The apps the last finished connecting run connected, or None without a record."""
+    try:
+        apps = json.loads((Path(config['data_mount']) / CONNECTED_RECORD).read_text()).get('apps')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return set(apps) if isinstance(apps, list) else None
+
+
+def remember_connected(config):
+    """The apps there are now, recorded as connected (after the connecting program ended well)."""
+    atomic_json(Path(config['data_mount']) / CONNECTED_RECORD, {'apps': sorted(media_services(config))})
 
 
 # The apps that other apps connect to. Taken out of media.services, their containers

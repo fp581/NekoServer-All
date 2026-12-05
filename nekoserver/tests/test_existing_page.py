@@ -7,6 +7,7 @@ also have new ones saved there, or have the folder copied into the library inste
 The checks, the mounting and the library are existing_media's
 (tests/test_existing_media.py); here: the page and where setup acts on the answer."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile

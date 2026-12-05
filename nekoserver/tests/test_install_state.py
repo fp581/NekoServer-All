@@ -5,6 +5,7 @@ returns only the choices that apply: a fresh PC is asked nothing about an existi
 a cut-off setup goes on at the step that did not finish, and changing a setting is offered
 where there are settings to change."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

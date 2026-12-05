@@ -3,6 +3,7 @@
 from the list at the end of the run. The dashboard gets the fix and the command; it
 never runs setup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import json
 import sys

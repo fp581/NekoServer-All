@@ -7,6 +7,7 @@ cannot stop it (forceSave), the ban is cleared by restarting qBittorrent (its ba
 memory) when nothing in it would be harmed by that, and the client is tested again, with the
 truth said."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import tempfile

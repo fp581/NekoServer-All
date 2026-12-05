@@ -2,6 +2,7 @@
 and the backups', the outage monitor's and the phone alerts' states as the dashboard shows
 them. It keeps no copies of these rules, which could drift apart from the runtime's."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys

@@ -2,6 +2,7 @@
 backups are switched off or overdue is the runtime's to say, tested there: collect.rs
 jobs_of_a_switched_off_app_are_retired_not_overdue.)"""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

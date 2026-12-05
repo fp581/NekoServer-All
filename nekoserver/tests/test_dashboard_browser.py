@@ -3,6 +3,7 @@ dashboard/ and a stand-in snapshot, and Chromium (Playwright) opens it. Skipped 
 Node, Playwright, Chromium or a built runtime is missing, and as root (the web server
 refuses to run as root)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import shutil

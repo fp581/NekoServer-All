@@ -2,6 +2,7 @@
 what a person is told when that program is missing, hangs or fails (its output is never
 shown). Also the fixed names the steps use: Docker's own socket and Immich's services."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import subprocess
 import sys

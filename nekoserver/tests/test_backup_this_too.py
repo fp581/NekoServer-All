@@ -2,6 +2,7 @@
 unless "No", and the nightly music copy then takes the folder too. Films and shows have no
 NekoServer backup job: not asked, listed as not backed up."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

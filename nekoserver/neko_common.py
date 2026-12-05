@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-rc.4'
+VERSION = '2.0.0-rc.5'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -244,16 +244,6 @@ ASSISTANT = 'assistant'
 # asked for them (left out, their step finishes anyway).
 OPTIONAL_STEPS = frozenset((ASSISTANT,))
 OLLAMA_PORT = 11434
-
-
-def assistant_installed(config):
-    """The AI assistant is wanted and its Compose file is in place (setup writes it last,
-    once the rest of its files are there). False for any settings that say otherwise."""
-    options = config.get(ASSISTANT)
-    if not isinstance(options, dict) or options.get('wanted') is not True:
-        return False
-    data = config.get('data_mount')
-    return isinstance(data, str) and (Path(data) / 'compose' / ASSISTANT / 'compose.yaml').is_file()
 
 
 def dashboard_port(config):

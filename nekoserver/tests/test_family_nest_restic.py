@@ -3,6 +3,7 @@
 "ready" while the dashboard refuses every slot, so setup installs restic's official release
 instead, checked against its checksum."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import bz2
 import hashlib
 import sys

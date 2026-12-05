@@ -2,6 +2,7 @@
 a restart, a move to another home) and NekoServer moves to it by itself, without anyone
 running setup in a terminal."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

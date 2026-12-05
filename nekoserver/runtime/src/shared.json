@@ -162,6 +162,12 @@
     },
     "busy": "Already working on a change to your drives. Wait until it has finished (this page shows it), then try again."
   },
+  "streaming_key": {
+    "_about": "The TMDB key pasted on the dashboard for streaming in Jellyfin (Your apps). The control service (control.rs) writes it as `file` in `folder` on the app SSD: a folder of its own, private to root, which setup makes when streaming in Jellyfin is set up and which is the only part of the secrets folder the control service may write to. nekoserver-streaming-key.service (p2p_stream.py) gives it to P2P Stream and removes it. `old` is where earlier releases (1.2.3 to 1.2.8, and 2.0.0's betas and release candidates up to rc.4) put it (a place the control service could not write to); a key found there is still taken.",
+    "folder": "secrets/streaming-key",
+    "file": "tmdb-key",
+    "old": "secrets/streaming-tmdb-key"
+  },
   "media_folders": {
     "_about": "The dashboard's Media folders page (DASHBOARD.md, \"Media folders\"). The control service (control.rs) checks a change, writes it to `request` in `folder` and starts `unit`, which runs media_locations.py as root: the same code setup uses (existing_media.py). It writes `result`, which the control service hands to the page. `browse_roots`: where the page may look for a folder to pick (drives and shares mounted there), at most `browse_limit` names at a time.",
     "unit": "nekoserver-media-folders.service",
@@ -227,6 +233,29 @@
       "sha256": "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d",
       "path": "/usr/local/lib/nekoserver-nest/restic"
     }
+  },
+  "add_apps": {
+    "_about": "The dashboard's Add apps page (DASHBOARD.md, \"Add apps\"). Its Add button asks the control service (control.rs), which starts `unit` with the instance `<item>` or `<item>:<choice>` (the page's tick, for the items in `choices`), built only from `items`. The unit runs add_apps.py, which switches the item on and runs setup for it; it writes `report` and the setup's output to `log`, both on the app SSD, which the collector reads (collect.rs). `items` are the ids of setup's first page (explanations.EXTRAS) whose way on the dashboard is \"add\".",
+    "unit": "nekoserver-add@",
+    "items": [
+      "media_photos",
+      "media_movies",
+      "movies_downloads",
+      "media_music",
+      "music_downloads",
+      "nextcloud",
+      "tv",
+      "family_nest",
+      "backup_cards"
+    ],
+    "choices": {
+      "media_movies": "downloads",
+      "media_music": "downloads",
+      "tv": "big_picture"
+    },
+    "report": "reports/jobs/add.json",
+    "log": "installer/adds/add.log",
+    "format": "neko-add-v1"
   },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",

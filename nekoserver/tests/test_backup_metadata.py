@@ -2,6 +2,7 @@
 pattern: a user's file called `.neko-notes.txt` is data and is restored like any other
 (backup.rs only_named_metadata_is_left_out_not_every_neko_name says the same)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

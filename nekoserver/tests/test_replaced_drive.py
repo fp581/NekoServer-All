@@ -3,6 +3,7 @@ saved drive is gone, the storage step asks for the new one (never "edit my-confi
 "Retry this step" uses the fixed settings, not the old UUID, and the recovery menu offers
 only what the server has."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import json
 import sys

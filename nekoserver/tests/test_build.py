@@ -1,5 +1,6 @@
 """The runtime build (runtime/build.py): static when the toolchain can, else for this PC."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import importlib.util
@@ -691,6 +692,7 @@ class ToolchainTests(unittest.TestCase):
             family.refreshed, family.journal, family._reconcile = True, None, lambda: None
             family.prepare, family.protect = (lambda *a: {}), (lambda *a: None)
             family.locked = contextlib.nullcontext  # not this test PC's package lock
+            family.dpkg_idle = lambda: True  # nor its dpkg lock files
             host.toolchain(
                 family,
                 log=lambda line: None,

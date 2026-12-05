@@ -2,6 +2,7 @@
 "family_nest", are known settings: setup never warns they are "not a setting NekoServer
 knows". A mistyped one is still caught."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest

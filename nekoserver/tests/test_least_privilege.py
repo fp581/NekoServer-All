@@ -3,6 +3,7 @@
 container anyway), and the Compose check of the monthly update lets a file take rights
 away but never add one beyond those."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import sys

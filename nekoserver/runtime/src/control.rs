@@ -1293,8 +1293,9 @@ fn restore_tool() -> PathBuf {
 }
 
 /// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 8] = [
+const CHANGES_APPS: [&str; 9] = [
     "app_restart",
+    "app_add",
     "app_update_now",
     "app_upgrade_nekoserver",
     "app_update_run",
@@ -1309,11 +1310,31 @@ const CHANGES_APPS: [&str; 8] = [
 /// place. Looking (state, checks, the Drives page) goes on.
 fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     (CHANGES_APPS.contains(&op) && assist::held(operation_lock)).then(|| {
+        let adding = common::probe(
+            &[
+                "systemctl",
+                "list-units",
+                "--no-legend",
+                "--state=active,activating",
+                "nekoserver-add@*",
+            ],
+            10,
+        );
         refuse(
             "E47",
-            "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed.",
+            held_words(adding.0 == 0 && !adding.1.trim().is_empty()),
         )
     })
+}
+
+/// What a refused app change says: an app being added (the Add apps page shows how far it
+/// is), or another job, such as a drive move.
+fn held_words(adding: bool) -> &'static str {
+    if adding {
+        "An app is being added (the Add apps page shows how far it is); try again when it has finished. Nothing was changed."
+    } else {
+        "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed."
+    }
 }
 
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
@@ -1384,6 +1405,12 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         "app_download_vpn" => match &service.config {
             None => refuse("E42", "App controls are switched off on this server"),
             Some(config) => download_vpn(config, request),
+        },
+        // The Add apps page: setup run for one app or extra, by a background service
+        // (add_apps.py), so closing the page stops nothing; the page shows its progress.
+        "app_add" => match &service.config {
+            None => refuse("E42", "App controls are switched off on this server"),
+            Some(config) => start_add(config, request),
         },
         // "Join the beta" or "Leave the beta" on the Updates page.
         "app_release_channel" => match (&service.config, request["channel"].as_str()) {
@@ -1650,9 +1677,23 @@ fn start_recommended_sources(answer: &str) -> Value {
         ),
     }
 }
-/// Where the pasted TMDB key waits for the service that gives it to P2P Stream, which
-/// removes it (p2p_stream.py KEY_WAITING): in the SSD's secrets, readable by root only.
-const STREAMING_KEY: &str = "secrets/streaming-tmdb-key";
+/// One fact of where the pasted TMDB key waits for the service that gives it to P2P
+/// Stream, which removes it (shared.json "streaming_key", p2p_stream.py KEY_WAITING).
+fn streaming_key(fact: &str) -> &'static str {
+    common::SHARED["streaming_key"][fact].as_str().unwrap_or("")
+}
+/// The key kept in its own folder on the SSD, readable by root only: setup makes that
+/// folder (when streaming in Jellyfin is set up), and it is the only part of the secrets
+/// folder this service may write to. Without it (setup not run since the update) the key
+/// has nowhere to go, which is said plainly.
+fn keep_streaming_key(data: &Path, key: &str) -> std::result::Result<(), &'static str> {
+    let folder = data.join(streaming_key("folder"));
+    if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+        return Err("The apps drive has no place for the key yet: setup has not run since NekoServer was updated. Run the upgrade again, or setup (sudo bash install.sh), then paste the key again. Nothing was changed.");
+    }
+    common::atomic(&folder.join(streaming_key("file")), key.as_bytes(), 0o600)
+        .map_err(|_| "The key could not be written on the apps drive. Nothing was changed.")
+}
 /// A TMDB key as themoviedb.org shows it (Settings, API): the API Key, 32 hexadecimal
 /// characters, or the longer API Read Access Token. Nothing else is written anywhere.
 fn tmdb_key_shape(key: &str) -> bool {
@@ -1675,14 +1716,16 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         );
     }
     let cfg = common::json(config, 64000);
-    let kept = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
+    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
         .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .and_then(|data| common::atomic(&data.join(STREAMING_KEY), key.as_bytes(), 0o600));
-    if kept.is_err() {
+    else {
         return refuse(
             "E47",
             "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
+    };
+    if let Err(said) = keep_streaming_key(&data, key) {
+        return refuse("E47", said);
     }
     match common::probe(
         &["systemctl", "start", "--no-block", "nekoserver-streaming-key.service"],
@@ -1810,6 +1853,57 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => json!({"ok": true, "message": format!("Upgrading NekoServer to {tag}. It goes on if you close this page; the Updates page shows how far it is.")}),
         _ => refuse("E47", "The upgrade could not be started. Is an update or a backup running? Backups shows which one."),
+    }
+}
+/// The service that adds `item` (nekoserver-add@<instance>.service), its instance built
+/// only from the items and ticks shared.json lists ("add_apps"), never from the page's
+/// words: None for anything else. `option`: the page's tick, for an item that has one.
+fn add_unit(item: &str, option: bool) -> Option<String> {
+    let facts = &common::SHARED["add_apps"];
+    let known = facts["items"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|known| *known == item)?;
+    let instance = match facts["choices"][known].as_str() {
+        Some(choice) if option => format!("{known}:{choice}"),
+        _ => known.to_string(),
+    };
+    Some(format!(
+        "{}{instance}.service",
+        facts["unit"].as_str().unwrap_or("nekoserver-add@")
+    ))
+}
+/// "Add" on the Add apps page (the PIN is already checked): setup for one app or extra,
+/// started as a background service. Refused when the page's list says it can't be on this
+/// PC, while an upgrade or an unfinished app update is at work, and with a drive away
+/// (setup needs them all). Another add, a drives job or a drive move holds the operation
+/// lock, and app changes wait for it (apps_held).
+fn start_add(config: &Path, request: &Value) -> Value {
+    let item = request["item"].as_str().unwrap_or("");
+    let Some(unit) = add_unit(item, request["option"] == true) else {
+        return refuse("E42", "That can't be added from the dashboard");
+    };
+    let cfg = common::json(config, 2_000_000);
+    let listed = cfg["add_apps"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == item));
+    if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
+        return refuse("E42", &format!("It can't be added on this server: {why}"));
+    }
+    if Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists() {
+        return refuse("E47", "A NekoServer upgrade is at work; add it once the upgrade has finished. Nothing was changed.");
+    }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+    }
+    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+        return refuse("E47", &format!("The {drive} is not connected, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
+    }
+    let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
+    match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+        (0, _) => json!({"ok": true, "message": format!("Adding {title}. It goes on if you close this page; the Add apps page shows how far it is.")}),
+        _ => refuse("E47", "That could not be started. Is setup, an upgrade or a backup running? Try again when it has finished."),
     }
 }
 /// The drive the upgrade needs that is not connected, as the page names it, if any. The
@@ -2435,6 +2529,30 @@ mod tests {
     }
 
     #[test]
+    fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
+        // Until 1.2.9 and 2.0.0-rc.5 the key went into the secrets folder itself, which this
+        // service may not write to, so every save failed with "Is it connected?".
+        let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("secrets")).unwrap();
+        let key = "0123456789abcdef0123456789abcdef";
+        let said = keep_streaming_key(&data, key).unwrap_err();
+        assert!(said.contains("Run the upgrade again, or setup"), "{said}");
+        assert!(!said.contains("connected"), "{said}");
+        assert_eq!(fs::read_dir(data.join("secrets")).unwrap().count(), 0);
+        fs::create_dir(data.join("secrets/streaming-key")).unwrap();
+        keep_streaming_key(&data, key).unwrap();
+        let kept = data.join("secrets/streaming-key/tmdb-key");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), key);
+        assert_eq!(
+            fs::metadata(&kept).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_dir(data.join("secrets")).unwrap().count(), 1);
+        fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
     fn only_a_tmdb_key_is_taken() {
         assert!(tmdb_key_shape("0123456789abcdef0123456789ABCDEF"));
         assert!(tmdb_key_shape(&format!(
@@ -2672,6 +2790,71 @@ mod tests {
         assert!(gate.allowed(&json!({"token": token})));
         assert!(!gate.allowed(&json!({"token": "guess"})));
         assert!(gate.allowed(&json!({"local": true})));
+    }
+
+    #[test]
+    fn the_add_service_is_named_only_from_the_items_shared_json_lists() {
+        assert_eq!(
+            add_unit("media_music", false).as_deref(),
+            Some("nekoserver-add@media_music.service")
+        );
+        // The tick of an item that has one names its choice; of one that has none, nothing.
+        assert_eq!(
+            add_unit("media_music", true).as_deref(),
+            Some("nekoserver-add@media_music:downloads.service")
+        );
+        assert_eq!(
+            add_unit("tv", true).as_deref(),
+            Some("nekoserver-add@tv:big_picture.service")
+        );
+        assert_eq!(
+            add_unit("family_nest", true).as_deref(),
+            Some("nekoserver-add@family_nest.service")
+        );
+        // Anything else is refused: free text, another unit's name, a part added elsewhere.
+        for item in [
+            "",
+            "Media_Music",
+            "media_music ",
+            "media_music:downloads",
+            "media_music.service",
+            "../tv",
+            "tv;reboot",
+            "download_vpn",
+            "notifications",
+            "network_storage",
+        ] {
+            assert_eq!(add_unit(item, true), None, "{item}");
+        }
+        let start = start_add(
+            Path::new("/nonexistent/settings.json"),
+            &json!({"item": "nope"}),
+        );
+        assert_eq!(start["error"], "E42");
+    }
+
+    #[test]
+    fn adding_an_app_needs_the_pin_even_on_the_server() {
+        let board = fans::tests::Board::new("add-pin");
+        let add = json!({"op": "app_add", "item": "media_music", "local": true});
+        let none = service(&board, None, 1);
+        let refused = answer(&none, &add);
+        assert_eq!(refused["error"], "E43");
+        assert!(refused["message"].as_str().unwrap().contains("need a PIN"));
+        let s = service(&board, Some("2468"), 1);
+        assert_eq!(answer(&s, &add)["error"], "E43");
+        let token = answer(&s, &json!({"op": "unlock", "pin": "2468"}))["token"].clone();
+        let mut unlocked = add.clone();
+        unlocked["token"] = token;
+        // Unlocked: the request reaches the app checks (no settings here, so they're off).
+        assert!(answer(&s, &unlocked)["message"]
+            .as_str()
+            .unwrap()
+            .contains("switched off"));
+        assert!(
+            CHANGES_APPS.contains(&"app_add"),
+            "waits for a drives job or another add"
+        );
     }
 
     #[test]
@@ -4226,6 +4409,16 @@ mod review_rgb_extra_tests {
             "fresh server's actual colour is #ff0080, but no retry is scheduled; packets={:?}",
             seen.lock().unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod held_words_tests {
+    use super::*;
+    #[test]
+    fn a_running_add_is_named_and_any_other_job_too() {
+        assert!(held_words(true).starts_with("An app is being added"));
+        assert!(held_words(false).starts_with("A drives job"));
     }
 }
 

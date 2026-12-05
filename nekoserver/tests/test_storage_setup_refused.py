@@ -17,6 +17,7 @@ old folder) with a journal nothing clears. So:
 - the dashboard keeps its port: its socket stays up through the move (stopping it would
   stop the page with it), and a port only closed connections are waiting on is free."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import re

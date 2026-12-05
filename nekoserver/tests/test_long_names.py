@@ -1,6 +1,7 @@
 """Backups of files with the longest names Linux allows (255 bytes): the restore finds
 the shortened version names and notes the backup program writes (backup.rs)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

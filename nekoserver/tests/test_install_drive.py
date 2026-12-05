@@ -3,6 +3,7 @@ their settings and databases on another drive than the apps' own. The folders st
 are for every other part of NekoServer: each app's folder on its drive is mounted at its usual
 place."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile

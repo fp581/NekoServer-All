@@ -28,6 +28,7 @@ from neko_common import (
     SYSTEMD_UNITS,
     VERSION,
     atomic_json,
+    ensure_directory,
     atomic_write,
     check_units,
     chosen_timezone,
@@ -266,7 +267,18 @@ INSTALL_MULTI_USER = '[Install]\nWantedBy=multi-user.target\n'
 CONFIG_FLAG = ' --config '
 
 
-def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, nest=False):
+def control_units(
+    code,
+    lighting,
+    fans=True,
+    data=None,
+    proxyd=None,
+    settings=None,
+    cards=False,
+    nest=False,
+    vpn=False,
+    streaming=False,
+):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
     service runs whenever the dashboard is installed: with fan control switched off it
@@ -315,6 +327,8 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
         + (cards_paths(data) if cards and data else '')
         + (nest_paths(data, cards) if nest and data else '')
+        + (vpn_paths(data) if vpn and data else '')
+        + (streaming_paths(data) if streaming and data else '')
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
         # Not ProtectKernelTunables: the fans are set by writing to /sys.
         + SERVICE_SANDBOX
@@ -326,10 +340,33 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
     if lighting:
         found.update(lighting_units(proxyd or socket_proxyd() or PROXYD_PLACES[0]))
     if data:
+        found[ADD_UNIT] = add_unit(data, settings)
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
+
+
+# The dashboard's Add apps page (add_apps.py): an app or an extra added by this one-off
+# service, which the control service starts with the item as its instance (control.rs).
+ADD_UNIT = SHARED['add_apps']['unit'] + '.service'
+
+
+def add_unit(data, settings=None):
+    """The service that adds an app or an extra (%i: the item, add_apps.parse reads it):
+    this release's add_apps.py, kept on the SSD with the settings, given the file setup was
+    run from too, which it switches the item on in and runs setup with. Never cut off by a
+    time limit: it ends when setup ends."""
+    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    settings = settings if isinstance(settings, (str, Path)) else None
+    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
+    also = ' --also ' + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
+    return (
+        '[Unit]\nDescription=NekoServer add %i (from the dashboard)\n'
+        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/add_apps.py run %i --config {bundle}/config.json{also}\n'
+    )
 
 
 # The dashboard's Media folders page (media_locations.py): its changes are made as root by
@@ -440,6 +477,43 @@ def nest_paths(data, cards):
     where backup cards are, which list those folders already when they are on)."""
     folder = Path(data) / SHARED['nest']['folder']
     return ' -' + str(folder) + ('' if cards else ' -/media -/run/media -/mnt')
+
+
+def vpn_paths(data):
+    """With the download apps on, the Apps page keeps the download VPN's file through this
+    service: its own private folder on the SSD, and nothing else of the secrets folder."""
+    return ' -' + str(vpn_folder(data))
+
+
+def vpn_folder(data):
+    """The private folder the download VPN's file is kept in (download_vpn.rs)."""
+    return Path(data) / SHARED['download_vpn']['folder']
+
+
+def downloads_on(cfg):
+    """The download apps are set up with qBittorrent, so the download VPN can be switched on."""
+    import download_vpn
+
+    return download_vpn.can_use(cfg)
+
+
+def streaming_paths(data):
+    """With streaming in Jellyfin set up, the Apps page keeps the TMDB key pasted there
+    through this service: its own private folder on the SSD, and nothing else of the
+    secrets folder."""
+    return ' -' + str(streaming_key_folder(data))
+
+
+def streaming_key_folder(data):
+    """The private folder the pasted TMDB key waits in (control.rs, p2p_stream.py)."""
+    return Path(data) / SHARED['streaming_key']['folder']
+
+
+def streaming_on(cfg):
+    """Streaming in Jellyfin is set up, so the Apps page may ask for its TMDB key."""
+    import p2p_stream
+
+    return p2p_stream.wanted(cfg)
 
 
 def lighting_units(proxyd):
@@ -721,9 +795,10 @@ def placed_on_other_drives(cfg):
     }
 
 
-def collector_settings(cfg, smart, interval=60):
+def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
-    acceptance report must match."""
+    acceptance report must match. `not_here`: the parts of setup's first page this PC
+    can't have, with why (add_apps.not_here_reasons), for the Add apps page."""
     clean = {k: cfg[k] for k in ('data_mount', 'media_mount', 'external_backup_mount', 'storage')}
     clean.update(placed_on_other_drives(cfg))
     # Where each kind of files is, with two drives too: the Drives page shows it from here
@@ -779,6 +854,10 @@ def collector_settings(cfg, smart, interval=60):
     assistant = cfg.get('assistant', {})
     clean['assistant'] = {'wanted': assistant.get('wanted') is True if isinstance(assistant, dict) else False}
     clean['acceptance_scope'] = scope_digest(cfg)
+    # The Add apps page: setup's first page in its own words, and what each part needs.
+    import add_apps
+
+    clean['add_apps'] = add_apps.catalogue(cfg, not_here)
     # The zone the schedules were written in, and whether it is this PC's own ("auto"): the
     # page says so when this PC's zone was changed since.
     clean['timezone'] = {'zone': host_timezone(cfg), 'follows_this_pc': chosen_timezone(cfg) is None}
@@ -828,7 +907,9 @@ def refresh(cfg, log, target=None):
         return False
     refresh_public_host(cfg, log)
     _port, interval, smart = options(cfg)
-    wanted = collector_settings(cfg, smart, interval)
+    import add_apps
+
+    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons())
     try:
         current = json.loads(target.read_text())
     except (OSError, ValueError):
@@ -905,7 +986,19 @@ def install_smart(cfg):
     family.install(['smartmontools'])
 
 
-def prepare_control(code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, nest=False):
+def prepare_control(
+    code,
+    definitions,
+    lighting,
+    log,
+    fans=True,
+    data=None,
+    settings=None,
+    cards=False,
+    nest=False,
+    vpn=False,
+    streaming=False,
+):
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
     control_group()
@@ -917,7 +1010,9 @@ def prepare_control(code, definitions, lighting, log, fans=True, data=None, sett
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
-    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest))
+    definitions.update(
+        control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming)
+    )
     return False
 
 
@@ -1112,13 +1207,30 @@ def run(ctx):
     # The settings file setup runs from (the Media folders page saves its changes there too).
     settings = getattr(ctx, 'original_config_path', None)
     nest = nest_enabled(cfg)
-    definitions.update(control_units(code, lighting, control, data, settings=settings, cards=cards, nest=nest))
+    vpn = bool(data) and downloads_on(cfg)
+    if vpn:
+        # Made here, private to root: systemd lets the service write only to a folder that
+        # is there when it starts.
+        ensure_directory(vpn_folder(data), 0o700)
+    streaming = bool(data) and streaming_on(cfg)
+    if streaming:
+        # The same for the folder the pasted TMDB key waits in.
+        ensure_directory(streaming_key_folder(data), 0o700)
+    definitions.update(
+        control_units(
+            code, lighting, control, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming
+        )
+    )
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)
-    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, nest)
+    lighting = prepare_control(
+        code, definitions, lighting, ctx.log, control, data, settings, cards, nest, vpn, streaming
+    )
     write_files(folders, payloads, definitions)
-    atomic_json(config, collector_settings(cfg, smart, interval))
+    import add_apps
+
+    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons()))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
     # The control service may write here (the version chosen with "Install at the next
     # update night"); systemd leaves out of ReadWritePaths a folder that is not there when

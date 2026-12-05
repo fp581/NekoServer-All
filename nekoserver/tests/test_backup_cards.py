@@ -2,6 +2,7 @@
 the runtime's jobs and the dashboard, and that a server set up before is left exactly as
 it was until the switch is turned on."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import pwd

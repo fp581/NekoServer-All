@@ -4,6 +4,7 @@ Python, never trusting the card, never overwriting without a named approval. The
 here are written by hand in archive format 1; the Rust tests run the same tool on cards
 the engine wrote."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import errno
 import hashlib
 import json

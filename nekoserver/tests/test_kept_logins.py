@@ -4,6 +4,7 @@ connecting the apps would stop. An app whose settings are kept is never given a 
 does not know: its login comes from a list of app passwords
 the recovery menu restored, or is typed; and "not verified" says what to do."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import secrets

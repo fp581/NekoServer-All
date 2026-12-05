@@ -3,6 +3,7 @@ qBittorrent runs in gluetun's network (its whole traffic through the VPN, with a
 switch), Prowlarr's searches go through gluetun's proxy, and nothing else changes. The VPN
 file is kept root-only in the SSD's secrets, never in the settings file."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import shutil

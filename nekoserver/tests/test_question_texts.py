@@ -9,6 +9,7 @@ When a change is meant, write the list again on purpose:
     NEKO_UPDATE_GOLDEN=1 python3 -m unittest tests.test_question_texts
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import difflib
 import os

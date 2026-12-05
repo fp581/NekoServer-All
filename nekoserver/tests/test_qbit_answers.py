@@ -3,6 +3,7 @@ refused login says why (wrong password, or this PC blocked for a while), and an 
 setup does not understand is said plainly, never as a Python error that stops setup.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import threading

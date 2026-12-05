@@ -1,5 +1,6 @@
 """Phone setup steps and the QR page."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

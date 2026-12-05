@@ -2,6 +2,7 @@
 are chosen on a copy of the settings before anything is installed, written only once the
 person approves, and the storage step of the same run then asks nothing again."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import sys
 import tempfile

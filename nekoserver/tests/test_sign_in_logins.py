@@ -3,6 +3,7 @@ that asks the person to sign in to an app offers "Show login": in the terminal o
 as a button that fetches the login when pressed. A login shown this way is in no log, no
 event and no report."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import http.cookiejar
 import json
 import secrets

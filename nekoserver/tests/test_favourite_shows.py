@@ -1,6 +1,7 @@
 """Favourite shows keep coming (favourite_shows.py): a show favourited in Jellyfin that
 Sonarr does not follow is given to Sonarr, watching only episodes still to air."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile

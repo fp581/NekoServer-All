@@ -4,6 +4,7 @@ mount on the HDD) and says which drive; the old copies that moves leave are a ch
 own; every drive under /mnt/nekoserver-drives goes with the mounts, /etc/fstab lines
 included; and no drive is ever formatted or wiped."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys

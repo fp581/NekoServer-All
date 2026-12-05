@@ -1,6 +1,7 @@
 """`account-setup.py show`: one app's login on the PC's screen, so nobody has to read a
 32-letter password out of  sudo cat .../APP-CREDENTIALS.txt  for every app."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import subprocess

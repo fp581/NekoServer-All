@@ -554,6 +554,30 @@ def collect(config, apps, prompt=input, password_prompt=getpass.getpass, output=
     output('Account choices saved privately; passwords are not printed or written to installer logs.')
 
 
+def made_for_you(config, apps, output=print):
+    """Logins for apps added without a keyboard (the dashboard's Add apps page), made as
+    "Create strong passwords for me" makes them, whatever was chosen before: nobody is at
+    the server to type one. Only for apps with no data yet (account_credentials checks
+    that first), so each account is made by setup with this login."""
+    value = load(config)
+    for app in apps:
+        if app in value['apps']:
+            continue
+        username, password = generate(app)
+        value['apps'][app] = {
+            'username': username,
+            'password': password,
+            'state': 'planned',
+            'allow_create': True,
+            'source': 'generate',
+        }
+        save(config, value)
+        output(
+            f'{APPS[app][0]}: made a login with a strong password (username {username}). It is kept with your '
+            'other app logins (ACCOUNT-SETUP.md says where).'
+        )
+
+
 def correct_unverified(config, app, entry, value, asking):
     """A saved login the app did not take: kept (Enter alone), or replaced by the login
     the app really has (c), which is then saved."""
