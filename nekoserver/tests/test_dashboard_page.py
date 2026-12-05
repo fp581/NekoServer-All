@@ -1007,6 +1007,94 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('upgradeProgress(r.upgrade_progress)', source)
         self.assertIn('shown["upgrade_progress"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
+    def test_add_apps_cards_say_installed_addable_or_why_not_here(self):
+        def item(state, **more):
+            return {
+                'id': 'media_music',
+                'title': 'Music - Navidrome',
+                'explanation': 'Stream your music collection.',
+                'requires': 'Room on the apps drive for your music.',
+                'state': state,
+                **more,
+            }
+
+        choice = {'label': 'Also find and download new ones', 'default': True}
+        installed, addable, busy, not_here, terminal, card, vpn_on, needs_you, unfinished, nest = page(
+            ('addCard', [item('installed', choice=choice), {}, False]),
+            ('addCard', [item('addable', choice=choice), {}, False]),
+            ('addCard', [item('addable'), {}, True]),
+            ('addCard', [item('not_here', reason='No desktop on this PC'), {}, False]),
+            ('addCard', [item('terminal', why='Setup asks for the address of your alerts topic.'), {}, False]),
+            ('addCard', [item('card', id='download_vpn', why='Use the card on Your apps.'), {}, False]),
+            ('addCard', [item('card', id='download_vpn'), {'download_vpn': {'on': True}}, False]),
+            ('addCard', [item('needs_you', reason='Sign in to Steam on the TV'), {}, False]),
+            ('addCard', [item('unfinished', reason='restic did not install'), {}, False]),
+            ('addCard', [item('addable', id='family_nest'), {'tailscale': {'state': 'NeedsLogin'}}, False]),
+        )
+        self.assertEqual((installed['label'], installed['action'], installed['choice']), ('Installed', None, None))
+        self.assertNotIn('Needs: Room on the apps drive for your music.', installed['lines'])
+        self.assertEqual(addable['action']['label'], 'Add')
+        self.assertFalse(addable['action']['disabled'])
+        self.assertEqual(addable['choice']['label'], 'Also find and download new ones')
+        self.assertIn('Needs: Room on the apps drive for your music.', addable['lines'])
+        self.assertTrue(busy['action']['disabled'])  # one add at a time
+        self.assertEqual(not_here['label'], 'Not on this server')
+        self.assertIsNone(not_here['action'])
+        self.assertIn('No desktop on this PC', not_here['lines'][-1])
+        self.assertIsNone(terminal['action'])
+        self.assertTrue(any('sudo bash install.sh' in line for line in terminal['lines']))
+        self.assertEqual(
+            card['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False}
+        )
+        self.assertEqual(vpn_on['state'], 'installed')
+        self.assertEqual(needs_you['label'], 'Installed, needs you')
+        self.assertIn('Still to do: Sign in to Steam on the TV.', needs_you['lines'])
+        self.assertEqual(unfinished['action']['label'], 'Try again')
+        self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
+        self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
+
+    def test_add_apps_shows_the_step_setup_is_on_and_how_the_add_ended(self):
+        running, starting, needs_you, stopped, failed, none = page(
+            (
+                'addProgress',
+                {
+                    'title': 'Music - Navidrome',
+                    'status': 'running',
+                    'step': {'index': 9, 'count': 35, 'title': 'Movie, TV and music apps'},
+                    'log': ['[..] START media'],
+                    'links': [{'label': 'x', 'url': 'javascript:alert(1)'}],
+                },
+            ),
+            ('addProgress', {'title': 'Music - Navidrome', 'status': 'running'}),
+            (
+                'addProgress',
+                {
+                    'title': 'Steam on your TV',
+                    'status': 'needs_you',
+                    'said': ['Steam on your TV: Sign in to Steam on the TV'],
+                    'guide': 'https://github.com/fp581/NekoServer-All/blob/main/nekoserver/TV-SETUP.md',
+                },
+            ),
+            ('addProgress', {'title': 'Family Nest', 'status': 'stopped'}),
+            ('addProgress', {'title': 'Nextcloud', 'status': 'fail', 'said': ['Nextcloud (files): it did not start']}),
+            ('addProgress', None),
+        )
+        self.assertEqual(running['heading'], 'Adding Music - Navidrome')
+        self.assertEqual(running['step'], 'Step 9 of 35: Movie, TV and music apps')
+        self.assertEqual(running['percent'], 100 * 8 // 35)
+        self.assertEqual(running['log'], ['[..] START media'])
+        self.assertEqual(running['links'], [])  # only https links
+        self.assertEqual((starting['step'], starting['percent']), ('Getting setup ready', 0))
+        self.assertEqual(needs_you['heading'], 'Steam on your TV is added, and still needs you')
+        self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
+        self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
+        self.assertIn('Press Add again', stopped['lines'][0])
+        self.assertEqual(failed['heading'], 'Adding Nextcloud did not finish')
+        self.assertIsNone(none)
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn("appAction('app-add'", source)
+        self.assertIn('result["add_apps"] = add_apps(', (ROOT / 'runtime/src/collect.rs').read_text())
+
     def test_the_nekoserver_tab_shows_the_channel_and_stable_when_none_is_read(self):
         # "stable" is the default channel; a reading with none says so, not "beta".
         def reading(release):

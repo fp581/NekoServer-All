@@ -237,6 +237,7 @@ const ROUTES = {
   home: 'Home',
   ask: 'Ask Neko',
   apps: 'Your apps',
+  add: 'Add apps',
   backups: 'Backups',
   hardware: 'Hardware',
   sensors: 'Sensors',
@@ -260,6 +261,7 @@ const LIVE_ROUTES = new Set(['home', 'hardware', 'sensors']);
 const CONTROL_ROUTES = new Set([
   'cooling',
   'apps',
+  'add',
   'processes',
   'home',
   'ask',
@@ -421,7 +423,8 @@ function validStatus(raw) {
     notifications: object(raw.notifications),
     recovery: object(raw.recovery),
     tv: object(raw.tv),
-    assistant: object(raw.assistant)
+    assistant: object(raw.assistant),
+    add_apps: raw.add_apps && typeof raw.add_apps === 'object' ? raw.add_apps : null
   };
 }
 const LOADERS = {
@@ -10464,6 +10467,241 @@ function renderDrives() {
   put('drives-page', nodes);
 }
 
+/* ---------- add apps ---------- */
+/* The Add apps page: setup's first page as the server lists it (collect.rs add_apps),
+ * each part with whether it is here, and the add at work or the last one. The ticks
+ * chosen before Add are kept here until the page is reloaded; `asked` is the reading an
+ * add was started on, so its buttons stay off until a reading shows it at work. */
+const ADD = { choices: {}, asked: null };
+const ADD_BADGES = {
+  installed: ['pass', 'Installed'],
+  needs_you: ['needs_setup', 'Installed, needs you'],
+  unfinished: ['needs_setup', 'Not finished'],
+  addable: ['neutral', 'Not added'],
+  card: ['neutral', 'Not added'],
+  terminal: ['neutral', 'Added in setup'],
+  needs_first: ['neutral', 'Not yet'],
+  not_here: ['neutral', 'Not on this server']
+};
+const TAILSCALE_SIGN_IN =
+  'This server is not signed in to Tailscale. On the server, run  sudo tailscale up  and open the link it prints.';
+/* What one part's card says and offers: its badge, the lines under it and its button (Add,
+ * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
+ * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */
+function addCard(item, s = {}, busy = false) {
+  let state = text(item.state, 'unknown');
+  if (item.id === 'download_vpn' && s.download_vpn?.on === true) {
+    state = 'installed';
+  }
+  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Not known yet'];
+  const lines = [text(item.explanation)];
+  if (text(item.small)) lines.push(text(item.small));
+  if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
+  const links = [];
+  let action = null;
+  const add = (words, again = false) => ({ kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words });
+  if (state === 'needs_you') {
+    lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
+  } else if (state === 'unfinished') {
+    lines.push(
+      'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
+    );
+    action = add('', true);
+  } else if (state === 'not_here') {
+    lines.push('It can’t be added on this server: ' + text(item.reason, 'this PC can’t have it') + '.');
+  } else if (state === 'terminal') {
+    lines.push(text(item.why, 'Setup asks for something only you can give, so it is added in a terminal.'));
+    lines.push('Run  sudo bash install.sh  on the server and switch it on on the first page.');
+  } else if (state === 'card') {
+    lines.push(text(item.why));
+    action = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
+  } else if (state === 'needs_first') {
+    lines.push('Comes once this is on: ' + text(item.reason) + '.');
+  } else if (state === 'addable') {
+    action = add('');
+  }
+  if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
+    lines.push(TAILSCALE_SIGN_IN);
+    links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
+  }
+  const choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
+  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
+}
+/* What the add at work, or the last one, shows: a heading, the step setup is on with a
+ * share for the bar while it runs, what it said at the end, and the last lines of its log.
+ * Null with nothing to show. */
+function addProgress(job) {
+  if (!job || typeof job !== 'object') return null;
+  const title = text(job.title, 'the app');
+  const status = text(job.status);
+  const said = words(job.said);
+  const shown = {
+    status,
+    heading: '',
+    step: null,
+    percent: null,
+    lines: said,
+    log: words(job.log),
+    links: list(job.links).filter(l => text(l?.url).startsWith('https://')),
+    guide: text(job.guide)
+  };
+  if (status === 'running') {
+    const step = object(job.step);
+    shown.heading = 'Adding ' + title;
+    if (numeric(step.index) && numeric(step.count) && step.count > 0) {
+      const at = Math.min(step.index, step.count);
+      shown.step = 'Step ' + at + ' of ' + step.count + ': ' + text(step.title, 'setting up');
+      shown.percent = Math.floor((100 * (at - 1)) / step.count);
+    } else {
+      shown.step = 'Getting setup ready';
+      shown.percent = 0;
+    }
+  } else if (status === 'pass') {
+    shown.heading = title + ' is added';
+  } else if (status === 'needs_you') {
+    shown.heading = title + ' is added, and still needs you';
+  } else if (status === 'fail') {
+    shown.heading = 'Adding ' + title + ' did not finish';
+  } else if (status === 'refused') {
+    shown.heading = title + ' was not added';
+  } else if (status === 'stopped') {
+    shown.heading = 'Adding ' + title + ' stopped part-way';
+    shown.lines = [
+      'The server restarted, or the add was stopped, while setup ran. Press Add again: setup carries on where it stopped.'
+    ];
+  } else {
+    return null;
+  }
+  return shown;
+}
+function addProgressBox(job) {
+  const p = addProgress(job);
+  if (!p) return null;
+  const box = el('div', 'card add-progress');
+  box.append(el('strong', '', p.heading));
+  if (p.step) {
+    const bar = meter(p.percent);
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.setAttribute('aria-valuenow', String(p.percent));
+    bar.setAttribute('aria-label', 'Add progress');
+    box.append(
+      el('p', '', p.step),
+      bar,
+      el('p', 'section-note', 'It goes on if you close this page. This page updates about every 15 seconds.')
+    );
+  }
+  for (const line of p.lines) box.append(el('p', '', line));
+  for (const l of p.links) box.append(outsideLink(text(l.label, l.url), l.url));
+  if (p.guide) box.append(outsideLink('The guide', p.guide));
+  if (p.log.length) {
+    const log = el('pre', 'add-log');
+    log.textContent = p.log.join('\n');
+    box.append(el('p', 'section-note', 'The last lines setup wrote:'), log);
+  }
+  return box;
+}
+function confirmAdd(item, option) {
+  const title = text(item.title, 'it');
+  withPin(() =>
+    confirmDialog(
+      'ADD APPS',
+      'Add ' + title + '?',
+      'Setup installs it with your saved settings and connects it to your other apps, the same way it set up the others. It takes from a few minutes to half an hour, and your apps may restart meanwhile. You can close this page while it runs.',
+      'Add',
+      () =>
+        appAction('app-add', { item: item.id, option: !!option }, 'Adding ' + title + '…', () => {
+          ADD.asked = state.status?.generated_at ?? null;
+          render();
+        })
+    )
+  );
+}
+function addActionNode(item, card) {
+  const nodes = [];
+  if (card.choice) {
+    const id = text(item.id);
+    if (!Object.hasOwn(ADD.choices, id)) ADD.choices[id] = card.choice.default !== false;
+    const tick = inputOf('checkbox', '');
+    tick.checked = ADD.choices[id];
+    tick.addEventListener('change', () => {
+      ADD.choices[id] = tick.checked;
+    });
+    const label = el('label', 'choice', text(card.choice.label));
+    label.prepend(keyed(tick, 'add-choice:' + id));
+    nodes.push(label);
+    if (text(card.choice.hint)) nodes.push(el('p', 'section-note', text(card.choice.hint)));
+  }
+  if (card.action?.kind === 'add') {
+    const b = button(
+      card.action.label,
+      () => confirmAdd(item, card.choice ? ADD.choices[text(item.id)] : false),
+      'button small'
+    );
+    b.disabled = card.action.disabled;
+    nodes.push(keyed(b, 'add:' + text(item.id)));
+  } else if (card.action?.kind === 'open') {
+    const a = el('a', 'button small secondary', card.action.label);
+    a.href = card.action.href;
+    nodes.push(a);
+  }
+  for (const l of card.links) nodes.push(outsideLink(text(l.label), l.url));
+  if (text(item.guide)) nodes.push(outsideLink('The guide', item.guide));
+  return nodes;
+}
+function addCardNode(item, items, s, busy) {
+  const card = addCard(item, s, busy);
+  const node = el('div', 'card');
+  node.append(cardHeading(text(item.title), badge(card.badge, card.label)));
+  for (const line of card.lines) node.append(el('p', '', line));
+  const actions = el('div', 'update-actions');
+  actions.append(...addActionNode(item, card));
+  node.append(actions);
+  // A part inside this card (finding and downloading): offered once the card's app is on.
+  if (['installed', 'needs_you', 'unfinished'].includes(card.state)) {
+    for (const inner of items.filter(i => i.under === item.id)) {
+      const sub = addCard(inner, s, busy);
+      const row = el('div', 'add-inner');
+      row.append(cardHeading(text(inner.title), badge(sub.badge, sub.label)));
+      for (const line of sub.lines) row.append(el('p', '', line));
+      const more = el('div', 'update-actions');
+      more.append(...addActionNode(inner, sub));
+      row.append(more);
+      node.append(row);
+    }
+  }
+  return node;
+}
+function renderAddApps() {
+  const s = state.status;
+  if (!s) return;
+  if (!s.add_apps) {
+    put('add-apps', [
+      empty(
+        'The list is not known now: the apps drive is away, or setup has not run with this release yet. Run  sudo bash install.sh  on the server once.'
+      )
+    ]);
+    return;
+  }
+  const items = list(s.add_apps.items);
+  const job = s.add_apps.job && typeof s.add_apps.job === 'object' ? s.add_apps.job : null;
+  const busy = job?.status === 'running' || (ADD.asked !== null && ADD.asked === s.generated_at);
+  const nodes = [];
+  const progress = addProgressBox(job);
+  if (progress) nodes.push(progress);
+  for (const [part, heading] of [
+    ['apps', 'Apps'],
+    ['extras', 'Extras']
+  ]) {
+    const grid = el('div', 'card-grid two');
+    grid.append(...items.filter(i => i.part === part && !i.under).map(i => addCardNode(i, items, s, busy)));
+    nodes.push(el('h3', 'add-heading', heading), grid);
+  }
+  nodes.push(el('p', 'section-note', text(s.add_apps.remove, 'To remove an app, run setup again.')));
+  put('add-apps', nodes);
+}
+
 /* ---------- routing & rendering ---------- */
 function markActive() {
   for (const a of document.querySelectorAll('[data-route]')) {
@@ -10522,6 +10760,7 @@ const PAGES = {
   },
   ask: renderAsk,
   apps: renderApps,
+  add: renderAddApps,
   attention: renderAttention,
   backups: renderBackups,
   hardware: renderHardware,

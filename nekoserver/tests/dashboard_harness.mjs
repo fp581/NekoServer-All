@@ -38,6 +38,9 @@ const CALLS = new Set([
   'companionWords',
   'upgradeAtWork',
   'upgradeStage',
+  // The Add apps page: a part's card, and the add at work or the last one.
+  'addCard',
+  'addProgress',
   'assistantSetUp',
   'askItem',
   'shownAnswer',
@@ -280,6 +283,7 @@ const SPECIAL = {
   copyRequests: ([fans, setting, chosen]) => app.copyRequests(fans, setting, chosen),
   groupableOutputs: ([fans, group]) => app.groupableOutputs(fans, group).map(o => o.id),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
+  addCard: ([item, s, busy]) => app.addCard(item, s, busy),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),
   companionWords: ([mood, s, issues]) => app.companionWords(mood, app.validStatus(s), issues),
   // The hero's words in a theme (DASHBOARD.md, "Themes"), kept as Settings keeps it.

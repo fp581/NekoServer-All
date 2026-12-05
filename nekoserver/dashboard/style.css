@@ -2949,3 +2949,23 @@ body.tv {
   align-self: flex-start;
   margin-top: 6px;
 }
+
+/* The Add apps page: a part inside a card, and the last lines setup wrote. */
+.add-inner {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.add-heading {
+  margin: 18px 0 8px;
+}
+.add-log {
+  max-height: 16em;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

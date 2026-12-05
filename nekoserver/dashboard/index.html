@@ -37,6 +37,9 @@
             ><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-text">Your apps</span
             ><b class="count" data-count="apps">—</b></a
           >
+          <a class="nav" href="#add" data-route="add"
+            ><span class="nav-icon" aria-hidden="true">+</span><span class="nav-text">Add apps</span></a
+          >
           <a class="nav" href="#backups" data-route="backups"
             ><span class="nav-icon" aria-hidden="true">♡</span><span class="nav-text">Backups</span></a
           >
@@ -458,6 +461,21 @@
             <button type="button" role="tab" id="tab-system" data-tab="system" aria-selected="false">System</button>
           </div>
           <div id="updates-tab" role="tabpanel"></div>
+        </section>
+
+        <!-- ADD APPS -->
+        <section class="panel" data-page="add">
+          <header class="section-head">
+            <div>
+              <span class="eyebrow">WHAT ELSE THIS SERVER CAN DO</span>
+              <h2>Add apps</h2>
+              <p>
+                Add an app or an extra you left out at setup. Setup installs it the same way it installed the others,
+                and connects it to them.
+              </p>
+            </div>
+          </header>
+          <div id="add-apps"><p class="empty">The list appears with the first reading.</p></div>
         </section>
 
         <!-- MEDIA FOLDERS -->
