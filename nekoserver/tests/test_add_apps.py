@@ -1,0 +1,377 @@
+"""The dashboard's Add apps page (add_apps.py): its list is setup's first page in the same
+words, each Add switches on the key the first page saves and runs setup's own steps with
+the profile the server is set up with, and nothing the add runs waits for a keyboard."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import account_store  # noqa: E402
+import add_apps  # noqa: E402
+import download_vpn  # noqa: E402
+import explanations  # noqa: E402
+import guided_setup  # noqa: E402
+import installer  # noqa: E402
+import upgrade  # noqa: E402
+from modules import account_credentials, dashboard, heartbeat, notifications, tv  # noqa: E402
+from neko_common import SHARED, media_group, media_services  # noqa: E402
+
+
+def shipped():
+    return json.loads((ROOT / 'config.json').read_text())
+
+
+def no_terminal():
+    return mock.patch.object(sys, 'stdin', mock.Mock(isatty=mock.Mock(return_value=False)))
+
+
+class CatalogueTests(unittest.TestCase):
+    def test_the_list_is_setups_first_page_in_its_own_words(self):
+        listed = add_apps.catalogue(shipped())['items']
+        self.assertEqual([i['id'] for i in listed], [e['id'] for e in explanations.shown()])
+        for item in listed:
+            extra = explanations.EXTRA_BY_ID[item['id']]
+            self.assertEqual(item['title'], extra['title'])
+            self.assertEqual(item['explanation'], extra['explanation'])
+            self.assertEqual(item['requires'], extra['requires'])
+            self.assertIn(item['way'], ('add', 'terminal', 'card'))
+        # Every part says what it needs; the ones added here are the ones the control
+        # service may start a unit for, and nothing else.
+        self.assertTrue(all(e.get('requires') for e in explanations.EXTRAS))
+        added = [e['id'] for e in explanations.EXTRAS if e.get('dashboard') == 'add']
+        self.assertEqual(sorted(added), sorted(SHARED['add_apps']['items']))
+        self.assertTrue(set(SHARED['add_apps']['choices']) <= set(added))
+
+    def test_each_part_knows_its_apps_its_tick_and_what_it_needs_first(self):
+        config = shipped()
+        config['media_apps'] = {'movies': False, 'music': True, 'music_downloads': False, 'photos': True}
+        listed = {i['id']: i for i in add_apps.catalogue(config, {'tv': 'No desktop on this PC'})['items']}
+        self.assertEqual(listed['media_movies']['apps'], ['jellyfin'])
+        self.assertEqual(listed['movies_downloads']['apps'], ['seerr', 'sonarr', 'radarr'])
+        self.assertEqual(listed['music_downloads']['apps'], ['lidarr'])
+        self.assertEqual(listed['nextcloud']['apps'], ['nextcloud'])
+        self.assertEqual(listed['tv']['apps'], [])
+        self.assertFalse(listed['media_movies']['on'])
+        self.assertTrue(listed['media_music']['on'])
+        self.assertFalse(listed['music_downloads']['on'])
+        self.assertEqual(listed['media_movies']['choice']['label'], 'Also find and download new ones')
+        self.assertIn('Big Picture', listed['tv']['choice']['label'])
+        self.assertIsNone(listed['nextcloud']['choice'])
+        self.assertEqual(listed['tv']['not_here'], 'No desktop on this PC')
+        self.assertEqual(listed['movies_downloads']['under'], 'media_movies')
+        # Finding films waits for Movies and shows; the VPN for finding anything.
+        self.assertTrue(listed['movies_downloads']['needs'])
+        self.assertTrue(listed['download_vpn']['needs'])
+        self.assertEqual(listed['download_vpn']['way'], 'card')
+        self.assertEqual(listed['notifications']['way'], 'terminal')
+        self.assertTrue(listed['media_music']['guide'].endswith('/MUSIC.md'))
+        self.assertIn('run setup again', add_apps.catalogue(config)['remove'])
+
+    def test_the_dashboard_gets_the_list_with_why_a_part_cant_be_here(self):
+        settings = dashboard.collector_settings(shipped(), 1800, 60, {'tv': 'No desktop'})
+        listed = {i['id']: i for i in settings['add_apps']['items']}
+        self.assertEqual(listed['tv']['not_here'], 'No desktop')
+        self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
+        self.assertEqual(add_apps.not_here_reasons(lambda: None), {})
+        self.assertEqual(add_apps.not_here_reasons(lambda: 'No desktop'), {'tv': 'No desktop'})
+
+    def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
+        unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
+        self.assertIn('Type=oneshot', unit)
+        self.assertIn('TimeoutStartSec=infinity', unit)
+        self.assertIn('/add_apps.py run %i --config /srv/nekoserver/installer/releases/v', unit)
+        self.assertIn('--also "/home/me/NekoServer-All/nekoserver/my-config.json"', unit)
+        # Run from the kept settings themselves, or a name that is no word of a unit: no --also.
+        self.assertNotIn('--also', dashboard.add_unit('/srv/nekoserver', None))
+        self.assertNotIn('--also', dashboard.add_unit('/srv/nekoserver', '/a/"b".json'))
+        units = dashboard.control_units(Path('/usr/local/lib/x'), False, data='/srv/nekoserver', proxyd='/p')
+        self.assertIn('nekoserver-add@.service', units)
+
+
+class SwitchTests(unittest.TestCase):
+    def test_each_item_is_switched_on_where_the_first_page_saves_it(self):
+        for item in add_apps.ITEMS:
+            config = shipped()
+            for extra in explanations.EXTRAS:
+                explanations.set_extra(config, extra, False)
+            add_apps.switch_on(config, item, True)
+            extra = explanations.EXTRA_BY_ID[item]
+            self.assertIs(config[extra['section']][extra['key']], True, item)
+            self.assertTrue(add_apps.switched_on(config, extra), item)
+
+    def test_the_tick_is_saved_both_ways(self):
+        config = add_apps.switch_on(shipped(), 'media_movies', False)
+        self.assertTrue(media_group(config, 'movies'))
+        self.assertFalse(media_group(config, 'movies_downloads'))
+        self.assertNotIn('sonarr', media_services(config))
+        self.assertIn('jellyfin', media_services(config))
+        config = add_apps.switch_on(shipped(), 'media_music', True)
+        self.assertIn('lidarr', media_services(config))
+        self.assertIs(add_apps.switch_on(shipped(), 'tv', True)['tv']['big_picture'], True)
+        self.assertIs(add_apps.switch_on(shipped(), 'tv', False)['tv']['big_picture'], False)
+        # Finding and downloading switches its card on too.
+        config = shipped()
+        config['media_apps'] = {'music': False}
+        add_apps.switch_on(config, 'music_downloads')
+        self.assertTrue(media_group(config, 'music') and media_group(config, 'music_downloads'))
+
+    def test_the_units_instance_names_only_what_the_page_can_add(self):
+        self.assertEqual(add_apps.parse('media_music:downloads'), ('media_music', True))
+        self.assertEqual(add_apps.parse('media_music'), ('media_music', False))
+        self.assertEqual(add_apps.parse('tv:big_picture'), ('tv', True))
+        self.assertEqual(add_apps.parse('family_nest'), ('family_nest', None))
+        for wrong in ('notifications', 'download_vpn', 'tv:downloads', 'nextcloud:x', '', '../x'):
+            with self.assertRaises(ValueError):
+                add_apps.parse(wrong)
+        for item in add_apps.ITEMS:
+            for choice in (True, False):
+                instance = add_apps.instance_of(item, choice)
+                self.assertEqual(add_apps.parse(instance)[0], item)
+
+    def test_the_switch_is_written_into_both_settings_files_keeping_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kept, own = Path(tmp) / 'config.json', Path(tmp) / 'my-config.json'
+            for path in (kept, own):
+                path.write_text(json.dumps({**shipped(), 'mine': path.name}))
+            add_apps.save_switch([kept, own, None], 'nextcloud', None, out=lambda _: None)
+            for path in (kept, own):
+                saved = json.loads(path.read_text())
+                self.assertIs(saved['nextcloud']['enabled'], True)
+                self.assertEqual(saved['mine'], path.name)
+
+
+class StepsTests(unittest.TestCase):
+    def setUp(self):
+        self.modules = installer.load_modules(ROOT / 'modules')
+
+    def test_the_recorded_profile_runs_and_full_when_it_leaves_the_item_out(self):
+        config = shipped()
+        with mock.patch.object(upgrade, 'setup_profile', return_value='full'):
+            profile, plan = add_apps.profile_for(config, 'media_music', self.modules)
+        self.assertEqual(profile, 'full')
+        for step in ('media', 'accounts', 'onboarding', 'music', 'gateway_tailnet', 'app_backup', 'dashboard'):
+            self.assertIn(step, plan)
+        with mock.patch.object(upgrade, 'setup_profile', return_value='photos'):
+            self.assertEqual(add_apps.profile_for(config, 'media_photos', self.modules)[0], 'photos')
+            self.assertEqual(add_apps.profile_for(config, 'nextcloud', self.modules)[0], 'full')
+        with mock.patch.object(upgrade, 'setup_profile', return_value=None):
+            self.assertEqual(add_apps.profile_for(config, 'tv', self.modules)[0], 'full')
+
+    def test_every_item_is_set_up_by_steps_of_the_full_profile(self):
+        _, plan = add_apps.profile_for(shipped(), 'tv', self.modules)
+        for item in add_apps.ITEMS:
+            steps = add_apps.own_steps(item, plan)
+            self.assertIn(explanations.EXTRA_BY_ID[item]['step'], steps, item)
+            # An app is connected too: its addresses, its backup and the dashboard.
+            if add_apps.item_apps(explanations.EXTRA_BY_ID[item]):
+                self.assertTrue({'gateway_lan', 'app_backup', 'dashboard'} <= set(steps), item)
+
+    def test_what_came_of_the_add_is_said_in_plain_words(self):
+        config = {**shipped(), 'data_mount': '/srv/nekoserver'}
+        _, plan = add_apps.profile_for(config, 'tv', self.modules)
+        done = {step: {'status': 'success'} for step in plan}
+        status, said, _ = add_apps.outcome('tv', plan, done, config, True)
+        self.assertEqual((status, said[0]), ('pass', 'Steam on your TV is added.'))
+        waiting = {**done, 'tv': {'status': 'needs_setup', 'reason': 'Sign in to Steam on the TV'}}
+        status, said, _ = add_apps.outcome('tv', plan, waiting, config, True)
+        self.assertEqual(status, 'needs_you')
+        self.assertIn('Steam on your TV: Sign in to Steam on the TV', said)
+        failed = {**done, 'music': {'status': 'failed', 'reason': 'Navidrome did not start'}}
+        status, said, _ = add_apps.outcome('media_music', plan, failed, config, True)
+        self.assertEqual(status, 'fail')
+        self.assertIn('Music: Navidrome did not start', said)
+        self.assertTrue(any('account-setup.py show' in line for line in said))
+        # Tailscale not signed in: said, with where to sign it in.
+        signed_out = {**done, 'tailscale': {'status': 'needs_setup', 'reason': 'not signed in'}}
+        status, said, links = add_apps.outcome('family_nest', plan, signed_out, config, True)
+        self.assertEqual(status, 'needs_you')
+        self.assertTrue(any('sudo tailscale up' in line for line in said))
+        self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
+        # The phone's setup waited before the add as it waits now: not the add's doing.
+        phone = {**done, 'gateway_tailnet': {'status': 'needs_setup', 'reason': 'phone'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, phone)[0], 'pass')
+        self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, done)[0], 'needs_you')
+        # Setup never got to the steps: what it said instead.
+        status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
+        self.assertEqual(status, 'fail')
+        self.assertIn('Another NekoServer installation is active', said[0])
+
+
+class AddRunTests(unittest.TestCase):
+    """The whole add, with setup and the lock stood in for."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name) / 'ssd'
+        self.data.mkdir()
+        self.settings = Path(self.tmp.name) / 'config.json'
+        self.settings.write_text(json.dumps({**shipped(), 'data_mount': str(self.data)}))
+        for patch in (
+            mock.patch.object(upgrade, 'mounted_here', return_value=True),
+            mock.patch.object(upgrade, 'owner', return_value='me'),
+            mock.patch.object(add_apps, 'busy', return_value=None),
+            mock.patch.object(
+                add_apps, 'hold_operation', side_effect=lambda _: open(Path(self.tmp.name) / 'lock', 'a')
+            ),
+            mock.patch.object(add_apps, 'profile_for', return_value=('full', ['system', 'tv'])),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def report(self):
+        return json.loads((self.data / 'reports/jobs/add.json').read_text())
+
+    def test_setup_runs_without_a_keyboard_and_the_report_says_how_it_ended(self):
+        seen = {}
+
+        def setup(project, settings, account, log_file, profile):
+            seen.update(project=project, settings=settings, account=account, profile=profile)
+            seen['switched'] = json.loads(Path(settings).read_text())['tv']
+            seen['running'] = self.report()['status']
+            state = self.data / 'installer/state'
+            state.mkdir(parents=True)
+            (state / 'state.json').write_text(
+                json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'success'}})
+            )
+            with open(log_file, 'a') as log:
+                log.write('[2026-12-04T10:00:00+00:00] Finished: 2 of 2 steps done\n')
+            return 0
+
+        row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(seen['profile'], 'full')
+        self.assertEqual(seen['account'], 'me')
+        self.assertEqual(seen['project'], add_apps.ROOT)
+        self.assertEqual(seen['switched'], {**shipped().get('tv', {}), 'wanted': True, 'big_picture': True})
+        self.assertEqual(seen['running'], 'running')
+        self.assertEqual(row['status'], 'pass')
+        saved = self.report()
+        self.assertEqual(saved['status'], 'pass')
+        self.assertEqual(saved['unit'], 'nekoserver-add@tv:big_picture.service')
+        self.assertEqual(saved['plan'], [['system', 'System check'], ['tv', 'Steam on your TV']])
+        self.assertTrue(saved['guide'].endswith('/TV-SETUP.md'))
+
+    def test_nothing_is_changed_while_something_else_is_at_work(self):
+        with mock.patch.object(add_apps, 'busy', return_value='A backup or an app update is running'):
+            row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+        self.assertEqual(row['status'], 'refused')
+        self.assertIn('A backup or an app update is running', row['said'][0])
+        self.assertNotIn('wanted', json.loads(self.settings.read_text()).get('tv', {}))
+        with mock.patch.object(add_apps, 'hold_operation', return_value=None):
+            row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+        self.assertIn(upgrade.BUSY_MOVE, row['said'][0])
+
+    def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
+        def setup(project, settings, account, log_file, profile):
+            Path(log_file).write_text('Another NekoServer installation is active\n')
+            return 2
+
+        row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(row['status'], 'fail')
+        self.assertIn('Another NekoServer installation is active', row['said'][0])
+
+    def test_setup_is_given_no_input_and_no_system_update(self):
+        run = mock.Mock(return_value=SimpleNamespace(returncode=0))
+        log = Path(self.tmp.name) / 'add.log'
+        add_apps.run_setup('/x', '/x/config.json', 'me', log, 'full', run=run)
+        args, kwargs = run.call_args
+        self.assertEqual(
+            args[0], ['bash', '/x/install.sh', '--profile', 'full', '--apply', '--config', '/x/config.json']
+        )
+        self.assertIs(kwargs['stdin'], subprocess.DEVNULL)
+        self.assertEqual(kwargs['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
+        self.assertEqual(kwargs['env']['SUDO_USER'], 'me')
+        self.assertEqual(kwargs['timeout'], add_apps.LONGEST)
+
+
+class WithoutAKeyboardTests(unittest.TestCase):
+    """Each step an add runs, without a terminal: it takes its default or stops with
+    needs setup and a plain reason, and asks nothing."""
+
+    def test_steam_takes_the_saved_big_picture_answer_and_otherwise_no(self):
+        asked = mock.Mock(side_effect=AssertionError('asked'))
+        with no_terminal(), mock.patch.object(tv.questions, 'ask', asked):
+            ctx = SimpleNamespace(apply=True, config={'tv': {}})
+            self.assertFalse(tv.big_picture(ctx))
+            self.assertNotIn('big_picture', ctx.config['tv'])
+            ctx = SimpleNamespace(apply=True, config={'tv': {'big_picture': True}})
+            self.assertTrue(tv.big_picture(ctx))
+
+    def test_guided_parts_and_retries_are_never_offered(self):
+        with no_terminal():
+            self.assertFalse(guided_setup.interactive(SimpleNamespace(apply=True, config={})))
+            self.assertFalse(installer.retry_now('tv', 'reason', 0, print))
+            self.assertIsNone(guided_setup.wanted(SimpleNamespace(apply=True, config={}), 'tv', 'Steam?'))
+
+    def test_new_apps_get_strong_logins_and_apps_with_data_need_you(self):
+        config = {'data_mount': '/srv/nekoserver'}
+        self.assertEqual(account_credentials.without_you(config, ['jellyfin'], first=True)['status'], 'needs_setup')
+        with mock.patch.object(account_store, 'fresh', return_value=True):
+            self.assertIsNone(account_credentials.without_you(config, ['navidrome', 'lidarr'], first=False))
+        with mock.patch.object(account_store, 'fresh', return_value=False):
+            waiting = account_credentials.without_you(config, ['navidrome'], first=False)
+        self.assertEqual(waiting['status'], 'needs_setup')
+        self.assertIn('Navidrome administrator already has data of its own', waiting['reason'])
+
+    def test_made_for_you_saves_a_strong_login_for_each_new_app(self):
+        saved = {'format': 1, 'mode': 'custom', 'apps': {'jellyfin': {'username': 'me'}}}
+        with (
+            mock.patch.object(account_store, 'load', return_value=saved),
+            mock.patch.object(account_store, 'save') as save,
+        ):
+            account_store.made_for_you({}, ['jellyfin', 'lidarr'], output=lambda _: None)
+        self.assertEqual(saved['apps']['jellyfin'], {'username': 'me'})  # kept as it was
+        lidarr = saved['apps']['lidarr']
+        self.assertTrue(lidarr['username'].startswith('neko_'))
+        self.assertEqual(len(lidarr['password']), 32)
+        self.assertEqual((lidarr['state'], lidarr['allow_create'], lidarr['source']), ('planned', True, 'generate'))
+        save.assert_called_once()
+
+    def test_the_credentials_step_makes_them_without_asking(self):
+        ctx = SimpleNamespace(apply=True, config={'data_mount': '/srv/nekoserver'}, plan=('media',), log=print)
+        with (
+            no_terminal(),
+            mock.patch.object(account_credentials, 'verify_storage'),
+            mock.patch.object(account_store, 'enabled', return_value=True),
+            mock.patch.object(account_store, 'selected', return_value=['jellyfin', 'lidarr']),
+            mock.patch.object(account_store, 'load', return_value={'apps': {'jellyfin': {}}}),
+            mock.patch.object(account_store, 'fresh', return_value=True),
+            mock.patch.object(account_credentials, 'lock'),
+            mock.patch.object(account_store, 'made_for_you') as made,
+            mock.patch.object(account_store, 'collect', side_effect=AssertionError('asked')),
+        ):
+            self.assertIsNone(account_credentials.run(ctx))
+        made.assert_called_once_with(ctx.config, ['lidarr'], output=print)
+
+    def test_the_vpn_without_its_file_stays_off_and_says_where_to_add_it(self):
+        said = []
+        with (
+            mock.patch.object(download_vpn, 'wanted', return_value=True),
+            mock.patch.object(download_vpn, 'kept', return_value=None),
+            mock.patch.object(download_vpn, 'choose') as choose,
+        ):
+            found = download_vpn.for_setup({'data_mount': '/srv/nekoserver'}, said.append, interactive=False)
+        self.assertIsNone(found)
+        choose.assert_called_once_with('/srv/nekoserver', False)
+        self.assertIn('Downloads through a VPN card', said[0])
+
+    def test_alerts_and_outage_warnings_wait_for_setup_in_a_terminal(self):
+        ctx = SimpleNamespace(apply=True, config={'notifications': {'wanted': True}}, log=print)
+        with no_terminal():
+            self.assertEqual(notifications.first_destination(ctx), ('', ''))
+            self.assertEqual(heartbeat.asked_if_needed(ctx, Path('/nonexistent'), ''), '')
+        self.assertEqual(notifications.set_up_later()['status'], 'needs_setup')
+        self.assertEqual(heartbeat.set_up_later()['status'], 'needs_setup')
+
+
+if __name__ == '__main__':
+    unittest.main()

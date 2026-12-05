@@ -234,6 +234,29 @@
       "path": "/usr/local/lib/nekoserver-nest/restic"
     }
   },
+  "add_apps": {
+    "_about": "The dashboard's Add apps page (DASHBOARD.md, \"Add apps\"). Its Add button asks the control service (control.rs), which starts `unit` with the instance `<item>` or `<item>:<choice>` (the page's tick, for the items in `choices`), built only from `items`. The unit runs add_apps.py, which switches the item on and runs setup for it; it writes `report` and the setup's output to `log`, both on the app SSD, which the collector reads (collect.rs). `items` are the ids of setup's first page (explanations.EXTRAS) whose way on the dashboard is \"add\".",
+    "unit": "nekoserver-add@",
+    "items": [
+      "media_photos",
+      "media_movies",
+      "movies_downloads",
+      "media_music",
+      "music_downloads",
+      "nextcloud",
+      "tv",
+      "family_nest",
+      "backup_cards"
+    ],
+    "choices": {
+      "media_movies": "downloads",
+      "media_music": "downloads",
+      "tv": "big_picture"
+    },
+    "report": "reports/jobs/add.json",
+    "log": "installer/adds/add.log",
+    "format": "neko-add-v1"
+  },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",
   "upgrade_progress": "/run/nekoserver-upgrade-progress.json",

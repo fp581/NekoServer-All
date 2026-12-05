@@ -340,10 +340,33 @@ def control_units(
     if lighting:
         found.update(lighting_units(proxyd or socket_proxyd() or PROXYD_PLACES[0]))
     if data:
+        found[ADD_UNIT] = add_unit(data, settings)
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
+
+
+# The dashboard's Add apps page (add_apps.py): an app or an extra added by this one-off
+# service, which the control service starts with the item as its instance (control.rs).
+ADD_UNIT = SHARED['add_apps']['unit'] + '.service'
+
+
+def add_unit(data, settings=None):
+    """The service that adds an app or an extra (%i: the item, add_apps.parse reads it):
+    this release's add_apps.py, kept on the SSD with the settings, given the file setup was
+    run from too, which it switches the item on in and runs setup with. Never cut off by a
+    time limit: it ends when setup ends."""
+    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    settings = settings if isinstance(settings, (str, Path)) else None
+    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
+    also = ' --also ' + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
+    return (
+        '[Unit]\nDescription=NekoServer add %i (from the dashboard)\n'
+        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/add_apps.py run %i --config {bundle}/config.json{also}\n'
+    )
 
 
 # The dashboard's Media folders page (media_locations.py): its changes are made as root by
@@ -772,9 +795,10 @@ def placed_on_other_drives(cfg):
     }
 
 
-def collector_settings(cfg, smart, interval=60):
+def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
-    acceptance report must match."""
+    acceptance report must match. `not_here`: the parts of setup's first page this PC
+    can't have, with why (add_apps.not_here_reasons), for the Add apps page."""
     clean = {k: cfg[k] for k in ('data_mount', 'media_mount', 'external_backup_mount', 'storage')}
     clean.update(placed_on_other_drives(cfg))
     # Where each kind of files is, with two drives too: the Drives page shows it from here
@@ -830,6 +854,10 @@ def collector_settings(cfg, smart, interval=60):
     assistant = cfg.get('assistant', {})
     clean['assistant'] = {'wanted': assistant.get('wanted') is True if isinstance(assistant, dict) else False}
     clean['acceptance_scope'] = scope_digest(cfg)
+    # The Add apps page: setup's first page in its own words, and what each part needs.
+    import add_apps
+
+    clean['add_apps'] = add_apps.catalogue(cfg, not_here)
     # The zone the schedules were written in, and whether it is this PC's own ("auto"): the
     # page says so when this PC's zone was changed since.
     clean['timezone'] = {'zone': host_timezone(cfg), 'follows_this_pc': chosen_timezone(cfg) is None}
@@ -879,7 +907,9 @@ def refresh(cfg, log, target=None):
         return False
     refresh_public_host(cfg, log)
     _port, interval, smart = options(cfg)
-    wanted = collector_settings(cfg, smart, interval)
+    import add_apps
+
+    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons())
     try:
         current = json.loads(target.read_text())
     except (OSError, ValueError):
@@ -1198,7 +1228,9 @@ def run(ctx):
         code, definitions, lighting, ctx.log, control, data, settings, cards, nest, vpn, streaming
     )
     write_files(folders, payloads, definitions)
-    atomic_json(config, collector_settings(cfg, smart, interval))
+    import add_apps
+
+    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons()))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
     # The control service may write here (the version chosen with "Install at the next
     # update night"); systemd leaves out of ReadWritePaths a folder that is not there when
