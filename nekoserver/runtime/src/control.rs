@@ -1310,11 +1310,31 @@ const CHANGES_APPS: [&str; 9] = [
 /// place. Looking (state, checks, the Drives page) goes on.
 fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     (CHANGES_APPS.contains(&op) && assist::held(operation_lock)).then(|| {
+        let adding = common::probe(
+            &[
+                "systemctl",
+                "list-units",
+                "--no-legend",
+                "--state=active,activating",
+                "nekoserver-add@*",
+            ],
+            10,
+        );
         refuse(
             "E47",
-            "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed.",
+            held_words(adding.0 == 0 && !adding.1.trim().is_empty()),
         )
     })
+}
+
+/// What a refused app change says: an app being added (the Add apps page shows how far it
+/// is), or another job, such as a drive move.
+fn held_words(adding: bool) -> &'static str {
+    if adding {
+        "An app is being added (the Add apps page shows how far it is); try again when it has finished. Nothing was changed."
+    } else {
+        "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed."
+    }
 }
 
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
@@ -4389,6 +4409,16 @@ mod review_rgb_extra_tests {
             "fresh server's actual colour is #ff0080, but no retry is scheduled; packets={:?}",
             seen.lock().unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod held_words_tests {
+    use super::*;
+    #[test]
+    fn a_running_add_is_named_and_any_other_job_too() {
+        assert!(held_words(true).starts_with("An app is being added"));
+        assert!(held_words(false).starts_with("A drives job"));
     }
 }
 
