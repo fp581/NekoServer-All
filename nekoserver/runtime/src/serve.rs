@@ -372,6 +372,9 @@ const MEDIA_FIELDS: [&str; 11] = [
 /// The Downloads through a VPN card's fields: "switch" (on or off), "file" (the VPN file's
 /// text) and, for an OpenVPN file that asks for a login, "user" and "password".
 const VPN_FIELDS: [&str; 4] = ["switch", "file", "user", "password"];
+/// The Add apps page's fields: the item to add, and its tick ("option": finding and
+/// downloading for Movies and shows or Music, Big Picture for Steam on your TV).
+const ADD_FIELDS: [&str; 2] = ["item", "option"];
 /// The Family Nest page's fields (nest/page.rs checks each one): the slot it makes or
 /// changes, the invite it pairs with, what is backed up and when, a restore, the Recovery
 /// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
@@ -480,6 +483,9 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     // request only (control.rs checks each one).
     if op == "app_download_vpn" {
         copy_fields(&mut request, body, &VPN_FIELDS);
+    }
+    if op == "app_add" {
+        copy_fields(&mut request, body, &ADD_FIELDS);
     }
     if op.starts_with("app_media_") {
         copy_fields(&mut request, body, &MEDIA_FIELDS);
@@ -1015,6 +1021,7 @@ fn control(
             "release-channel" => "app_release_channel",
             "app-streaming-key" => "app_streaming_key",
             "download-vpn" => "app_download_vpn",
+            "app-add" => "app_add",
             "desktop-close" => "desktop_close",
             "desktop-force" => "desktop_force",
             "ask" => "app_ask",
@@ -2148,6 +2155,36 @@ mod tests {
         for field in body.split("request[\"").skip(1) {
             let field = &field[..field.find('"').unwrap()];
             assert!(VPN_FIELDS.contains(&field), "{field}");
+        }
+    }
+
+    #[test]
+    fn the_add_apps_fields_reach_the_control_service_for_its_own_request_only() {
+        let who = Who {
+            local: false,
+            source: Some("ip:100.64.0.2".into()),
+        };
+        let body =
+            json!({"item": "media_music", "option": true, "unit": "x.service", "switch": "on"});
+        let sent = control_request("app_add", &body, &who, None);
+        assert_eq!(sent["op"], "app_add");
+        assert_eq!(sent["item"], "media_music");
+        assert_eq!(sent["option"], true);
+        // Only the item and its tick: never a unit name, nor another page's field.
+        assert!(sent.get("unit").is_none() && sent.get("switch").is_none());
+        // The tick reaches no other request ("item" is Ask Neko's field too).
+        for op in ["app_restart", "app_download_vpn", "nest_settings"] {
+            let other = control_request(op, &body, &who, None);
+            assert!(other.get("option").is_none(), "{op}");
+        }
+        assert!(include_str!("serve.rs").contains("\"app-add\" => \"app_add\""));
+        // Every field the control service reads for it is passed on.
+        let control = include_str!("control.rs");
+        let start = control.find("fn start_add(config").unwrap();
+        let body = &control[start..start + control[start..].find("\n}\n").unwrap()];
+        for field in body.split("request[\"").skip(1) {
+            let field = &field[..field.find('"').unwrap()];
+            assert!(ADD_FIELDS.contains(&field), "{field}");
         }
     }
 

@@ -1293,8 +1293,9 @@ fn restore_tool() -> PathBuf {
 }
 
 /// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 8] = [
+const CHANGES_APPS: [&str; 9] = [
     "app_restart",
+    "app_add",
     "app_update_now",
     "app_upgrade_nekoserver",
     "app_update_run",
@@ -1384,6 +1385,12 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         "app_download_vpn" => match &service.config {
             None => refuse("E42", "App controls are switched off on this server"),
             Some(config) => download_vpn(config, request),
+        },
+        // The Add apps page: setup run for one app or extra, by a background service
+        // (add_apps.py), so closing the page stops nothing; the page shows its progress.
+        "app_add" => match &service.config {
+            None => refuse("E42", "App controls are switched off on this server"),
+            Some(config) => start_add(config, request),
         },
         // "Join the beta" or "Leave the beta" on the Updates page.
         "app_release_channel" => match (&service.config, request["channel"].as_str()) {
@@ -1826,6 +1833,57 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => json!({"ok": true, "message": format!("Upgrading NekoServer to {tag}. It goes on if you close this page; the Updates page shows how far it is.")}),
         _ => refuse("E47", "The upgrade could not be started. Is an update or a backup running? Backups shows which one."),
+    }
+}
+/// The service that adds `item` (nekoserver-add@<instance>.service), its instance built
+/// only from the items and ticks shared.json lists ("add_apps"), never from the page's
+/// words: None for anything else. `option`: the page's tick, for an item that has one.
+fn add_unit(item: &str, option: bool) -> Option<String> {
+    let facts = &common::SHARED["add_apps"];
+    let known = facts["items"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|known| *known == item)?;
+    let instance = match facts["choices"][known].as_str() {
+        Some(choice) if option => format!("{known}:{choice}"),
+        _ => known.to_string(),
+    };
+    Some(format!(
+        "{}{instance}.service",
+        facts["unit"].as_str().unwrap_or("nekoserver-add@")
+    ))
+}
+/// "Add" on the Add apps page (the PIN is already checked): setup for one app or extra,
+/// started as a background service. Refused when the page's list says it can't be on this
+/// PC, while an upgrade or an unfinished app update is at work, and with a drive away
+/// (setup needs them all). Another add, a drives job or a drive move holds the operation
+/// lock, and app changes wait for it (apps_held).
+fn start_add(config: &Path, request: &Value) -> Value {
+    let item = request["item"].as_str().unwrap_or("");
+    let Some(unit) = add_unit(item, request["option"] == true) else {
+        return refuse("E42", "That can't be added from the dashboard");
+    };
+    let cfg = common::json(config, 2_000_000);
+    let listed = cfg["add_apps"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == item));
+    if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
+        return refuse("E42", &format!("It can't be added on this server: {why}"));
+    }
+    if Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists() {
+        return refuse("E47", "A NekoServer upgrade is at work; add it once the upgrade has finished. Nothing was changed.");
+    }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+    }
+    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+        return refuse("E47", &format!("The {drive} is not connected, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
+    }
+    let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
+    match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+        (0, _) => json!({"ok": true, "message": format!("Adding {title}. It goes on if you close this page; the Add apps page shows how far it is.")}),
+        _ => refuse("E47", "That could not be started. Is setup, an upgrade or a backup running? Try again when it has finished."),
     }
 }
 /// The drive the upgrade needs that is not connected, as the page names it, if any. The
@@ -2712,6 +2770,71 @@ mod tests {
         assert!(gate.allowed(&json!({"token": token})));
         assert!(!gate.allowed(&json!({"token": "guess"})));
         assert!(gate.allowed(&json!({"local": true})));
+    }
+
+    #[test]
+    fn the_add_service_is_named_only_from_the_items_shared_json_lists() {
+        assert_eq!(
+            add_unit("media_music", false).as_deref(),
+            Some("nekoserver-add@media_music.service")
+        );
+        // The tick of an item that has one names its choice; of one that has none, nothing.
+        assert_eq!(
+            add_unit("media_music", true).as_deref(),
+            Some("nekoserver-add@media_music:downloads.service")
+        );
+        assert_eq!(
+            add_unit("tv", true).as_deref(),
+            Some("nekoserver-add@tv:big_picture.service")
+        );
+        assert_eq!(
+            add_unit("family_nest", true).as_deref(),
+            Some("nekoserver-add@family_nest.service")
+        );
+        // Anything else is refused: free text, another unit's name, a part added elsewhere.
+        for item in [
+            "",
+            "Media_Music",
+            "media_music ",
+            "media_music:downloads",
+            "media_music.service",
+            "../tv",
+            "tv;reboot",
+            "download_vpn",
+            "notifications",
+            "network_storage",
+        ] {
+            assert_eq!(add_unit(item, true), None, "{item}");
+        }
+        let start = start_add(
+            Path::new("/nonexistent/settings.json"),
+            &json!({"item": "nope"}),
+        );
+        assert_eq!(start["error"], "E42");
+    }
+
+    #[test]
+    fn adding_an_app_needs_the_pin_even_on_the_server() {
+        let board = fans::tests::Board::new("add-pin");
+        let add = json!({"op": "app_add", "item": "media_music", "local": true});
+        let none = service(&board, None, 1);
+        let refused = answer(&none, &add);
+        assert_eq!(refused["error"], "E43");
+        assert!(refused["message"].as_str().unwrap().contains("need a PIN"));
+        let s = service(&board, Some("2468"), 1);
+        assert_eq!(answer(&s, &add)["error"], "E43");
+        let token = answer(&s, &json!({"op": "unlock", "pin": "2468"}))["token"].clone();
+        let mut unlocked = add.clone();
+        unlocked["token"] = token;
+        // Unlocked: the request reaches the app checks (no settings here, so they're off).
+        assert!(answer(&s, &unlocked)["message"]
+            .as_str()
+            .unwrap()
+            .contains("switched off"));
+        assert!(
+            CHANGES_APPS.contains(&"app_add"),
+            "waits for a drives job or another add"
+        );
     }
 
     #[test]
