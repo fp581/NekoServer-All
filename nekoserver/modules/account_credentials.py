@@ -44,14 +44,42 @@ def run(ctx):
     apps = account_store.selected(ctx.config, plan)
     if not apps:
         apps = account_store.selected(ctx.config, ('media', 'photos', 'nextcloud'))
-    missing = set(apps) - account_store.load(ctx.config)['apps'].keys()
-    if missing and not sys.stdin.isatty():
+    saved = account_store.load(ctx.config)['apps']
+    missing = set(apps) - saved.keys()
+    unattended = bool(missing) and not sys.stdin.isatty()
+    if unattended:
+        waiting = without_you(ctx.config, sorted(missing), first=not saved)
+        if waiting:
+            return waiting
+    if 'navidrome' in missing and navidrome_is_new(ctx.config):
+        administrator_is_your_music_login(ctx)
+    with lock(ctx.config):
+        if unattended:
+            account_store.made_for_you(ctx.config, sorted(missing), output=ctx.log)
+        else:
+            account_store.collect(ctx.config, apps, allow_corrections=sys.stdin.isatty())
+    ctx.log('Account choices saved under the private SSD secrets/accounts directory')
+
+
+def without_you(config, missing, first):
+    """Setup runs without a keyboard (an app added from the dashboard's Add apps page) and
+    these apps have no login yet: None when each one can be given a strong login made for
+    it, as "Create strong passwords for me" makes them, or the step's needs_setup result.
+    A first installation chooses how logins are made at a terminal, and an app that has
+    data already needs the login it knows, which only a person can give."""
+    if first:
         return {
             'status': 'needs_setup',
             'reason': 'Run  sudo bash install.sh  in a terminal window to choose each app\'s login and password',
         }
-    if 'navidrome' in missing and navidrome_is_new(ctx.config):
-        administrator_is_your_music_login(ctx)
-    with lock(ctx.config):
-        account_store.collect(ctx.config, apps, allow_corrections=sys.stdin.isatty())
-    ctx.log('Account choices saved under the private SSD secrets/accounts directory')
+    known = sorted({account_store.APPS[app][0] for app in missing if not account_store.fresh(config, app)})
+    if known:
+        return {
+            'status': 'needs_setup',
+            'reason': ' and '.join(known)
+            + ' already '
+            + ('has' if len(known) == 1 else 'have')
+            + ' data of its own, so setup needs the login it knows. Run  sudo bash install.sh  in a terminal '
+            'window on the server and type it in',
+        }
+    return None
