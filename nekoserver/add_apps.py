@@ -217,7 +217,29 @@ def switch_on(config, item, choice=None):
         explanations.set_extra(config, explanations.FINDING_SWITCH[extra['key']], bool(choice))
     elif which == 'big_picture':
         config.setdefault('tv', {})['big_picture'] = bool(choice)
+    with_its_apps(config, item, downloads=bool(choice) if which == 'downloads' else bool(extra.get('under')))
     return config
+
+
+def with_its_apps(config, item, downloads):
+    """A media item's apps put on the settings' own list of apps ("services" under "media"),
+    when the settings have one: that list wins over the switches, so an app left off it
+    would not be set up, whatever the switch says. Nothing else on the list changes."""
+    media = config.get('media')
+    if not isinstance(media, dict) or not isinstance(media.get('services'), list):
+        return
+    from modules.media import SERVICES
+
+    extra = explanations.EXTRA_BY_ID[item]
+    card = explanations.EXTRA_BY_ID[extra['under']] if extra.get('under') else extra
+    key = card.get('key')
+    if key not in FINDING:
+        return
+    finding = FINDING[key]
+    wanted = {app for app, groups in APP_GROUPS.items() if key in groups and (downloads or finding not in groups)}
+    if downloads:
+        wanted |= {app for app, groups in APP_GROUPS.items() if 'downloads' in groups}
+    media['services'] = [app for app in SERVICES if app in media['services'] or app in wanted]
 
 
 def save_switch(paths, item, choice, out=print):
@@ -379,11 +401,29 @@ def outcome(item, plan, states, config, ran, before=None):
         lines.append(f'Its login is kept with your other app logins. To see it, run on the server:  {command}')
     if item in ('media_movies', 'movies_downloads') and streaming_key_needed(config):
         lines.append("To stream films you don't have, paste your TMDB key on the card on Your apps that asks for it.")
+    missing = not_set_up(item, config)
+    if missing and not failed:
+        # Every step ended well, but the item's own apps are not there: it was not added.
+        lines.insert(0, f'{name} was not set up: {", ".join(missing)} did not get a Compose file. Run setup again.')
+        failed = True
     if failed:
         return 'fail', lines, links
     if waiting:
         return 'needs_you', lines, links
     return 'pass', [f'{name} is added.', *lines], links
+
+
+def not_set_up(item, config):
+    """The item's apps that setup did not set up (no Compose file of theirs on the app SSD,
+    as the collector checks): a pass is only said for what is really there."""
+    data = config.get('data_mount')
+    if not isinstance(data, str) or not data:
+        return []
+    return [
+        app
+        for app in item_apps(explanations.EXTRA_BY_ID[item])
+        if not (Path(data) / 'compose' / app / 'compose.yaml').exists()
+    ]
 
 
 def streaming_key_needed(config):

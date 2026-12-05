@@ -4,6 +4,7 @@ the profile the server is set up with, and nothing the add runs waits for a keyb
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -176,7 +177,11 @@ class StepsTests(unittest.TestCase):
                 self.assertTrue({'gateway_lan', 'app_backup', 'dashboard'} <= set(steps), item)
 
     def test_what_came_of_the_add_is_said_in_plain_words(self):
-        config = {**shipped(), 'data_mount': '/srv/nekoserver'}
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        (Path(folder) / 'compose/nextcloud').mkdir(parents=True)
+        (Path(folder) / 'compose/nextcloud/compose.yaml').write_text('services: {}\n')
+        config = {**shipped(), 'data_mount': folder}
         _, plan = add_apps.profile_for(config, 'tv', self.modules)
         done = {step: {'status': 'success'} for step in plan}
         status, said, _ = add_apps.outcome('tv', plan, done, config, True)
@@ -204,6 +209,51 @@ class StepsTests(unittest.TestCase):
         status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
         self.assertEqual(status, 'fail')
         self.assertIn('Another NekoServer installation is active', said[0])
+
+    def test_a_pass_is_said_only_when_the_apps_are_really_set_up(self):
+        # Every step ended well, but Navidrome got no Compose file: the add did not happen.
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        config = {**shipped(), 'data_mount': folder}
+        _, plan = add_apps.profile_for(config, 'tv', self.modules)
+        done = {step: {'status': 'success'} for step in plan}
+        status, said, _ = add_apps.outcome('media_music', plan, done, config, True)
+        self.assertEqual(status, 'fail')
+        self.assertIn('navidrome', said[0])
+        (Path(folder) / 'compose/navidrome').mkdir(parents=True)
+        (Path(folder) / 'compose/navidrome/compose.yaml').write_text('services: {}\n')
+        self.assertEqual(add_apps.outcome('media_music', plan, done, config, True)[0], 'pass')
+
+
+class OwnAppListTests(unittest.TestCase):
+    """Settings with their own list of apps ("services" under "media") get the added item's
+    apps on it: that list wins over the switches."""
+
+    def test_music_with_downloads_puts_its_apps_on_the_list(self):
+        config = shipped()
+        config['media']['services'] = ['qbittorrent']
+        add_apps.switch_on(config, 'media_music', True)
+        self.assertEqual(config['media']['services'], ['navidrome', 'lidarr', 'prowlarr', 'qbittorrent'])
+
+    def test_music_alone_adds_navidrome_only(self):
+        config = shipped()
+        config['media']['services'] = ['qbittorrent']
+        add_apps.switch_on(config, 'media_music', False)
+        self.assertEqual(config['media']['services'], ['navidrome', 'qbittorrent'])
+
+    def test_the_downloads_part_adds_its_finder_and_the_download_apps(self):
+        config = shipped()
+        config['media']['services'] = ['jellyfin']
+        add_apps.switch_on(config, 'movies_downloads')
+        self.assertEqual(
+            config['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+        )
+
+    def test_settings_without_a_list_get_none(self):
+        config = shipped()
+        config['media'].pop('services', None)
+        add_apps.switch_on(config, 'media_music', True)
+        self.assertNotIn('services', config['media'])
 
 
 class AddRunTests(unittest.TestCase):
