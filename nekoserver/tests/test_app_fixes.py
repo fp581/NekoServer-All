@@ -442,6 +442,13 @@ class QbitAutomaticModeTests(unittest.TestCase):
         self.assertFalse(any('automatic mode' in line for line in said))
 
 
+def onboarding_services():
+    """The apps run_onboarding's settings have (only Sonarr's list), as the step sees them."""
+    from neko_common import media_services
+
+    return media_services({'media': {'services': ['sonarr']}})
+
+
 class OnboardingReasonTests(unittest.TestCase):
     def run_onboarding(self, d, code, checks, previous=None, connecting=None):
         """`code`: what the connecting program ends with; `connecting`: what it ends with
@@ -451,7 +458,7 @@ class OnboardingReasonTests(unittest.TestCase):
         release = Path(d) / 'installer/releases' / ('v' + onboarding.VERSION)
         release.mkdir(parents=True)
         (release / 'onboard.py').write_text('')
-        (Path(d) / 'reports').mkdir()
+        (Path(d) / 'reports').mkdir(exist_ok=True)
         (Path(d) / 'reports/onboarding.json').write_text(json.dumps({'checks': checks}))
         logs, commands = [], []
 
@@ -509,10 +516,30 @@ class OnboardingReasonTests(unittest.TestCase):
             left = self.run_onboarding(d, 0, checks, unfinished, connecting=1)
         self.assertEqual(left['status'], 'needs_setup')
         self.assertIn('retry this step', left['reason'])
-        # Finished before: the check is enough, nothing is connected again.
+        # Finished before, with these very apps: the check is enough, nothing is connected again.
+        finished = {'onboarding': {'status': 'success'}}
         with tempfile.TemporaryDirectory() as d:
-            self.assertIsNone(self.run_onboarding(d, 0, checks, {'onboarding': {'status': 'success'}}))
+            self.remember(d, onboarding_services())
+            self.assertIsNone(self.run_onboarding(d, 0, checks, finished))
         self.assertFalse(any('--configure' in cmd for cmd in self.commands))
+        # Finished before, but an app was added since (or no record says which): connected again.
+        for known in (['qbittorrent'], None):
+            with self.subTest(known=known), tempfile.TemporaryDirectory() as d:
+                if known is not None:
+                    self.remember(d, known)
+                self.assertIsNone(self.run_onboarding(d, 0, checks, finished))
+                self.assertTrue(any('--configure' in cmd for cmd in self.commands))
+                # Then the apps connected are recorded, so the next run needs only the check.
+                self.assertEqual(
+                    json.loads((Path(d) / 'reports/connected-apps.json').read_text())['apps'],
+                    sorted(onboarding_services()),
+                )
+
+    @staticmethod
+    def remember(folder, apps):
+        """A record of the apps an earlier connecting run connected."""
+        (Path(folder) / 'reports').mkdir(parents=True, exist_ok=True)
+        (Path(folder) / 'reports/connected-apps.json').write_text(json.dumps({'apps': apps}))
 
     def test_without_a_terminal_the_download_sources_are_set_up_too(self):
         """Without a terminal (as in an upgrade) the download sources are set up too, so
