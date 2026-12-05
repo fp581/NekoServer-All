@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.5
+
+The fifth release candidate: the Add apps page, streaming in Jellyfin fixed end to end, and the fixes the rc.3 and rc.4 soak found.
+
 - **Fedora and RHEL: the System tab says whether a restart is needed.** It asks `dnf needs-restarting -r` (setup installs dnf5-plugins on Fedora, dnf-plugins-core on RHEL), and without it compares the installed kernels with the running one, instead of saying "not known".
 - **Fedora and RHEL: each waiting update shows the version it replaces.** `dnf check-update` names only the new version, so the installed ones are asked of rpm in one call; a new package still shows none.
 - **The dashboard can keep the download VPN's file.** Giving the file on the Apps page failed with "Read-only file system": the control service may write only to listed folders, and the VPN's was not one. Setup now makes and lists that one folder when the download apps are on.
