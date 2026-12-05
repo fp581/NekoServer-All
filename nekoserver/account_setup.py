@@ -769,34 +769,60 @@ def provision(config, apps, output=print, client_factory=Client):
             pending.append(app)
             continue
         output(store.APPS[app][0] + ': checking account setup')
-        client = client_factory('navidrome' if app == 'navidrome_listener' else app)
-        opened = []  # other clients the step opens, closed with this one
-        try:
-            verify_project(config, app)
-            wait(
-                'navidrome' if app == 'navidrome_listener' else app,
-                client,
-                config.get('accounts', {}).get('wait_seconds', 180),
-            )
-            store.update(config, app, state='started')
-            note = account_step(config, app, client, entry, client_factory, opened)
-            store.update(config, app, state='verified', allow_create=False)
-            output(store.APPS[app][0] + ': ' + (note or 'verified'))
-        except (
-            RuntimeError,
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            AttributeError,
-            subprocess.SubprocessError,
-        ) as exc:
+        for attempt in range(1, TRIES + 1):
+            exc = one_check(config, app, entry, output, client_factory)
+            if exc is None:
+                break
+            if attempt < TRIES and stopped_answering(exc):
+                # The app answered, then stopped part-way (it restarted: an upgrade or a
+                # plugin's settings can restart it). The step changed nothing, so it is
+                # waited for again and tried once more.
+                output(f'{store.APPS[app][0]}: it stopped answering part-way through; waiting for it and trying again')
+                continue
             not_verified(config, app, entry, exc, output, pending)
-        finally:
-            client.close()
-            for other in opened:
-                other.close()
+            break
     return pending
+
+
+# How many times one app's step is tried when the app stops answering part-way through.
+TRIES = 3
+
+
+def stopped_answering(exc):
+    """The app gave no answer, or its "not ready" (502, 503), in the middle of its step."""
+    return isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+
+
+def one_check(config, app, entry, output, client_factory):
+    """One try of an app's account step: None when it is verified, else what went wrong."""
+    client = client_factory('navidrome' if app == 'navidrome_listener' else app)
+    opened = []  # other clients the step opens, closed with this one
+    try:
+        verify_project(config, app)
+        wait(
+            'navidrome' if app == 'navidrome_listener' else app,
+            client,
+            config.get('accounts', {}).get('wait_seconds', 180),
+        )
+        store.update(config, app, state='started')
+        note = account_step(config, app, client, entry, client_factory, opened)
+        store.update(config, app, state='verified', allow_create=False)
+        output(store.APPS[app][0] + ': ' + (note or 'verified'))
+        return None
+    except (
+        RuntimeError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        return exc
+    finally:
+        client.close()
+        for other in opened:
+            other.close()
 
 
 def account_step(config, app, client, entry, client_factory, opened):
@@ -839,7 +865,7 @@ def not_verified(config, app, entry, exc, output, pending):
     # own "not ready" while it restarts) refused nothing either: said as that, and tried
     # again, never "has an account of its own": on a slow drive every app's step can time
     # out, and the person must not be told to re-type a login that is right.
-    silent = isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+    silent = stopped_answering(exc)
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')

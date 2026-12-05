@@ -933,6 +933,74 @@ class AccountSetupReasonTests(unittest.TestCase):
         self.assertIn('(HTTP 503)', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
+    def test_an_app_that_restarts_part_way_through_is_waited_for_and_tried_again(self):
+        """Jellyfin answered, then restarted in the middle of its step (an upgrade restarts
+        it): it is waited for again and tried again, not left "needs setup"."""
+        import account_setup
+
+        class Client:
+            def __init__(self):
+                self.headers = {}
+
+            def close(self):
+                pass
+
+        entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
+        answers = iter([account_setup.HTTPFailure(0), 'verified again'])
+
+        def step(*args, **kwargs):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return None
+
+        logged, waited = [], []
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=entry),
+            mock.patch.object(account_setup.store, 'update'),
+            mock.patch.object(account_setup, 'verify_project'),
+            mock.patch.object(account_setup, 'wait', side_effect=lambda *a: waited.append(a[0])),
+            mock.patch.object(account_setup, 'account_step', side_effect=step),
+        ):
+            pending = account_setup.provision(
+                {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
+            )
+        self.assertEqual(pending, [])
+        self.assertEqual(waited, ['jellyfin', 'jellyfin'])  # waited for before each try
+        self.assertTrue(any('waiting for it and trying again' in line for line in logged))
+        self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+
+    def test_a_refused_login_is_not_tried_again(self):
+        """A wrong password is an answer, not a restart: it is said at once, tried only once."""
+        import account_setup
+
+        class Client:
+            def __init__(self):
+                self.headers = {}
+
+            def close(self):
+                pass
+
+        entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
+        tries = []
+
+        def step(*args, **kwargs):
+            tries.append(1)
+            raise account_setup.HTTPFailure(401)
+
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=entry),
+            mock.patch.object(account_setup.store, 'update'),
+            mock.patch.object(account_setup, 'verify_project'),
+            mock.patch.object(account_setup, 'wait'),
+            mock.patch.object(account_setup, 'account_step', side_effect=step),
+        ):
+            pending = account_setup.provision(
+                {'data_mount': '/srv/x'}, ['jellyfin'], output=lambda line: None, client_factory=lambda app: Client()
+            )
+        self.assertEqual(pending, ['jellyfin'])
+        self.assertEqual(len(tries), 1)
+
     def test_a_reply_of_another_shape_is_not_verified_and_said_in_words(self):
         import account_setup
 
