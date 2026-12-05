@@ -4,6 +4,13 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.6
+
+A fix for upgrading to rc.5, found by the soak on the Fedora test server.
+
+### Fixed
+- **An app that restarts in the middle of its login check is waited for and checked again.** During an upgrade Jellyfin can restart while setup checks its login; the check gave up at once, so the upgrade counted the step as lost and put the previous release back. It now waits for the app and tries again, up to three times. A wrong password is still said at once.
+
 ## v2.0.0-rc.5
 
 The fifth release candidate: the Add apps page, streaming in Jellyfin fixed end to end, and the fixes the rc.3 and rc.4 soak found.
