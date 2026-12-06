@@ -1100,6 +1100,8 @@ pub struct Options {
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
 }
+/// The tests' starting point; the control service builds its Options in full.
+#[cfg(test)]
 impl Default for Options {
     fn default() -> Self {
         Options {
