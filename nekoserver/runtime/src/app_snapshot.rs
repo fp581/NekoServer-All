@@ -625,7 +625,9 @@ fn app_container(name: &str, data: &Path, library_drives: &[&Path]) -> Result<Va
         || v["State"]["Paused"] == true
         || v["State"]["Restarting"] == true
     {
-        return Err(Error::new("Application state unsupported"));
+        return Err(Error::new(
+            "Application is restarting or paused, or not the container setup made",
+        ));
     }
     let expected = data.join("appdata").join(name);
     let mounts = v["Mounts"]
@@ -682,20 +684,30 @@ fn stop_cleanly(running: &[Value], containers: &[Value]) -> Result<()> {
     // 30 seconds, and an app killed at the limit (exit 137) fails the night's whole backup.
     // A killed app is still refused below: never a copy of a half write.
     for row in running {
-        docker(&["stop", "--time", "120", row["id"].as_str().unwrap()])?;
+        let stopped = docker(&["stop", "--time", "120", row["id"].as_str().unwrap()]);
+        named(row["service"].as_str().unwrap_or(""), stopped)?;
     }
     for row in containers {
-        let v = inspect(row["id"].as_str().unwrap())?;
+        let app = row["service"].as_str().unwrap_or("");
+        let v = named(app, inspect(row["id"].as_str().unwrap()))?;
         if v["State"]["Running"] == true {
-            return Err(Error::new("Application writer still running"));
+            return named(app, Err(Error::new("Application writer still running")));
         }
         if row["was_running"] == true
             && (v["State"]["ExitCode"] == 137 || v["State"]["OOMKilled"] == true)
         {
-            return Err(Error::new("Application did not shut down cleanly"));
+            return named(
+                app,
+                Err(Error::new("Application did not shut down cleanly")),
+            );
         }
     }
     Ok(())
+}
+/// `result`, with the app it is about named before its error, so the dashboard says
+/// which app to look at.
+fn named<T>(app: &str, result: Result<T>) -> Result<T> {
+    result.map_err(|e| Error::new(&format!("{app}: {e}")))
 }
 /// Every listed file copied into the snapshot's payload, with its checksum recorded.
 fn copy_listed(files: &mut [Value], data: &Path, payload: &Path) -> Result<()> {
@@ -722,7 +734,7 @@ fn snapshot(
     let library_drives = library_drives(cfgpath, data, media);
     let library_drives: Vec<&Path> = library_drives.iter().map(PathBuf::as_path).collect();
     for name in names {
-        let row = app_container(name, data, &library_drives)?;
+        let row = named(name, app_container(name, data, &library_drives))?;
         if row["was_running"] == true {
             running.push(row.clone());
         }
@@ -869,6 +881,15 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "x"
+        );
+    }
+    /// An app that stops the night's backup is named, so the person knows which to look at.
+    #[test]
+    fn an_app_that_stops_the_night_is_named() {
+        let row = json!({"id": "not-a-container", "service": "sonarr", "was_running": false});
+        assert_eq!(
+            stop_cleanly(&[], &[row]).unwrap_err().to_string(),
+            "sonarr: Invalid container identity"
         );
     }
     #[test]
