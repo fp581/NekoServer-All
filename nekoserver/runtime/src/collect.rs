@@ -4316,7 +4316,8 @@ fn unwritable(result: &mut Value, why: &str) {
 }
 
 /// How far an upgrade at work is, for the bar on the Updates page's NekoServer tab: the
-/// stage upgrade.py's record is at, its release, and while the runtime is got ready, what
+/// stage upgrade.py's record is at, its release, the folder of the release it puts back
+/// when it fails, and while the runtime is got ready, what
 /// runtime/build.py (or the download of the release's own build) last said: the crates
 /// compiled of those to compile. Null when no upgrade is at work. What the runtime said
 /// before this upgrade started (an earlier build) is left out.
@@ -4331,6 +4332,7 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
     json!({
         "phase": phase,
         "to": saved["to"],
+        "previous": saved["previous"],
         "runtime": if fresh { json!({
             "state": runtime["runtime"],
             "source": runtime["source"],
@@ -4874,7 +4876,7 @@ mod upgrade_progress_tests {
         assert_eq!(upgrade_progress(&journal, &progress), Value::Null);
         fs::write(
             &journal,
-            r#"{"phase":"installing","to":"v1.2.9","started_at":100}"#,
+            r#"{"phase":"installing","to":"v1.2.9","previous":"/srv/v1.2.8","started_at":100}"#,
         )
         .unwrap();
         // An earlier build's word is not this upgrade's.
@@ -4890,6 +4892,7 @@ mod upgrade_progress_tests {
         let shown = upgrade_progress(&journal, &progress);
         assert_eq!(shown["phase"], "installing");
         assert_eq!(shown["to"], "v1.2.9");
+        assert_eq!(shown["previous"], "/srv/v1.2.8");
         assert_eq!(shown["runtime"]["state"], "building");
         assert_eq!(shown["runtime"]["crates_done"], 40);
         assert_eq!(shown["runtime"]["crates_total"], 160);

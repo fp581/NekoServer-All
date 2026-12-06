@@ -1248,7 +1248,8 @@ class CatCompanionTests(unittest.TestCase):
 
     def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
         def reading(phase):
-            release = {'upgrading': True, 'upgrade_progress': {'phase': phase, 'to': 'v9.0.0'}}
+            progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0'}
+            release = {'upgrading': True, 'upgrade_progress': progress}
             return status(nekoserver_release=release, backups=[])
 
         going_back, back_failed = page(
@@ -1256,7 +1257,7 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('An upgrade is at work', going_back)
         self.assertNotIn('An upgrade is at work', back_failed)
-        self.assertIn('sudo bash install.sh', back_failed)
+        self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(

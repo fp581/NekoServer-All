@@ -7547,13 +7547,16 @@ function nekoserverTab(s) {
   nodes.push(betaChoice(r));
   const sources = recommendedSourcesCard(s);
   if (sources) nodes.push(sources);
-  if (text(object(r.upgrade_progress).phase) === 'back_failed') {
+  const upgrade = object(r.upgrade_progress);
+  if (text(upgrade.phase) === 'back_failed') {
     // The upgrade's record stays until a person runs setup: nothing is at work.
     nodes.push(
       el(
         'p',
         'callout',
-        'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in the folder the last upgrade above names. App updates and the monthly check wait until then.'
+        'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in ' +
+          text(upgrade.previous, 'the previous release’s folder') +
+          '. App updates and the monthly check wait until then.'
       )
     );
   } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
