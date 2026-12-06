@@ -215,6 +215,14 @@ pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many
     let words = if n == N::from(1) { one } else { many };
     format!("{n} {words}")
 }
+/// The first `n` of `items` joined with ", ", and " and M more" for the rest.
+pub fn first_few(items: &[String], n: usize) -> String {
+    let mut shown = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
+    if items.len() > n {
+        shown += &format!(" and {} more", items.len() - n);
+    }
+    shown
+}
 /// `result`, with a later failure (unmounting, writing the report) added after its own
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
@@ -1952,6 +1960,21 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod first_few_tests {
+    use super::first_few;
+
+    /// The "a, b and 3 more" wording of backups, the host snapshot and the card checks.
+    #[test]
+    fn first_few_names_some_and_counts_the_rest() {
+        let names = |n: usize| (1..=n).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        assert_eq!(first_few(&[], 3), "");
+        assert_eq!(first_few(&names(1), 3), "f1");
+        assert_eq!(first_few(&names(3), 3), "f1, f2, f3");
+        assert_eq!(first_few(&names(5), 3), "f1, f2, f3 and 2 more");
+    }
+}
+
 #[cfg(test)]
 mod room_tests {
     use super::{free_bytes, room};

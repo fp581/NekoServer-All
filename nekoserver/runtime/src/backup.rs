@@ -386,15 +386,7 @@ fn path_fits(target: &Path) -> bool {
 /// What the job says about files left out by `path_fits` (`what`: "photo or video",
 /// "photos and videos"), with the grammar right for a single file.
 fn too_long_said((one, many): (&str, &str), files: &[String]) -> String {
-    let mut shown = files
-        .iter()
-        .take(10)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if files.len() > 10 {
-        shown += &format!(" and {} more", files.len() - 10);
-    }
+    let shown = common::first_few(files, 10);
     let (were, folders, they, them) = if files.len() == 1 {
         ("was", "the folder it is in has", "its", "it")
     } else {
@@ -810,13 +802,7 @@ impl Integrity {
     }
     /// What was found, without the advice (several trees' findings share one).
     fn findings(&self, what: &str) -> Option<String> {
-        let list = |rows: &Vec<String>| {
-            let mut text = rows.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
-            if rows.len() > 10 {
-                text += &format!(" and {} more", rows.len() - 10);
-            }
-            text
-        };
+        let list = |rows: &Vec<String>| common::first_few(rows, 10);
         let mut parts = vec![];
         if !self.damaged.is_empty() {
             parts.push(format!(
@@ -2329,15 +2315,7 @@ fn no_room_for(size: u64, free: u128) -> bool {
 }
 /// What the job says about the files in `files` that the USB drive has no room for.
 fn no_room_said(files: &[String], free: Option<u128>) -> String {
-    let mut shown = files
-        .iter()
-        .take(10)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if files.len() > 10 {
-        shown += &format!(" and {} more", files.len() - 10);
-    }
+    let shown = common::first_few(files, 10);
     let left = free.map_or(String::new(), |bytes| {
         if bytes < 1_000_000_000 {
             format!(" ({} MB is free there)", bytes / 1_000_000)
