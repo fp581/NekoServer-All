@@ -122,11 +122,22 @@ class SignInTests(unittest.TestCase):
         with mock.patch.object(account_setup, 'signs_in', side_effect=RuntimeError('the app did not accept it')):
             self.assertEqual(self.signin(), self.tool.REFUSED)
         self.assertIn('jellyfin: the saved login was not accepted (the app did not accept it)', self.said)
+        # An app slow or restarting at that moment has refused nothing: it is "not checked".
+        for failure in (
+            account_setup.NotAnswering(0, 60),
+            account_setup.NotRunning('not running'),
+            account_setup.HTTPFailure(503),
+        ):
+            with self.subTest(failure=failure), mock.patch.object(account_setup, 'signs_in', side_effect=failure):
+                self.assertEqual(self.signin(), self.tool.NOT_CHECKED)
+        with mock.patch.object(account_setup, 'signs_in', side_effect=account_setup.HTTPFailure(401)):
+            self.assertEqual(self.signin(), self.tool.REFUSED)
         self.assertEqual(self.signin('not-an-app'), self.tool.NO_LOGIN)
         # The exit codes are the ones the runtime reads (maintenance.rs signs_in).
         source = (ROOT / 'runtime/src/maintenance.rs').read_text()
-        self.assertIn('0 => Some(true),', source)
-        self.assertIn('1 => {', source)
+        self.assertIn('0 => Signin::Yes,', source)
+        self.assertIn('1 => Signin::Refused,', source)
+        self.assertIn('4 => Signin::NotChecked,', source)
 
     def test_it_never_makes_or_resets_an_account(self):
         entry = {'username': 'admin', 'password': 'pw', 'allow_create': True, 'state': 'verified'}

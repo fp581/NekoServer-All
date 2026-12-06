@@ -4893,9 +4893,31 @@ fn images_here(model: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// What `account-setup.py signin` answered, by its exit code.
+#[derive(Debug, PartialEq)]
+enum Signin {
+    Yes,
+    Refused,
+    /// The app is not running, gave no answer in time, or said "not ready" while it
+    /// restarts: that says nothing about its login, so it is asked again.
+    NotChecked,
+    /// No saved login to try, or the tool could not run.
+    Unknown,
+}
+fn signin_answer(code: i32) -> Signin {
+    match code {
+        0 => Signin::Yes,
+        1 => Signin::Refused,
+        4 => Signin::NotChecked,
+        _ => Signin::Unknown,
+    }
+}
+/// How many times an app that could not be checked is asked, a minute apart.
+const SIGNIN_TRIES: u32 = 3;
 /// Whether `app` takes its saved login (account-setup.py signin, of this release): Some
-/// answer, or None when there is no saved login to try (accounts off, or none for it)
-/// or the tool is not there. Read-only: nothing is made or changed in the app.
+/// answer, or None when there is no saved login to try (accounts off, or none for it),
+/// the tool is not there, or the app could not be checked on any try. Read-only:
+/// nothing is made or changed in the app.
 fn signs_in(data: &Path, app: &str) -> Option<bool> {
     let release = data.join(format!("installer/releases/v{VERSION}"));
     let tool = release.join("account-setup.py");
@@ -4903,33 +4925,40 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
     if !tool.is_file() || !settings.is_file() {
         return None;
     }
-    let (code, said) = common::probe(
-        &[
-            "python3",
-            // No environment or user packages; the tool's own folder holds its modules.
-            "-Es",
-            &tool.to_string_lossy(),
-            "signin",
-            app,
-            "--config",
-            &settings.to_string_lossy(),
-        ],
-        300,
-    );
-    match code {
-        0 => Some(true),
-        1 => {
-            println!(
-                "{app}: {}",
-                said.trim()
-                    .lines()
-                    .last()
-                    .unwrap_or("the saved login was refused")
-            );
-            Some(false)
+    for attempt in 1..=SIGNIN_TRIES {
+        let (code, said) = common::probe(
+            &[
+                "python3",
+                // No environment or user packages; the tool's own folder holds its modules.
+                "-Es",
+                &tool.to_string_lossy(),
+                "signin",
+                app,
+                "--config",
+                &settings.to_string_lossy(),
+            ],
+            300,
+        );
+        let last = said.trim().lines().last().unwrap_or("").to_string();
+        match signin_answer(code) {
+            Signin::Yes => return Some(true),
+            Signin::Refused => {
+                let why = if last.is_empty() {
+                    "the saved login was refused"
+                } else {
+                    &last
+                };
+                println!("{app}: {why}");
+                return Some(false);
+            }
+            Signin::NotChecked if attempt < SIGNIN_TRIES => {
+                println!("{app}: {last}; asking again in a minute");
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            Signin::NotChecked | Signin::Unknown => return None,
         }
-        _ => None,
     }
+    None
 }
 /// After an update: the app took its saved login before it, so it must take it now.
 fn signed_in_again(data: &Path, app: &str) -> Result<()> {
@@ -6785,6 +6814,16 @@ pub(crate) mod tests {
         let room = &source[source.find("fn room(").unwrap()..];
         assert!(room.contains("prune_updates(data, media, &names[0], None)?"));
         assert!(room.contains("&& audit {\n            have = make_room("));
+    }
+    #[test]
+    fn an_app_that_could_not_be_checked_has_not_refused_its_login() {
+        // account-setup.py signin's exit codes: a slow or restarting app (4) is asked
+        // again, never taken for a refused login, which would undo a good update.
+        assert_eq!(signin_answer(0), Signin::Yes);
+        assert_eq!(signin_answer(1), Signin::Refused);
+        assert_eq!(signin_answer(4), Signin::NotChecked);
+        assert_eq!(signin_answer(3), Signin::Unknown);
+        assert_eq!(signin_answer(-1), Signin::Unknown);
     }
     #[test]
     fn the_next_night_retry_is_kept_across_a_restart() {
