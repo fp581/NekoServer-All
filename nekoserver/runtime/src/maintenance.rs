@@ -1704,10 +1704,11 @@ impl Probe<'_> {
                 host,
             );
         }
+        let publisher = publishing_service(&load(self.file)?, self.name, self.service);
         let binding = compose(
             self.file,
             self.project,
-            &["port", self.service, &port.to_string()],
+            &["port", publisher, &port.to_string()],
         )?;
         let published = binding
             .trim()
@@ -1823,6 +1824,15 @@ fn health(
             }
         }
         thread::sleep(Duration::from_secs(5));
+    }
+}
+/// The Compose service that publishes the app's page: the VPN container for qBittorrent
+/// in the VPN's network (it publishes nothing itself), otherwise the app's own service.
+fn publishing_service<'a>(model: &Value, name: &str, service: &'a str) -> &'a str {
+    if behind_vpn(name, service, &model["services"][service]) {
+        vpn("service")
+    } else {
+        service
     }
 }
 /// The Compose service that is app `name` itself (Immich's server, beside its database).
@@ -9869,6 +9879,28 @@ mod vpn_compose {
             json!([{"host_ip": "127.0.0.1", "target": 8080, "published": "8080"}]),
         );
         assert!(checked(&plain, "qbittorrent").is_ok());
+    }
+
+    #[test]
+    fn qbittorrent_behind_the_download_vpn_is_asked_at_the_vpns_port() {
+        let model = behind_vpn_model();
+        assert_eq!(
+            publishing_service(&model, "qbittorrent", "qbittorrent"),
+            "gluetun"
+        );
+        let mut plain = model.clone();
+        plain["services"]["qbittorrent"]
+            .as_object_mut()
+            .unwrap()
+            .remove("network_mode");
+        assert_eq!(
+            publishing_service(&plain, "qbittorrent", "qbittorrent"),
+            "qbittorrent"
+        );
+        assert_eq!(
+            publishing_service(&model, "immich", "immich-server"),
+            "immich-server"
+        );
     }
 
     #[test]
