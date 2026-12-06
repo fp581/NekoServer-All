@@ -59,6 +59,8 @@ UNIT = FACTS['unit']
 LOCK_SECONDS = 600
 # The longest an add may take: setup's own longest run, as for an upgrade.
 LONGEST = 6 * 3600
+# Why an add can't start while another one holds the operation lock.
+BUSY_OPERATION = 'Another app is being added, or a drive move (migrate.py) or an upgrade is at work'
 
 # The steps whose result is the item's own: what the page says came of the add. An app is
 # also given its addresses, its backup and its tile on the dashboard (CONNECTING).
@@ -304,6 +306,17 @@ def write_report(config, row):
     upgrade.keep_report(report_path(config), row)
 
 
+def add_in_progress(config):
+    """True when the add report says another add is running."""
+    import json
+
+    try:
+        found = json.loads(report_path(config).read_text())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return isinstance(found, dict) and found.get('status') == 'running'
+
+
 def busy(config):
     """Why an add can't start now, or None: setup, an upgrade, a drive move, a backup or
     the monthly check is at work, or the computer waits for a restart."""
@@ -456,8 +469,6 @@ def setup_reached_steps(log_file, written):
 
 def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.time):
     """The whole add (see the top of this file). Returns its report row."""
-    import upgrade
-
     config = read_settings(settings)
     extra = explanations.EXTRA_BY_ID[item]
     unit = UNIT + instance_of(item, choice) + '.service'
@@ -476,14 +487,18 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
     }
     held = hold_operation(OPERATION_LOCK)
-    why = upgrade.BUSY_MOVE if held is None else busy(config)
+    why = BUSY_OPERATION if held is None else busy(config)
     if why:
         if held is not None:
             held.close()
         row.update(
             status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
         )
-        write_report(config, row)
+        if held is None and add_in_progress(config):
+            # The add at work keeps its report, so the page goes on showing how far it is.
+            out(f'{extra["title"]} was not added: {row["said"][0]}')
+        else:
+            write_report(config, row)
         return row
     with held:
         try:

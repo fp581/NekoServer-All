@@ -333,7 +333,20 @@ class AddRunTests(unittest.TestCase):
         self.assertNotIn('wanted', json.loads(self.settings.read_text()).get('tv', {}))
         with mock.patch.object(add_apps, 'hold_operation', return_value=None):
             row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
-        self.assertIn(upgrade.BUSY_MOVE, row['said'][0])
+        self.assertIn(add_apps.BUSY_OPERATION, row['said'][0])
+
+    def test_a_refused_add_leaves_the_report_of_the_add_at_work(self):
+        # Music is being added (it holds the lock): pressing Add for Steam is refused, and
+        # the page goes on showing the Music add, not the refusal.
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        report.write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
+        said = []
+        with mock.patch.object(add_apps, 'hold_operation', return_value=None):
+            row = add_apps.add('tv', True, self.settings, out=said.append, setup=mock.Mock())
+        self.assertEqual(row['status'], 'refused')
+        self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
+        self.assertIn('Another app is being added', said[0])
 
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
         def setup(project, settings, account, log_file, profile):
