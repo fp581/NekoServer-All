@@ -241,7 +241,7 @@ fn size(root: &Path, paths: &[String]) -> Result<u64> {
             .ok_or_else(|| Error::new("Source size overflow"))
     })
 }
-fn night(cfg: &Value) -> bool {
+pub(crate) fn night(cfg: &Value) -> bool {
     let stamp = unsafe { libc::time(std::ptr::null_mut()) };
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {

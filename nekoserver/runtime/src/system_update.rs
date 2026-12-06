@@ -300,32 +300,70 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = not_back(&before, &running_containers());
-        if restart {
-            // Within the night (the night that started this checked it); started a minute
-            // from now, so this report is written first.
-            let _ = common::probe(
-                &[
-                    "shutdown",
-                    "-r",
-                    "+1",
-                    "NekoServer: restarting for the system updates",
-                ],
-                30,
-            );
-            println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)");
-        } else {
-            println!("System updates: installed");
+        // The night is looked at again now: waiting for the lock and installing can take
+        // hours, and a restart is never started once people may be using the server.
+        let after = after_updates(restart, crate::maintenance::night(&cfg));
+        let mut left = Vec::new();
+        match after {
+            After::Restart => {
+                // Started a minute from now, so this report is written first.
+                let _ = common::probe(
+                    &[
+                        "shutdown",
+                        "-r",
+                        "+1",
+                        "NekoServer: restarting for the system updates",
+                    ],
+                    30,
+                );
+                println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)");
+            }
+            After::Later => {
+                left.push(RESTART_LATER.to_string());
+                // The System tab looks again now, so it says the restart is needed today.
+                let _ = common::probe(
+                    &[
+                        "systemctl",
+                        "start",
+                        "--no-block",
+                        "nekoserver-system-check.service",
+                    ],
+                    30,
+                );
+                println!("System updates: installed; {RESTART_LATER}");
+            }
+            After::Nothing => println!("System updates: installed"),
+        }
+        if !missing.is_empty() && after != After::Restart {
+            left.push(format!(
+                "Not running again after the system updates: {}",
+                missing.join(", ")
+            ));
         }
         Ok(backup::Outcome {
-            partial: (!missing.is_empty() && !restart).then(|| {
-                json!([format!(
-                    "Not running again after the system updates: {}",
-                    missing.join(", ")
-                )])
-            }),
+            partial: (!left.is_empty()).then(|| json!(left)),
         })
     })
 }
+
+/// What follows the updates.
+#[derive(Debug, PartialEq)]
+enum After {
+    /// A restart, a minute from now: one is needed, and the night still lasts.
+    Restart,
+    /// One is needed, but the night is over: left for a person, and said (RESTART_LATER).
+    Later,
+    Nothing,
+}
+fn after_updates(restart: bool, in_night: bool) -> After {
+    match (restart, in_night) {
+        (true, true) => After::Restart,
+        (true, false) => After::Later,
+        (false, _) => After::Nothing,
+    }
+}
+/// Said when the restart an update needs is left for a person.
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but the night was over when they were installed, so it was not restarted. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 fn last_line(said: &str) -> String {
     said.trim()
@@ -464,6 +502,21 @@ mod tests {
         let before = words(&["jellyfin", "immich_server", "neko-navidrome"]);
         let after = words(&["immich_server", "neko-navidrome"]);
         assert_eq!(not_back(&before, &after), ["jellyfin"]);
+    }
+
+    #[test]
+    fn a_restart_is_started_only_while_the_night_lasts() {
+        assert_eq!(after_updates(true, true), After::Restart);
+        assert_eq!(after_updates(true, false), After::Later);
+        assert_eq!(after_updates(false, true), After::Nothing);
+        assert_eq!(after_updates(false, false), After::Nothing);
+        // The night is looked at again after the updates, just before the restart.
+        let source = include_str!("system_update.rs");
+        let run =
+            &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
+        let looked = run.find("crate::maintenance::night(&cfg)").unwrap();
+        assert!(looked > run.find("installing the system updates").unwrap());
+        assert!(looked < run.find("\"shutdown\"").unwrap());
     }
 
     #[test]
