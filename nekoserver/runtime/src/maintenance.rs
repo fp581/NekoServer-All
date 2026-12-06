@@ -5973,6 +5973,10 @@ fn again_next_night(cfg: &Value) -> String {
     let Some(day) = next_night(time) else {
         return "it runs again next month".to_string();
     };
+    let day = past_update_night(
+        &day,
+        cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed"),
+    );
     // The service runs with TZ set to the server's time zone, like the monthly timer.
     let zone = std::env::var("TZ").unwrap_or_default();
     let when = format!("{day} {time}:00 {zone}").trim().to_string();
@@ -5999,6 +6003,16 @@ fn retry_timer(units: &Path, when: &str, systemctl: &dyn Fn(&[&str]) -> bool) ->
         && systemctl(&["daemon-reload"])
         && systemctl(&["enable", RETRY_NIGHT_TIMER])
         && systemctl(&["restart", RETRY_NIGHT_TIMER])
+}
+/// `day` ("YYYY-MM-DD"), or the day after when it is the weekly update night (`update_day`,
+/// "Mon" to "Sun"): both start at the same time, and one would lose its night.
+fn past_update_night(day: &str, update_day: &str) -> String {
+    match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+        Ok(date) if date.format("%a").to_string() == update_day => date
+            .succ_opt()
+            .map_or(day.to_string(), |next| next.format("%Y-%m-%d").to_string()),
+        _ => day.to_string(),
+    }
 }
 /// Tomorrow's date (local time, "YYYY-MM-DD") for a valid "HH:MM", else None.
 fn next_night(time: &str) -> Option<String> {
@@ -10002,6 +10016,9 @@ pub(crate) mod tests {
         );
         assert!(next_night_at("2:30", early, &new_york).is_none());
         assert!(next_night_at("02:30", early, &|_| None).is_none());
+        // Never on the weekly update night (2026-11-04 is a Wednesday).
+        assert_eq!(past_update_night("2026-11-04", "Wed"), "2026-11-05");
+        assert_eq!(past_update_night("2026-11-04", "Sat"), "2026-11-04");
         // The real clock: the day after today's local date, in the same form.
         let today = local_date(unsafe { libc::time(std::ptr::null_mut()) }).unwrap();
         assert_eq!(
