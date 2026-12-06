@@ -251,14 +251,18 @@ fn lists_refresh(family: &str) -> Option<&'static [&'static str]> {
 fn not_refreshed(family: &str, call: Call) -> Option<String> {
     let argv = lists_refresh(family)?;
     let (code, said) = call(argv, QUERY_TIMEOUT);
-    let failed = if code == 0 {
-        system_update::fetch_failure(&said)?
-    } else {
-        format!(
-            "{} {} ended with exit code {code}",
-            argv[0],
-            argv[argv.len() - 1]
-        )
+    // apt names the list it could not download on its "Err:" line, also when it then ends
+    // with an error (a repository that has no Release file any more, say).
+    let list = system_update::fetch_failure(&said);
+    let ended = format!(
+        "{} {} ended with exit code {code}",
+        argv[0],
+        argv[argv.len() - 1]
+    );
+    let failed = match (code, list) {
+        (0, list) => list?,
+        (_, Some(list)) => format!("{ended}: {list}"),
+        (_, None) => ended,
     };
     Some(format!(
         "The package lists could not be refreshed, so the updates waiting are not known ({failed})"
@@ -958,6 +962,20 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             .as_str()
             .unwrap()
             .contains("zypper refresh ended with exit code 4"));
+        // A repository apt could not read at all (it ends with 100): the note names it.
+        let gone = |argv: &[&str], _: u64| {
+            match argv {
+            ["apt-get", "-q", "update"] => (
+                100,
+                "Hit:1 http://deb.debian.org/debian bookworm InRelease\nErr:2 https://ppa.example.org/x noble Release\n  404  Not Found\n".to_string(),
+            ),
+            _ => (MISSING, String::new()),
+        }
+        };
+        let found = status(&os("debian"), &gone, &no_kernels(), 0.0);
+        assert!(found["note"].as_str().unwrap().contains(
+            "apt-get update ended with exit code 100: Err:2 https://ppa.example.org/x noble Release"
+        ), "{found}");
         // dnf and checkupdates download fresh lists themselves.
         assert!(lists_refresh("fedora").is_none() && lists_refresh("arch").is_none());
     }
