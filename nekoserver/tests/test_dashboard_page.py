@@ -1098,6 +1098,10 @@ class CatCompanionTests(unittest.TestCase):
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
 
+    def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
+        # A second press on the same nest is still dropped (one request at a time).
+        self.assertEqual(page(('nestTwoAsks', None))[0], ['grandma', 'uncle'])
+
     def test_all_off_sends_the_lights_one_after_another(self):
         # The control service changes one light at a time: sent at once, the later ones
         # would wait past the page's time limit and be shown as failed.
