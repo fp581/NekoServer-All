@@ -119,6 +119,14 @@ class SwitchTests(unittest.TestCase):
         self.assertIn('lidarr', media_services(config))
         self.assertIs(add_apps.switch_on(shipped(), 'tv', True)['tv']['big_picture'], True)
         self.assertIs(add_apps.switch_on(shipped(), 'tv', False)['tv']['big_picture'], False)
+        # Immich switched off the older way (photos.deploy_immich alone): Photos is off,
+        # so the page offers Add, and the add switches Immich back on.
+        config = shipped()
+        config['photos']['deploy_immich'] = False
+        config['media_apps'] = {'photos': True}
+        photos = explanations.EXTRA_BY_ID['media_photos']
+        self.assertFalse(add_apps.switched_on(config, photos))
+        self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_photos'), photos))
         # Finding and downloading switches its card on too.
         config = shipped()
         config['media_apps'] = {'music': False}

@@ -45,6 +45,7 @@ from neko_common import (
     checked_settings,
     ensure_directory,
     hold_operation,
+    immich_wanted,
     read_settings,
     safe_path,
 )
@@ -101,11 +102,14 @@ def item_apps(extra):
 def switched_on(config, extra):
     """Whether the settings have this part switched on, as setup's first page reads them
     on a server set up already. The download VPN: setup's answer (the collector reads the
-    dashboard's own switch live)."""
+    dashboard's own switch live). Photos: Immich set up, as the photos step reads it (an
+    older release switched Immich off with photos.deploy_immich alone)."""
     if extra['id'] == 'download_vpn':
         import download_vpn
 
         return download_vpn.setting(config)
+    if extra['id'] == 'media_photos':
+        return immich_wanted(config)
     return explanations.extra_state(config, extra, server=True) is True
 
 
@@ -220,6 +224,8 @@ def switch_on(config, item, choice=None):
         explanations.set_extra(config, explanations.FINDING_SWITCH[extra['key']], bool(choice))
     elif which == 'big_picture':
         config.setdefault('tv', {})['big_picture'] = bool(choice)
+    if item == 'media_photos':
+        config.setdefault('photos', {})['deploy_immich'] = True
     with_its_apps(config, item, downloads=bool(choice) if which == 'downloads' else bool(extra.get('under')))
     return config
 
