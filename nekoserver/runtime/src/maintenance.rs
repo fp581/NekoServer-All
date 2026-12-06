@@ -3654,11 +3654,7 @@ fn remove_update_run(
 ) -> Result<()> {
     remove_run(&folder.join(run))?;
     removed.push(json!(run));
-    for copy in failed_copies(data, run)? {
-        fs::remove_dir_all(common::safe(&copy)?)?;
-        removed.push(json!({"run": run, "drive": "ssd", "failed_update": copy}));
-    }
-    Ok(())
+    remove_failed_copies(data, run, removed)
 }
 /// An update that does not fit: the unfinished update snapshots of `app` (its updates
 /// that were undone) are removed, oldest first, until it fits, with their copies on the
