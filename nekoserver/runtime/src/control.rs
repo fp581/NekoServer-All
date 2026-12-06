@@ -1452,13 +1452,19 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
     }
 }
 
+/// The app SSD's folder, when it is mounted and is the drive setup chose
+/// (backup::guard_data): the place the app controls keep what they change.
+fn guarded_ssd(config: &Path, cfg: &Value) -> Result<PathBuf> {
+    let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
+    crate::backup::guard_data(config, &data)?;
+    Ok(data)
+}
 /// A request of the Media folders page (the PIN is already checked). A change needs the
 /// app SSD: the code that makes it, and the settings, are kept there.
 fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
     if op == "app_media_change" {
-        let connected = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-            .and_then(|data| crate::backup::guard_data(config, &data));
+        let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
@@ -1471,8 +1477,7 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
 fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
     if op != "app_storage_state" {
-        let connected = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-            .and_then(|data| crate::backup::guard_data(config, &data));
+        let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your drives can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
@@ -1484,9 +1489,7 @@ fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Va
 /// setup chose, and the assistant set up on it.
 fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
-    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-    else {
+    let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse("E42", "The app SSD is not connected, so Neko can't look");
     };
     let Some(model) = assist::model(&cfg, &data) else {
@@ -1633,9 +1636,8 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         return refuse("E42", "Which update?");
     }
     let cfg = common::json(config, 64000);
-    let chosen = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .and_then(|data| crate::updates::approve(&data, app, sig));
+    let chosen =
+        guarded_ssd(config, &cfg).and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
             json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({} night), with a snapshot first.", update_night(&cfg))})
@@ -1715,9 +1717,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         );
     }
     let cfg = common::json(config, 64000);
-    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-    else {
+    let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E47",
             "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
@@ -1757,9 +1757,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
         return refuse("E42", "Which VPN file?");
     }
     let cfg = common::json(config, 64000);
-    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-    else {
+    let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E47",
             "The apps drive is not connected, so nothing can be changed now. Nothing was changed.",
@@ -1811,8 +1809,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
 fn choose_channel(config: &Path, channel: &str) -> Value {
     let cfg = common::json(config, 64000);
-    let kept = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
+    let kept = guarded_ssd(config, &cfg)
         .and_then(|data| crate::updates::choose_channel(&data, channel, common::now()));
     if kept.is_err() {
         return refuse(
@@ -1842,9 +1839,7 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
 /// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
 fn start_upgrade(config: &Path, tag: &str) -> Value {
     let cfg = common::json(config, 64000);
-    let offered = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .is_ok_and(|data| crate::updates::offered(&data, tag));
+    let offered = guarded_ssd(config, &cfg).is_ok_and(|data| crate::updates::offered(&data, tag));
     if !offered || crate::updates::release_version(tag).is_none() {
         return refuse(
             "E42",
@@ -1961,12 +1956,10 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
             return refuse("E42", "That app isn't installed on this server");
         };
         let waiting = crate::updates::valid_signature(sig)
-            && common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-                .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-                .is_ok_and(|data| {
-                    crate::updates::exact(&crate::updates::pending(&data), app, sig, &|_| true)
-                        .is_some()
-                });
+            && guarded_ssd(config, &cfg).is_ok_and(|data| {
+                crate::updates::exact(&crate::updates::pending(&data), app, sig, &|_| true)
+                    .is_some()
+            });
         if !waiting {
             return refuse(
                 "E42",
