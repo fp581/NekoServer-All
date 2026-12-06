@@ -2713,7 +2713,6 @@ fn system_updates(path: &Path) -> Value {
         "note": saved["note"].as_str().map(|n| chars(&common::sanitize(n), 300)),
         // Why it is not known which updates fix a security issue (null when it is).
         "security_note": saved["security_note"].as_str().map(|n| chars(&common::sanitize(n), 300)),
-        "restart_needed": saved["restart_needed"] == true,
         // "required", "not_required" or "unknown" (the check could not tell).
         "restart": saved["restart"]
             .as_str()
