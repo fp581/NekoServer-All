@@ -97,6 +97,19 @@ class CatalogueTests(unittest.TestCase):
         units = dashboard.control_units(Path('/usr/local/lib/x'), False, data='/srv/nekoserver', proxyd='/p')
         self.assertIn('nekoserver-add@.service', units)
 
+    def test_a_setup_run_from_an_upgrade_download_keeps_your_own_settings_file(self):
+        """An upgrade's setup runs from its download, which goes once it has passed: the add
+        service keeps naming the file setup was run from before."""
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / dashboard.ADD_UNIT
+            installed.write_text(dashboard.add_unit('/srv/nekoserver', '/home/me/100%/my-config.json'))
+            download = '/srv/nekoserver/installer/upgrades/v9.9.9/nekoserver/my-config.json'
+            self.assertEqual(dashboard.setup_file('/srv/nekoserver', download, tmp), '/home/me/100%/my-config.json')
+            mine = '/home/me/NekoServer-All/nekoserver/my-config.json'
+            self.assertEqual(dashboard.setup_file('/srv/nekoserver', mine, tmp), mine)
+            installed.unlink()
+            self.assertIsNone(dashboard.setup_file('/srv/nekoserver', download, tmp))
+
 
 class SwitchTests(unittest.TestCase):
     def test_each_item_is_switched_on_where_the_first_page_saves_it(self):

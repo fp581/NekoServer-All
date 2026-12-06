@@ -374,6 +374,20 @@ def add_unit(data, settings=None):
 MEDIA_FOLDERS = SHARED['media_folders']['unit']
 
 
+def setup_file(data, settings, units=SYSTEMD_UNITS):
+    """The settings file setup was run from, which the dashboard's services save into too.
+    A setup run from NekoServer's own folders on the SSD (an upgrade's download, which goes
+    once the upgrade has passed, or a kept release) keeps the file the installed add service
+    names instead, so the person's own file stays the one kept up to date."""
+    if not data or not isinstance(settings, (str, Path)) or Path(data) / 'installer' not in Path(settings).parents:
+        return settings
+    try:
+        found = re.search(r' --also "([^"]*)"', (Path(units) / ADD_UNIT).read_text())
+    except OSError:
+        return None
+    return found.group(1).replace('%%', '%') if found else None
+
+
 def unit_word(value):
     """A path as one word of a unit's ExecStart (quoted; systemd's % doubled)."""
     return '"' + str(value).replace('%', '%%') + '"'
@@ -1248,7 +1262,7 @@ def run(ctx):
     # The control service always runs: app controls need it even with fan control off.
     definitions = units(data, code, config, port, interval, public, True)
     # The settings file setup runs from (the Media folders page saves its changes there too).
-    settings = getattr(ctx, 'original_config_path', None)
+    settings = setup_file(data, getattr(ctx, 'original_config_path', None))
     nest = nest_enabled(cfg)
     vpn = bool(data) and downloads_on(cfg)
     if vpn:
