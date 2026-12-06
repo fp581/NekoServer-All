@@ -6243,12 +6243,14 @@ mod os_tests {
         let now = 1_000_000.0;
         let saved = json!({"status": "partial", "last_success": 1.0, "last_partial": now - 100.0});
         fs::write(data.join("reports/jobs/host.json"), saved.to_string()).unwrap();
-        let job = JobSeen::read(
+        let mut job = JobSeen::read(
             &cfg,
             (now, true),
             ("host", "nekoserver-host-backup", 172800.0),
         );
         assert!(!job.stale);
+        // Its schedule on, whatever this computer's systemd has (none on CI: "gone").
+        job.timer = json!({"installed": true, "active": true});
         assert_eq!(job.verdict(now).0, "partial");
         let _ = fs::remove_dir_all(&data);
     }
