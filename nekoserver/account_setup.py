@@ -320,30 +320,35 @@ def arr(client, entry, config, app):
     else:
         check(current.get('username') == entry['username'])
     verified = client.call(endpoint)
+    # "Basic (Browser Popup)" is the app's other sign-in, chosen in its own first-run box.
+    method = str(verified.get('authenticationMethod', '')).lower()
     check(
         verified.get('username') == entry['username']
-        and str(verified.get('authenticationMethod', '')).lower() == 'forms'
+        and method in ('forms', 'basic')
         and str(verified.get('authenticationRequired', '')).lower() in SIGN_IN_REQUIRED
     )
     # API-key success is not proof of the selected login password. Use a fresh
-    # cookie session without the API key and verify an authenticated page.
+    # session without the API key and verify an authenticated page.
     client.headers.pop('X-Api-Key', None)
     client.jar.clear()
-    try:
-        client.call(
-            '/login',
-            'POST',
-            form={'username': entry['username'], 'password': entry['password'], 'rememberMe': 'false'},
-            raw=True,
-        )
-    except HTTPFailure as exc:
-        if exc.code != 302 or not client.jar:
-            raise
-    check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
-    # The API itself wants the key even with a session cookie (401 without it, since
-    # Sonarr v4), so the cookie is proved on the page the web app loads first: it
-    # carries the API key only for a signed-in session, and sends out to the sign-in
-    # page otherwise.
+    if method == 'basic':
+        login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
+        client.headers['Authorization'] = 'Basic ' + login
+    else:
+        try:
+            client.call(
+                '/login',
+                'POST',
+                form={'username': entry['username'], 'password': entry['password'], 'rememberMe': 'false'},
+                raw=True,
+            )
+        except HTTPFailure as exc:
+            if exc.code != 302 or not client.jar:
+                raise
+        check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
+    # The API itself wants the key even with a session (401 without it, since Sonarr
+    # v4), so the session is proved on the page the web app loads first: it carries the
+    # API key only for a signed-in session, and sends out to the sign-in page otherwise.
     page = client.call('/initialize.json', raw=True)
     try:
         loaded = json.loads(page)

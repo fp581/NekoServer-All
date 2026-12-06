@@ -4067,6 +4067,15 @@ class MediaManagerLoginTests(unittest.TestCase):
             self.account_setup.arr(client, self.entry, self.config, 'sonarr')
         self.assertNotIn(('POST', '/api/v3/system/restart'), client.calls)
 
+    def test_basic_sign_in_chosen_in_the_app_is_proved_with_the_password(self):
+        # "Basic (Browser Popup)" picked in the app's own first-run box: the page the app
+        # loads first is asked with the saved login, and it proves the password.
+        host = {'authenticationMethod': 'basic', 'authenticationRequired': 'enabled', 'username': 'neko_a'}
+        client = FakeClient({'/api/v3/config/host': host, '/initialize.json': b'{"apiKey": "key123"}'})
+        self.account_setup.arr(client, self.entry, self.config, 'sonarr')
+        self.assertEqual(client.headers['Authorization'], 'Basic bmVrb19hOnB3')  # neko_a:pw
+        self.assertNotIn(('POST', '/login'), client.calls)
+
     def test_a_page_with_another_apps_key_is_not_verified(self):
         host = {
             'authenticationMethod': 'forms',
