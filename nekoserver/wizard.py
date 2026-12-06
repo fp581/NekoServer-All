@@ -1556,9 +1556,11 @@ def finish_once(code, path, default_state, output, window, ran):
     window.delivered.wait(3)
     import finish_page
 
-    # Only where a window is open: on a PC without one (a server reached over ssh) there is
-    # no window to keep open and no reason to wait for an Enter.
-    again = keep_window_open(output, retries=finish_page.retries(shown_page)) if setup_progress.has_window() else None
+    # Only where a window is open: on this PC, or in a browser that fetched it through the
+    # SSH tunnel setup suggested (window.opened). Otherwise there is no window to keep open
+    # and no reason to wait for an Enter.
+    shown_anywhere = setup_progress.has_window() or window.opened
+    again = keep_window_open(output, retries=finish_page.retries(shown_page)) if shown_anywhere else None
     return (0 if complete and finished_all else 1), again
 
 
