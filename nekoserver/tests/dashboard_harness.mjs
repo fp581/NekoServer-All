@@ -125,7 +125,8 @@ const DETAILED = new Set([
   'libraryPick',
   'vpnCard',
   'addRetry',
-  'streamingKeyCard'
+  'streamingKeyCard',
+  'lightsInTurn'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -164,7 +165,10 @@ const ASK_PAGE = [
   'ADD',
   'addCardNode',
   // The card that takes the TMDB key (streamingKeyCard below).
-  'streamingKeyCard'
+  'streamingKeyCard',
+  // All the lights at once (lightsInTurn below).
+  'cooling',
+  'allOff'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -802,6 +806,26 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
   await settle();
   app.NEST.found = {};
   return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
+};
+
+/* All off with three lights: the most requests at work at once, and the lights sent. */
+SPECIAL.lightsInTurn = async () => {
+  let open = 0,
+    most = 0;
+  const sent = [];
+  globalThis.fetch = async (path, options) => {
+    if (path !== '/api/control/light') return new Promise(() => {});
+    sent.push(JSON.parse(options.body).device);
+    most = Math.max(most, ++open);
+    await ticks(3);
+    open -= 1;
+    return { json: async () => ({ ok: true }) };
+  };
+  for (const key of ['ram', 'board', 'strip']) {
+    app.cooling.lights.set(key, { data: { key }, cancelQueued() {} });
+  }
+  await app.allOff();
+  return { most, sent };
 };
 
 /* The Downloads through a VPN card on the Apps page, for a reading: every word it shows,

@@ -1090,6 +1090,11 @@ class CatCompanionTests(unittest.TestCase):
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
 
+    def test_all_off_sends_the_lights_one_after_another(self):
+        # The control service changes one light at a time: sent at once, the later ones
+        # would wait past the page's time limit and be shown as failed.
+        self.assertEqual(page(('lightsInTurn', None))[0], {'most': 1, 'sent': ['ram', 'board', 'strip']})
+
     def test_a_try_again_after_a_reload_keeps_the_tick_its_add_was_started_with(self):
         def item(state):
             return {

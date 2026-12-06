@@ -6464,17 +6464,20 @@ function lightCard(d) {
   card.update(d);
   return card;
 }
-function applyAll(color, brightness) {
-  for (const card of cooling.lights.values()) {
-    card.cancelQueued();
-    void sendLight(card.data.key, { color, brightness, off: false, effect: '' });
+/* Every light, one after another: the control service changes one light at a time, so
+ * requests sent at once wait in turn and the later ones time out on the page. */
+async function toAllLights(body) {
+  const cards = [...cooling.lights.values()];
+  for (const card of cards) card.cancelQueued();
+  for (const card of cards) {
+    if (!(await sendLight(card.data.key, body))) return;
   }
 }
+function applyAll(color, brightness) {
+  return toAllLights({ color, brightness, off: false, effect: '' });
+}
 function allOff() {
-  for (const card of cooling.lights.values()) {
-    card.cancelQueued();
-    void sendLight(card.data.key, { off: true });
-  }
+  return toAllLights({ off: true });
 }
 function allLightsRow() {
   const row = el('div', 'light-all'),
