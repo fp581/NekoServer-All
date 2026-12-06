@@ -100,7 +100,6 @@ class ComposeTests(unittest.TestCase):
             nest.write_text(json.dumps({'host': {'enabled': False}}))
             said = []
             with (
-                mock.patch.object(family_library.os, 'geteuid', return_value=0),
                 mock.patch.object(family_library.family_nest, 'SETTINGS', nest),
                 mock.patch.object(family_library, 'start') as start,
                 mock.patch.object(family_library, 'stop') as stop,

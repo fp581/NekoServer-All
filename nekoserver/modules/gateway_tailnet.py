@@ -4,7 +4,7 @@ import guided_setup
 import gateway_tools
 import phone_guide
 import setup_progress
-from neko_common import atomic_json
+from neko_common import atomic_json, json_object
 from pathlib import Path
 import json
 
@@ -185,11 +185,8 @@ def steps_done_before(config, links):
     """The phone steps confirmed in an earlier run that was left part-way (the window's
     switches), for these same addresses: they are not asked for again, so leaving one app
     for later does not make every confirmed step come round again."""
-    try:
-        old = json.loads(report_path(config).read_text())
-    except (OSError, ValueError):
-        return []
-    if not isinstance(old, dict) or old.get('links') != links:
+    old = json_object(report_path(config))
+    if not old or old.get('links') != links:
         return []
     kept = old.get('phone_steps_done')
     return [step for step in kept if step in phone_ids(links)] if isinstance(kept, list) else []
@@ -201,11 +198,8 @@ def report_path(config):
 
 def confirmed_links(config):
     """The app addresses a phone was confirmed for in an earlier run, or None."""
-    try:
-        old = json.loads(report_path(config).read_text())
-    except (OSError, ValueError):
-        return None
-    if isinstance(old, dict) and old.get('client_acceptance') == 'user_confirmed':
+    old = json_object(report_path(config))
+    if old.get('client_acceptance') == 'user_confirmed':
         return old.get('links')
     return None
 

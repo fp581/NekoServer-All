@@ -39,6 +39,7 @@ from neko_common import (
     app_port,
     atomic_json,
     checked_settings,
+    json_object,
     default_settings,
     local_opener,
     media_group,
@@ -323,11 +324,7 @@ def deployed(data):
     # proved to lie on the SSD with every link followed.
     if not path.startswith(root + os.sep):
         return False
-    try:
-        value = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    return isinstance(value, dict) and value.get('on') is True
+    return json_object(path).get('on') is True
 
 
 def report(config, on, message='', asked_at=None):

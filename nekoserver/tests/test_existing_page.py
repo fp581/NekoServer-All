@@ -450,7 +450,6 @@ class MusicTests(unittest.TestCase):
         ctx = context(**config)
         ctx.apply = True
         with (
-            mock.patch.object(music.os, 'geteuid', return_value=0),
             mock.patch('neko_common.verify_storage'),
             mock.patch.object(music.music_client, 'check', return_value={'status': 'pass'}),
             mock.patch.object(music, 'atomic_json'),

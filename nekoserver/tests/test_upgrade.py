@@ -768,6 +768,21 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.upgrade(self.setup(), tag='v9.9.9Bata'), 2)
         self.assertEqual(self.ran, [])
 
+    def test_step_records_read_nothing_from_a_missing_or_damaged_state(self):
+        """The one reader of setup's step records (Add apps needs whole records, the upgrade
+        their status): a missing, damaged or odd file is no record at all."""
+        config = {'data_mount': str(self.data)}
+        state = self.data / 'installer/state/state.json'
+        state.write_text(json.dumps({'tv': {'status': 'running', 'reason': 'r'}, 'odd': 'x'}))
+        self.assertEqual(upgrade.step_records(config), {'tv': {'status': 'running', 'reason': 'r'}})
+        self.assertEqual(upgrade.step_states(config), {'tv': 'running'})
+        for text in ('', '{not json', '["tv"]'):
+            state.write_text(text)
+            self.assertEqual(upgrade.step_records(config), {})
+        state.unlink()
+        self.assertEqual(upgrade.step_states(config), {})
+        self.assertEqual(upgrade.step_records({}), {})
+
     def test_the_check_finds_a_step_that_stopped_working(self):
         # The status looked for must be the one the installer writes, or no lost step is found.
         self.assertEqual(upgrade.DONE, 'success')
@@ -1088,6 +1103,35 @@ class UpgradeTests(unittest.TestCase):
             upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal)
         self.assertEqual([p.name for p in self.units.iterdir()], ['nekoserver-dashboard.service'])
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-dashboard.socket'], ran)
+
+    def test_setup_launch_without_an_account_and_its_failures_reach_the_caller(self):
+        """The launch shared with Add apps: no SUDO_USER without an account, and a run past
+        its time or one that cannot start is raised for the caller to judge."""
+        project = self.dir / 'project'
+        project.mkdir()
+        seen = {}
+
+        def run(argv, **kwargs):
+            seen.update(argv=argv, **kwargs)
+            return mock.Mock(returncode=3)
+
+        with mock.patch.dict(upgrade.os.environ, {}, clear=False):
+            upgrade.os.environ.pop('SUDO_USER', None)
+            upgrade.os.environ.pop('PYTHONUNBUFFERED', None)
+            code = upgrade.launch_setup(project, ['--finish'], None, self.dir / 'log', run)
+        self.assertEqual(code, 3)
+        self.assertEqual(seen['argv'], ['bash', str(project / 'install.sh'), '--finish'])
+        self.assertEqual(seen['cwd'], project)
+        self.assertEqual(seen['timeout'], upgrade.SETUP_LONGEST)
+        self.assertNotIn('SUDO_USER', seen['env'])
+        # The environment an upgrade's setup had before the launch was shared: Add apps'
+        # unbuffered output is its own (add_apps.run_setup).
+        self.assertNotIn('PYTHONUNBUFFERED', seen['env'])
+        self.assertEqual(upgrade.launch_setup(project, [], 'me', self.dir / 'log', run, {'X': '1'}), 3)
+        self.assertEqual((seen['env']['X'], seen['env']['SUDO_USER']), ('1', 'me'))
+        for failure in (subprocess.TimeoutExpired('install.sh', 1), OSError('no bash')):
+            with self.assertRaises(type(failure)):
+                upgrade.launch_setup(project, [], 'neko', self.dir / 'log', mock.Mock(side_effect=failure))
 
     def test_setup_runs_without_questions_and_without_a_system_update(self):
         project = self.dir / 'project'

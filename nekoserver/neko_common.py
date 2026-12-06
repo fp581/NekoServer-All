@@ -420,14 +420,21 @@ def fresh_readings(run=None):
         pass
 
 
+def json_object(path):
+    """The JSON object a file holds, as a dict; {} when the file is missing or unreadable,
+    is not JSON, or holds something other than an object."""
+    try:
+        saved = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
 def read_journal(journal, expected_format):
     """A job's record (journal) as a dict, or None when it is missing, unreadable, not a
     JSON object or not of `expected_format` (an upgrade's and a drive move's differ)."""
-    try:
-        saved = json.loads(Path(journal).read_text())
-    except (OSError, ValueError):
-        return None
-    return saved if isinstance(saved, dict) and saved.get('format') == expected_format else None
+    saved = json_object(journal)
+    return saved if saved.get('format') == expected_format else None
 
 
 def held_lock_reason(locks):
@@ -728,11 +735,8 @@ def partial_name(name):
 
 def saved_names(folder):
     """{shortened version stem: the file's full name} kept in a backup folder."""
-    try:
-        value = json.loads((Path(folder) / NAMES_FILE).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    names = value.get('names') if isinstance(value, dict) and value.get('format') == 'neko-names-v1' else None
+    value = json_object(Path(folder) / NAMES_FILE)
+    names = value.get('names') if value.get('format') == 'neko-names-v1' else None
     return (
         {k: v for k, v in names.items() if isinstance(k, str) and isinstance(v, str) and '/' not in v}
         if isinstance(names, dict)
@@ -743,11 +747,8 @@ def saved_names(folder):
 def saved_versions(folder):
     """{dated copy: the file it is a version of}, as the backup recorded them in the
     folder's names file."""
-    try:
-        value = json.loads((Path(folder) / NAMES_FILE).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    versions = value.get('versions') if isinstance(value, dict) and value.get('format') == 'neko-names-v1' else None
+    value = json_object(Path(folder) / NAMES_FILE)
+    versions = value.get('versions') if value.get('format') == 'neko-names-v1' else None
     return (
         {
             k: v
@@ -1248,11 +1249,8 @@ def settings_template():
     """The top-level settings of the template (config.json beside this file) whose kind
     every settings file keeps: a section stays a section, a folder stays text. Empty when
     the template can't be read (reading settings does not need it)."""
-    try:
-        template = json.loads((Path(__file__).resolve().parent / SETTINGS_TEMPLATE).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return {k: v for k, v in template.items() if type(v) in KIND_WORDS} if isinstance(template, dict) else {}
+    template = json_object(Path(__file__).resolve().parent / SETTINGS_TEMPLATE)
+    return {k: v for k, v in template.items() if type(v) in KIND_WORDS}
 
 
 # The settings a command uses when no --config is given (default_settings).
@@ -1402,15 +1400,8 @@ def write_places(config, record=None, keep_drives=False, given_up=()):
 def read_places(record=None):
     """The record, or None when there is none (or it can not be read: then the settings file
     is used alone)."""
-    try:
-        value = json.loads(Path(record or PLACES_RECORD).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-    if (
-        not isinstance(value, dict)
-        or not isinstance(value.get('storage'), dict)
-        or not isinstance(value.get('locations'), dict)
-    ):
+    value = json_object(record or PLACES_RECORD)
+    if not isinstance(value.get('storage'), dict) or not isinstance(value.get('locations'), dict):
         return None
     return value
 
@@ -2643,12 +2634,7 @@ def optional_answers(data_mount):
     # that lies inside it once every link is followed.
     if not os.path.realpath(file).startswith(os.path.realpath(data_mount) + os.sep):
         return {}
-    try:
-        kept = json.loads(file.read_text())
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(kept, dict):
-        return {}
+    kept = json_object(file)
     return {key: value for key, value in kept.items() if key in OPTIONAL_QUESTIONS and isinstance(value, str)}
 
 

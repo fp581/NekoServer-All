@@ -8,12 +8,11 @@ command line) and returns only a word for what happened and the answer's number.
 """
 
 import http.client
-import json
 import ssl
 import urllib.error
 import urllib.request
 
-from neko_common import NoRedirect, atomic_json
+from neko_common import NoRedirect, atomic_json, json_object
 
 # The longest one request may take, as the scheduled jobs' own limit (curl --max-time 20).
 TIME_LIMIT_SECONDS = 20
@@ -56,29 +55,21 @@ def kind(happened, status):
 # asks for the address again only when the address was wrong.
 
 
-def _saved(private):
-    try:
-        saved = json.loads(private.read_text())
-    except (OSError, ValueError):
-        return {}
-    return saved if isinstance(saved, dict) else {}
-
-
 def untested(private):
     """The saved address has no passed test: a run cut off after saving it, a test the
     server did not take, or a destination changed since. Addresses saved before tests
     were recorded have no record either way: those stand."""
-    return _saved(private).get('tested') is False
+    return json_object(private).get('tested') is False
 
 
 def wrong_address(private):
     """The last test of the saved address found nothing at that address."""
-    return _saved(private).get('answer') == WRONG_ADDRESS
+    return json_object(private).get('answer') == WRONG_ADDRESS
 
 
 def mark_tested(private, answer):
     """Keep what the test of the saved address found (its word, never the address)."""
-    saved = _saved(private)
+    saved = json_object(private)
     if not saved:
         return
     saved.update(tested=answer == ACCEPTED, answer=answer)
@@ -90,7 +81,7 @@ def mark_seen(private, seen):
     takes a message for a topic name with a typo in it just the same (ntfy.sh makes any
     topic it is sent to), so only the person can tell that the address is not the one
     their phone follows."""
-    saved = _saved(private)
+    saved = json_object(private)
     if not saved:
         return
     saved.update(seen=seen is True)
@@ -99,13 +90,13 @@ def mark_seen(private, seen):
 
 def not_seen(private):
     """The person said the last test did not arrive: the address is asked for again."""
-    return _saved(private).get('seen') is False
+    return json_object(private).get('seen') is False
 
 
 def kept_test(private, **destination):
     """The test record to save with `destination`: the earlier one when the destination
     is the same as before, otherwise "not tested yet", so a new address is always tested."""
-    saved = _saved(private)
+    saved = json_object(private)
     if saved and all(saved.get(key, '') == value for key, value in destination.items()):
         return {key: saved[key] for key in ('tested', 'answer', 'seen') if key in saved}
     return {'tested': False}

@@ -529,6 +529,15 @@ class Family:
     def protect(self, before):
         """Just before installing: keep the new services from starting until settle()."""
 
+    def mask_new(self, before):
+        """The services new with this install (prepare's new_units) masked: they can't
+        start, not even after a restart, until settle() has switched them off."""
+        new = before.get('new_units', [])
+        if new:
+            result = self._call(['systemctl', 'mask', '--quiet', *new], 60)
+            if result.returncode:
+                raise RuntimeError('Could not keep ' + ', '.join(new) + ' from starting: ' + _reason(result))
+
     def wait_until_idle(self):
         """After an installation was cut off: wait until the package tools have stopped."""
 
@@ -1433,11 +1442,7 @@ class Debian(PackageLock, Family):
         """The new services are masked (they can't start, not even after a restart) and
         policy-rc.d stops the packages from starting anything while they install. Both
         stay until settle() has switched the services off."""
-        new = before.get('new_units', [])
-        if new:
-            result = self._call(['systemctl', 'mask', '--quiet', *new], 60)
-            if result.returncode:
-                raise RuntimeError('Could not keep ' + ', '.join(new) + ' from starting: ' + _reason(result))
+        self.mask_new(before)
         if not self.path(POLICY).exists():
             atomic_write(self.path(POLICY), OUR_POLICY.encode(), 0o755)
 
@@ -1709,11 +1714,7 @@ class Fedora(PackageLock, Family):
     def protect(self, before):
         """The new services are masked while their packages install (a preset or
         scriptlet can't enable or start them) and until settle() has switched them off."""
-        new = before.get('new_units', [])
-        if new:
-            result = self._call(['systemctl', 'mask', '--quiet', *new], 60)
-            if result.returncode:
-                raise RuntimeError('Could not keep ' + ', '.join(new) + ' from starting: ' + _reason(result))
+        self.mask_new(before)
 
     def packaged_example(self, absolute):
         """This settings file is still exactly what its package wrote: rpm's record of the

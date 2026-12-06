@@ -607,8 +607,6 @@ def run(context):
     if not context.apply:
         context.log('Samba setup deferred; run --module samba --apply')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required to install Samba')
     family = host.current()
     service = family.service('samba')
     settings = context.config.get('networking', {})

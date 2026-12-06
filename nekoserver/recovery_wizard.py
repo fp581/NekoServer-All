@@ -65,6 +65,7 @@ from neko_common import (
     ensure_room,
     findmnt,
     identity_matches,
+    json_object,
     is_mount_point,
     mounted_identity,
     read_ledger,
@@ -2029,13 +2030,9 @@ def encryption_header(name, folder_fd):
 def plain_password_list(run):
     """A monthly snapshot made without a backup key keeps the password list in data.tar
     (its manifest says "unencrypted_in_data_tar")."""
-    try:
-        manifest = json.loads((Path(run) / MANIFEST).read_text())
-    except (OSError, ValueError):
-        return False
+    manifest = json_object(Path(run) / MANIFEST)
     return (
-        isinstance(manifest, dict)
-        and manifest.get('password_files') == 'unencrypted_in_data_tar'
+        manifest.get('password_files') == 'unencrypted_in_data_tar'
         and 'secrets/accounts' in (manifest.get('paths') or {}).get('data', [])
         and (Path(run) / 'data.tar').is_file()
     )
@@ -2602,11 +2599,8 @@ PROBLEM_LISTS = (DAMAGED, 'both_damaged', 'disagree', MISSING)
 
 def integrity_sections(config):
     """What the last checksum checks found, per backup tree (reports/integrity.json)."""
-    try:
-        value = json.loads((Path(config['data_mount']) / INTEGRITY_REPORT).read_text())
-    except (OSError, ValueError):
-        return {}
-    return value.get('sections', {}) if isinstance(value, dict) and value.get('format') == INTEGRITY_FORMAT else {}
+    value = json_object(Path(config['data_mount']) / INTEGRITY_REPORT)
+    return value.get('sections', {}) if value.get('format') == INTEGRITY_FORMAT else {}
 
 
 def listed(section):
@@ -3626,11 +3620,7 @@ def start_apps(run, output, config=None):
 
 def nas_watch_state():
     """What the NAS check wrote last ({} when nothing, or it can't be read)."""
-    try:
-        saved = json.loads(NAS_WATCH_STATE.read_text())
-    except (OSError, ValueError):
-        return {}
-    return saved if isinstance(saved, dict) else {}
+    return json_object(NAS_WATCH_STATE)
 
 
 def repair_backups(config, prompt, output):

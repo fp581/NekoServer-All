@@ -72,9 +72,10 @@ def words(version):
 def read_object(path):
     """A JSON object from a file, or {} when it is missing, too big, or not one. Only a
     .json file is read, by its real path (a settings file named on the command line
-    included): never another kind of file, and never through a link."""
+    included): never another kind of file, and never through a link. None (a path below()
+    refused) is no file."""
     try:
-        if Path(path).is_symlink():
+        if path is None or Path(path).is_symlink():
             return {}
         real = os.path.realpath(path)
         if not (real.startswith(os.sep) and real.endswith('.json')) or '\x00' in real:

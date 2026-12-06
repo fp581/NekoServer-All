@@ -236,6 +236,14 @@ def recorded_copy(target):
     )
 
 
+def deploy_on_ssd(config):
+    """This release's runtime put in the app SSD's folder for this version
+    (installer/runtime/v<version>), where the backup and maintenance services run it."""
+    return deploy(
+        Path(__file__).resolve().parent, config, Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION)
+    )
+
+
 def deploy(project, config, destination, any_user=False):
     """Put this release's runtime at destination. A copy NekoServer put there itself (its
     build record beside it names exactly that build) is replaced when the runtime was built

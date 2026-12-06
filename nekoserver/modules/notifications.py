@@ -20,6 +20,7 @@ from neko_common import (
     SHARED,
     VERSION,
     atomic_json,
+    json_object,
     safe_path,
     check_units,
     write_units,
@@ -472,11 +473,8 @@ def tested_again(context, private, address, token):
 
 def delivery_failing(path=None):
     """The alert worker's last tries did not get through (its record says "fail")."""
-    try:
-        saved = json.loads(Path(path or DELIVERY).read_text())
-    except (OSError, ValueError):
-        return False
-    return isinstance(saved, dict) and saved.get('format') == 'neko-delivery-v1' and saved.get('status') == 'fail'
+    saved = json_object(path or DELIVERY)
+    return saved.get('format') == 'neko-delivery-v1' and saved.get('status') == 'fail'
 
 
 # The alert server's answers that mean the saved address or token is no longer right.

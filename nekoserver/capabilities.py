@@ -318,14 +318,11 @@ def upgrade_runs_setup_from(root, journal=None):
     files and then failed leaves the services pointing at the newer runtime, so the
     previous release's folder looks older than the server, and the way back would never
     run. A person's own setup run from another folder is still stopped."""
-    from neko_common import RECOVERY
+    from neko_common import RECOVERY, json_object
 
     journal = Path(journal or RECOVERY['upgrade'][0])
-    try:
-        saved = json.loads(journal.read_text())
-    except (OSError, ValueError):
-        return False
-    if not isinstance(saved, dict) or saved.get('format') != 'neko-upgrade-v1':
+    saved = json_object(journal)
+    if saved.get('format') != 'neko-upgrade-v1':
         return False
     if saved.get('phase') not in ('installing', 'verifying', 'failed', 'going_back', 'back_failed'):
         return False

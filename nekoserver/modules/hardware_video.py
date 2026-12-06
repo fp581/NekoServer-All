@@ -15,7 +15,7 @@ import subprocess
 
 import gpu
 import host
-from neko_common import atomic_json, atomic_write, compose_image_override, immich_wanted, media_services
+from neko_common import atomic_json, atomic_write, compose_image_override, immich_wanted, json_object, media_services
 
 DEPENDENCIES = ['media', 'photos', 'accounts']
 DESCRIPTION = 'Use the graphics chip for video in Jellyfin and Immich'
@@ -640,11 +640,7 @@ def previous(report):
     """What the last run did in each app ({app: "on (qsv)"}), or {}. Where that run
     couldn't tell (the app wasn't running, say), the last state it knew for sure is used
     (`memory`): one such run must not forget that you switched hardware video off."""
-    try:
-        value = json.loads(Path(report).read_text())
-    except (OSError, ValueError):
-        return {}
-    value = value if isinstance(value, dict) else {}
+    value = json_object(report)
     found = {}
     for key in ('apps', 'memory'):
         part = value.get(key)

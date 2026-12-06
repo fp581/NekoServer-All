@@ -802,7 +802,6 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(Path(script), release / 'onboard.py')
         self.assertIn('--configure', options)
         with (
-            mock.patch.object(music.os, 'geteuid', return_value=0),
             mock.patch('neko_common.verify_storage'),
             mock.patch.object(music.music_client, 'check', return_value={'status': 'needs_setup'}),
             mock.patch.object(music.sys.stdin, 'isatty', return_value=True),

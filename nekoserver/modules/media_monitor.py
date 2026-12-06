@@ -39,8 +39,6 @@ def retire_monitor(context):
     """The monitor switched off (or nothing for it to check): its schedule is taken away
     when applied."""
     if context.apply:
-        if os.geteuid() != 0:
-            raise RuntimeError('Root required')
         from modules._schedules import retire
 
         retire(

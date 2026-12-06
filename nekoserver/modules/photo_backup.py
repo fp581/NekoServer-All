@@ -2,7 +2,6 @@
 or both, whichever is set up), run as root, failing closed if the USB drive is missing."""
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -17,7 +16,6 @@ from neko_common import (
     MANAGED_UNIT,
     RESUME_TIMEOUT,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     atomic_write,
     forget_last_run,
@@ -436,8 +434,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Weekly photo backup available; --apply installs timer with external UUID.')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     photos, cloud = copies(ctx.config)
     if not (photos or cloud):
         switch_off(ctx.log)
@@ -466,11 +462,7 @@ def run(ctx):
         }
     dest = destination(ctx.config)
     day, when = schedule(ctx.config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer' / 'runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     cmd = command_line(ctx.config, binary, native_runtime.backup_guard(ctx.config), uuid, fstype, source, dest)
     install_units(ctx.config, cmd, photos, day, when)
     seal_passwords(binary, native_runtime.backup_guard(ctx.config), ctx.log)

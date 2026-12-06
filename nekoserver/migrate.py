@@ -55,6 +55,7 @@ from neko_common import (
     ensure_directory,
     held_lock_reason,
     hold_operation,
+    json_object,
     mount_path,
     read_journal,
     settings_path,
@@ -398,11 +399,7 @@ def copy_note(journal):
 
 
 def our_copy(journal, drive, old_uuid, new_uuid):
-    try:
-        note = json.loads(copy_note(journal).read_text())
-    except (OSError, ValueError):
-        return False
-    return isinstance(note, dict) and note == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
+    return json_object(copy_note(journal)) == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
 
 
 def switching(journal):
@@ -683,13 +680,15 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
-def setup_again(config, settings, log_file, out=print):
+def setup_again(config, settings, log_file, out=print, said=None):
     """This release's setup, without questions and without a system update, so every
-    service and backup learns the new drive (upgrade.py runs it the same way)."""
+    service and backup learns the new drive (upgrade.py runs it the same way). `said` is
+    what it tells first (home_address.py says why it runs). RuntimeError with why when it
+    did not work."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    out('Running setup again so every service knows the new drive (this takes a while)...')
+    out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
     problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
     if problem:
         raise RuntimeError(problem.replace('its setup', 'setup', 1))

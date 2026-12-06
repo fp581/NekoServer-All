@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import recovery_tools  # noqa: E402
 import storage_jobs  # noqa: E402
+from neko_common import LOCK_WAIT  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
 REAL_SETUP_AGAIN = storage_jobs.setup_again  # the Jobs base fakes it
@@ -108,24 +109,28 @@ class SetupInAJobTests(Jobs):
         return asked
 
     def test_the_setup_of_a_job_is_told_to_wait_for_the_lock(self):
+        """It runs through upgrade.run_setup, whose launch tells setup to wait for the
+        backups' lock (test_upgrade checks NEKOSERVER_LOCK_WAIT in its environment)."""
+        import upgrade
+
         seen = []
-
-        def setup_again(*_args, **_kwargs):
-            seen.append(os.environ.get(storage_jobs.LOCK_WAIT))
-
         job = storage_jobs.Job(self.request('use'), self.config, self.settings, self.root / 'state', self.root / 'run')
-        with mock.patch.object(migrate, 'setup_again', side_effect=setup_again):
+        with (
+            mock.patch.object(upgrade, 'kept_release', return_value=self.root / 'release'),
+            mock.patch.object(upgrade, 'owner', return_value='ana'),
+            mock.patch.object(upgrade, 'setup_problem', lambda setup, *_: seen.append(setup)),
+        ):
             REAL_SETUP_AGAIN(job)
-        self.assertEqual(seen, [str(storage_jobs.SETUP_LOCK_WAIT)])
-        self.assertNotIn(storage_jobs.LOCK_WAIT, os.environ, 'only for that setup')
+        self.assertEqual(seen, [upgrade.run_setup])
+        self.assertNotIn(LOCK_WAIT, os.environ, 'the job itself is not told to wait')
 
     def test_the_lock_waits_when_a_job_says_so(self):
-        self.assertEqual(self.lock_asked({storage_jobs.LOCK_WAIT: '600'}), [(True, 600)])
+        self.assertEqual(self.lock_asked({LOCK_WAIT: '600'}), [(True, 600)])
 
     def test_without_it_a_run_that_is_not_at_a_terminal_does_not_wait(self):
         self.assertEqual(self.lock_asked({}), [(False, 1800)])
         self.assertEqual(self.lock_asked({}, tty=True), [(True, 1800)])
-        self.assertEqual(self.lock_asked({storage_jobs.LOCK_WAIT: 'x'}), [(False, 1800)], 'nonsense is ignored')
+        self.assertEqual(self.lock_asked({LOCK_WAIT: 'x'}), [(False, 1800)], 'nonsense is ignored')
 
 
 class StoppedWordsTests(Jobs):

@@ -234,7 +234,7 @@ def finish_monthly_update(tag, work, log_file, get=fetch, run=subprocess.run, ma
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
-            timeout=6 * 3600,
+            timeout=SETUP_LONGEST,
             check=False,
         ).returncode
     if code or Path(maintenance or MAINTENANCE_JOURNAL).exists():
@@ -258,15 +258,18 @@ def kept_release(config, folder):
     return path
 
 
-def step_states(config):
-    """Each setup step's recorded status (the record on the SSD): {name: status}."""
+def step_records(config):
+    """Each setup step's record on the SSD: {name: record}; {} when there is none to read."""
     try:
         states = json.loads((ssd(config) / 'installer/state/state.json').read_text())
     except (OSError, ValueError, KeyError, RuntimeError):
         return {}
-    if not isinstance(states, dict):
-        return {}
-    return {name: state.get('status') for name, state in states.items() if isinstance(state, dict)}
+    return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
+
+
+def step_states(config):
+    """Each setup step's recorded status: {name: status}."""
+    return {name: record.get('status') for name, record in step_records(config).items()}
 
 
 def steps_done(config):
@@ -315,8 +318,10 @@ def setup_profile(config, modules=None):
     return min(fits)[2] if fits else 'full'
 
 
-# How long the upgrade's setup waits for the backups' lock (as storage_jobs.SETUP_LOCK_WAIT).
+# How long setup waits for the backups' lock (an upgrade's, a Drives job's), and the
+# longest it may run before it is stopped: an upgrade's, a way back's and an add's.
 SETUP_LOCK_WAIT = 600
+SETUP_LONGEST = 6 * 3600
 
 
 def run_setup(project, settings, account, log_file, run=subprocess.run):
@@ -327,22 +332,31 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
     profile = setup_profile(json.loads(settings_path(settings).read_text()))
     chosen = ['--profile', profile] if profile else []
     atomic_write(project / 'my-config.json', Path(settings).read_bytes(), 0o600)
-    # Waits for the backups' lock as a Drives job does (storage_jobs SETUP_LOCK_WAIT).
-    # Without a terminal, setup would not wait at all: a nightly job holding the lock for
-    # a moment would fail a step and the release would be put back (or, on the way back,
-    # the server left needing you).
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT)}
+    return launch_setup(project, [*chosen, '--apply'], account, log_file, run)
+
+
+def launch_setup(project, arguments, account, log_file, run=subprocess.run, env=None):
+    """Runs <project>/install.sh with `arguments` as `account` (SUDO_USER), with empty
+    input and without updating the system, appending what it says to `log_file`. Its
+    exit code; a run past SETUP_LONGEST, or one that cannot start, raises. `env` holds
+    the caller's own extra variables for setup.
+
+    It waits for the backups' lock as a Drives job does (SETUP_LOCK_WAIT). Without a
+    terminal, setup would not wait at all: a nightly job holding the lock for a moment
+    would fail a step and the release would be put back (or, on the way back, the server
+    left needing you)."""
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT), **(env or {})}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:
         return run(
-            ['bash', str(project / 'install.sh'), *chosen, '--apply'],
+            ['bash', str(Path(project) / 'install.sh'), *arguments],
             cwd=project,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
-            timeout=6 * 3600,
+            timeout=SETUP_LONGEST,
             check=False,
         ).returncode
 

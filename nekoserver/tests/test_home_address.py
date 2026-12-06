@@ -76,7 +76,8 @@ class SetupTests(unittest.TestCase):
         def setup(run, bundle, settings, account, log):
             seen['umask'] = os.umask(0o077)
             os.umask(seen['umask'])
-            seen['wait'] = os.environ.get(storage_jobs.LOCK_WAIT)
+            # upgrade.run_setup's launch tells setup to wait for the backups' lock.
+            seen['setup'] = run
             return None
 
         before = os.umask(0o077)
@@ -91,8 +92,7 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(os.umask(0o077), 0o077)  # the job's own again afterwards
         finally:
             os.umask(before)
-        self.assertEqual(seen, {'umask': 0o022, 'wait': str(storage_jobs.SETUP_LOCK_WAIT)})
-        self.assertNotIn(storage_jobs.LOCK_WAIT, os.environ)
+        self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup})
 
 
 class UnitTests(unittest.TestCase):

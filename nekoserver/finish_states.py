@@ -25,7 +25,6 @@ or away, reaches them is never known here, and is never said to be.
 `record_test` keeps what a person said about a test ("it worked", "it did not", "later").
 """
 
-import json
 import os
 import time
 from pathlib import Path
@@ -42,6 +41,7 @@ from neko_common import (
     mount_path,
     music_backed_up,
 )
+from install_state import below, read_object, step_states
 
 DONE, FAILED, NOT_TESTED, WAITING = 'done', 'failed', 'not_tested', 'waiting'
 READY, PENDING, ATTENTION = 'ready', 'pending', 'attention'
@@ -89,7 +89,6 @@ TV_REPORT = ('reports', 'tv-setup.json')
 RUNNING_STATES = ('running',)
 STEP_ID = 'step:'  # a setup step's item id: 'step:' + its name
 BROKEN_STEP = ('failed', 'blocked', 'running', 'missing')
-LONGEST_FILE = 2_000_000
 
 
 def row(state, reason=None, **action):
@@ -459,22 +458,6 @@ def app_drive(config):
     return Path(os.path.realpath(mount_path(config['data_mount'])))
 
 
-def below(data, parts):
-    """`parts` under the app drive, or None when that leaves it (a link on the way)."""
-    inside = os.path.realpath(os.path.join(data, *parts))
-    return Path(inside) if inside.startswith(str(data) + os.sep) else None
-
-
-def read_object(path):
-    try:
-        if path is None or path.stat().st_size > LONGEST_FILE:
-            return {}
-        value = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def chosen_apps(config, links=None, home=None):
     """The apps this server is meant to have, each with its address on this PC, its
     home-network address and its Tailscale address (None where that is not set up), and
@@ -559,23 +542,14 @@ def tv_set_up(config, data):
     """The TV step set the TV up: the TV was not turned down, and the step wrote its report."""
     if config.get('tv', {}).get('wanted') is False:
         return False
-    report = below(data, TV_REPORT)
+    report = below(data, *TV_REPORT)
     return report is not None and report.is_file()
-
-
-def step_statuses(data):
-    states = read_object(below(data, ('installer', 'state', 'state.json')))
-    return {
-        str(name): str(state['status'])
-        for name, state in states.items()
-        if isinstance(state, dict) and isinstance(state.get('status'), str)
-    }
 
 
 def steps_for_later(data):
     """The steps whose own work is done and whose rest is for the person, whenever they
     like (installer.outcome's `later`: the phone, the drive for the offline copy)."""
-    states = read_object(below(data, ('installer', 'state', 'state.json')))
+    states = read_object(below(data, 'installer', 'state', 'state.json'))
     return sorted(str(name) for name, state in states.items() if isinstance(state, dict) and state.get('later') is True)
 
 
@@ -583,14 +557,14 @@ def job_statuses(data):
     """How each backup's last run ended, from its own report (reports/jobs)."""
     found = {}
     for _, report in BACKUPS:
-        status = read_object(below(data, ('reports', 'jobs', report + '.json'))).get('status')
+        status = read_object(below(data, 'reports', 'jobs', report + '.json')).get('status')
         found[report] = status if status in ('pass', 'partial', 'fail', 'running') else None
     return found
 
 
 def witnessed_tests(data):
     """The acceptance checklist's tests a person recorded as passed or failed."""
-    report = read_object(below(data, ('reports', 'acceptance', 'latest.json')))
+    report = read_object(below(data, 'reports', 'acceptance', 'latest.json'))
     rows = report.get('manual') if isinstance(report.get('manual'), list) else []
     return {
         r['id']: r['status']
@@ -607,7 +581,7 @@ def tv_confirmed(data):
     report keeps as confirmed, each standing for the tests modules/tv.HANDOFF_TESTS names."""
     from modules.tv import HANDOFF_TESTS
 
-    rows = read_object(below(data, TV_REPORT)).get('checks')
+    rows = read_object(below(data, *TV_REPORT)).get('checks')
     confirmed = {
         row.get('check')
         for row in (rows if isinstance(rows, list) else [])
@@ -620,7 +594,7 @@ def tv_confirmed(data):
 
 def person_tests(data):
     """What a person said on this page about each test (record_test)."""
-    saved = read_object(below(data, TESTS_FILE)).get('tests')
+    saved = read_object(below(data, *TESTS_FILE)).get('tests')
     saved = saved if isinstance(saved, dict) else {}
     return {
         str(test): entry['said']
@@ -750,7 +724,7 @@ def browser_report(data, since=None):
     """The browser sign-in report (modules/desktop.SIGNIN_REPORT) as it bears on this run:
     'checked_now' keeps only the apps it looked at during this run (written at or after
     `since`, when this run's plan was made). No password is in it."""
-    report = read_object(below(data, ('reports', 'browser-signin.json')))
+    report = read_object(below(data, 'reports', 'browser-signin.json'))
     at = report.get('at')
     fresh = since is not None and isinstance(at, (int, float)) and at >= since
     checked = report.get('checked') if isinstance(report.get('checked'), list) else []
@@ -769,8 +743,8 @@ def collect(config, plan, read=None, since=None):
     earlier run is not said to be seen now."""
     read = read or {}
     data = app_drive(config)
-    home = home_links(config, read_object(below(data, ('reports', 'gateway-lan.json'))))
-    links = read_object(below(data, ('reports', 'gateway-tailnet.json'))).get('links')
+    home = home_links(config, read_object(below(data, 'reports', 'gateway-lan.json')))
+    links = read_object(below(data, 'reports', 'gateway-tailnet.json')).get('links')
     apps = chosen_apps(config, links, home)
 
     def asked(name, default):
@@ -779,7 +753,7 @@ def collect(config, plan, read=None, since=None):
     return {
         'apps': apps,
         'plan': list(plan),
-        'steps': step_statuses(data),
+        'steps': step_states(data, None),
         'later': steps_for_later(data),
         'off': switched_off(config),
         'tv': tv_set_up(config, data),
@@ -807,7 +781,7 @@ def record_test(config, test, word, now=None):
     if test not in known_tests() or word not in (SEEN, NOT_WORKING, LATER):
         raise ValueError('Not a test of this page, or not an answer to one')
     data = app_drive(config)
-    path = below(data, TESTS_FILE)
+    path = below(data, *TESTS_FILE)
     if path is None or not data.is_dir():
         raise RuntimeError('The app drive is not where the settings say, so the answer was not kept')
     saved = read_object(path)

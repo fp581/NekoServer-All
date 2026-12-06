@@ -329,9 +329,7 @@ def run(ctx):
         raise RuntimeError('Maintenance requires root')
     config = ctx.config
     verify_storage(config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1], config, Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION)
-    )
+    binary = native_runtime.deploy_on_ssd(config)
     guard = safe_path(GUARD)
     # Installed native worker has no dependency on the original working directory.
     units = definitions(config, binary, guard)

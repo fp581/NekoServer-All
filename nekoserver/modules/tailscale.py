@@ -1,7 +1,6 @@
 """Install Tailscale and guide browser authorization without storing auth secrets."""
 
 import json
-import os
 import shutil
 import subprocess
 from urllib.parse import urlsplit
@@ -117,8 +116,6 @@ def run(context):
     if not context.apply:
         context.log('Tailscale preview: interactive browser sign-in runs only with --apply')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required for Tailscale installation')
     family = host.current()
     if not shutil.which('tailscale'):
         family.install(['tailscale'])

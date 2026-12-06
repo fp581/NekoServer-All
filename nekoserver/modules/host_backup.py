@@ -14,7 +14,6 @@ from neko_common import (
     RESUME_TIMEOUT,
     whole_number,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     check_units,
     host_timezone,
@@ -282,10 +281,7 @@ def run(context):
         options = expected(context.config)
     except KeyError:
         return {'status': 'needs_setup', 'reason': 'Set host_backup.user to the existing desktop user and reapply'}
-    project = Path(__file__).resolve().parents[1]
-    binary = native_runtime.deploy(
-        project, context.config, Path(context.config['data_mount']) / 'installer/runtime' / ('v' + VERSION)
-    )
+    binary = native_runtime.deploy_on_ssd(context.config)
     private = safe_path(PRIVATE)
     units = definitions(context.config, binary, private)
     check_units(units, 'host backup')

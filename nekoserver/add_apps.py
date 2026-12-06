@@ -37,7 +37,6 @@ import explanations
 from neko_common import (
     APP_GROUPS,
     FINDING,
-    LOCK_WAIT,
     OPERATION_LOCK,
     SETUP_LOCK,
     SHARED,
@@ -56,10 +55,6 @@ ITEMS = tuple(FACTS['items'])
 CHOICES = FACTS['choices']
 FORMAT = FACTS['format']
 UNIT = FACTS['unit']
-# How long setup waits for the backups' lock, as for an upgrade (upgrade.SETUP_LOCK_WAIT).
-LOCK_SECONDS = 600
-# The longest an add may take: setup's own longest run, as for an upgrade.
-LONGEST = 6 * 3600
 # Why an add can't start while another one holds the operation lock.
 BUSY_OPERATION = 'Another app is being added, or a drive move (migrate.py) or an upgrade is at work'
 
@@ -344,36 +339,14 @@ def fresh_log(config):
 
 
 def run_setup(project, settings, account, log_file, profile, run=subprocess.run):
-    """This release's setup for `profile`, with the saved settings, without questions (its
-    input is empty) and without updating the system, as an upgrade runs it. Its exit code.
+    """This release's setup for `profile`, with the saved settings, without questions and
+    without updating the system, as an upgrade runs it (upgrade.launch_setup). Its exit code.
     Setup writes each line to the log at once (PYTHONUNBUFFERED), so the page shows where
     it is, and the last lines reach the log even when the add is cut off."""
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(LOCK_SECONDS), 'PYTHONUNBUFFERED': '1'}
-    if account:
-        env['SUDO_USER'] = account
-    with open(log_file, 'ab') as log:
-        return run(
-            ['bash', str(Path(project) / 'install.sh'), '--profile', profile, '--apply', '--config', str(settings)],
-            cwd=project,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            env=env,
-            timeout=LONGEST,
-            check=False,
-        ).returncode
-
-
-def step_states(config):
-    """Each step's record from setup's state on the app SSD: {step: record}."""
-    import json
     import upgrade
 
-    try:
-        states = json.loads((upgrade.ssd(config) / 'installer/state/state.json').read_text())
-    except (OSError, ValueError, RuntimeError):
-        return {}
-    return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
+    arguments = ['--profile', profile, '--apply', '--config', str(settings)]
+    return upgrade.launch_setup(project, arguments, account, log_file, run, {'PYTHONUNBUFFERED': '1'})
 
 
 def connecting(item):
@@ -545,7 +518,7 @@ def added(item, choice, files, config, row, out, setup):
     log_file = fresh_log(config)
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
-    before = step_states(config)
+    before = upgrade.step_records(config)
     stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
@@ -556,7 +529,7 @@ def added(item, choice, files, config, row, out, setup):
         stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
-    status, said, links = outcome(item, plan, step_states(config), read_settings(settings), ran, before)
+    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, before)
     row.update(status=status, said=stopped + said, links=links)
 
 
