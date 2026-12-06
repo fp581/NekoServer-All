@@ -2380,9 +2380,17 @@ def retry(job):
         if busy:
             job.result('failed', busy, STUCK_ADVICE)
             return 1
+        # What stop_writers stopped before it was refused (the timers first): started again,
+        # so "Nothing was changed" is true.
+        noted = []
+
+        def note(units):
+            noted[:] = units
+
         try:
-            stopped = migrate.stop_writers(out=job.out, note=lambda units: None, own=left_alone())
+            stopped = migrate.stop_writers(out=job.out, note=note, own=left_alone())
         except RuntimeError as error:
+            migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
             return 1
         try:
