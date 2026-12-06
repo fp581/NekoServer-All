@@ -1839,16 +1839,19 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
             "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
     }
-    let checking = common::probe(
-        &[
-            "systemctl",
-            "start",
-            "--no-block",
-            "nekoserver-update-check.service",
-        ],
-        30,
-    )
-    .0 == 0;
+    // The release check needs every drive (drive_missing): with one unplugged it would
+    // never start, so the answer says the newest beta comes with a later daily check.
+    let checking = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none()
+        && common::probe(
+            &[
+                "systemctl",
+                "start",
+                "--no-block",
+                "nekoserver-update-check.service",
+            ],
+            30,
+        )
+        .0 == 0;
     let message = match (channel, checking) {
         ("beta", true) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", false) => "You joined the beta. The newest beta is offered here after the next daily check.",
@@ -1935,7 +1938,8 @@ fn start_add(config: &Path, request: &Value) -> Value {
 /// the recommended download sources, the TMDB key, the download VPN) need the SSD and the
 /// HDD mounted (RequiresMountsFor): with one unplugged, systemd never starts the service
 /// while `systemctl start --no-block` still succeeds, and the page would say "started"
-/// and then nothing, so the button is refused first. A folder a NAS shares, or a folder
+/// and then nothing, so the button is refused first (joining the beta keeps the choice
+/// and leaves the release check to a later daily one). A folder a NAS shares, or a folder
 /// of the system disk, has no disk to look for.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
@@ -2544,6 +2548,7 @@ mod tests {
             "fn start_recommended_sources(",
             "fn start_streaming_key(",
             "fn download_vpn(",
+            "fn choose_channel(",
         ] {
             let start = &source[source.find(button).unwrap()..];
             let asked = start.find("drive_missing(").unwrap();
