@@ -3690,11 +3690,6 @@ fn make_update_room(data: &Path, media: &Path, app: &str, retention: &mut Value)
     }
     Ok(())
 }
-/// A full HDD: the unfinished monthly snapshots (cut off, or their restore test failed)
-/// that retention still keeps are removed, oldest first, until the run fits (`wanted`
-/// bytes free); a complete snapshot is never removed for room. They would otherwise go
-/// only once newer complete runs replace them, which the full HDD prevents: a server cut
-/// off a few times could never run its monthly job again. Returns the free bytes after.
 /// The unfinished monthly runs retention kept (its `incomplete_not_removed`).
 fn unfinished_runs(retention: &Value) -> Vec<String> {
     retention["incomplete_not_removed"]
@@ -3704,6 +3699,11 @@ fn unfinished_runs(retention: &Value) -> Vec<String> {
         .filter_map(|r| r.as_str().map(str::to_string))
         .collect()
 }
+/// A full HDD: the unfinished monthly snapshots (cut off, or their restore test failed)
+/// that retention still keeps are removed, oldest first, until the run fits (`wanted`
+/// bytes free); a complete snapshot is never removed for room. They would otherwise go
+/// only once newer complete runs replace them, which the full HDD prevents: a server cut
+/// off a few times could never run its monthly job again. Returns the free bytes after.
 fn make_room(media: &Path, retention: &mut Value, wanted: u64) -> Result<u64> {
     let folder = media.join("backups/monthly");
     let runs = unfinished_runs(retention);
