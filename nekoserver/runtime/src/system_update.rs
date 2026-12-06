@@ -275,6 +275,7 @@ pub fn run(a: &Args) -> Result<()> {
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
         };
+        let mut not_fetched = None;
         if !refresh.is_empty() {
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
@@ -284,6 +285,7 @@ pub fn run(a: &Args) -> Result<()> {
                     last_line(&said)
                 )));
             }
+            not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
         }
         let security = if family == "debian" && kind == Kind::Security {
             security_packages(&common::probe(SECURITY_SIMULATION, 600).1)
@@ -293,7 +295,7 @@ pub fn run(a: &Args) -> Result<()> {
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
-                println!("System updates: {why}");
+                println!("System updates: {}", known_skip(why, not_fetched)?);
                 return Ok(backup::Outcome { partial: None });
             }
             Plan::Run(commands) => commands,
@@ -367,6 +369,30 @@ pub fn run(a: &Args) -> Result<()> {
             }),
         })
     })
+}
+
+/// The first package list `apt-get update` could not download, from what it said: it
+/// still ends with 0 then ("W: Failed to fetch ...", and an "Err:" line for the list),
+/// keeping the old list.
+pub(crate) fn fetch_failure(said: &str) -> Option<String> {
+    let lines = || said.lines().map(str::trim);
+    lines()
+        .find(|line| {
+            line.starts_with("W: Failed to fetch") || line.starts_with("E: Failed to fetch")
+        })
+        .or_else(|| lines().find(|line| line.starts_with("Err:")))
+        .map(str::to_string)
+}
+
+/// Why nothing is installed, said only when it is known: "No security updates are
+/// waiting" read from package lists that could not be downloaded (`not_fetched`) is not.
+fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
+    match not_fetched {
+        Some(failed) => Err(Error::new(&format!(
+            "The package lists could not be refreshed, so the updates waiting are not known: {failed}"
+        ))),
+        None => Ok(why),
+    }
 }
 
 /// How a package tool's run ended, by its exit code.
@@ -559,6 +585,40 @@ mod tests {
             found.contains(&"linux-image-amd64".to_string()),
             "{found:?}"
         );
+    }
+    #[test]
+    fn lists_that_could_not_be_downloaded_are_never_nothing_waiting() {
+        // apt-get update ends with 0 when a list could not be downloaded.
+        let said = "Hit:1 http://deb.debian.org/debian bookworm InRelease\n\
+            Err:2 http://security.debian.org/debian-security bookworm-security InRelease\n  \
+            Temporary failure resolving 'security.debian.org'\n\
+            Reading package lists...\n\
+            W: Failed to fetch http://security.debian.org/debian-security/dists/bookworm-security/InRelease  Temporary failure resolving 'security.debian.org'\n\
+            W: Some index files failed to download. They have been ignored, or old ones used instead.\n";
+        let failed = fetch_failure(said).unwrap();
+        assert!(
+            failed.starts_with("W: Failed to fetch http://security.debian.org"),
+            "{failed}"
+        );
+        // Only the list on standard output (the warnings are on the error output).
+        let out = said.lines().take(3).collect::<Vec<_>>().join("\n");
+        assert!(fetch_failure(&out).unwrap().starts_with("Err:2"));
+        let why = match plan("debian", false, Kind::Security, &[], false) {
+            Plan::Skip(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let said = known_skip(why.clone(), Some(failed))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("could not be refreshed"), "{said}");
+        // Every list downloaded: nothing waiting is said.
+        assert_eq!(
+            fetch_failure(
+                "Hit:1 http://deb.debian.org/debian bookworm InRelease\nReading package lists...\n"
+            ),
+            None
+        );
+        assert_eq!(known_skip(why.clone(), None).unwrap(), why);
     }
     #[test]
     fn zyppers_restart_and_run_again_answers_are_not_failures() {
