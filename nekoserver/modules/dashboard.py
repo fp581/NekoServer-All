@@ -1128,6 +1128,38 @@ def check_openrgb_private(log):
     return False
 
 
+def make_control_folders(data, cards=False, nest=False):
+    """The folders on the SSD the control service writes to, made before it starts: the
+    version chosen with "Install at the next update night", the backup cards' set and the
+    Family Nest page's requests and settings. systemd leaves out of ReadWritePaths a folder
+    that is not there when the service starts, and the service can't write there until it
+    starts again, so each is made first (the daily update check, the Backup cards page and
+    the Family Nest step would make them only later)."""
+    names = ['backups', UPDATES_FOLDER] + [
+        SHARED[part]['folder'] for part, on in (('cards', cards), ('nest', nest)) if on
+    ]
+    for name in names:
+        safe_path(Path(data) / name).mkdir(mode=0o700, exist_ok=True)
+
+
+def restart_control(log):
+    """The control service started again, when it runs, so that a folder made after it
+    started becomes one it may write to (ReadWritePaths). Returns whether it was; a server
+    whose dashboard is not set up yet has no control service to restart."""
+    if not (SYSTEMD_UNITS / CONTROL).exists():
+        return False
+    result = subprocess.run(
+        ['systemctl', 'try-restart', CONTROL], capture_output=True, text=True, timeout=CONTROL_WAIT, check=False
+    )
+    if result.returncode:
+        log(
+            f'The dashboard\'s control service could not be restarted ({(result.stderr or "").strip()[:200]}). '
+            f'Until it is, it can\'t write to the new folder. Run:  sudo systemctl restart {CONTROL}'
+        )
+        return False
+    return True
+
+
 def start_control(started, log):
     """Stop the control service and lighting together, then start them in order:
     OpenRGB (it creates its private network), the socket that leads to it, then the
@@ -1241,13 +1273,7 @@ def run(ctx):
 
     atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons()))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
-    # The control service may write here (the version chosen with "Install at the next
-    # update night"); systemd leaves out of ReadWritePaths a folder that is not there when
-    # the service starts, so it is made first, as the daily update check would make it.
-    for folder in ('backups', UPDATES_FOLDER):
-        safe_path(data / folder).mkdir(mode=0o700, exist_ok=True)
-    if cards:
-        safe_path(data / SHARED['cards']['folder']).mkdir(mode=0o700, exist_ok=True)  # the backup cards' set
+    make_control_folders(data, cards, nest)
     start_services(definitions, code, True, ctx.log, fans=control)
     if not answers(port):
         raise RuntimeError(

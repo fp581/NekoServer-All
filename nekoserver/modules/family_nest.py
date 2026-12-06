@@ -357,9 +357,16 @@ def run(ctx):
     kept = None if address or not host else address_kept(SETTINGS)
     project, auth = folders(ctx.config)
     manifest = project / MANIFEST
+    new = not auth.parent.exists()
     for folder in (project, auth):
         ensure_directory(folder, 0o700)
     ensure_directory(NEST['mounts'], 0o755)
+    if new:
+        # The Family Nest page writes in the nest folder through the dashboard's control
+        # service, which may only once it has started again with the folder there.
+        from modules import dashboard
+
+        dashboard.restart_control(ctx.log)
     if kept:
         # Tailscale down while setup runs again: the nest keeps its address and its running
         # backup service. Written without one, the nest side would be switched off quietly

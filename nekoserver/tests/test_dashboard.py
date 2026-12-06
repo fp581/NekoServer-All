@@ -595,7 +595,7 @@ class FanAndLightControlTests(unittest.TestCase):
         # before the service starts.
         source = (ROOT / 'modules/dashboard.py').read_text()
         run = source[source.index('def run(ctx):') :]
-        self.assertLess(run.index("for folder in ('backups', UPDATES_FOLDER):"), run.index('start_services('))
+        self.assertLess(run.index('make_control_folders(data, cards, nest)'), run.index('start_services('))
         self.assertIn('ProtectHome=yes', control)
         # The web server stays unprivileged and only gains the control socket's group.
         web = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60, control=True)[dashboard.SERVICE]
@@ -607,6 +607,31 @@ class FanAndLightControlTests(unittest.TestCase):
         )
         for name, text in {**units, dashboard.SERVICE: web}.items():
             self.assertTrue(text.startswith('[Unit]\nDescription=NekoServer '), name)
+
+    def test_the_family_nest_folder_is_there_before_the_control_service_starts(self):
+        # The Family Nest page saves through the control service: a folder that is not
+        # there when it starts is left out of its ReadWritePaths ("Read-only file system").
+        with tempfile.TemporaryDirectory() as data:
+            dashboard.make_control_folders(Path(data), cards=False, nest=True)
+            self.assertEqual(sorted(p.name for p in Path(data).iterdir()), ['backups', 'nest'])
+            self.assertEqual((Path(data) / 'nest').stat().st_mode & 0o777, 0o700)
+            dashboard.make_control_folders(Path(data), cards=True, nest=False)
+            self.assertTrue((Path(data) / 'cards').is_dir())
+            self.assertTrue((Path(data) / dashboard.UPDATES_FOLDER).is_dir())
+        # The Family Nest step makes it on a retry that does not run the dashboard's step
+        # again: the running control service is then started again, after the folder is made.
+        source = (ROOT / 'modules/family_nest.py').read_text()
+        made = source.index('ensure_directory(folder, 0o700)')
+        self.assertLess(source.index('new = not auth.parent.exists()'), made)
+        self.assertLess(made, source.index('dashboard.restart_control(ctx.log)'))
+        with tempfile.TemporaryDirectory() as units, mock.patch.object(dashboard, 'SYSTEMD_UNITS', Path(units)):
+            with mock.patch.object(dashboard.subprocess, 'run') as run:
+                self.assertFalse(dashboard.restart_control(print))  # no dashboard set up yet
+                run.assert_not_called()
+                (Path(units) / dashboard.CONTROL).write_text('[Unit]\n')
+                run.return_value = mock.Mock(returncode=0, stderr='')
+                self.assertTrue(dashboard.restart_control(print))
+                self.assertEqual(run.call_args[0][0], ['systemctl', 'try-restart', dashboard.CONTROL])
 
     def test_the_download_vpns_folder_is_writable_only_with_the_download_apps(self):
         # The Apps page keeps the VPN file through the control service: without its folder
