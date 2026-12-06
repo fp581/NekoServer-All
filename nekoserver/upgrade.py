@@ -768,6 +768,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     saved = record('going_back', journal)
     config = json.loads(settings_path(settings).read_text())
     removed, stuck = added_units(units_before(saved))
+    record('going_back', journal, removed=sorted({*saved.get('removed', ()), *removed}))
     for name in removed:
         out(f'Removed {name}: the newer release added it')
     if stuck:
@@ -893,11 +894,12 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     back = by_hand and here == numbers(Path(str(saved.get('previous') or '')).name)
     if not wanted or not (here >= wanted or back):
         return False
-    if not by_hand and saved.get('phase') == 'going_back':
-        # The way back had begun: it may have removed the newer release's services already
-        # (added_units), so the newer release could pass its check with those services
-        # gone. A way back that began is finished. (One that ended without passing is
-        # "back_failed".)
+    gone = [name for name in saved.get('removed') or () if not (Path(UNITS) / str(name)).is_file()]
+    if not by_hand and (saved.get('phase') == 'going_back' or gone):
+        # The way back had begun, or ended without passing after it removed the newer
+        # release's services (added_units): the newer release could pass its check with
+        # those services gone, so the way back is finished instead. Set up again by hand,
+        # the newer release has them back.
         return False
     if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
         # At a start, the release running this may be the failed one itself: the way back

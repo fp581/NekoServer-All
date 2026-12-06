@@ -909,6 +909,24 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
         self.assertEqual(self.ran[-1][0], 'v0.1.0')
 
+    def test_a_failed_way_back_that_removed_the_newer_services_is_finished_not_closed(self):
+        """A way back removed the newer release's services, then the older setup was refused.
+        At the next start the newer release passes its check without them, so the way back
+        is finished instead of the upgrade closed as passed."""
+        older = self.data / 'installer/releases/v0.1.0'
+        older.mkdir()
+        (older / 'install.sh').write_text('#!/bin/bash\n')
+        upgrade.record('installing', self.journal, to='v' + VERSION, previous=str(older), units=[], before=['storage'])
+        (self.units / 'nekoserver-foo.timer').write_text('new\n')
+        self.back_problem = 'its setup stopped before any step ran'
+        stopped = lambda argv, **k: subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')
+        with mock.patch.object(upgrade.subprocess, 'run', side_effect=stopped):
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
+        self.assertEqual(upgrade.read(self.journal)['removed'], ['nekoserver-foo.timer'])
+        self.back_problem = None
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
+        self.assertEqual([run[0] for run in self.ran], ['v0.1.0', 'v0.1.0'])
+
     def test_a_failed_upgrade_whose_way_back_was_cut_off_is_put_back_at_the_next_start(self):
         """The upgrade's setup failed on a step new in its release, and the way back was cut
         off (a power cut) before the older setup rewrote the resume service, so the next start
