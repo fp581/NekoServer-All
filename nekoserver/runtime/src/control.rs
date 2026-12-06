@@ -1361,88 +1361,82 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             .filter(|p| (2..=u64::from(u32::MAX)).contains(p))?;
         Some((pid as u32, request["start"].as_u64()?))
     };
+    if let "desktop_close" | "desktop_force" = op {
+        return match process() {
+            Some((pid, start)) => apps::Close {
+                host: service.host.clone(),
+                pid,
+                start,
+                force: op == "desktop_force",
+                actions: &service.actions,
+            }
+            .start(),
+            None => refuse("E42", "Which program?"),
+        };
+    }
+    // Every server app control needs the dashboard's settings.
+    let Some(config) = &service.config else {
+        return refuse("E42", "App controls are switched off on this server");
+    };
     match op {
-        "app_restart" => match (&service.config, request["app"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(app)) => apps::Restart {
+        "app_restart" => match request["app"].as_str() {
+            Some(app) => apps::Restart {
                 config,
                 app,
                 actions: &service.actions,
             }
             .start(),
-            _ => refuse("E42", "Which app?"),
+            None => refuse("E42", "Which app?"),
         },
-        "app_update_now" => match (
-            &service.config,
-            request["app"].as_str(),
-            request["sig"].as_str(),
-        ) {
-            (None, ..) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(app), Some(sig)) => update_now(config, app, sig),
+        "app_update_now" => match (request["app"].as_str(), request["sig"].as_str()) {
+            (Some(app), Some(sig)) => update_now(config, app, sig),
             _ => refuse("E42", "Which update?"),
         },
         // Both start a background service, so closing the page stops nothing; the
         // Updates page shows its progress (its job report).
-        "app_upgrade_nekoserver" => match (&service.config, request["tag"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(tag)) => start_upgrade(config, tag),
-            _ => refuse("E42", "Which release?"),
+        "app_upgrade_nekoserver" => match request["tag"].as_str() {
+            Some(tag) => start_upgrade(config, tag),
+            None => refuse("E42", "Which release?"),
         },
         // "Add them" or "No thanks" for the recommended download sources an update found
         // Prowlarr lacking (media-connect.py): a background service, as for the upgrade.
-        "app_recommended_sources" => match (&service.config, request["answer"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(answer @ ("yes" | "no"))) => {
-                start_recommended_sources(config, answer)
-            }
+        "app_recommended_sources" => match request["answer"].as_str() {
+            Some(answer @ ("yes" | "no")) => start_recommended_sources(config, answer),
             _ => refuse("E42", "Add them, or not?"),
         },
         // The TMDB key streaming in Jellyfin needs, pasted on the dashboard: given to
         // P2P Stream by a background service (p2p_stream.py set-key).
-        "app_streaming_key" => match (&service.config, request["key"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(key)) => start_streaming_key(config, key),
-            _ => refuse("E42", "Which key?"),
+        "app_streaming_key" => match request["key"].as_str() {
+            Some(key) => start_streaming_key(config, key),
+            None => refuse("E42", "Which key?"),
         },
         // The Downloads through a VPN card on the Apps page: switch it on or off, or give a
         // new VPN file; set up by a background service (download_vpn.py apply).
-        "app_download_vpn" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => download_vpn(config, request),
-        },
+        "app_download_vpn" => download_vpn(config, request),
         // The Add apps page: setup run for one app or extra, by a background service
         // (add_apps.py), so closing the page stops nothing; the page shows its progress.
-        "app_add" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => start_add(config, request),
-        },
+        "app_add" => start_add(config, request),
         // "Join the beta" or "Leave the beta" on the Updates page.
-        "app_release_channel" => match (&service.config, request["channel"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(channel @ ("beta" | "stable"))) => choose_channel(config, channel),
+        "app_release_channel" => match request["channel"].as_str() {
+            Some(channel @ ("beta" | "stable")) => choose_channel(config, channel),
             _ => refuse("E42", "Join the beta, or leave it?"),
         },
-        "app_update_run" | "app_update_check" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => start_update_job(
-                config,
-                op,
-                request["app"].as_str().unwrap_or(""),
-                request["sig"].as_str().unwrap_or(""),
-            ),
-        },
+        "app_update_run" | "app_update_check" => start_update_job(
+            config,
+            op,
+            request["app"].as_str().unwrap_or(""),
+            request["sig"].as_str().unwrap_or(""),
+        ),
         // Ask Neko (assist.rs): the question made ready for the model, a suggested repair
         // checked, an approved one run.
-        "app_ask" | "app_assist_check" | "app_assist_run" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => assistant(service, config, op, request),
-        },
+        "app_ask" | "app_assist_check" | "app_assist_run" => {
+            assistant(service, config, op, request)
+        }
         // The Media folders page (media_folders.rs): its changes are made as root by
         // media_locations.py, in a service of their own, so closing the page stops nothing.
-        "app_media_state" | "app_media_change" | "app_media_browse" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => media_request(service, config, op, request),
-        },
+        "app_media_state" | "app_media_change" | "app_media_browse" => {
+            media_request(service, config, op, request)
+        }
         // The Drives page (storage.rs): its jobs run as root in a service of their own.
         "app_storage_state"
         | "app_storage_look"
@@ -1453,21 +1447,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_data_delete_old"
         | "app_mirror_add"
         | "app_data_retry"
-        | "app_data_give_up" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => storage_request(service, config, op, request),
-        },
-        "desktop_close" | "desktop_force" => match process() {
-            Some((pid, start)) => apps::Close {
-                host: service.host.clone(),
-                pid,
-                start,
-                force: op == "desktop_force",
-                actions: &service.actions,
-            }
-            .start(),
-            None => refuse("E42", "Which program?"),
-        },
+        | "app_data_give_up" => storage_request(service, config, op, request),
         _ => refuse("E42", "Request not supported"),
     }
 }
@@ -2973,9 +2953,12 @@ mod tests {
             );
             assert_eq!(r["message"], "Which program?", "{pid}");
         }
+        // An unknown app control is refused too: with app controls off, as switched off.
+        let unknown = answer(&s, &json!({"op": "app_format", "token": token}));
+        assert_eq!(unknown["error"], "E42");
         assert_eq!(
-            answer(&s, &json!({"op": "app_format", "token": token}))["error"],
-            "E42"
+            unknown["message"],
+            "App controls are switched off on this server"
         );
     }
 
