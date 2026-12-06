@@ -140,6 +140,12 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
     Plan::Run(run)
 }
 
+/// The upgrade simulated to find the security updates: with the new packages an update
+/// needs, as the monthly night installs. A plain upgrade keeps back every update that
+/// needs a new package, which is how each kernel update comes (linux-image-amd64 needs
+/// the new linux-image-6.x package), so the kernel's fixes would wait a month.
+const SECURITY_SIMULATION: &[&str] = &["apt-get", "-s", "upgrade", "--with-new-pkgs"];
+
 /// The packages `apt-get -s upgrade` would update from a security archive: its lines
 /// "Inst openssl [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])".
 pub fn security_packages(simulated: &str) -> Vec<String> {
@@ -290,7 +296,7 @@ pub fn run(a: &Args) -> Result<()> {
             }
         }
         let security = if family == "debian" && kind == Kind::Security {
-            security_packages(&common::probe(&["apt-get", "-s", "upgrade"], 600).1)
+            security_packages(&common::probe(SECURITY_SIMULATION, 600).1)
         } else {
             vec![]
         };
@@ -511,6 +517,19 @@ mod tests {
         assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
         let longest = LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60;
         assert!(longest < 6 * 3600, "{longest} seconds");
+    }
+    #[test]
+    fn a_kernel_security_update_is_found_on_the_weekly_night() {
+        assert!(SECURITY_SIMULATION.contains(&"--with-new-pkgs"));
+        // What the simulation lists for a kernel security update with its new package.
+        let said = "Inst linux-image-6.1.0-31-amd64 (6.1.128-1 Debian-Security:12/stable-security [amd64])\n\
+            Inst linux-image-amd64 [6.1.124-1] (6.1.128-1 Debian-Security:12/stable-security [amd64])\n\
+            Conf linux-image-amd64 (6.1.128-1 Debian-Security:12/stable-security [amd64])\n";
+        let found = security_packages(said);
+        assert!(
+            found.contains(&"linux-image-amd64".to_string()),
+            "{found:?}"
+        );
     }
     #[test]
     fn apps_not_running_again_are_named() {
