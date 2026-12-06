@@ -376,6 +376,7 @@ pub fn run(a: &Args) -> Result<()> {
             clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
         }
         let mut tool_asks_restart = false;
+        let mut printed = String::new();
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
@@ -387,6 +388,7 @@ pub fn run(a: &Args) -> Result<()> {
                     .saturating_sub(started.elapsed().as_secs())
                     .max(60);
                 let (code, said) = common::command(&argv, left)?;
+                printed.push_str(&format!("{said}\n{}\n", common::last_stderr()));
                 match ended(argv[0], code) {
                     Ended::Done => break,
                     Ended::NeedsRestart => {
@@ -403,6 +405,9 @@ pub fn run(a: &Args) -> Result<()> {
                     }
                 }
             }
+        }
+        if let Some(line) = step_failed(&printed) {
+            return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
@@ -495,6 +500,19 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
         ))),
         None => Ok(why),
     }
+}
+
+/// A step after the install that failed while the package tool still ended with 0: a
+/// pacman hook ("error: command failed to execute correctly") or an rpm scriptlet
+/// ("scriptlet failed", "Non-fatal POSTTRANS scriptlet failure"). A new kernel's boot
+/// files are written in such a step.
+fn step_failed(said: &str) -> Option<String> {
+    said.lines()
+        .map(str::trim)
+        .find(|line| {
+            line.contains("command failed to execute correctly") || line.contains("scriptlet fail")
+        })
+        .map(str::to_string)
 }
 
 /// pacman's lock, removed when a pacman that was cut off left it behind (no program has
@@ -940,6 +958,21 @@ mod tests {
         clear_stale_lock(&lock);
         assert!(!lock.exists());
         std::fs::remove_dir(&dir).unwrap();
+    }
+    #[test]
+    fn a_failed_boot_files_step_stops_the_restart() {
+        let pacman = "(2/4) Updating linux initcpios...\n==> ERROR: No space left on device\nerror: command failed to execute correctly\n";
+        assert_eq!(
+            step_failed(pacman).as_deref(),
+            Some("error: command failed to execute correctly")
+        );
+        let dnf = "Non-fatal POSTTRANS scriptlet failure in rpm package kernel-core\n";
+        assert!(step_failed(dnf).is_some());
+        assert_eq!(step_failed("(2/4) Updating linux initcpios...\n"), None);
+        // Looked at before the restart is decided.
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("step_failed(&printed)").unwrap() < run.find("\"shutdown\",").unwrap());
     }
     #[test]
     fn apps_not_running_again_are_named() {
