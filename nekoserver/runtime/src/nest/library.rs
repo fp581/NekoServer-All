@@ -1293,13 +1293,13 @@ pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
 /// once; then the marks on the owner's titles and their share of Family picks, Seerr and
 /// Navidrome. Each step is tried even when one before failed, and the member stays
 /// listed, with what is left, until everything is gone: pressing Remove again finishes it.
-/// `services`: the media apps set up on this server (the dashboard's "media" block).
-pub fn remove(place: &Place, library: &Value, services: &Value, request: &Value) -> Result<Value> {
+/// `cfg`: the dashboard's settings, which name the media apps set up on this server.
+pub fn remove(place: &Place, library: &Value, cfg: &Value, request: &Value) -> Result<Value> {
     let apps = Apps::open(place, library, false)?;
     let _one = one_at_a_time(place)?;
     let (all, mut members) = members_of(place);
     let at = member_of(&members, request)?;
-    let left = remove_member(&apps, &all, services, &mut members[at]);
+    let left = remove_member(&apps, &all, cfg, &mut members[at]);
     let name = members[at]["name"].as_str().unwrap_or("").to_string();
     if left.is_empty() {
         members.remove(at);
@@ -1317,18 +1317,17 @@ pub fn remove(place: &Place, library: &Value, services: &Value, request: &Value)
     )
 }
 
-/// Whether `app` is not set up on this server any more (`services` known and without it):
-/// it will never answer again, and its users and the marks on its titles went with it.
-fn gone_from(services: &Value, app: &str) -> bool {
-    services
-        .as_array()
-        .is_some_and(|list| !list.iter().any(|a| a == app))
+/// Whether `app` is not set up on this server any more (left out of the media apps, or
+/// its group switched off in setup): it will never answer again, and its users and the
+/// marks on its titles went with it. Settings that name no media apps say nothing.
+fn gone_from(cfg: &Value, app: &str) -> bool {
+    cfg["media"]["services"].is_array() && !common::media_services(cfg).contains(&app)
 }
 
 /// Remove what `member` has, as far as it goes; what is left, in words.
-fn remove_member(apps: &Apps, all: &Value, services: &Value, member: &mut Value) -> Vec<String> {
+fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> Vec<String> {
     let mut left = vec![];
-    let jellyfin_gone = gone_from(services, "jellyfin");
+    let jellyfin_gone = gone_from(cfg, "jellyfin");
     if jellyfin_gone {
         member["jellyfin"] = Value::Null;
         member["marked"] = json!([]);
@@ -1373,7 +1372,7 @@ fn remove_member(apps: &Apps, all: &Value, services: &Value, member: &mut Value)
             },
         }
     }
-    if gone_from(services, "navidrome") {
+    if gone_from(cfg, "navidrome") {
         member["navidrome"] = Value::Null;
     }
     if let Some(id) = member["navidrome"].as_str().map(str::to_string) {
@@ -1731,7 +1730,10 @@ mod tests {
     #[test]
     fn a_member_is_removed_once_jellyfin_and_navidrome_are_not_set_up_any_more() {
         let mut member = hiding();
-        let left = remove_member(&silent(), &json!({}), &json!(["sonarr"]), &mut member);
+        // Jellyfin taken out of the media apps, and music (Navidrome) switched off.
+        let cfg =
+            json!({"media": {"services": ["sonarr", "navidrome"]}, "media_apps": {"music": false}});
+        let left = remove_member(&silent(), &json!({}), &cfg, &mut member);
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(member["jellyfin"], Value::Null);
         assert_eq!(member["navidrome"], Value::Null);
