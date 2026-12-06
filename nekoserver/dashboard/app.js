@@ -732,17 +732,21 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates']);
+const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade']);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the monthly run and the
-   * weekly update night (each app is stopped while its new version goes in). While one
+  /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
+   * weekly update night (each app is stopped while its new version goes in) and a
+   * NekoServer upgrade (its setup restarts the apps). While one
    * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const note = id.startsWith('app:') && busy ? ' A backup or an app update is running, so this may be expected.' : '';
+    const note =
+      id.startsWith('app:') && busy
+        ? ' A backup, an app update or an upgrade is running, so this may be expected.'
+        : '';
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Server needs attention'),
