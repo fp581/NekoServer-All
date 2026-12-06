@@ -37,6 +37,9 @@ fn label(id: &str) -> Option<String> {
         crate::collect::VPN_DOWN => {
             return Some("Downloads stopped: the download VPN is not connected".into())
         }
+        crate::collect::VPN_NOT_APPLIED => {
+            return Some("The download VPN switch did not take effect".into())
+        }
         crate::collect::STREAMING_KEY_NEEDED => {
             return Some("Streaming in Jellyfin needs a free TMDB key".into())
         }
@@ -121,6 +124,28 @@ fn label(id: &str) -> Option<String> {
         };
         return Some(format!("{name} {phrase}"));
     }
+    if ["mount", "space", "smart"].contains(&kind) && crate::drives::extra(key) {
+        // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
+        return Some(format!("Extra drive {key}: {}", drive_words(kind)));
+    }
+    match id {
+        "timezone:changed" => {
+            return Some(
+                "This PC's time zone changed: backups may now stop the apps in your day".into(),
+            )
+        }
+        "backup:same-drive" => {
+            return Some("Your backups are on the same drive as your files".into())
+        }
+        _ => {}
+    }
+    if kind == "setup" {
+        // setup:<step> (collect.rs setup_alerts): a step of setup that did not finish.
+        let plain = !key.is_empty()
+            && key.len() <= 40
+            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        return plain.then(|| "Setup: a step did not finish".to_string());
+    }
     let name = match kind {
         "mount" | "space" | "smart" => match key {
             "data_ssd" => "Application SSD",
@@ -170,15 +195,21 @@ fn label(id: &str) -> Option<String> {
     Some(format!(
         "{name}: {}",
         match kind {
-            "mount" => "drive unavailable",
-            "space" => "low disk space",
-            "smart" => "disk health warning",
+            "mount" | "space" | "smart" => drive_words(kind),
             "backup" => "backup needs attention",
             "major-update" => "new major version available",
             "integrity" => "damaged backup copies found",
             _ => "app needs attention",
         }
     ))
+}
+/// What a drive alert says, by its kind.
+fn drive_words(kind: &str) -> &'static str {
+    match kind {
+        "mount" => "drive unavailable",
+        "space" => "low disk space",
+        _ => "disk health warning",
+    }
 }
 fn endpoint(s: &str) -> bool {
     let re =
@@ -272,6 +303,14 @@ fn observations(s: &Value, now: f64) -> (BTreeMap<String, String>, BTreeSet<Stri
         return (active, unknown, false);
     }
     let active = active_alerts(s);
+    // An extra drive's alerts are watched while the drive is on the list: "RECOVERED"
+    // only once its row says it is back.
+    for row in s["storage"].as_array().into_iter().flatten() {
+        let id = row["id"].as_str().unwrap_or("");
+        if crate::drives::extra(id) {
+            unknown.extend(["mount", "space", "smart"].map(|kind| format!("{kind}:{id}")));
+        }
+    }
     recovered_apps_and_jobs(s, &mut unknown);
     recovered_services_and_checks(s, &mut unknown);
     recovered_drives(s, &mut unknown);
@@ -1085,6 +1124,22 @@ mod tests {
             "The Btrfs pool (aabbccdd) counts drive errors"
         );
         assert!(label("array-lost:nonsense").is_none());
+        // Every drive and setup alert the dashboard raises reaches the phone too.
+        for id in [
+            "mount:d3",
+            "space:d3",
+            "smart:d42",
+            "timezone:changed",
+            "backup:same-drive",
+            "setup:apps",
+        ] {
+            assert!(label(id).is_some(), "{id}");
+        }
+        assert_eq!(
+            label("mount:d3").unwrap(),
+            "Extra drive d3: drive unavailable"
+        );
+        assert!(label("mount:d1").is_none() && label("setup:a b").is_none());
     }
     /// A degraded array alerts once, recovers only when its row is back and healthy, and
     /// is dropped silently when the array itself is taken away.

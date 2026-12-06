@@ -52,6 +52,7 @@ from neko_common import (
     music_downloads,
     music_library,
     real_path,
+    room_to_keep,
     verify_storage,
 )
 
@@ -1534,7 +1535,8 @@ def copy_preview(config, category, folder, *, find=findmnt, kind=None, fstab=Non
     conflicts = []
     entries = source_import.planned_copies(Path(real), target, False, conflicts)
     needed = sum(stat.st_size for _, _, stat in entries)
-    free = usage(root).free
+    room = usage(root)
+    free = room.free
     remote = found['fstype'] in NETWORK
     entry = {'type': 'remote' if remote else 'local', 'category': category, 'copy_to_library': True}
     entry['mounted_path' if remote else 'path'] = real
@@ -1544,7 +1546,7 @@ def copy_preview(config, category, folder, *, find=findmnt, kind=None, fstab=Non
         'files': len(entries),
         'bytes': needed,
         'free': free,
-        'fits': needed <= free,
+        'fits': needed + room_to_keep(room) <= free,
         'conflicts': conflicts,
         'source_kept': True,
         'entry': entry,
@@ -1552,7 +1554,8 @@ def copy_preview(config, category, folder, *, find=findmnt, kind=None, fstab=Non
 
 
 NO_ROOM = (
-    'Copying {source} needs {need} and {destination} has {free} free, so nothing was copied. Free some room, '
+    'Copying {source} needs {need} and {destination} has {free} free, of which 5 GB or 5% of the drive stays '
+    'free for the apps, so nothing was copied. Free some room, '
     'choose fewer folders, or use the files where they are.'
 )
 

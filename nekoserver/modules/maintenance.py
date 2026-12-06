@@ -40,6 +40,10 @@ UPGRADE_RESUME = 'nekoserver-upgrade-resume.service'
 # Streaming in Jellyfin: what the plugin writes into its two libraries' folders is brought
 # into Jellyfin (streaming_sync.rs), started by the folders changing.
 STREAMING_WATCH = 'nekoserver-streaming-sync.path'
+# The same check every 10 minutes: a folder watch is not recursive, so a new episode in a
+# season folder that is there already is not seen by it.
+STREAMING_TIMER = 'nekoserver-streaming-sync.timer'
+STREAMING_STARTERS = (STREAMING_WATCH, STREAMING_TIMER)
 STREAMING_SYNC = 'nekoserver-streaming-sync.service'
 UPGRADE_JOURNAL = str(RECOVERY['upgrade'][0])
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
@@ -182,9 +186,14 @@ def definitions(config, binary, guard):
         # a question from the package tools; never cut off part-way by a time limit
         # shorter than an update needs. The system's usual file mode (UMask 0022): the
         # stricter one of NekoServer's own jobs would leave installed files unreadable.
+        # Wants, not Requires, Docker: Docker's own package restarts docker.service while it
+        # is installed, and with Requires systemd would stop this job, and the package tool
+        # in it, half-way through the install.
         'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
-        + shared
+        + shared.replace('Requires=docker.service', 'Wants=docker.service')
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
+        # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
+        + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'
         + 'TimeoutStartSec=6h\n'
         + f'ExecStart={binary} system-update --kind %i --config {guard}\n',
         # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
@@ -196,17 +205,18 @@ def definitions(config, binary, guard):
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # The TMDB key pasted on the dashboard (control.rs keeps it in its own folder in the
         # SSD's secrets, shared.json "streaming_key"), given to streaming in Jellyfin;
-        # p2p_stream.py removes it once read.
+        # p2p_stream.py removes it once it is given (or refused by TMDB).
         'nekoserver-streaming-key.service': '[Unit]\nDescription=NekoServer give streaming in Jellyfin its TMDB key\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
         # The download VPN switched on or off, or given a new file, on the dashboard
         # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
-        # and Prowlarr set up for it (download_vpn.py).
+        # and Prowlarr set up for it (download_vpn.py). It may wait for a backup that holds
+        # the shared lock, and set up again a change made meanwhile, so it has longer.
         SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
         + shared
-        + ONESHOT_HALF_HOUR
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).
@@ -226,13 +236,17 @@ def definitions(config, binary, guard):
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=4h\n'
         + f'ExecStart={binary} update-check --config {guard}\n',
         # The System tab's daily look at the Linux updates waiting and whether a restart
-        # is needed: read-only, it never installs or refreshes a package.
+        # is needed: it refreshes the package lists only, and never installs a package.
+        # The system's usual file mode (UMask 0022), so the lists it refreshes stay
+        # readable to the package tools run by a person; its own answer is written private.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + shared
-        + ONESHOT_HALF_HOUR
+        + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         + f'ExecStart={binary} system-check --config {guard}\n',
+        # Also once after each start, so a restart that finished the night's system updates
+        # is not followed by a day of listing them as waiting.
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
-        f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
+        f'OnCalendar=*-*-* 13:51:00 {zone}\nOnBootSec=10min\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'
         f'OnCalendar=*-*-* 13:41:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         **(streaming_units(config, binary, guard) if streaming_on(config) else {}),
@@ -250,8 +264,10 @@ def streaming_units(config, binary, guard):
     """A search in Jellyfin makes P2P Stream write what it found into its two folders, and
     the plugin's own quick scan does not always bring it into Jellyfin. Each new entry in
     either folder starts the runtime's check, which asks Jellyfin to scan that library when
-    something is missing (streaming_sync.rs). A folder's changes only: nothing runs on a
-    timer."""
+    something is missing (streaming_sync.rs). The watch sees the two folders only, not the
+    seasons inside a show (systemd's folder watches are not recursive), so a timer runs the
+    same check every 10 minutes too; it looks only at the title and season folders that
+    changed since its last check, so it costs next to nothing when nothing did."""
     import p2p_stream
 
     catalog = Path(config['data_mount']).joinpath(*p2p_stream.CATALOG_ON_SSD)
@@ -259,6 +275,9 @@ def streaming_units(config, binary, guard):
     return {
         STREAMING_WATCH: '[Unit]\nDescription=NekoServer watch for films and shows found in Jellyfin\'s search\n'
         + f'[Path]\n{watched}Unit={STREAMING_SYNC}\n[Install]\nWantedBy=paths.target\n',
+        STREAMING_TIMER: '[Unit]\nDescription=NekoServer look for new episodes found in Jellyfin\'s search\n'
+        + f'[Timer]\nOnBootSec=5min\nOnUnitActiveSec=10min\nAccuracySec=1min\nUnit={STREAMING_SYNC}\n'
+        + '[Install]\nWantedBy=timers.target\n',
         STREAMING_SYNC: '[Unit]\nDescription=NekoServer bring films and shows found in Jellyfin\'s search into its libraries\n'
         + f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\n'
         + '[Service]\nType=oneshot\nUMask=0077\nNice=10\nTimeoutStartSec=10min\n'
@@ -267,16 +286,18 @@ def streaming_units(config, binary, guard):
 
 
 def streaming_watch(config, run=subprocess.run):
-    """The folder watch on while streaming in Jellyfin is set up; switched off (and its
-    files removed) when it no longer is."""
+    """The folder watch and its timer on while streaming in Jellyfin is set up; switched
+    off (and their files removed) when it no longer is."""
     if streaming_on(config):
-        run(['systemctl', 'enable', '--now', STREAMING_WATCH], check=True, capture_output=True, timeout=120)
+        for unit in STREAMING_STARTERS:
+            run(['systemctl', 'enable', '--now', unit], check=True, capture_output=True, timeout=120)
         return
-    watch = safe_path(SYSTEMD_UNITS / STREAMING_WATCH)
-    if not watch.exists():
+    there = [unit for unit in STREAMING_STARTERS if safe_path(SYSTEMD_UNITS / unit).exists()]
+    if not there:
         return
-    run(['systemctl', 'disable', '--now', STREAMING_WATCH], check=False, capture_output=True, timeout=120)
-    for name in (STREAMING_WATCH, STREAMING_SYNC):
+    for unit in there:
+        run(['systemctl', 'disable', '--now', unit], check=False, capture_output=True, timeout=120)
+    for name in (*STREAMING_STARTERS, STREAMING_SYNC):
         safe_path(SYSTEMD_UNITS / name).unlink(missing_ok=True)
     run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=120)
 

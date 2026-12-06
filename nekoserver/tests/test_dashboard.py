@@ -190,6 +190,20 @@ class CollectorPlacesTests(unittest.TestCase):
         plain = dict(self.settings(), locations={})
         self.assertNotIn('locations', dashboard.collector_settings(plain, 1800), 'no places of its own: as before')
 
+    def test_the_control_service_is_told_the_update_nights_day(self):
+        # "Install at the next update night" names the day the update timer runs on.
+        self.assertEqual(dashboard.collector_settings(self.settings(), 1800)['maintenance']['update_day'], 'Wed')
+        saturday = dict(self.settings(), maintenance={'update_day': 'Sat'})
+        self.assertEqual(dashboard.collector_settings(saturday, 1800)['maintenance']['update_day'], 'Sat')
+
+    def test_the_collector_is_told_which_system_updates_the_nights_install(self):
+        written = dashboard.collector_settings(self.settings(), 1800)['maintenance']
+        self.assertIs(written['security_updates'], True)
+        self.assertIs(written['system_updates_monthly'], True)
+        off = dict(self.settings(), maintenance={'security_updates': False, 'system_updates_monthly': False})
+        written = dashboard.collector_settings(off, 1800)['maintenance']
+        self.assertEqual((written['security_updates'], written['system_updates_monthly']), (False, False))
+
     def test_an_upgrade_writes_the_places_into_a_file_from_before(self):
         cfg = self.settings()
         with tempfile.TemporaryDirectory() as tmp:
@@ -581,7 +595,7 @@ class FanAndLightControlTests(unittest.TestCase):
         # before the service starts.
         source = (ROOT / 'modules/dashboard.py').read_text()
         run = source[source.index('def run(ctx):') :]
-        self.assertLess(run.index("for folder in ('backups', UPDATES_FOLDER):"), run.index('start_services('))
+        self.assertLess(run.index('make_control_folders(data, cards, nest)'), run.index('start_services('))
         self.assertIn('ProtectHome=yes', control)
         # The web server stays unprivileged and only gains the control socket's group.
         web = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60, control=True)[dashboard.SERVICE]
@@ -593,6 +607,43 @@ class FanAndLightControlTests(unittest.TestCase):
         )
         for name, text in {**units, dashboard.SERVICE: web}.items():
             self.assertTrue(text.startswith('[Unit]\nDescription=NekoServer '), name)
+
+    def test_the_family_nest_folder_is_there_before_the_control_service_starts(self):
+        # The Family Nest page saves through the control service: a folder that is not
+        # there when it starts is left out of its ReadWritePaths ("Read-only file system").
+        with tempfile.TemporaryDirectory() as data:
+            dashboard.make_control_folders(Path(data), cards=False, nest=True)
+            self.assertEqual(sorted(p.name for p in Path(data).iterdir()), ['backups', 'nest'])
+            self.assertEqual((Path(data) / 'nest').stat().st_mode & 0o777, 0o700)
+            dashboard.make_control_folders(Path(data), cards=True, nest=False)
+            self.assertTrue((Path(data) / 'cards').is_dir())
+            self.assertTrue((Path(data) / dashboard.UPDATES_FOLDER).is_dir())
+        # The Family Nest step makes it on a retry that does not run the dashboard's step
+        # again: the running control service is then started again, after the folder is made.
+        source = (ROOT / 'modules/family_nest.py').read_text()
+        made = source.index('ensure_directory(folder, 0o700)')
+        self.assertLess(source.index('new = not auth.parent.exists()'), made)
+        self.assertLess(made, source.index('dashboard.restart_control(ctx.log)'))
+        with tempfile.TemporaryDirectory() as units, mock.patch.object(dashboard, 'SYSTEMD_UNITS', Path(units)):
+            with mock.patch.object(dashboard.subprocess, 'run') as run:
+                self.assertFalse(dashboard.restart_control(print))  # no dashboard set up yet
+                run.assert_not_called()
+                (Path(units) / dashboard.CONTROL).write_text('[Unit]\n')
+                run.return_value = mock.Mock(returncode=0, stderr='')
+                self.assertTrue(dashboard.restart_control(print))
+                self.assertEqual(run.call_args[0][0], ['systemctl', 'try-restart', dashboard.CONTROL])
+
+    def test_the_collector_may_ask_the_vpn_its_outside_address_on_this_pc_only(self):
+        # The VPN card's outside address comes from gluetun's control server, published on
+        # 127.0.0.1: the collector opens an IPv4 connection to it, and to nothing else.
+        collector = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60)[
+            'nekoserver-dashboard-collect.service'
+        ].splitlines()
+        families = next(row for row in collector if row.startswith('RestrictAddressFamilies='))
+        self.assertIn('AF_INET', families.split('=', 1)[1].split())
+        self.assertIn('IPAddressDeny=any', collector)
+        self.assertIn('IPAddressAllow=localhost', collector)
+        self.assertIn('SocketAddr::from(([127, 0, 0, 1], port))', (ROOT / 'runtime/src/download_vpn.rs').read_text())
 
     def test_the_download_vpns_folder_is_writable_only_with_the_download_apps(self):
         # The Apps page keeps the VPN file through the control service: without its folder

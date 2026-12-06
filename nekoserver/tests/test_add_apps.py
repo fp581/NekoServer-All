@@ -97,6 +97,19 @@ class CatalogueTests(unittest.TestCase):
         units = dashboard.control_units(Path('/usr/local/lib/x'), False, data='/srv/nekoserver', proxyd='/p')
         self.assertIn('nekoserver-add@.service', units)
 
+    def test_a_setup_run_from_an_upgrade_download_keeps_your_own_settings_file(self):
+        """An upgrade's setup runs from its download, which goes once it has passed: the add
+        service keeps naming the file setup was run from before."""
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / dashboard.ADD_UNIT
+            installed.write_text(dashboard.add_unit('/srv/nekoserver', '/home/me/100%/my-config.json'))
+            download = '/srv/nekoserver/installer/upgrades/v9.9.9/nekoserver/my-config.json'
+            self.assertEqual(dashboard.setup_file('/srv/nekoserver', download, tmp), '/home/me/100%/my-config.json')
+            mine = '/home/me/NekoServer-All/nekoserver/my-config.json'
+            self.assertEqual(dashboard.setup_file('/srv/nekoserver', mine, tmp), mine)
+            installed.unlink()
+            self.assertIsNone(dashboard.setup_file('/srv/nekoserver', download, tmp))
+
 
 class SwitchTests(unittest.TestCase):
     def test_each_item_is_switched_on_where_the_first_page_saves_it(self):
@@ -119,6 +132,14 @@ class SwitchTests(unittest.TestCase):
         self.assertIn('lidarr', media_services(config))
         self.assertIs(add_apps.switch_on(shipped(), 'tv', True)['tv']['big_picture'], True)
         self.assertIs(add_apps.switch_on(shipped(), 'tv', False)['tv']['big_picture'], False)
+        # Immich switched off the older way (photos.deploy_immich alone): Photos is off,
+        # so the page offers Add, and the add switches Immich back on.
+        config = shipped()
+        config['photos']['deploy_immich'] = False
+        config['media_apps'] = {'photos': True}
+        photos = explanations.EXTRA_BY_ID['media_photos']
+        self.assertFalse(add_apps.switched_on(config, photos))
+        self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_photos'), photos))
         # Finding and downloading switches its card on too.
         config = shipped()
         config['media_apps'] = {'music': False}
@@ -200,7 +221,25 @@ class StepsTests(unittest.TestCase):
         status, said, links = add_apps.outcome('family_nest', plan, signed_out, config, True)
         self.assertEqual(status, 'needs_you')
         self.assertTrue(any('sudo tailscale up' in line for line in said))
+        # An added part has no Add button, so the way to finish it is setup in a terminal.
+        self.assertFalse(any('add it again' in line for line in said))
+        self.assertTrue(any('sudo bash install.sh' in line for line in said))
         self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
+        # Family Nest's own step never ran (blocked behind Tailscale): it was not added.
+        blocked = {
+            **signed_out,
+            'family_nest': {'status': 'blocked', 'reason': 'Waits for Tailscale to finish first'},
+        }
+        status, said, links = add_apps.outcome('family_nest', plan, blocked, config, True)
+        self.assertEqual(status, 'fail')
+        self.assertIn('Family Nest: Waits for Tailscale to finish first', said)
+        self.assertTrue(any('sudo tailscale up' in line for line in said))
+        # Steam on your TV skipped because the recovery step it needs failed: not added either.
+        skipped = {**done, 'tv': {'status': 'blocked', 'reason': 'Waits for Recovery to finish first'}}
+        self.assertEqual(add_apps.outcome('tv', plan, skipped, config, True)[0], 'fail')
+        # A connecting step that waits behind another one still only waits.
+        tile = {**done, 'dashboard': {'status': 'blocked', 'reason': 'Waits for the gateway'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, tile, config, True)[0], 'needs_you')
         # The phone's setup waited before the add as it waits now: not the add's doing.
         phone = {**done, 'gateway_tailnet': {'status': 'needs_setup', 'reason': 'phone'}}
         self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, phone)[0], 'pass')
@@ -209,6 +248,24 @@ class StepsTests(unittest.TestCase):
         status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
         self.assertEqual(status, 'fail')
         self.assertIn('Another NekoServer installation is active', said[0])
+
+    def test_an_extra_is_added_only_with_its_dashboard_page_and_on_this_pc(self):
+        _, plan = add_apps.profile_for(shipped(), 'tv', self.modules)
+        done = {step: {'status': 'success'} for step in plan}
+        for item in ('tv', 'family_nest', 'backup_cards'):
+            self.assertIn('dashboard', add_apps.own_steps(item, plan), item)
+            # The dashboard's step failed, before the add as now: the extra's page is not there.
+            page = {**done, 'dashboard': {'status': 'failed', 'reason': 'The web service did not start'}}
+            self.assertEqual(add_apps.outcome(item, plan, page, shipped(), True, page)[0], 'fail', item)
+        # Steam on your TV not available on this PC: it was not added.
+        here = {**done, 'tv': {'status': 'unavailable', 'reason': 'Steam is not packaged for this Linux'}}
+        status, said, _ = add_apps.outcome('tv', plan, here, shipped(), True)
+        self.assertEqual(status, 'fail')
+        self.assertIn('Steam on your TV: Steam is not packaged for this Linux', said)
+        # Another step this PC can't have does not stop an add.
+        no_backup = {**done, 'photo_backup': {'status': 'unavailable', 'reason': 'No backup drive'}}
+        with mock.patch.object(add_apps, 'not_set_up', return_value=[]):
+            self.assertEqual(add_apps.outcome('media_photos', plan, no_backup, shipped(), True)[0], 'pass')
 
     def test_a_pass_is_said_only_when_the_apps_are_really_set_up(self):
         # Every step ended well, but Navidrome got no Compose file: the add did not happen.
@@ -318,7 +375,59 @@ class AddRunTests(unittest.TestCase):
         self.assertNotIn('wanted', json.loads(self.settings.read_text()).get('tv', {}))
         with mock.patch.object(add_apps, 'hold_operation', return_value=None):
             row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
-        self.assertIn(upgrade.BUSY_MOVE, row['said'][0])
+        self.assertIn(add_apps.BUSY_OPERATION, row['said'][0])
+        # With no add at work (a drive move holds the lock), the refusal is the page's report.
+        self.assertEqual(self.report()['status'], 'refused')
+
+    def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
+        seen = {}
+
+        def setup(project, settings, account, log_file, profile):
+            # Another Add pressed meanwhile: its service finds the lock held.
+            with mock.patch.object(add_apps, 'hold_operation', return_value=None):
+                seen['second'] = add_apps.add('nextcloud', None, self.settings, out=lambda _: None, setup=mock.Mock())
+            seen['report'] = self.report()
+            state = self.data / 'installer/state'
+            state.mkdir(parents=True)
+            (state / 'state.json').write_text(
+                json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'success'}})
+            )
+            with open(log_file, 'a') as log:
+                log.write('[2026-12-04T10:00:00+00:00] Finished: 2 of 2 steps done\n')
+            return 0
+
+        add_apps.add('tv', True, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(seen['second']['status'], 'refused')
+        self.assertEqual((seen['report']['item'], seen['report']['status']), ('tv', 'running'))
+        self.assertEqual((self.report()['item'], self.report()['status']), ('tv', 'pass'))
+
+    def test_a_refused_add_leaves_the_report_of_the_add_at_work(self):
+        # Music is being added (it holds the lock): pressing Add for Steam is refused, and
+        # the page goes on showing the Music add, not the refusal.
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        report.write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
+        said = []
+        with mock.patch.object(add_apps, 'hold_operation', return_value=None):
+            row = add_apps.add('tv', True, self.settings, out=said.append, setup=mock.Mock())
+        self.assertEqual(row['status'], 'refused')
+        self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
+        self.assertIn('Another app is being added', said[0])
+
+    def test_setup_stopped_after_six_hours_says_the_step_it_was_on(self):
+        def setup(project, settings, account, log_file, profile):
+            state = self.data / 'installer/state'
+            state.mkdir(parents=True)
+            (state / 'state.json').write_text(
+                json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'running'}})
+            )
+            raise subprocess.TimeoutExpired('install.sh', add_apps.LONGEST)
+
+        row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(row['status'], 'fail')
+        self.assertIn('more than six hours', row['said'][0])
+        self.assertIn('Steam on your TV: it did not finish', row['said'])
+        self.assertFalse(any('did not get to the steps' in line for line in row['said']))
 
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
         def setup(project, settings, account, log_file, profile):
@@ -341,6 +450,8 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(kwargs['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
         self.assertEqual(kwargs['env']['SUDO_USER'], 'me')
         self.assertEqual(kwargs['timeout'], add_apps.LONGEST)
+        # Setup's own lines reach the log as they are written, not in blocks at the end.
+        self.assertEqual(kwargs['env']['PYTHONUNBUFFERED'], '1')
 
 
 class WithoutAKeyboardTests(unittest.TestCase):
@@ -401,6 +512,37 @@ class WithoutAKeyboardTests(unittest.TestCase):
         ):
             self.assertIsNone(account_credentials.run(ctx))
         made.assert_called_once_with(ctx.config, ['lidarr'], output=print)
+
+    def test_the_first_app_of_a_server_set_up_without_any_gets_a_strong_login(self):
+        """No logins saved yet, but setup finished this server before (its dashboard step is
+        done): the first app added from the dashboard gets a strong login made for it."""
+
+        def run(previous):
+            ctx = SimpleNamespace(
+                apply=True, config={'data_mount': '/srv/nekoserver'}, plan=('media',), log=print, previous=previous
+            )
+            with (
+                no_terminal(),
+                mock.patch.object(account_credentials, 'verify_storage'),
+                mock.patch.object(account_store, 'enabled', return_value=True),
+                mock.patch.object(account_store, 'selected', return_value=['jellyfin']),
+                mock.patch.object(account_store, 'load', return_value={'apps': {}}),
+                mock.patch.object(account_store, 'fresh', return_value=True),
+                mock.patch.object(account_credentials, 'lock'),
+                mock.patch.object(account_store, 'made_for_you') as made,
+                mock.patch.object(account_store, 'collect', side_effect=AssertionError('asked')),
+            ):
+                return account_credentials.run(ctx), made
+
+        result, made = run({'storage': {'status': 'success'}, 'dashboard': {'status': 'success'}})
+        self.assertIsNone(result)
+        made.assert_called_once_with({'data_mount': '/srv/nekoserver'}, ['jellyfin'], output=print)
+        # A first installation (no earlier run finished it) still chooses at a terminal.
+        for previous in ({}, {'dashboard': {'status': 'failed'}}):
+            result, made = run(previous)
+            self.assertEqual(result['status'], 'needs_setup')
+            self.assertIn('in a terminal window', result['reason'])
+            made.assert_not_called()
 
     def test_the_vpn_without_its_file_stays_off_and_says_where_to_add_it(self):
         said = []

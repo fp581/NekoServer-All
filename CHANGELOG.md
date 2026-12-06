@@ -4,6 +4,77 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.7
+
+Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
+
+### Fixed
+- **Add apps no longer says "Installed" when the add failed.** An app counts as installed only when its setup step did not fail, and a card shows **Not finished** with **Try again** (or **needs you**) after an add that ended that way, until a later add or setup run ends well.
+- **Add apps never offers Try again for a part it cannot add.** Phone alerts, outage warnings and Ask Neko say to run `sudo bash install.sh` in a terminal on the server; the download VPN points to its card on Your apps.
+- **New episodes of a show already in Jellyfin appear.** The folder watch does not see inside a show's season folders, so the streaming sync now also runs every 10 minutes.
+- **The login check waits for an app whose container restarts.** On a retry, Docker can say for a moment that Jellyfin is not running; setup now waits for it to run again instead of giving up.
+- **Add apps can add the first app of a server set up without any.** It gets a strong password made for it, as later apps do, instead of "run setup in a terminal".
+- **Try again keeps the tick you chose.** After a reload, an add that was cut off is tried again with the same "Also find and download new ones" or Big Picture choice it was started with.
+- **Add apps shows an add at work as running.** The page took the add's service for stopped while it worked, showed "stopped part-way" and could offer Add again.
+- **Going back after a failed upgrade removes the streaming watch the newer release added**, so the older release keeps no watcher for a removed service.
+- **A second Add while one runs no longer replaces the running add's report** on the page.
+- **Fedora and RHEL restart after a system update that needs it.** The update now decides by the same rules as the System tab, so a new kernel is started.
+- **A system update never restarts the computer after the night has ended.** When installing took it past the night, the restart is left to you, and the dashboard says it is needed.
+- **Debian and Ubuntu: security updates that need a new package are installed, and a failed check is said.** The weekly update lists them with the same rule it installs with, and an APT check that fails is a failure, never "No security updates are waiting".
+- **A restart after system updates that could not be scheduled is said.** The job no longer promises a restart in a minute when the request failed, and it still names the apps that stayed down.
+- **System updates wait when Docker does not say which apps run.** Without that list nothing could check that every app came back, so nothing is installed that night.
+
+### Bug hunt fixes, by area
+The fixes from four rounds of a bug hunt through the code, each a real problem with a test.
+
+#### Add apps and the dashboard
+- **An add that did not finish is never shown as installed.** Steam that needs you shows **Needs you**, an add cut off by a power cut shows **Not finished**, and **Try again** starts from the beginning with no stale "Step N of M" or earlier log.
+- **Add, Upgrade, Update now and Restart wait for an unfinished Drives page change**, a missing drive, or a check or add still at work, and say why.
+- A PIN chosen at the Ask Neko step works at once; an old wrong-PIN lockout no longer comes back after a restart.
+- "All off" and "Apply to all" on the lights no longer time out, and one missing light no longer makes the others resend every 10 seconds.
+- **Join the beta** says when a release check is still running; a release that was put back is not shown as "installs by itself"; a failed way back no longer shows "An upgrade is at work" for good, and names the folder to go back to.
+- Photos switched off in the settings can be added again; a monthly check still at work is not called stuck; app alerts during an upgrade or backup say "this may be expected".
+- Phone alerts now also go out for extra drives, the time zone, the backup place, setup problems, and a paired nest that has backed up nothing after a day.
+
+#### Setup, logins and media
+- **Setup run over SSH prints the tunnel tip** instead of guessing a screen; the finishing page's buttons work through the tunnel.
+- Continue unfinished setup runs only the steps left; `--config FILE` works on a fresh PC; a missing apps drive says "connect it", not "run setup again"; a 1.2.x server updated by hand is offered the update review, not a stopped setup.
+- **Login checks are fairer:** a slow or restarting app is waited for, not marked as needing setup; Seerr finished by hand can be checked; Basic sign-in in Sonarr, Radarr, Lidarr and Prowlarr is accepted; a failed account creation advises a retry.
+- A pasted TMDB key is checked with TMDB, kept until it is given, and its warning goes when streaming is switched off.
+- Copying a folder again copies new files; the library drive keeps room free; downloads that still land on a full drive are said; leftover links to a removed Seerr are named.
+
+#### Download VPN
+- **The VPN switch is reliable:** a second press waits its turn, a running backup is waited for, a switch that did not take effect raises an alert, and qBittorrent keeps running until the VPN image is in.
+- Prowlarr stops using the VPN proxy when the VPN goes off (and a proxy of your own is named); the newer of two VPN files is kept; a slow Docker shows on the card instead of a crash.
+
+#### Upgrades
+- **An upgrade never starts over unfinished work:** a kernel update waiting for a restart (on every Linux family), a Drives page change, or a monthly update the newer release must finish first.
+- A failed release keeps its tag after a resume; a failed way back is never closed as "passed"; a refused new setup no longer runs the old one; an expired Tailscale sign-in no longer puts a release back.
+- A cut-off upgrade is finished when a late drive comes up; apps added on the dashboard stay in my-config.json after an upgrade; a git clone is recognised as one; the update night tries again a release whose upgrade changed nothing.
+
+#### Backups
+- **A backup job never hangs or hides a failure:** an encrypted copy ends when the drive fails mid-copy, a resume that fails is in the night's report and names the app, and both snapshot errors are kept.
+- Jobs start after Samba and Docker after a boot; a drive too full keeps the older backups; a job done in part each night within its time is not called overdue; a stale Nextcloud database dump is said.
+- The weekly USB copy unmounts a desktop's own mount of an exFAT drive first; a read-only films-only drive no longer stops the nightly backups.
+
+#### Monthly check and system updates
+- **A cut-off monthly check gets its next nights,** keeps its notes, and its reason reads correctly; a retry never lands on the weekly update night; a step only a person can finish (like Finish Seerr) no longer blocks every run.
+- **System updates are safer:** they restart only within the night and by the System tab's rules, never after a failed boot-files step, wait for Family Nest up to 20 minutes, survive Docker restarting, wait for a busy apt or dpkg, and finish a cut-off dpkg first.
+- Security updates run even when an app update failed; kernel security updates are found; zypper's restart answers count as success; the System tab names what it installs and which list it could not read.
+- Update now reports a failure before its run begins and is never recorded as passed when it installed nothing; apps switched off leave the Updates page.
+
+#### Family Nest
+- **A home is told when its backups leave folders out** (a drive not connected) or a nest has none chosen; a backup with skipped files still counts; Back up now is refused during a restore and works on a second nest.
+- The first nest can take a new invite; each nest has its own Recovery Kit file; restore goes into folders still there; the page keeps updating while a later nest works.
+- On the nest: no slot is made while the media drive is away, a slot cut off while being made is removed (and nothing else), and slot use is never shown as 0 % when it could not be read.
+- A family member can be removed once Jellyfin or Navidrome is gone; the family library waits for Tailscale.
+
+#### Drives and recovery
+- **A Drives job refuses up front** when an update, upgrade or move is unfinished, when another drive is mounted inside the drive, or when the drive is connected twice; uninstall waits for an unfinished change of drives.
+- A move undone after a failure starts the apps again, keeps what it stopped across Try again, unmounts a busy drive before giving it up, and waits 90 seconds for a slow drive after a power cut.
+- A move with a setup problem, a mirror rebuild that is not whole, and an erase stopped part-way are shown as warnings with the right words; a repaired Btrfs pool keeps its own layout.
+- Ctrl+C or a dropped SSH connection no longer leaves the server stopped during a move; the recovery menu stops NekoServer's timers while it checks a drive.
+
 ## v2.0.0-rc.6
 
 A fix for upgrading to rc.5, found by the soak on the Fedora test server.

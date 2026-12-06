@@ -8,9 +8,13 @@
 //! does not always add them, and adds them without posters or details. What it missed
 //! stays out of Jellyfin: it can't be found again, and it never plays.
 //!
-//! nekoserver-streaming-sync.path starts this when an entry appears in either folder
-//! (maintenance.py). It waits until the plugin has stopped writing, then compares the
-//! title folders changed since its last look with what Jellyfin lists in that library.
+//! nekoserver-streaming-sync.path starts this when an entry appears in either folder, and
+//! nekoserver-streaming-sync.timer every 10 minutes (maintenance.py): the folder watch is
+//! not recursive, so a new episode in a season folder that was there already is caught by
+//! the timer. It waits until the plugin has stopped writing, then compares the title
+//! folders changed since its last look (a title, or one of its season folders: a new
+//! episode changes its season folder's time, not its show's) with what Jellyfin lists in
+//! that library.
 //! When something is not listed, or a film or show has no poster, it asks Jellyfin to scan
 //! that one library, all the way down, fetching missing details and images (what
 //! Jellyfin's own "Scan library" does). A library is asked at most once every
@@ -626,6 +630,41 @@ mod tests {
             .unwrap()
             .set_modified(UNIX_EPOCH + Duration::from_secs_f64(clock.now() + 1.0))
             .unwrap();
+        sync(&dir.0, &mut state, &server, &clock, &mut |_| ()).unwrap();
+        assert_eq!(server.scans.borrow()[0].0, "ss");
+    }
+
+    #[test]
+    fn a_new_episode_in_a_season_that_was_there_already_is_seen() {
+        let dir = Folder::new("season");
+        dir.write(&format!("{SHOW}/Season 01/Dark S01E01.strm"));
+        let clock = clock();
+        let server = Server {
+            clock: Some(&clock),
+            ..Server::default()
+        };
+        list(
+            &server,
+            &[
+                (SHOW_SEEN, true),
+                (&format!("{SHOW_SEEN}/Season 01/Dark S01E01.strm"), false),
+            ],
+        );
+        let mut state = json!({});
+        sync(&dir.0, &mut state, &server, &clock, &mut |_| ()).unwrap();
+        assert!(server.scans.borrow().is_empty());
+        // The next episode goes into the same season: only that season folder's time
+        // changes; the show's folder keeps its old time.
+        dir.write(&format!("{SHOW}/Season 01/Dark S01E02.strm"));
+        let at = |path: &Path, seconds: f64| {
+            fs::File::open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs_f64(seconds))
+                .unwrap();
+        };
+        let show = dir.0.join(SHOW);
+        at(&show, clock.now() - 7200.0);
+        at(&show.join("Season 01"), clock.now() + 1.0);
         sync(&dir.0, &mut state, &server, &clock, &mut |_| ()).unwrap();
         assert_eq!(server.scans.borrow()[0].0, "ss");
     }

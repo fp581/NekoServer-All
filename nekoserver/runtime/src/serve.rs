@@ -487,6 +487,14 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if op == "app_add" {
         copy_fields(&mut request, body, &ADD_FIELDS);
     }
+    // The fan cards: a group's id, name, outputs and removal, and the name given to an
+    // output or a fan, each for its own request only (control.rs checks each one).
+    if op == "fan_group" {
+        copy_fields(&mut request, body, &["group", "name", "outputs", "delete"]);
+    }
+    if op == "fan_name" {
+        copy_fields(&mut request, body, &["kind", "id", "name"]);
+    }
     if op.starts_with("app_media_") {
         copy_fields(&mut request, body, &MEDIA_FIELDS);
     }
@@ -1575,6 +1583,29 @@ mod tests {
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
         assert_eq!(request, json!({"op": "app_restart", "local": false}));
+    }
+    /// A fan group's and a fan's name, the group's outputs and its removal reach the
+    /// control service, so the fan cards can save them.
+    #[test]
+    fn fan_groups_and_names_reach_the_control_service() {
+        let group = json!({"group": "g1", "name": "Case fans", "outputs": ["a", "b"],
+            "setting": {"mode": "automatic"}, "delete": true});
+        let request = control_request("fan_group", &group, &Who::default(), None);
+        assert_eq!(
+            request,
+            json!({"op": "fan_group", "local": false, "group": "g1", "name": "Case fans",
+                "outputs": ["a", "b"], "setting": {"mode": "automatic"}, "delete": true})
+        );
+        let name = json!({"kind": "output", "id": "hwmon1/pwm1", "name": "Front"});
+        let request = control_request("fan_name", &name, &Who::default(), None);
+        assert_eq!(
+            request,
+            json!({"op": "fan_name", "local": false, "kind": "output", "id": "hwmon1/pwm1",
+                "name": "Front"})
+        );
+        // Other requests do not get them.
+        let request = control_request("fan", &group, &Who::default(), None);
+        assert!(request.get("outputs").is_none() && request.get("delete").is_none());
     }
     /// The question before a follow-up, and its answer, reach the control service, so the
     /// model does not get the follow-up alone.

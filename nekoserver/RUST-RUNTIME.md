@@ -8,12 +8,12 @@ The installer and configuration modules remain Python. The dashboard browser UI 
 | control | Root fan-curve and RGB lighting service behind a private socket (`--restore` hands every fan back to the motherboard; `--set-pin` reads a new PIN on standard input) |
 | hardware | Prints what the dashboard can read on this computer (sensors, graphics, network, drives), for checking detection |
 | media-health | Scheduled GET-only local media API and container audit |
-| jellyfin-streaming-sync | Started when P2P Stream writes into its two folders (a systemd folder watch): asks Jellyfin to scan "Streaming films" or "Streaming shows" when something found in search is not listed there or has no poster, at most every 20 seconds per library |
+| jellyfin-streaming-sync | Started when P2P Stream writes into its two folders (a systemd folder watch), and every 10 minutes by a timer, because the watch is not recursive and misses a new episode in a season folder that was there already. It looks only at the title and season folders changed since its last check, and asks Jellyfin to scan "Streaming films" or "Streaming shows" when something found in search is not listed there or has no poster, at most every 20 seconds per library |
 | collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports |
 | preservation | Weekly original-photo archive and Immich database dump |
 | weekly | Scheduled mounted external add-only photo copy |
 | hdd-policy | Guarded media SATA standby setup at installation/boot |
-| system-check | Daily (`nekoserver-system-check.timer`), read-only: the Linux package updates waiting and whether a restart is needed, for the Updates page's System tab (`backups/updates/system.json`) |
+| system-check | Daily (`nekoserver-system-check.timer`), installs nothing: the Linux package updates waiting (after refreshing the package lists on Debian, Ubuntu and openSUSE) and whether a restart is needed, for the Updates page's System tab (`backups/updates/system.json`) |
 | home-address | Every five minutes (`nekoserver-home-address.timer`): whether the server's home-network address changed; only when a new one is still there a minute later does it start `home_address.py move`, which runs setup again (setup is Python) |
 | notify | Background ntfy notifications and durable deduplication/retry tracking |
 | app-snapshot | Nightly private media app state snapshots on the separate HDD |

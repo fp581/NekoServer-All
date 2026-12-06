@@ -185,7 +185,9 @@ class PinTests(unittest.TestCase):
         program = Path(tmp) / 'nekoserver-runtime'
         if binary:
             program.write_text('')
-        dashboard = SimpleNamespace(runtime_binary=lambda: program, choose_pin=mock.Mock(return_value=False))
+        dashboard = SimpleNamespace(
+            runtime_binary=lambda: program, choose_pin=mock.Mock(return_value=False), restart_control=mock.Mock()
+        )
         for p in (
             mock.patch.object(assistant, 'PIN_FILE', pin_file),
             mock.patch.object(assistant, 'dashboard_step', return_value=dashboard),
@@ -210,8 +212,11 @@ class PinTests(unittest.TestCase):
                 assistant.need_pin(ctx)
             dashboard.choose_pin.assert_called_once()
             self.assertIn('needs a dashboard PIN', str(said.exception))
+            dashboard.restart_control.assert_not_called()
             dashboard.choose_pin.return_value = True
             assistant.need_pin(context({}))  # a PIN chosen there: on with the install
+            # The control service, started without a PIN, starts again to read it.
+            dashboard.restart_control.assert_called_once()
 
     def test_unattended_or_without_the_dashboard_it_is_said(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -751,12 +756,12 @@ class OthersComeFirstTests(unittest.TestCase):
     because of it."""
 
     def test_an_upgrade_never_goes_back_because_of_the_assistant(self):
-        with mock.patch.object(upgrade, 'steps_done', return_value={'media', 'dashboard'}):
+        with mock.patch.object(upgrade, 'step_states', return_value={'media': 'success', 'dashboard': 'success'}):
             reason = upgrade.works_on({}, 'v0.49.0', {'media', 'dashboard', 'assistant'}, lambda v: v, lambda v: [])
         self.assertIsNone(reason)
 
     def test_an_upgrade_still_goes_back_for_any_other_step(self):
-        with mock.patch.object(upgrade, 'steps_done', return_value={'dashboard'}):
+        with mock.patch.object(upgrade, 'step_states', return_value={'dashboard': 'success', 'media': 'failed'}):
             reason = upgrade.works_on({}, 'v0.49.0', {'media', 'dashboard', 'assistant'}, lambda v: v, lambda v: [])
         self.assertEqual(reason, 'these steps worked before and do not now: media')
 

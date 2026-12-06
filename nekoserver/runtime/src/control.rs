@@ -342,17 +342,20 @@ impl Gate {
         }
         // The wrong PINs and lockouts too, whatever the PIN: otherwise every restart of
         // this service (each setup run, upgrade or Drives job) would give every device
-        // fresh tries and the shared 50 again.
+        // fresh tries and the shared 50 again. A lockout lasts until the time it was
+        // written to end, never a whole lockout again from each restart.
         if found["format"] == "neko-unlocks-v1" {
+            let now = seconds_now();
             for (source, row) in found["strikes"]
                 .as_object()
                 .into_iter()
                 .flatten()
                 .take(MAX_SOURCES)
             {
-                let for_secs = row["locked_for"]
+                let for_secs = row["locked_until"]
                     .as_u64()
                     .unwrap_or(0)
+                    .saturating_sub(now)
                     .min(LONGEST_LOCKOUT.as_secs());
                 self.strikes.insert(
                     source.clone(),
@@ -394,8 +397,8 @@ impl Gate {
             .iter()
             .filter(|(_, s)| !s.quiet())
             .map(|(source, s)| {
-                let locked_for = s.wait().map_or(0, |d| d.as_secs());
-                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_for": locked_for}))
+                let locked_until = s.wait().map_or(0, |d| now + d.as_secs());
+                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_until": locked_until}))
             })
             .collect();
         let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
@@ -650,9 +653,10 @@ impl Lighting {
         }
         self.devices.as_ref().map(|(_, d)| d)
     }
-    /// Send the chosen lighting to every device (or just `only`). Succeeds only when
-    /// every device it was meant for was found and sent its lighting; a device that is
-    /// missing for now (still starting, unplugged) keeps it pending.
+    /// Send the chosen lighting to every device there (or just `only`). A light that is
+    /// missing (still starting, unplugged) fails only a change to it: the others are not
+    /// sent theirs again and again while it is away, and when it comes back, devices()
+    /// finds it not showing its choice and makes the lighting pending again.
     fn apply(&mut self, only: Option<&str>) -> std::io::Result<()> {
         let (mut client, named) = self.ask()?;
         let wanted = self
@@ -673,8 +677,8 @@ impl Lighting {
             }
         }
         self.devices = None; // read again, so the next look sees what they show now
-        if missing > 0 {
-            return Err(std::io::Error::other("Not every light was found"));
+        if missing > 0 && only.is_some() {
+            return Err(std::io::Error::other("That light was not found"));
         }
         Ok(())
     }
@@ -1390,7 +1394,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         // Prowlarr lacking (media-connect.py): a background service, as for the upgrade.
         "app_recommended_sources" => match (&service.config, request["answer"].as_str()) {
             (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(_), Some(answer @ ("yes" | "no"))) => start_recommended_sources(answer),
+            (Some(config), Some(answer @ ("yes" | "no"))) => {
+                start_recommended_sources(config, answer)
+            }
             _ => refuse("E42", "Add them, or not?"),
         },
         // The TMDB key streaming in Jellyfin needs, pasted on the dashboard: given to
@@ -1654,15 +1660,29 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         .and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night (Wednesday night), with a snapshot first.")})
+            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({} night), with a snapshot first.", update_night(&cfg))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }
 }
-/// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
-/// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
+/// The day of the weekly update night, as people say it: setup's "update_day" (Mon to Sun,
+/// Wednesday when it is not set), which the update timer runs on.
+fn update_night(cfg: &Value) -> &'static str {
+    match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
+        "Mon" => "Monday",
+        "Tue" => "Tuesday",
+        "Thu" => "Thursday",
+        "Fri" => "Friday",
+        "Sat" => "Saturday",
+        "Sun" => "Sunday",
+        _ => "Wednesday",
+    }
+}
 /// The answer to the new recommended download sources, given to setup's own step.
-fn start_recommended_sources(answer: &str) -> Value {
+fn start_recommended_sources(config: &Path, answer: &str) -> Value {
+    if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
+        return refused;
+    }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
         "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
@@ -1678,7 +1698,8 @@ fn start_recommended_sources(answer: &str) -> Value {
     }
 }
 /// One fact of where the pasted TMDB key waits for the service that gives it to P2P
-/// Stream, which removes it (shared.json "streaming_key", p2p_stream.py KEY_WAITING).
+/// Stream, which removes it once it is given (shared.json "streaming_key", p2p_stream.py
+/// KEY_WAITING).
 fn streaming_key(fact: &str) -> &'static str {
     common::SHARED["streaming_key"][fact].as_str().unwrap_or("")
 }
@@ -1724,6 +1745,9 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
             "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
     };
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     if let Err(said) = keep_streaming_key(&data, key) {
         return refuse("E47", said);
     }
@@ -1763,6 +1787,9 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
             "The apps drive is not connected, so nothing can be changed now. Nothing was changed.",
         );
     };
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     if let Some(text) = file {
         let login = match (request["user"].as_str(), request["password"].as_str()) {
             (Some(u), Some(p)) if !u.is_empty() || !p.is_empty() => Some((u, p)),
@@ -1815,23 +1842,26 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
             "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
     }
-    let checking = common::probe(
-        &[
-            "systemctl",
-            "start",
-            "--no-block",
-            "nekoserver-update-check.service",
-        ],
-        30,
-    )
-    .0 == 0;
-    let message = match (channel, checking) {
-        ("beta", true) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
-        ("beta", false) => "You joined the beta. The newest beta is offered here after the next daily check.",
+    // The release check needs every drive (drive_missing): with one unplugged it would
+    // never start, so the answer says the newest beta comes with a later daily check. A
+    // check already at work looked on the old channel as it began, and starting it again
+    // only joins it, so the answer says to look again once it has finished.
+    let drives = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none();
+    let unit = "nekoserver-update-check.service";
+    // The check is a oneshot: while it works, systemd calls it "activating".
+    let running = crate::assist::unit_active(unit);
+    let checking =
+        drives && !running && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    let message = match (channel, checking, running) {
+        ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
+        ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
+        ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
         _ => "You left the beta. Only stable releases are offered from now on; this server stays on the release it runs until a newer stable one comes out.",
     };
     json!({"ok": true, "message": message})
 }
+/// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
+/// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
 fn start_upgrade(config: &Path, tag: &str) -> Value {
     let cfg = common::json(config, 64000);
     let offered = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
@@ -1843,10 +1873,14 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
             "That release is not the one offered any more; Check for updates looks again",
         );
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    // An interrupted monthly update is left out: upgrade.py has the newer release finish it
+    // first, which is the way on when this release can't finish it.
+    let mut journals = apps::journals();
+    journals[0] = Path::new("");
+    if let Some(job) = apps::unfinished_job(&journals) {
         return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
-    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
@@ -1897,7 +1931,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
         return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
-    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
     }
     let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
@@ -1906,12 +1940,15 @@ fn start_add(config: &Path, request: &Value) -> Value {
         _ => refuse("E47", "That could not be started. Is setup, an upgrade or a backup running? Try again when it has finished."),
     }
 }
-/// The drive the upgrade needs that is not connected, as the page names it, if any. The
-/// upgrade's service needs the SSD and the HDD mounted (RequiresMountsFor), and so does
-/// the setup it runs: with one unplugged, systemd would never start the service and the
-/// page would say "Upgrading" and then nothing, so it is refused first. A folder a NAS
-/// shares, or a folder of the system disk, has no disk to look for.
-fn upgrade_drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
+/// The drive a background job needs that is not connected, as the page names it, if any.
+/// The services the dashboard's buttons start (an upgrade, Update now, Check for updates,
+/// the recommended download sources, the TMDB key, the download VPN) need the SSD and the
+/// HDD mounted (RequiresMountsFor): with one unplugged, systemd never starts the service
+/// while `systemctl start --no-block` still succeeds, and the page would say "started"
+/// and then nothing, so the button is refused first (joining the beta keeps the choice
+/// and leaves the release check to a later daily one). A folder a NAS shares, or a folder
+/// of the system disk, has no disk to look for.
+fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
         .into_iter()
         .find(|(key, _)| {
@@ -1925,14 +1962,23 @@ fn upgrade_drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
         })
         .map(|(_, name)| name)
 }
+/// The refusal of a button whose background job needs a drive that is not connected.
+fn job_drive_missing(cfg: &Value) -> Option<Value> {
+    drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
+        refuse("E47", &format!("The {drive} is not connected, and this needs every drive. Nothing was changed. Connect it, then try again."))
+    })
+}
 /// "Update now" for one app, to the version `sig` shown on the page
 /// (nekoserver-update-now@<app>:<sig>: the same snapshot, update, checks and undo as on
 /// the update night), or "Check for updates" (the daily check, now).
 fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
+    let cfg = common::json(config, 64000);
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     let unit = if op == "app_update_check" {
         "nekoserver-update-check.service".to_string()
     } else {
-        let cfg = common::json(config, 64000);
         let Some(app) = apps::installed(&cfg).into_iter().find(|a| *a == app) else {
             return refuse("E42", "That app isn't installed on this server");
         };
@@ -2462,6 +2508,24 @@ mod tests {
     }
 
     #[test]
+    fn install_at_the_next_update_night_names_the_day_it_is_set_to() {
+        assert_eq!(update_night(&json!({})), "Wednesday");
+        assert_eq!(
+            update_night(&json!({"maintenance": {"update_day": "Sat"}})),
+            "Saturday"
+        );
+        assert_eq!(
+            update_night(&json!({"maintenance": {"update_day": "Mon"}})),
+            "Monday"
+        );
+        // The answer uses it, not a fixed day.
+        let source = include_str!("control.rs");
+        let answer = &source[source.find("fn update_now(").unwrap()..];
+        let answer = &answer[..answer.find("\n}\n").unwrap()];
+        assert!(answer.contains("update_night(&cfg)"));
+        assert!(!answer.contains(concat!("(Wednes", "day night)")));
+    }
+    #[test]
     fn an_upgrade_is_refused_while_a_drive_is_unplugged() {
         // Without this, the page would say "Upgrading" and the service would never start.
         let by_uuid =
@@ -2470,21 +2534,39 @@ mod tests {
         fs::write(by_uuid.join("ssd-1"), "").unwrap();
         let cfg =
             json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(upgrade_drive_missing(&cfg, &by_uuid), Some("media HDD"));
+        assert_eq!(drive_missing(&cfg, &by_uuid), Some("media HDD"));
         fs::write(by_uuid.join("hdd-1"), "").unwrap();
-        assert_eq!(upgrade_drive_missing(&cfg, &by_uuid), None);
+        assert_eq!(drive_missing(&cfg, &by_uuid), None);
         // A folder a NAS shares, or one of the system disk, has no disk to look for.
         let shared = json!({"storage": {"data_ssd": {"uuid": "ssd-1"},
             "media_hdd": {"uuid": "nfs-0123456789abcdef", "network": {"transport": "nfs"}}}});
-        assert_eq!(upgrade_drive_missing(&shared, &by_uuid), None);
+        assert_eq!(drive_missing(&shared, &by_uuid), None);
         let folder = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/var/lib/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(upgrade_drive_missing(&folder, &by_uuid), None);
+        assert_eq!(drive_missing(&folder, &by_uuid), None);
         fs::remove_dir_all(&by_uuid).unwrap();
-        // Asked before the service is started.
+        // Asked before the service is started, by every button that starts one of these
+        // services, and before anything is written.
         let source = include_str!("control.rs");
-        let start = &source[source.find("fn start_upgrade(").unwrap()..];
-        assert!(start.find("upgrade_drive_missing(").unwrap() < start.find("systemctl").unwrap());
+        for button in [
+            "fn start_upgrade(",
+            "fn start_add(",
+            "fn start_update_job(",
+            "fn start_recommended_sources(",
+            "fn start_streaming_key(",
+            "fn download_vpn(",
+            "fn choose_channel(",
+        ] {
+            let start = &source[source.find(button).unwrap()..];
+            let asked = start.find("drive_missing(").unwrap();
+            assert!(asked < start.find("systemctl").unwrap(), "{button}");
+            for write in ["keep_streaming_key(&", "vpn::keep(&"] {
+                assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
+            }
+        }
+        // Joining the beta asks whether a check is at work already before starting one.
+        let joining = &source[source.find("fn choose_channel(").unwrap()..];
+        assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
@@ -2530,7 +2612,7 @@ mod tests {
 
     #[test]
     fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
-        // Until 1.2.9 and 2.0.0-rc.6 the key went into the secrets folder itself, which this
+        // Until 1.2.9 and 2.0.0-rc.7 the key went into the secrets folder itself, which this
         // service may not write to, so every save failed with "Is it connected?".
         let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
@@ -3639,19 +3721,37 @@ mod tests {
         assert_eq!(kept.values().next().unwrap().enable, "5");
     }
 
-    /// Lighting stays pending until every saved device has been found and sent its
-    /// lighting, so a device that shows up late still gets it.
+    /// A saved light that is not there keeps only a change to it waiting: the lights that
+    /// are there are set and nothing stays pending (or they would be sent their lighting
+    /// every 10 s for as long as it is away), and a light that shows up late is noticed
+    /// by the look at the devices, which makes the lighting pending again.
     #[test]
-    fn lights_stay_pending_until_every_device_got_its_setting() {
-        let body = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
-        let (port, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
+    fn a_missing_light_keeps_only_itself_waiting() {
+        let strip = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
+        let (port, seen) = openrgb::tests::fake_server(vec![strip.clone()], Duration::ZERO);
         let board = fans::tests::Board::new("late-light");
         let s = service(&board, None, port);
         let mut l = s.lights.lock().unwrap();
-        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, "Fan hub · Desk strip · HID": {"color": "#00ff00"}});
-        assert!(l.apply(None).is_err(), "the fan hub isn't there yet");
+        let hub = openrgb::tests::device_at("Fan hub", "HID: hub", &[("Direct", 0)], 2, false);
+        let (both, _) = openrgb::tests::fake_server(vec![strip, hub], Duration::ZERO);
+        l.openrgb = both.into();
+        let hub_key = l.status()["devices"][1]["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        l.openrgb = port.into();
+        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, hub_key.clone(): {"color": "#00ff00"}});
+        assert!(
+            l.apply(None).is_ok(),
+            "the strip is set while the fan hub is away"
+        );
         assert!(l.apply(Some("Strip · Desk strip · HID")).is_ok());
-        assert!(l.apply(Some("Fan hub · Desk strip · HID")).is_err());
+        assert!(l.apply(Some(&hub_key)).is_err(), "a change to it waits");
+        l.pending = false;
+        l.openrgb = both.into();
+        l.devices = None;
+        l.devices();
+        assert!(l.pending, "the fan hub came back without its lighting");
         drop(l);
         thread::sleep(Duration::from_millis(200));
         assert!(
@@ -3909,6 +4009,14 @@ mod tests {
         // the devices used are still used.
         assert_eq!(again.unlock("4321", &phone)["ok"], false);
         assert!(again.shared.left <= left);
+        // A lockout that ended while the service ran on is not started again by a restart.
+        let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let row = &mut record["strikes"]["remote:phone@example.com"];
+        assert!(row["locked_until"].as_u64().unwrap() > seconds_now());
+        row["locked_until"] = json!(seconds_now() - 60);
+        fs::write(&file, record.to_string()).unwrap();
+        let mut later = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(later.unlock("4321", &phone)["ok"], true);
         fs::remove_dir_all(&folder).unwrap();
     }
     /// A job of the Drives page starts this service again (it runs setup); the page must

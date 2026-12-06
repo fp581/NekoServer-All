@@ -401,5 +401,31 @@ class PhoneStepTests(unittest.TestCase):
             self.assertEqual(window.login('immich')[0], 403)
 
 
+class TunnelWindowTests(unittest.TestCase):
+    def test_a_window_opened_through_the_ssh_tunnel_keeps_its_buttons(self):
+        # No browser was opened on this PC, but the window was fetched through the tunnel:
+        # setup stays for its Show login and Try again buttons.
+        window = mock.Mock(opened=True)
+        with (
+            mock.patch.multiple(
+                wizard,
+                read_json=mock.Mock(return_value={}),
+                state_file=mock.Mock(),
+                first_checkup_now=mock.Mock(return_value=None),
+                read_states=mock.Mock(),
+                planned=mock.Mock(return_value=([],)),
+                finishing_screen=mock.Mock(return_value=True),
+                judge=mock.Mock(return_value={'outcome': 'ready'}),
+                step_groups=mock.Mock(),
+                window_finish_page=mock.Mock(return_value=None),
+                keep_window_open=mock.Mock(return_value=None),
+            ),
+            mock.patch.object(wizard.setup_progress, 'has_window', return_value=False),
+            mock.patch.object(wizard.setup_progress, 'event'),
+        ):
+            wizard.finish_once(0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None))
+            wizard.keep_window_open.assert_called_once()
+
+
 if __name__ == '__main__':
     unittest.main()

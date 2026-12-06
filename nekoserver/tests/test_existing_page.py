@@ -380,7 +380,8 @@ class CopyTests(unittest.TestCase):
             mock.patch.object(existing_media, 'copy_now', return_value={'status': 'copied', 'copied': 11}) as now,
         ):
             self.assertEqual(existing_page.copy(ctx), [])
-        now.assert_called_once_with(ctx.config, 'movies', '/mnt/tank/films')
+        # again: a folder copied before is copied once more when asked, never skipped.
+        now.assert_called_once_with(ctx.config, 'movies', '/mnt/tank/films', again=True)
         self.assertEqual(
             ctx.logs[0],
             'Copying /mnt/tank/films to /mnt/media/library/movies: 12 files, 12.3 GB; 80.0 GB free. Your folder is '

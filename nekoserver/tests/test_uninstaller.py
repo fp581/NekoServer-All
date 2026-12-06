@@ -7,6 +7,7 @@ import fcntl
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -856,6 +857,24 @@ class RemoveTests(unittest.TestCase):
         for unit in ('nekoserver-openrgb-proxy.socket', 'nekoserver-openrgb-proxy.service'):
             self.assertFalse(self.exists('/etc/systemd/system/' + unit), unit)
 
+    def test_the_streaming_watch_and_its_timer_stop_before_their_service_and_go(self):
+        # Either would start the streaming sync again once it is stopped.
+        units = (
+            'nekoserver-streaming-sync.path',
+            'nekoserver-streaming-sync.timer',
+            'nekoserver-streaming-sync.service',
+        )
+        for unit in units:
+            self.system.write('/etc/systemd/system/' + unit, '[Unit]\n')
+        self.plan = self.system.plan()
+        self.remove({'server'})
+        calls = self.system.calls
+        stop = ['systemctl', 'disable', '--now']
+        for starter in units[:2]:
+            self.assertLess(calls.index(stop + [starter]), calls.index(stop + [units[2]]))
+        for unit in units:
+            self.assertFalse(self.exists('/etc/systemd/system/' + unit), unit)
+
     def test_the_server_alone_leaves_every_drive_and_the_apps_data(self):
         self.remove({'server'})
         for gone in (
@@ -1069,6 +1088,64 @@ class RemoveTests(unittest.TestCase):
             calls.index(['systemctl', 'stop', 'docker.service']),
             next(i for i, line in enumerate(self.shown) if line.startswith('  removing')) + len(calls),
         )
+
+
+class FamilyNestTests(unittest.TestCase):
+    """A server with Family Nest and the family library on: their containers, their
+    settings, their files on the SSD and the slots mounted under /srv/nekoserver-nest go
+    with the rest."""
+
+    exists = RemoveTests.exists
+    remove = RemoveTests.remove
+
+    def setUp(self):
+        RemoveTests.setUp(self)
+        self.system.projects += ['nekoserver-nest', 'nekoserver-library']
+        self.system.networks += ['nekoserver-media']
+        self.system.write('/etc/nekoserver-nest/settings.json', '{}')
+        self.system.write('/srv/nekoserver/nest/private/maintenance.key', 'k')
+        self.system.write('/srv/nekoserver-nest/a1b2/data/config', 'x')
+        self.plan = self.system.plan()
+
+    def test_family_nest_goes_with_the_rest(self):
+        self.assertIn('nekoserver-nest', self.plan.compose_projects())
+        self.assertIn('nekoserver-library', self.plan.compose_projects())
+        self.assertIn('nekoserver-media', self.plan.docker_networks())
+        slot = str(self.system.root / 'srv/nekoserver-nest/a1b2')
+        real = os.path.ismount
+
+        def mounted(path):
+            if str(path) == slot:
+                return (self.system.root / 'srv/nekoserver-nest/a1b2/data').exists()
+            return real(path)
+
+        plain = self.system.call
+
+        def call(argv, timeout=0):
+            if argv == ['umount', '/srv/nekoserver-nest/a1b2']:
+                shutil.rmtree(self.system.root / 'srv/nekoserver-nest/a1b2/data')
+            return plain(argv, timeout)
+
+        self.system.call = call
+        with mock.patch.object(uninstaller.os.path, 'ismount', side_effect=mounted):
+            self.remove({key for key, *_ in uninstaller.CHOICES})
+        calls = self.system.calls
+        self.assertIn(['docker', 'network', 'rm', 'nekoserver-media'], calls)
+        umounts = [c[1] for c in calls if c[0] == 'umount']
+        self.assertEqual(umounts[0], '/srv/nekoserver-nest/a1b2')  # before the drives it keeps busy
+        self.assertIn('/mnt/nekoserver-media', umounts)
+        self.assertFalse(self.exists('/srv/nekoserver-nest'))
+        self.assertFalse(self.exists('/etc/nekoserver-nest'))
+        self.assertFalse(self.exists('/srv/nekoserver/nest'))
+
+    def test_the_slots_are_unmounted_with_the_default_choices_too(self):
+        slot = str(self.system.root / 'srv/nekoserver-nest/a1b2')
+        real = os.path.ismount
+        with mock.patch.object(
+            uninstaller.os.path, 'ismount', side_effect=lambda path: str(path) == slot or real(path)
+        ):
+            self.remove({key for key, default, *_ in uninstaller.CHOICES if default})
+        self.assertIn(['umount', '/srv/nekoserver-nest/a1b2'], self.system.calls)
 
 
 class ReviewFixTests(unittest.TestCase):
@@ -1696,6 +1773,12 @@ class ExclusionTests(unittest.TestCase):
         with self.assertRaisesRegex(
             uninstaller.Stopped, 'app-resume.json is still there.*nekoserver-app-resume.service'
         ):
+            self.remove()
+        self.assert_nothing_deleted()
+
+    def test_a_drives_change_left_unfinished_stops_it(self):
+        self.system.write('/etc/nekoserver-backups/storage/journal.json', '{}')
+        with self.assertRaisesRegex(uninstaller.Stopped, 'A change of drives is not finished yet'):
             self.remove()
         self.assert_nothing_deleted()
 

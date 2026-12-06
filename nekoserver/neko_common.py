@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-rc.6'
+VERSION = '2.0.0-rc.7'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -3042,14 +3042,20 @@ def compose_image_override(manifest):
 GIB = 1024**3
 
 
+def room_to_keep(usage):
+    """What a drive keeps free after a restore or a copy onto it (`usage`: its
+    shutil.disk_usage): 5 GB or 5% of it, so the apps that write there go on working."""
+    return max(5 * GIB, usage.total // 20)
+
+
 def ensure_room(folder, need, what='This restore'):
-    """Refuse a restore that would leave less than 5 GB (or 5% of the drive) free where
-    it goes, so a big restore never fills a drive or stops half-way. Shared by every
-    restore: photos, Nextcloud files, nightly snapshots and monthly snapshots."""
+    """Refuse a restore that would leave less than room_to_keep free where it goes, so a
+    big restore never fills a drive or stops half-way. Shared by every restore: photos,
+    Nextcloud files, nightly snapshots and monthly snapshots."""
     import shutil
 
     usage = shutil.disk_usage(folder)
-    reserve = max(5 * GIB, usage.total // 20)
+    reserve = room_to_keep(usage)
     if need + reserve > usage.free:
         raise RuntimeError(
             f'not enough free space: {what.lower()} needs {size_said(need)}, and the drive must keep '

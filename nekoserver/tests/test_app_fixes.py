@@ -450,9 +450,10 @@ def onboarding_services():
 
 
 class OnboardingReasonTests(unittest.TestCase):
-    def run_onboarding(self, d, code, checks, previous=None, connecting=None):
+    def run_onboarding(self, d, code, checks, previous=None, connecting=None, sources=None, services=('sonarr',)):
         """`code`: what the connecting program ends with; `connecting`: what it ends with
-        when it makes the connections without a terminal (`code` when not given)."""
+        when it makes the connections without a terminal (`code` when not given);
+        `sources`: what the download sources step without a terminal says is left."""
         from modules import onboarding
 
         release = Path(d) / 'installer/releases' / ('v' + onboarding.VERSION)
@@ -472,7 +473,7 @@ class OnboardingReasonTests(unittest.TestCase):
             plan=(),
             previous=previous,
             log=logs.append,
-            config={'data_mount': d, 'onboarding': {}, 'media': {'services': ['sonarr']}},
+            config={'data_mount': d, 'onboarding': {}, 'media': {'services': list(services)}},
         )
         with (
             mock.patch.object(onboarding.sys.stdin, 'isatty', return_value=False),
@@ -480,6 +481,7 @@ class OnboardingReasonTests(unittest.TestCase):
             mock.patch.object(onboarding.subprocess, 'run', side_effect=ran),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
             mock.patch.object(onboarding.guided_setup, 'checkpoint', return_value=False),
+            mock.patch.object(onboarding, 'sources_without_a_terminal', return_value=sources),
         ):
             result = onboarding.run(ctx)
         self.commands = commands
@@ -535,6 +537,20 @@ class OnboardingReasonTests(unittest.TestCase):
                     sorted(onboarding_services()),
                 )
 
+    def test_without_a_terminal_an_added_app_is_connected_although_the_check_fails(self):
+        """Sonarr added on the dashboard is not in Seerr yet, so the check alone says
+        'needs setup': the connections are made anyway, and the step then passes."""
+        checks = [{'check': 'seerr:provider:sonarr', 'status': 'needs_setup', 'reason': 'No provider'}]
+        finished = {'onboarding': {'status': 'success'}}
+        with tempfile.TemporaryDirectory() as d:
+            self.remember(d, ['qbittorrent'])
+            self.assertIsNone(self.run_onboarding(d, 1, checks, finished, connecting=0))
+            self.assertEqual(
+                json.loads((Path(d) / 'reports/connected-apps.json').read_text())['apps'],
+                sorted(onboarding_services()),
+            )
+        self.assertTrue(any('--configure' in cmd for cmd in self.commands))
+
     @staticmethod
     def remember(folder, apps):
         """A record of the apps an earlier connecting run connected."""
@@ -554,16 +570,41 @@ class OnboardingReasonTests(unittest.TestCase):
             return mock.Mock(returncode=1)
 
         with mock.patch('recovery_tools.lock', return_value=mock.MagicMock()):
-            onboarding.sources_without_a_terminal(ctx, {}, Path('/r/media-connect.py'), Path('/r/config.json'), run)
-            onboarding.sources_without_a_terminal(
-                ctx, {'configure_indexers': False}, Path('/r/media-connect.py'), Path('/r/config.json'), run
-            )
+            said = [
+                onboarding.sources_without_a_terminal(
+                    ctx, settings, Path('/r/media-connect.py'), Path('/r/config.json'), run
+                )
+                for settings in ({}, {'configure_indexers': False})
+            ]
         [(cmd, stdin)] = ran
+        self.assertEqual(said, [onboarding.SOURCES_LEFT, None])
         self.assertEqual(
             cmd[1:], ['/r/media-connect.py', '--config', '/r/config.json', '--indexers', '--no-picker', '--apply']
         )
         self.assertEqual(stdin, onboarding.subprocess.DEVNULL)
         self.assertIn('run  sudo bash install.sh  again', logs[0])
+
+    def test_without_a_terminal_failed_download_sources_leave_the_step_unfinished(self):
+        """The check passes and the apps were connected before, but the download sources
+        step fails: the step is not passed. It passes once that step ends well."""
+        from modules import onboarding
+
+        checks = [{'check': 'http:sonarr', 'status': 'pass'}]
+        finished = {'onboarding': {'status': 'success'}}
+        services = ('sonarr', 'prowlarr')
+        for sources, passed in ((onboarding.SOURCES_LEFT, False), (None, True)):
+            with (
+                self.subTest(sources=sources),
+                tempfile.TemporaryDirectory() as d,
+                mock.patch('modules.onboarding.extras_without_a_terminal', return_value=[]),
+            ):
+                self.remember(d, list(services))
+                result = self.run_onboarding(d, 0, checks, finished, sources=sources, services=services)
+                if passed:
+                    self.assertIsNone(result)
+                    continue
+                self.assertEqual(result['status'], 'needs_setup')
+                self.assertIn('download sources could not all be set up', result['reason'])
 
     def test_a_step_still_to_set_up_names_its_reason(self):
         with tempfile.TemporaryDirectory() as d:

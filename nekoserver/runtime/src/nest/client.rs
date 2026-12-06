@@ -8,8 +8,9 @@
 //!   `completed`, `completed_unreadable` (a backup was saved but some files could not be
 //!   read: `unreadable` names them) or `failed` (`error_kind` says why: `credentials`,
 //!   `storage_full`, `no_repository`, `folders`, `gave_up`);
-//! - `last_success`: the last backup restic saved with every file in it, and only after
-//!   the nest was asked again and listed it. A backup that was cut off is never one;
+//! - `last_success`: the last backup restic saved, files it could not read left out, and
+//!   only after the nest was asked again and listed it. A backup that was cut off is
+//!   never one;
 //! - `progress`, `attempt`, `unreadable`, `usage` (the slot, nearly full at 95%).
 //!
 //! Only one backup runs at a time (a lock file); a backup that was running when the
@@ -34,7 +35,7 @@ const BACKUP_LIMIT: Duration = Duration::from_secs(20 * 3600);
 /// How often the page's progress is written while restic runs.
 const PROGRESS_EVERY: Duration = Duration::from_secs(3);
 /// The states a backup is at work in.
-const RUNNING: [&str; 2] = ["scanning", "uploading"];
+pub(crate) const RUNNING: [&str; 2] = ["scanning", "uploading"];
 /// The tag on every Family Nest snapshot.
 const TAG: &str = "nekoserver-nest";
 
@@ -147,6 +148,20 @@ pub fn cut_off(mut status: Value, now: u64) -> Value {
     status
 }
 
+/// The backup's status, with a backup cut off (see cut_off) written as such at once: one
+/// that ran out of tries is due no more, so nothing else would write it, and the page
+/// would show "Sending the backup" with nothing at work until the next scheduled one.
+/// Called with the backup's lock held.
+fn status_now(place: &Place, now: u64) -> Result<Value> {
+    let file = place.client_file("status.json");
+    let saved = read(&file);
+    let status = cut_off(saved.clone(), now);
+    if status != saved {
+        write(&file, &status)?;
+    }
+    Ok(status)
+}
+
 /// The wait before try number `attempt` (counted from 1 after the first failure), or
 /// None when there are no tries left.
 pub fn retry_wait(attempt: usize) -> Option<Duration> {
@@ -166,10 +181,10 @@ pub fn tick(place: &Place) -> Result<()> {
     // Not while a restore is at work: setup's restore puts the snapshot's folders in the
     // settings before it has finished, and a backup of half-restored folders would be
     // saved as the newest restore point (and called "Backed up").
-    if read(&place.client_file("restore.json"))["state"] == "running" {
+    if restore_at_work(place) {
         return Ok(());
     }
-    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     let asked = place.client_file("run-now").exists();
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
@@ -178,13 +193,58 @@ pub fn tick(place: &Place) -> Result<()> {
     }
 }
 
+/// Whether a backup to any nest is at work now: its job holds that nest's backup.lock.
+pub fn backup_at_work(place: &Place) -> bool {
+    place.nests().iter().any(|id| {
+        let lock = place.for_nest(id).client_file("backup.lock");
+        lock.exists() && common::lock(&lock).is_err()
+    })
+}
+
+/// What a job's "running" mark says once the job was cut off.
+pub const CUT_OFF: &str =
+    "This stopped before it finished (the server may have restarted). Try again.";
+
+/// Why "Back up now" is refused while a restore is at work (see tick).
+pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished";
+
+/// Whether a restore is at work: its mark says "running" and its job holds the restore's
+/// lock, or the mark is younger than a minute (its job may be starting). A mark left by
+/// a restore cut off (a power cut, a restart, the job killed) is written "failed", so the
+/// scheduled backups go on.
+pub fn restore_at_work(place: &Place) -> bool {
+    let file = place.client_file("restore.json");
+    let mut mark = read(&file);
+    if mark["state"] != "running" {
+        return false;
+    }
+    let since = mark["at"]
+        .as_u64()
+        .or(mark["started_at"].as_u64())
+        .unwrap_or(0);
+    if super::now().saturating_sub(since) < 60 {
+        return true;
+    }
+    // Held while the mark is rewritten, so a restore cannot start meanwhile.
+    let Ok(_free) = common::lock(&place.client_file("restore.lock")) else {
+        return true;
+    };
+    mark["state"] = json!("failed");
+    mark["message"] = json!(CUT_OFF);
+    let _ = write(&file, &mark);
+    false
+}
+
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
 pub fn backup_now(place: &Place) -> Result<()> {
     let invite = paired_now(place)
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    if restore_at_work(place) {
+        return Err(Error::new(RESTORE_AT_WORK));
+    }
+    let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     Backup::new(place, invite, settings, status, lock).run(Why::Asked)
 }
@@ -402,15 +462,20 @@ impl<'a> Backup<'a> {
     }
 
     fn saved(mut self, ended: &Ended) -> Result<()> {
-        let point = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
-        self.status["last_restore_point"] = point.clone();
+        // A backup with a few files skipped is still a restore point, so it counts as a
+        // backup: a folder in use skips a file most nights, and the page and the phone
+        // would otherwise say "No backup for N days" while one arrives every night.
+        self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
         self.status["progress"] = Value::Null;
-        self.status["usage"] = self.usage();
+        // A size that could not be read keeps the last one known.
+        let usage = self.usage();
+        if !usage.is_null() {
+            self.status["usage"] = usage;
+        }
         if ended.kind == Kind::Done {
-            self.status["last_success"] = point;
             self.status["unreadable"] = Value::Null;
             let words = format!("Backed up. {} new.", super::size_words(ended.data_added));
             self.say("completed", &words)?;
@@ -509,9 +574,17 @@ impl<'a> Backup<'a> {
         ) else {
             return Value::Null;
         };
-        let stats: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(Value::Null);
-        let used = stats["total_size"].as_u64().unwrap_or(0);
-        usage_value(used, self.invite.quota_gb)
+        usage_from_stats(done.code, &done.stdout, self.invite.quota_gb)
+    }
+}
+
+/// The slot's use from `restic stats --json`, or Null when restic could not say (it
+/// failed, or said no size): never 0 % used, which would look like an empty slot.
+fn usage_from_stats(code: i32, stdout: &str, quota_gb: u64) -> Value {
+    let stats: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+    match stats["total_size"].as_u64() {
+        Some(used) if code == 0 => usage_value(used, quota_gb),
+        _ => Value::Null,
     }
 }
 
@@ -718,13 +791,10 @@ pub fn restore_target(target: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Where each folder of a backup goes back to on a new server (setup's "restore from a
-/// Family Nest"): its own place when that is not there yet or empty, else a new folder
-/// beside it, `Restored from Family Nest <day>`, so a file already there is never
-/// overwritten. As (restore folder, the backup's folders restored into it).
-pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<String>)>> {
-    let mut free = vec![];
-    let mut beside = vec![];
+/// Whether each folder of a backup may go back to its own place on a new server (setup's
+/// "restore from a Family Nest"). A file already there is kept (restore_into), so a
+/// folder still on a drive that survived is not restored a second time.
+pub fn original_places(paths: &[String]) -> Result<()> {
     for path in paths {
         let folder = Path::new(path);
         if !folder.is_absolute() {
@@ -747,29 +817,8 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
                 "{path} was on a drive (or in an account) this server does not have. Connect that drive and try again, or restore it from the dashboard's Family Nest page into a folder you choose"
             )));
         }
-        let taken =
-            (folder.is_dir() && std::fs::read_dir(folder)?.next().is_some()) || folder.is_file();
-        if taken {
-            let parent = folder.parent().unwrap_or(Path::new("/"));
-            beside.push((
-                restore_target(
-                    &parent
-                        .join(format!("Restored from Family Nest {day}"))
-                        .display()
-                        .to_string(),
-                )?,
-                vec![path.clone()],
-            ));
-        } else {
-            free.push(path.clone());
-        }
     }
-    let mut runs = vec![];
-    if !free.is_empty() {
-        runs.push((PathBuf::from("/"), free));
-    }
-    runs.extend(beside);
-    Ok(runs)
+    Ok(())
 }
 
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
@@ -787,7 +836,8 @@ fn restore_into(
     // The SELinux label belongs to this computer, not the backup, so restores leave it
     // alone: otherwise restic removes the label from files a backup from a system without
     // SELinux brings back, SELinux refuses, and the restore fails though every byte is in
-    // place. --exclude-xattr needs restic 0.17 (minimum_restic).
+    // place. A file already there is kept, never overwritten. --exclude-xattr and
+    // --overwrite need restic 0.17 (minimum_restic).
     let mut args = restic::args(&[
         "restore",
         snapshot,
@@ -795,11 +845,13 @@ fn restore_into(
         "--verify",
         "--exclude-xattr",
         "security.selinux",
+        "--overwrite",
+        "never",
         "--target",
     ]);
     args.push(target.display().to_string());
     for path in includes {
-        args.extend(["--include".to_string(), path.clone()]);
+        args.extend(["--include".to_string(), include_pattern(path)]);
     }
     let mut last = Value::Null;
     let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
@@ -819,6 +871,20 @@ fn restore_into(
         }));
     }
     Ok(last)
+}
+
+/// restic's --include pattern that matches exactly `path`: restic reads [ ] * ? as a
+/// pattern, so a folder named "Holiday [2024]" would match nothing and the restore would
+/// end well having restored nothing. Each of them, and the backslash, is escaped.
+fn include_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '[' | ']' | '*' | '?' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
 }
 
 /// restic's per-file restore errors, said in a line: how many, and the first one in its
@@ -866,28 +932,19 @@ pub fn restore(place: &Place) -> Result<()> {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
-        let runs = if request["original"] == true {
-            original_places(&paths, &chrono::Local::now().format("%Y-%m-%d").to_string())?
+        let (target, place_words) = if request["original"] == true {
+            original_places(&paths)?;
+            (PathBuf::from("/"), paths.join(", "))
         } else {
-            vec![(
-                restore_target(request["target"].as_str().unwrap_or(""))?,
-                paths,
-            )]
+            let target = restore_target(request["target"].as_str().unwrap_or(""))?;
+            let words = target.display().to_string();
+            (target, words)
         };
         let restic = restic_for(place, &invite);
-        let (mut files, mut bytes) = (0u64, 0u64);
-        let mut places = vec![];
-        for (target, includes) in runs {
-            let last = restore_into(&restic, &invite, &snapshot, &target, &includes)?;
-            files += last["files_restored"].as_u64().unwrap_or(0);
-            bytes += last["bytes_restored"].as_u64().unwrap_or(0);
-            places.push(if target == Path::new("/") {
-                includes.join(", ")
-            } else {
-                target.display().to_string()
-            });
-        }
-        Ok(json!({"files": files, "bytes": bytes, "target": places.join("; ")}))
+        let last = restore_into(&restic, &invite, &snapshot, &target, &paths)?;
+        let files = last["files_restored"].as_u64().unwrap_or(0);
+        let bytes = last["bytes_restored"].as_u64().unwrap_or(0);
+        Ok(json!({"files": files, "bytes": bytes, "target": place_words}))
     })();
     state["finished_at"] = json!(super::now());
     match outcome {
@@ -899,6 +956,11 @@ pub fn restore(place: &Place) -> Result<()> {
                 "Restored into {}. Nothing was overwritten.",
                 done["target"].as_str().unwrap_or("")
             ));
+            if request["original"] == true {
+                if let Err(e) = back_up_restored(place, &request["paths"]) {
+                    println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
+                }
+            }
         }
         Err(e) => {
             state["state"] = json!("failed");
@@ -908,9 +970,107 @@ pub fn restore(place: &Place) -> Result<()> {
     write(&result_path, &state)
 }
 
+/// After a restore into the folders' own places worked, those folders are backed up to
+/// the nest from now on, when none are chosen yet (a new pairing has none). Done by the
+/// job itself, so it holds also when nobody waits for the restore (setup let go with
+/// Ctrl+C). Only after it worked: chosen before, a failed restore would leave the next
+/// backup to save the empty folders as the newest restore point.
+fn back_up_restored(place: &Place, paths: &Value) -> Result<()> {
+    let file = place.client_file("settings.json");
+    let mut settings = read(&file);
+    let restored: Vec<&str> = paths
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !folders(&settings).is_empty() || restored.is_empty() {
+        return Ok(());
+    }
+    settings["folders"] = json!(restored);
+    write(&file, &settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_restored_folders_are_backed_up_from_then_on() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restored-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let file = place.client_file("settings.json");
+        write(&file, &json!({"folders": [], "time": "02:00"})).unwrap();
+        back_up_restored(&place, &json!(["/srv/photos"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
+        assert_eq!(read(&file)["time"], "02:00");
+        // Folders chosen already are kept.
+        back_up_restored(&place, &json!(["/elsewhere"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
+        let source = include_str!("client.rs");
+        let body = &source[source.find("pub fn restore(").unwrap()..];
+        assert!(body.contains("back_up_restored(place, &request[\"paths\"])"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A place under a new folder of the temporary folder, paired with a nest, with no
+    /// restic to run.
+    fn paired_place(name: &str) -> (PathBuf, Place, Invite) {
+        let root = std::env::temp_dir().join(format!("neko-nest-{name}-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "restic": root.join("no-restic").display().to_string()}))
+        .unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let invite = Invite {
+            address: "100.101.102.103".into(),
+            host_name: String::new(),
+            port: 8765,
+            user: "nest-k3x9q2".into(),
+            password: "a".repeat(32),
+            key: "b".repeat(40),
+            quota_gb: 500,
+            from: "Grandma's house".into(),
+        };
+        common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
+        (root, place, invite)
+    }
+
+    #[test]
+    fn a_backup_with_files_skipped_still_counts_as_a_backup() {
+        let (root, place, invite) = paired_place("skipped");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let ended = Ended {
+            kind: Kind::DoneWithUnreadable,
+            snapshot: "abc123".into(),
+            reason: String::new(),
+            unreadable: vec!["/srv/Downloads/part.tmp".into()],
+            unreadable_count: 1,
+            data_added: 10,
+            files_new: 1,
+        };
+        Backup::new(&place, invite, json!({}), json!({}), lock)
+            .saved(&ended)
+            .unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "completed_unreadable");
+        assert_eq!(status["last_success"]["snapshot"], "abc123");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn back_up_now_waits_for_a_restore() {
+        let (root, place, _) = paired_place("busy");
+        write(
+            &place.client_file("restore.json"),
+            &json!({"state": "running", "at": super::super::now()}),
+        )
+        .unwrap();
+        let refused = backup_now(&place).unwrap_err().to_string();
+        assert!(refused.starts_with("A restore is running"), "{refused}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn today() -> (String, u32) {
         ("2026-11-30".to_string(), 3 * 60)
@@ -954,6 +1114,40 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_cut_off_never_holds_the_backups_up() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restore-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let mark = place.client_file("restore.json");
+        let old = super::super::now() - 3600;
+        // Cut off an hour ago, its lock free: it is not at work, and is said as stopped.
+        write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        assert!(!restore_at_work(&place));
+        assert_eq!(read(&mark)["state"], "failed");
+        assert_eq!(read(&mark)["message"], CUT_OFF);
+        // Its job holds the lock: at work, however long it has run.
+        write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(restore_at_work(&place));
+        drop(held);
+        // Just written by the page: its job may be starting.
+        write(
+            &mark,
+            &json!({"state": "running", "at": super::super::now()}),
+        )
+        .unwrap();
+        assert!(restore_at_work(&place));
+        // A backup is at work only while its job holds the backup's lock.
+        assert!(!backup_at_work(&place));
+        let held = common::lock(&place.client_file("backup.lock")).unwrap();
+        assert!(backup_at_work(&place));
+        drop(held);
+        assert!(!backup_at_work(&place));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_backup_cut_off_is_tried_again_at_once() {
         let was = json!({"state": "uploading", "last_success": {"at": 5}});
         let now = cut_off(was, 777);
@@ -979,6 +1173,24 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_out_of_tries_is_said_as_failed_at_once() {
+        let root = std::env::temp_dir().join(format!("neko-nest-gave-up-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let file = place.client_file("status.json");
+        let last = RETRY_MINUTES.len() as u64;
+        write(&file, &json!({"state": "uploading", "attempt": last})).unwrap();
+        assert_eq!(status_now(&place, 1).unwrap()["state"], "failed");
+        assert_eq!(read(&file)["state"], "failed");
+        assert_eq!(read(&file)["error_kind"], "gave_up");
+        // A status that was not cut off is left as it is.
+        write(&file, &json!({"state": "completed"})).unwrap();
+        assert_eq!(status_now(&place, 1).unwrap()["state"], "completed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn retries_are_bounded() {
         assert_eq!(retry_wait(0), None);
         assert_eq!(retry_wait(1), Some(Duration::from_secs(120)));
@@ -996,6 +1208,14 @@ mod tests {
         assert_eq!(usage_value(95_000_000_000, 100)["nearly_full"], true);
         assert_eq!(usage_value(95_000_000_000, 100)["percent"], 95.0);
         assert_eq!(usage_value(1, 0)["nearly_full"], false);
+        // restic could not say: no size at all, never 0 % used.
+        assert_eq!(
+            usage_from_stats(0, r#"{"total_size": 5000000000}"#, 10)["percent"],
+            50.0
+        );
+        assert_eq!(usage_from_stats(1, "", 10), Value::Null);
+        assert_eq!(usage_from_stats(0, "{}", 10), Value::Null);
+        assert_eq!(usage_from_stats(1, r#"{"total_size": 0}"#, 10), Value::Null);
     }
 
     #[test]
@@ -1012,43 +1232,24 @@ mod tests {
     fn a_new_server_gets_its_folders_back_in_their_places() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("target/nest-original-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let (empty, gone, full) = (
-            root.join("Photos"),
-            root.join("Documents"),
-            root.join("Music"),
-        );
-        std::fs::create_dir_all(&empty).unwrap();
+        let full = root.join("Music");
         std::fs::create_dir_all(&full).unwrap();
-        std::fs::write(full.join("new.mp3"), "already here").unwrap();
-        let paths: Vec<String> = [&empty, &gone, &full]
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
-        let runs = original_places(&paths, "2026-11-30").unwrap();
-        assert_eq!(
-            runs[0],
-            (PathBuf::from("/"), vec![paths[0].clone(), paths[1].clone()])
-        );
-        assert_eq!(
-            runs[1],
-            (
-                root.join("Restored from Family Nest 2026-11-30"),
-                vec![paths[2].clone()]
-            )
-        );
+        std::fs::write(full.join("kept.mp3"), "already here").unwrap();
+        // A folder that is still there (its drive survived) goes back in its place too,
+        // never beside it a second time: restic keeps every file already there.
+        let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
+        assert!(original_places(&paths).is_ok());
+        let source = include_str!("client.rs");
+        assert!(source.contains("\"--overwrite\",\n        \"never\","));
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
         for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
-            assert!(
-                original_places(&[system.to_string()], "2026-11-30").is_err(),
-                "{system}"
-            );
+            assert!(original_places(&[system.to_string()]).is_err(), "{system}");
         }
         // A folder of a drive this server does not have (its parent missing): not restored
         // onto the system disk.
         let elsewhere = "/srv/an-old-drive-not-here/Photos".to_string();
-        assert!(original_places(&[elsewhere], "2026-11-30").is_err());
+        assert!(original_places(&[elsewhere]).is_err());
     }
 
     #[test]
@@ -1099,6 +1300,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_folder_name_restic_would_read_as_a_pattern_is_restored_as_it_is() {
+        assert_eq!(include_pattern("/home/a/Photos"), "/home/a/Photos");
+        assert_eq!(
+            include_pattern("/home/a/Holiday [2024]/best*?"),
+            "/home/a/Holiday \\[2024\\]/best\\*\\?"
+        );
+        assert_eq!(include_pattern("/srv/a\\b"), "/srv/a\\\\b");
+    }
     #[test]
     fn a_restore_s_errors_are_said_in_restic_s_own_words() {
         let json_errors = [

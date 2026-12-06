@@ -254,3 +254,22 @@ class BringBackOneFileTests(unittest.TestCase):
         top = {**self.LISTED, 'path': '/srv/photos'}
         [at_top] = page(('nestBrowse', {'browse': top, 'point': self.POINT, 'target': '/srv/r'}))
         self.assertNotIn('\nUp\n', '\n' + at_top['words'] + '\n')
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class EachNestTests(unittest.TestCase):
+    def test_the_first_nest_takes_a_new_invite_once_paired(self):
+        # Its owner made the slot again: every message says to paste the new invite, and
+        # it must go to the first nest, not become a second one.
+        [answer] = page(('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}))
+        self.assertIn('When Gran made your slot again', answer['words'])
+        self.assertEqual(answer['sent'], [['/api/control/nest-pair', {'invite': 'NEST1-x', 'nest': ''}]])
+        app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
+        self.assertIn('nestKitCard(c), nestPairCard(c)', app)
+
+    def test_the_page_looks_again_while_a_later_nest_is_at_work(self):
+        busy, idle = page(
+            ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'uploading'}}]}),
+            ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'completed'}}]}),
+        )
+        self.assertEqual((busy, idle), (True, False))

@@ -1,7 +1,8 @@
 //! What the Updates page's System tab shows: the Linux package updates waiting, whether
-//! the computer needs a restart, and the system's release. Read-only: it never installs,
-//! removes or refreshes a package (installing them is the update nights' job,
-//! system_update.rs; see MONTHLY-MAINTENANCE.md, "System updates").
+//! the computer needs a restart, and the system's release. It never installs or removes
+//! a package (installing them is the update nights' job, system_update.rs; see
+//! MONTHLY-MAINTENANCE.md, "System updates"); it only refreshes the package lists first
+//! where the query reads the lists kept (Debian, Ubuntu and openSUSE).
 //!
 //! `system-check --config /etc/nekoserver-backups/maintenance.json` is what
 //! nekoserver-system-check.timer runs daily. The answer is written to
@@ -96,11 +97,15 @@ fn apt_updates(text: &str) -> Vec<Value> {
 
 /// `dnf -q check-update`: "kernel.x86_64   6.11.4-301.fc41   updates" (no current version).
 /// dnf4 puts a long name on a line of its own and its version and source on the next,
-/// indented one: such updates must be counted too.
+/// indented one: such updates must be counted too. The "Obsoleting Packages" section at
+/// the end repeats updates already listed above it, so the list ends there.
 fn dnf_updates(text: &str) -> Vec<Value> {
     let mut found = Vec::new();
     let mut wrapped: Option<String> = None; // a name alone on its line, waiting for its version
     for line in text.lines() {
+        if line.starts_with("Obsoleting") {
+            break;
+        }
         let mut parts: Vec<String> = line.split_whitespace().map(str::to_string).collect();
         let indented = line.starts_with(' ');
         if wrapped.is_some() && indented && parts.len() == 2 {
@@ -114,7 +119,7 @@ fn dnf_updates(text: &str) -> Vec<Value> {
                 continue;
             }
         }
-        if parts.len() == 3 && parts[0].contains('.') && parts[0] != "Obsoleting" {
+        if parts.len() == 3 && parts[0].contains('.') {
             let (name, arch) = parts[0].rsplit_once('.').unwrap_or((&parts[0], ""));
             let mut package = update(name, "", &parts[1], None);
             package["arch"] = json!(arch); // for `dnf_installed`, which takes it away
@@ -233,6 +238,39 @@ struct Query<T> {
     good: &'static [i32],
     read: fn(&str) -> T,
     missing: Option<&'static str>,
+}
+
+/// Per family: the refresh of the package lists the update query reads. dnf and
+/// checkupdates download fresh lists themselves; apt and zypper read the lists kept,
+/// which nothing else refreshes when the update nights' system updates are off.
+fn lists_refresh(family: &str) -> Option<&'static [&'static str]> {
+    match family {
+        "debian" => Some(&["apt-get", "-q", "update"]),
+        "suse" => Some(&["zypper", "--non-interactive", "refresh"]),
+        _ => None,
+    }
+}
+
+/// Why the package lists could not be refreshed, or None when they were (or need not be).
+fn not_refreshed(family: &str, call: Call) -> Option<String> {
+    let argv = lists_refresh(family)?;
+    let (code, said) = call(argv, QUERY_TIMEOUT);
+    // apt names the list it could not download on its "Err:" line, also when it then ends
+    // with an error (a repository that has no Release file any more, say).
+    let list = system_update::fetch_failure(&said);
+    let ended = format!(
+        "{} {} ended with exit code {code}",
+        argv[0],
+        argv[argv.len() - 1]
+    );
+    let failed = match (code, list) {
+        (0, list) => list?,
+        (_, Some(list)) => format!("{ended}: {list}"),
+        (_, None) => ended,
+    };
+    Some(format!(
+        "The package lists could not be refreshed, so the updates waiting are not known ({failed})"
+    ))
 }
 
 /// Per family: the query of the updates waiting. Never an install, a removal or a refresh.
@@ -597,7 +635,11 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
         return result;
     };
     let family = family.unwrap_or_default();
-    let (found, why) = match pending(&query, call) {
+    let refreshed = match not_refreshed(family, call) {
+        Some(why) => Err(why),
+        None => pending(&query, call),
+    };
+    let (found, why) = match refreshed {
         Ok(mut found) => {
             if matches!(family, "fedora" | "rhel") {
                 dnf_installed(&mut found, call);
@@ -653,6 +695,22 @@ fn said(result: &Value) -> String {
     format!("System: {count}{restart}")
 }
 
+/// This computer's kernels, with `running` the one it runs now (uname -r).
+fn this_pc(running: &str) -> Kernels<'_> {
+    Kernels {
+        running,
+        modules: Path::new("/usr/lib/modules"),
+        flag: Path::new("/run/reboot-required"),
+    }
+}
+
+/// Whether this computer needs a restart now, by the System tab's own checks: the night's
+/// system updates restart it when they do.
+pub(crate) fn restart_required(family: &str) -> bool {
+    let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
+}
+
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -665,12 +723,7 @@ pub fn run(a: &Args) -> Result<()> {
     let held = common::expect_drive(&data)?;
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
-    let kernels = Kernels {
-        running: &running,
-        modules: Path::new("/usr/lib/modules"),
-        flag: Path::new("/run/reboot-required"),
-    };
-    let result = status(&os_release, &call, &kernels, common::now());
+    let result = status(&os_release, &call, &this_pc(&running), common::now());
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;
     held.unless_gone(common::atomic_json(&folder.join("system.json"), &result))?;
@@ -743,12 +796,13 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
                 ["name"],
             "kernel"
         );
-        // dnf4 wraps a long name onto a line of its own; an obsoleted package's indented
-        // line is not an update.
+        // dnf4 wraps a long name onto a line of its own; the obsoleting section repeats an
+        // update listed above it, and its obsoleted package is not an update.
         let wrapped = dnf_updates(
             "kernel.x86_64                     6.11.4-301.fc41          updates\n\
              python3-a-very-long-package-name-indeed.noarch\n\
              \x20                                 1.2.3-1.fc40             updates\n\
+             grub2.x86_64                      2.12-1.fc41              updates\n\
              Obsoleting Packages\n\
              grub2.x86_64                      2.12-1.fc41              updates\n\
              \x20   grub2-old.x86_64              2.06-1.fc40              @updates\n",
@@ -860,6 +914,75 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             .contains("security patches, not the packages"));
         // Debian says it in the list itself: no extra query, no note.
         assert!(security_query("debian").is_none());
+    }
+
+    #[test]
+    fn updates_are_never_read_from_lists_that_were_not_refreshed() {
+        // Debian: the lists are refreshed before the simulation reads them.
+        let asked = std::cell::RefCell::new(vec![]);
+        let apt = |argv: &[&str], _: u64| {
+            asked.borrow_mut().push(argv.join(" "));
+            match argv {
+                ["apt-get", "-q", "update"] => (
+                    0,
+                    "Hit:1 http://deb.debian.org/debian bookworm InRelease\n".to_string(),
+                ),
+                ["apt-get", "-s", ..] => (0, String::new()),
+                _ => (MISSING, String::new()),
+            }
+        };
+        let found = status(&os("debian"), &apt, &no_kernels(), 0.0);
+        assert_eq!(found["count"], 0);
+        assert!(
+            asked.borrow()[0] == "apt-get -q update",
+            "{:?}",
+            asked.borrow()
+        );
+        // A list that did not download (apt-get still ends with 0): not "none waiting".
+        let offline = |argv: &[&str], _: u64| {
+            match argv {
+            ["apt-get", "-q", "update"] => (
+                0,
+                "Err:1 http://deb.debian.org/debian bookworm InRelease\n  Temporary failure resolving 'deb.debian.org'\n".to_string(),
+            ),
+            ["apt-get", "-s", ..] => (0, String::new()),
+            _ => (MISSING, String::new()),
+        }
+        };
+        let found = status(&os("debian"), &offline, &no_kernels(), 0.0);
+        assert!(found["count"].is_null(), "{found}");
+        assert!(found["note"]
+            .as_str()
+            .unwrap()
+            .contains("could not be refreshed"));
+        // openSUSE: a refresh that failed.
+        let zypper = |argv: &[&str], _: u64| match argv {
+            ["zypper", "--non-interactive", "refresh"] => (4, String::new()),
+            ["zypper", ..] => (0, String::new()),
+            _ => (MISSING, String::new()),
+        };
+        let found = status(&os("suse"), &zypper, &no_kernels(), 0.0);
+        assert!(found["count"].is_null(), "{found}");
+        assert!(found["note"]
+            .as_str()
+            .unwrap()
+            .contains("zypper refresh ended with exit code 4"));
+        // A repository apt could not read at all (it ends with 100): the note names it.
+        let gone = |argv: &[&str], _: u64| {
+            match argv {
+            ["apt-get", "-q", "update"] => (
+                100,
+                "Hit:1 http://deb.debian.org/debian bookworm InRelease\nErr:2 https://ppa.example.org/x noble Release\n  404  Not Found\n".to_string(),
+            ),
+            _ => (MISSING, String::new()),
+        }
+        };
+        let found = status(&os("debian"), &gone, &no_kernels(), 0.0);
+        assert!(found["note"].as_str().unwrap().contains(
+            "apt-get update ended with exit code 100: Err:2 https://ppa.example.org/x noble Release"
+        ), "{found}");
+        // dnf and checkupdates download fresh lists themselves.
+        assert!(lists_refresh("fedora").is_none() && lists_refresh("arch").is_none());
     }
 
     #[test]
@@ -1064,6 +1187,12 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
                 REQUIRED,
                 vec!["the system says so (dnf needs-restarting)".to_string()]
             )
+        );
+        // The system update asks the same: DNF keeps the running kernel installed beside
+        // the new one, so "its modules are gone" alone would never restart.
+        assert_eq!(
+            restart_needed("fedora", &needed, &at("6.17.8-300.fc45.x86_64")).0,
+            REQUIRED
         );
         let not_needed = answer(
             0,

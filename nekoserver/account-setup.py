@@ -192,14 +192,16 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
 
 
 # What `signin` answers (the weekly update reads the exit code).
-SIGNED_IN, REFUSED, NO_LOGIN = 0, 1, 3
+SIGNED_IN, REFUSED, NO_LOGIN, NOT_CHECKED = 0, 1, 3, 4
 
 
 def signin(settings, app, output=print):
     """`account-setup.py signin APP`: whether the app takes its saved login now. The weekly
     update asks before it installs a new version and again after: an update that breaks
     signing in is undone. Nothing is made or changed, and no password is printed. Exit
-    code 0: signed in; 1: refused (the reason is printed); 3: no saved login to try."""
+    code 0: signed in; 1: refused (the reason is printed); 3: no saved login to try;
+    4: the app could not be checked now (it is not running, gave no answer in time, or
+    answered "not ready" while it restarts), which says nothing about its login."""
     if os.geteuid() != 0:
         output('Run it with sudo: only the administrator may use the saved logins')
         return NO_LOGIN
@@ -210,6 +212,11 @@ def signin(settings, app, output=print):
             return NO_LOGIN
         answer = account_setup.signs_in(config, app)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, (account_setup.NotRunning, account_setup.NotAnswering)) or (
+            isinstance(exc, account_setup.HTTPFailure) and exc.code in account_setup.NO_ANSWER
+        ):
+            output(app + ': its login could not be checked now (' + (str(exc) or type(exc).__name__) + ')')
+            return NOT_CHECKED
         output(app + ': the saved login was not accepted (' + (str(exc) or type(exc).__name__) + ')')
         return REFUSED
     if answer is None:

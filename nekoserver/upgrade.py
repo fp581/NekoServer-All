@@ -80,9 +80,11 @@ ARCHIVE = 'https://codeload.github.com/fp581/NekoServer-All/tar.gz/refs/tags/{ta
 # pre-releases such as v2.0.0-beta.1 or v2.0.0-rc.1): the same rule as the runtime's.
 TAG = re.compile(SHARED['release_tag'])
 # The status the installer records for a step that worked (installer.py
-# complete_status); a step waiting for you (Tailscale's sign-in, say) was waiting
-# before too and is not the upgrade's doing.
+# complete_status), and those of a step waiting for you (Tailscale signed out after its
+# 180 days, say, and the steps that wait on it): never the upgrade's doing, also when the
+# step worked before.
 DONE = 'success'
+WAITING_STATES = ('needs_setup', 'blocked')
 UNITS = Path('/etc/systemd/system')
 # Where each release's files are kept on the SSD (modules/recovery.py).
 RELEASES = 'installer/releases'
@@ -117,7 +119,8 @@ UNFINISHED_MONTHLY = 'An app update or the monthly check is not finished yet; it
 def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
     """Why the upgrade cannot start now, or None. Setup holds its lock while it runs;
     an unfinished app update or monthly check is finished first (`monthly`: looked at
-    too); an upgrade already recorded is not started twice. The backups' lock is tried
+    too), and a Drives page change or a move to another drive that is not finished
+    stops it; an upgrade already recorded is not started twice. The backups' lock is tried
     too: a backup or an app update at work is waited for by setup, but an upgrade would
     then sit for hours."""
     if Path(journal).exists():
@@ -126,6 +129,12 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
         return UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
         return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
+    import storage_jobs
+
+    if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
+        return (
+            'A change on the Drives page is not finished yet (Try again or Give it up there, or restart the computer)'
+        )
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
@@ -347,8 +356,8 @@ def setup_problem(setup, project, settings, account, log_file):
     and install.sh ends with it for its own refusals before the installer starts (the
     setup lock held by another run, its preflight, a missing prerequisite). So what the
     run wrote to the log decides: a FAILED line is a failed step (even one new in the
-    release, which the check never looks at), and without the installer's Finished line
-    the steps never ran (a refusal, not a fault of the services)."""
+    release, which the check never looks at), and without any START or Finished line of
+    the installer the steps never ran (a refusal with any exit code, which changed nothing)."""
     import installer
 
     log_file = Path(log_file)
@@ -367,18 +376,22 @@ def setup_problem(setup, project, settings, account, log_file):
     failed = FAILED_LINE.findall(said)
     if code == installer.STEP_FAILED or failed:
         return f'its setup ended with a failed step ({"; ".join(failed) or f"exit code {code}"}; the log: {log_file})'
-    if code != installer.WAITING:
-        return f'its setup stopped (exit code {code}; the log says why: {log_file})'
-    if FINISHED_LINE.search(said):
+    if code == installer.WAITING and FINISHED_LINE.search(said):
         return None
-    last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
-    return f'its setup stopped before any step ran ({last}; the log: {log_file})'
+    if not STARTED_LINE.search(said):
+        last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
+        return f'{REFUSED} ({last}; the log: {log_file})'
+    return f'its setup stopped (exit code {code}; the log says why: {log_file})'
 
 
 # The installer's own lines in setup's log (installer.MARKERS), each after a time stamp:
-# a step that failed, and the end of a run, which install.sh's own refusals never reach.
+# a step that failed, the end of a run, and any line of a run that began (a step started
+# or the end), which install.sh's own refusals never reach.
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
+STARTED_LINE = re.compile(r'^\[[^\]\n]*\] (START |Finished: )', re.MULTILINE)
+# A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
+REFUSED = 'its setup stopped before any step ran'
 
 
 def log_since(log_file, written):
@@ -412,12 +425,13 @@ def is_inside(folder, path):
 
 def works_on(config, tag, before, version_now, running_now):
     """Why the server does not pass its check for release `tag` (after the upgrade, or
-    after the previous release was put back), or None: a step that worked before does not
-    now, the dashboard does not answer with that release, or an installed service still
+    after the previous release was put back), or None: a step that worked before has failed
+    now (one only waiting for you does not count), the dashboard does not answer with that release, or an installed service still
     runs another one. The optional AI assistant does not count: whatever happens to it
     (its download cut off, too little memory now) must never put the previous release
     back for everything else."""
-    lost = sorted(set(before) - steps_done(config) - {ASSISTANT})
+    now = step_states(config)
+    lost = sorted(step for step in set(before) - {ASSISTANT} if now.get(step) not in (DONE, *WAITING_STATES))
     if lost:
         return 'these steps worked before and do not now: ' + ', '.join(lost)
     wanted = release_name(numbers(tag))
@@ -466,7 +480,10 @@ def services_behind(version, units=UNITS):
     return behind
 
 
-UNIT_KINDS = ('.service', '.timer', '.socket')  # as the uninstaller (uninstaller.UNIT_KINDS)
+UNIT_KINDS = ('.service', '.timer', '.socket', '.path')  # as the uninstaller (uninstaller.UNIT_KINDS)
+# What starts a service by itself (a folder watch: the streaming sync's .path unit): switched
+# off before the services, so none starts one again once it is stopped.
+STARTERS = ('.timer', '.socket', '.path')
 
 
 def restart_pending(root='/'):
@@ -486,10 +503,11 @@ def restart_pending(root='/'):
 
 
 def installed_units(units=None):
-    """NekoServer's unit files (`nekoserver-*` services, timers and sockets): never the
-    copies kept beside them (`.before-<time>`), which name an old release and would fail
-    every upgrade's check."""
-    return sorted(p for p in Path(units or UNITS).glob('nekoserver-*') if p.suffix in UNIT_KINDS and p.is_file())
+    """NekoServer's unit files (`nekoserver-*` services, timers, sockets and folder watches),
+    the ones that start a service first: never the copies kept beside them
+    (`.before-<time>`), which name an old release and would fail every upgrade's check."""
+    found = (p for p in Path(units or UNITS).glob('nekoserver-*') if p.suffix in UNIT_KINDS and p.is_file())
+    return sorted(found, key=lambda p: (p.suffix not in STARTERS, p.name))
 
 
 def stopped_for_good(name, run):
@@ -579,7 +597,8 @@ BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
 def upgrade(tag, settings, out=print, **more):
     """The whole upgrade (see the top of this file), holding the operation lock from start
     to end, so a drive move started meanwhile (from a terminal too) waits. Returns 0 when
-    the server runs the new release, 1 when it was put back on this one, 2 when it needs you."""
+    the server runs the new release, 1 when it was put back on this one, 2 when it needs
+    you (its record stays) or when nothing was changed (refused, or the download failed)."""
     held = hold_operation(OPERATION_LOCK)
     if held is None:
         out(BUSY_MOVE + '; the upgrade did not start, nothing was changed. Try again later.')
@@ -700,12 +719,17 @@ def upgrade_held(
         # of these too: the record goes, and app updates and the monthly check go on.
         journal.unlink(missing_ok=True)
         out(f'{download_words(exc, tag, work)}; this server stays on {VERSION}')
-        return 1
+        return 2
     # Not "it builds the background program": since 1.2.8 it is mostly the release's
     # ready-built one, taken in seconds (seen on a real server: 2 minutes 41 in all).
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file)
+    if problem and problem.startswith(REFUSED):
+        # Nothing was changed, so the older setup is not run (it would be refused the same way).
+        journal.unlink(missing_ok=True)
+        out(f'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {VERSION}')
+        return 2
     if problem is None:
         record('verifying', journal)
         problem = checked(check or (lambda: verify(config, tag, before)))
@@ -763,6 +787,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     saved = record('going_back', journal)
     config = json.loads(settings_path(settings).read_text())
     removed, stuck = added_units(units_before(saved))
+    record('going_back', journal, removed=sorted({*saved.get('removed', ()), *removed}))
     for name in removed:
         out(f'Removed {name}: the newer release added it')
     if stuck:
@@ -846,9 +871,10 @@ def resume_held(settings, out, setup, journal):
             f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
-        # 1, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
-        # dashboard never shows a cut-off upgrade as a success.
-        return 1
+        # 2, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
+        # dashboard never shows a cut-off upgrade as a success. Nothing changed either, so
+        # the update night tries that release again.
+        return 2
     config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
         return 0
@@ -887,11 +913,12 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     back = by_hand and here == numbers(Path(str(saved.get('previous') or '')).name)
     if not wanted or not (here >= wanted or back):
         return False
-    if not by_hand and saved.get('phase') == 'going_back':
-        # The way back had begun: it may have removed the newer release's services already
-        # (added_units), so the newer release could pass its check with those services
-        # gone. A way back that began is finished. (One that ended without passing is
-        # "back_failed".)
+    gone = [name for name in saved.get('removed') or () if not (Path(UNITS) / str(name)).is_file()]
+    if not by_hand and (saved.get('phase') == 'going_back' or gone):
+        # The way back had begun, or ended without passing after it removed the newer
+        # release's services (added_units): the newer release could pass its check with
+        # those services gone, so the way back is finished instead. Set up again by hand,
+        # the newer release has them back.
         return False
     if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
         # At a start, the release running this may be the failed one itself: the way back
@@ -932,7 +959,13 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
         if not settled(config, said.append, journal, saved, check, by_hand=True):
             return False
     out(said[-1])
-    row = {'job': 'upgrade', 'unit': RESUME_UNIT, 'started_at': time.time(), 'finished_at': time.time()}
+    row = {
+        'job': 'upgrade',
+        'unit': RESUME_UNIT,
+        'tag': saved['to'],
+        'started_at': time.time(),
+        'finished_at': time.time(),
+    }
     if numbers(VERSION) >= numbers(str(saved['to'])):
         row.update(status='pass', last_success=row['finished_at'])
     else:
@@ -951,7 +984,9 @@ RESUME_UNIT = 'nekoserver-upgrade-resume'
 def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     """Run work(out) and keep its report as the other jobs keep theirs: "running" while at
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
-    release: the apps work) or "fail" (it needs you: the record is still there). The
+    release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
+    that changed nothing says so ("nothing_changed"), so the update night tries that
+    release again; one put back it does not. The
     reason is the last thing the upgrade said. The report is written only to the SSD
     when it is mounted, and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
@@ -963,7 +998,9 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     # by the lock, and must not write its report over the running upgrade's, or the
     # dashboard would call the running one failed.
     at_work = read(journal) if journal.exists() else None
-    tag = unit.split('@', 1)[1] if '@' in unit else None
+    # The release it tried: the update night does not try one that was put back again
+    # (updates.rs release_due), only the Upgrade button does. A resume names it in the record.
+    tag = unit.split('@', 1)[1] if '@' in unit else (at_work or {}).get('to')
     if at_work and tag and str(at_work.get('to') or '') != tag:
         return work(out)
     said = []
@@ -975,9 +1012,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     row = {
         'job': 'upgrade',
         'unit': unit,
-        # The release it tried: the update night does not try one that was put back again
-        # (updates.rs release_due), only the Upgrade button does.
-        'tag': unit.split('@', 1)[1] if '@' in unit else None,
+        'tag': tag,
         'status': 'running',
         'started_at': now(),
         'finished_at': None,
@@ -998,7 +1033,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         elif code == 2 and journal.exists():
             row.update(status='fail', reason=last)
         else:
-            row.update(status='partial', missing=[last], last_partial=row['finished_at'])
+            row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
         keep_report(path, row)
     return code
 

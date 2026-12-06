@@ -533,6 +533,17 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / 'reports' / 'recommended-sources.json').exists())
         self.assertEqual(self.added(Prowlarr(), [], tty=False)[0], [])  # not offered again
 
+    def test_a_source_that_could_not_be_added_is_offered_again(self):
+        # Prowlarr refuses YTS this time: EZTV is added and kept as dealt with, YTS is not.
+        names, _, said = self.added(Prowlarr(refuses={'YTS': 1}), ['yes'])
+        self.assertEqual(names, ['EZTV'])
+        self.assertTrue(any('YTS: not added' in line for line in said), said)
+        prowlarr = Prowlarr()
+        names, asked, _ = self.added(prowlarr, ['yes'])
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(names, ['YTS'])
+        self.assertEqual([entry['name'] for entry in prowlarr.posted], ['YTS'])
+
     def test_one_prowlarr_has_is_not_offered(self):
         self.existing += [
             {'name': 'YTS', 'implementation': 'Cardigann'},

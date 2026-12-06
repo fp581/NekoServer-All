@@ -124,6 +124,24 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertTrue(said[0].startswith('  Its login is taken from the list of app passwords you restored'))
         self.assertFalse([line for line in said if KEPT in line], 'the password is never said')
 
+    def test_a_restored_login_the_app_refused_is_not_used_again(self):
+        """The saved login came from the restored list and the app refused it: choosing c
+        asks for the login, instead of taking the same one from the list again."""
+        saved = self.store()
+        refused = {'username': 'neko-admin', 'password': KEPT, 'state': 'needs_setup', 'allow_create': False}
+        value = {'format': 1, 'mode': 'generate', 'apps': {'navidrome': refused}}
+        said = []
+        with (
+            mock.patch.object(account_store, 'restored_login', return_value=('neko-admin', KEPT)),
+            mock.patch.object(account_store, 'ask_login', return_value=('dana', 'typed-' + KEPT)) as asked,
+        ):
+            account_store.correct_unverified(
+                self.config, 'navidrome', refused, value, (lambda q='': 'c', None, said.append)
+            )
+        asked.assert_called_once()
+        self.assertEqual((saved['apps']['navidrome']['username'], refused['password']), ('dana', 'typed-' + KEPT))
+        self.assertTrue(any('remove that folder' in line for line in said))
+
     def test_without_one_it_says_where_a_backups_list_is_and_asks(self):
         asked = []
 
@@ -160,7 +178,7 @@ class KeptSettingsTests(unittest.TestCase):
         """An account step that timed out part-way (HTTP 0, apps on a slow hard disk, say)
         is said as an app that stopped answering, never as "an account of its own"."""
         self.keep('navidrome')  # even where a kept login would be the usual advice
-        entry = {'username': 'neko-admin', 'allow_create': True}
+        entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': True}
         for code in (0, 502, 503):
             lines, pending = [], []
             with mock.patch.object(account_setup.store, 'update'):
@@ -178,23 +196,66 @@ class KeptSettingsTests(unittest.TestCase):
             account_setup.not_verified(
                 self.config, 'navidrome', entry, account_setup.HTTPFailure(401), lines.append, []
             )
-        self.assertIn('has an account of its own', lines[0])
+        self.assertIn('Choose c instead only if Navidrome administrator already had an account', lines[0])
+
+    def test_a_slow_app_keeps_the_state_of_its_login(self):
+        """An app that did not answer in time, or that Docker could not show, refused
+        nothing: a verified login stays verified, and only a refused one needs setup."""
+        entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': False}
+        slow = (
+            account_setup.NotAnswering(0, 180),
+            account_setup.HTTPFailure(503),
+            account_setup.NotRunning('Local account setup command failed'),
+            TimeoutError(),
+        )
+        for exc in slow:
+            with mock.patch.object(account_setup.store, 'update') as update:
+                account_setup.not_verified(self.config, 'jellyfin', entry, exc, lambda line: None, [])
+            update.assert_called_once_with(self.config, 'jellyfin', state='verified')
+        with mock.patch.object(account_setup.store, 'update') as update:
+            account_setup.not_verified(
+                self.config, 'jellyfin', entry, account_setup.HTTPFailure(401), lambda line: None, []
+            )
+        update.assert_called_once_with(self.config, 'jellyfin', state='needs_setup')
+
+    def test_only_a_container_docker_could_not_show_counts_as_not_running(self):
+        """A failed `docker inspect` asked no app; a failed occ in Nextcloud (an unknown
+        user, say) is Nextcloud's answer, so it is not taken for an app not running."""
+        failed = mock.Mock(returncode=1, stdout='', stderr='')
+        with mock.patch.object(account_setup.subprocess, 'run', return_value=failed):
+            with self.assertRaises(account_setup.NotRunning):
+                account_setup.docker(['inspect', 'abc'])
+            with self.assertRaises(RuntimeError) as raised:
+                account_setup.docker(['compose', 'exec', 'nextcloud', 'php', 'occ', 'user:info'])
+        self.assertNotIsInstance(raised.exception, account_setup.NotRunning)
+
+    def test_an_app_that_only_started_once_is_not_said_to_have_an_account(self):
+        """Seerr's first account step failed (Jellyfin not verified yet), after Seerr had
+        started and written its own files: it has no account, so the advice is to try
+        again, never to type a login it has."""
+        (self.ssd / 'appdata/seerr').mkdir()
+        (self.ssd / 'appdata/seerr/settings.json').write_text('{}')
+        made = {'username': 'neko-admin', 'allow_create': True}
+        said = account_setup.what_to_do('seerr', made)
+        self.assertNotIn('has an account of its own', said)
+        self.assertIn('press Enter when it asks about Seerr administrator', said)
 
     def test_not_verified_says_what_to_do(self):
         self.keep('navidrome')
-        made = {'username': 'neko-admin', 'allow_create': True}
-        said = account_setup.what_to_do(self.config, 'navidrome', made)
+        typed = {'username': 'dana', 'allow_create': False}
+        said = account_setup.what_to_do('navidrome', typed)
         self.assertIn('Navidrome administrator has an account of its own', said)
         self.assertIn('choose c when it asks', said)
         self.assertIn('The list of app passwords', said)
-        fresh = account_setup.what_to_do(self.config, 'jellyfin', {'allow_create': True})
-        self.assertIn('setup tries Jellyfin administrator again', fresh)
+        made = {'username': 'neko-admin', 'allow_create': True}
+        fresh = account_setup.what_to_do('jellyfin', made)
+        self.assertIn('setup tries to make its account again', fresh)
         # The retry question says why the made login cannot work.
         saved = self.store({'navidrome': {**made, 'password': 'made-' + secrets.token_hex(8),
                                           'state': 'needs_setup', 'source': 'generate'}})  # fmt: skip
         lines = []
         account_store.collect(self.config, ['navidrome'], prompt=lambda q='': '', output=lines.append)
-        self.assertIn('has its own account from before (its settings were kept)', ' '.join(lines))
+        self.assertIn('Choose c only if it already had an account', ' '.join(lines))
         self.assertEqual(saved['apps']['navidrome']['state'], 'needs_setup')  # kept, never replaced unasked
 
 

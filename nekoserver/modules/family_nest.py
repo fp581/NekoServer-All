@@ -357,9 +357,16 @@ def run(ctx):
     kept = None if address or not host else address_kept(SETTINGS)
     project, auth = folders(ctx.config)
     manifest = project / MANIFEST
+    new = not auth.parent.exists()
     for folder in (project, auth):
         ensure_directory(folder, 0o700)
     ensure_directory(NEST['mounts'], 0o755)
+    if new:
+        # The Family Nest page writes in the nest folder through the dashboard's control
+        # service, which may only once it has started again with the folder there.
+        from modules import dashboard
+
+        dashboard.restart_control(ctx.log)
     if kept:
         # Tailscale down while setup runs again: the nest keeps its address and its running
         # backup service. Written without one, the nest side would be switched off quietly
@@ -376,8 +383,11 @@ def run(ctx):
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
-    if client and guided_setup.interactive(ctx) and not paired(ctx.config):
-        offer_restore(ctx, binary)
+    if client and guided_setup.interactive(ctx):
+        if paired(ctx.config):
+            wait_for_running_restore(ctx)
+        else:
+            offer_restore(ctx, binary)
     ctx.log(
         f'{TITLE}: ready. '
         + ('Family members can get a slot here (Tailscale address ' + address + '). ' if host and address else '')
@@ -454,7 +464,8 @@ def opened_kit(binary, kit, passphrase, run=subprocess.run):
 def kit_label(kit):
     size = kit.get('size') or 0
     name = kit.get('label') or 'USB key'
-    return f'{name} ({size / 1e9:.0f} GB)' if size >= 1e9 else name
+    name = f'{name} ({size / 1e9:.0f} GB)' if size >= 1e9 else name
+    return f"{name}, kit saved {kit['saved']}" if kit.get('saved') else name
 
 
 def typed_kit(ask=None):
@@ -516,8 +527,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     """Setup's "Restore from a Family Nest": pair with the nest the Recovery Kit names,
     test the connection, choose a restore point and start restoring it in the background.
     Asked once; the dashboard's Family Nest page does all of it later too."""
-    section = ctx.config.setdefault('family_nest', {})
-    if section.get('restore_offered'):
+    if ctx.config.setdefault('family_nest', {}).get('restore_offered'):
         return
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
@@ -579,18 +589,38 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     mark_restore_offered(ctx)
     ctx.log(
         f'{TITLE}: restoring {", ".join(paths)}. The apps are started once it is done, so '
-        'they find their files in place (a big backup can take hours). Press Ctrl+C to let '
-        'it go on in the background instead.'
+        'they find their files in place (a big backup can take hours). Press Ctrl+C to stop '
+        'setup here instead: the restore goes on, and setup run again starts the apps once it is done.'
     )
+    said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+
+
+def wait_for_running_restore(ctx):
+    """Setup stopped with Ctrl+C while the restore ran, and is run again on the paired
+    server: the apps start only once the restore has ended."""
+    folder = nest_folder(ctx.config)
+    if read_json(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
+        ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
+        said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+
+
+def waited_for_restore(ctx, folder):
+    """The restore's result, waited for. Ctrl+C stops setup (the apps must not start in
+    folders still being restored) and leaves the restore at work."""
     try:
-        ended = wait_for_restore(folder, ctx.log)
+        return wait_for_restore(folder, ctx.log)
     except KeyboardInterrupt:
         ctx.log(
-            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is done.'
+            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is '
+            'done. Run  sudo bash install.sh  again then: it starts the apps.'
         )
-        return
+        raise
+
+
+def said_how_it_ended(ctx, ended):
+    """How the restore ended, said. The job itself chooses the restored folders for the
+    backups once it worked (runtime nest client.rs back_up_restored)."""
     if ended.get('state') == 'completed':
-        back_up_restored(folder, paths)
         ctx.log(
             f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
         )
@@ -615,22 +645,20 @@ def start_restore(folder, point):
     job('restore', wait=False)
 
 
-def back_up_restored(folder, paths):
-    """The restored folders backed up to the nest from now on, when none are chosen yet.
-    Only after the restore worked: chosen before it, a failed restore would leave the next
-    night's backup to save the empty folders as the newest restore point."""
-    settings_file = folder / 'client' / 'settings.json'
-    chosen = read_json(settings_file)
-    if not chosen.get('folders'):
-        chosen['folders'] = paths
-        atomic_json(settings_file, chosen)
+def restore_running():
+    """The restore job's service is starting or at work."""
+    unit = f'{NEST["unit"]}restore.service'
+    done = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=30, check=False)
+    return done.stdout.strip() in ('active', 'activating', 'deactivating', 'reloading')
 
 
-def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60):
+def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60, running=restore_running):
     """The restore job's result once it has ended (restore.json "completed" or "failed"),
     with a line now and then while it works. Setup waits for it: apps started while the
     restore runs in their folders would begin with empty data beside half-restored files,
-    and restic would then overwrite what they had written."""
+    and restic would then overwrite what they had written. A job that is no longer at
+    work without saying how it ended (it never started, or it was killed) ends the wait
+    as failed."""
     result = folder / 'client' / 'restore.json'
     started = clock()
     said = started
@@ -639,6 +667,11 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
         found = read_json(result)
         if found.get('state') in ('completed', 'failed'):
             return found
+        if not running():
+            found = read_json(result)  # it may have ended just now
+            if found.get('state') in ('completed', 'failed'):
+                return found
+            return {'state': 'failed', 'message': 'the restore job stopped before it finished'}
         if clock() - said >= every:
             said = clock()
             log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')

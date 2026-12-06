@@ -385,10 +385,11 @@ pub fn run(a: &Args) -> Result<()> {
     let selected = sources(&job.cfg, &job.media)?;
     let _lock = common::lock(Path::new(LOCK))?;
     let _recovery = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
-    resume()?;
     // Not held back by an unfinished monthly update: it never rolls these settings
-    // back, so they are saved as they are.
+    // back, so they are saved as they are. A Samba that a cut-off run left stopped and
+    // that does not start is the night's reason in the report.
     backup::execute_with(Some(&job.data), "host", &job.cfgpath, || {
+        resume()?;
         snapshot(&job.cfgpath, &job.cfg, &job.data, &job.media, &selected)
     })
 }
@@ -611,8 +612,7 @@ fn snapshot(
         println!("{}", written(&stage.name, &files, &root, &left_out));
         Ok(())
     })();
-    let restarted = resume();
-    result.and(restarted)?;
+    common::first_error(result, resume())?;
     Ok(backup::Outcome {
         partial: (!left_out.is_empty())
             .then(|| json!({"source": STEAM_LEFT_OUT, "left_out": left_out})),

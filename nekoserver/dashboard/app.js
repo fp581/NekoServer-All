@@ -732,17 +732,21 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates']);
+const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade']);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the monthly run and the
-   * weekly update night (each app is stopped while its new version goes in). While one
+  /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
+   * weekly update night (each app is stopped while its new version goes in) and a
+   * NekoServer upgrade (its setup restarts the apps). While one
    * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const note = id.startsWith('app:') && busy ? ' A backup or an app update is running, so this may be expected.' : '';
+    const note =
+      id.startsWith('app:') && busy
+        ? ' A backup, an app update or an upgrade is running, so this may be expected.'
+        : '';
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Server needs attention'),
@@ -1758,9 +1762,11 @@ function streamingKeyCard(s) {
       'p',
       '',
       "To stream films and shows the server doesn't have, Jellyfin looks them up on TMDB. The key is free: make an account at themoviedb.org, open Settings, API, and copy the API Key."
-    ),
-    form
+    )
   );
+  // Why the key pasted last was not taken (p2p_stream.py says it).
+  if (text(s.streaming_key_why)) card.append(longText('', text(s.streaming_key_why)));
+  card.append(form);
   return card;
 }
 /* Downloads through a VPN (DOWNLOAD-VPN.md): qBittorrent's whole traffic and Prowlarr's
@@ -1779,6 +1785,22 @@ function vpnState(v) {
     [
       [v.state === 'unknown', ['unknown', 'Not known', 'Not known while the apps drive is away.']],
       [v.changing, ['running', 'Changing', 'qBittorrent is being set up again. This takes a minute.']],
+      [
+        v.not_applied && v.wanted,
+        [
+          'warning',
+          'Not switched on yet',
+          'Switched on, but qBittorrent is not behind the VPN: it still downloads from your home address. The message below says why. Press Try again once that is fixed.'
+        ]
+      ],
+      [
+        v.not_applied,
+        [
+          'warning',
+          'Not switched off yet',
+          'Switched off, but qBittorrent still runs behind the VPN. The message below says why. Press Try again once that is fixed.'
+        ]
+      ],
       [
         v.state === 'up',
         [
@@ -1831,6 +1853,14 @@ function vpnCard(s) {
             on ? 'Switching the download VPN off…' : 'Switching the download VPN on…'
           )
         )
+      )
+    );
+  }
+  // A change that did not take effect is set up again as it is switched.
+  if (v.not_applied) {
+    actions.append(
+      button('Try again', () =>
+        withPin(() => appAction('download-vpn', { switch: on ? 'on' : 'off' }, 'Setting the download VPN up again…'))
       )
     );
   }
@@ -3055,15 +3085,17 @@ function nestOn(s = state.status) {
 }
 /* A job of the page is at work: the page looks again soon. */
 function nestBusy(a = NEST.answer) {
-  const c = object(a?.client),
-    h = object(a?.host);
-  return (
-    Date.now() < NEST.followUntil ||
+  const h = object(a?.host);
+  // Each nest this home backs up to, the first and those added after it.
+  const working = c =>
     ['scanning', 'uploading'].includes(object(c.status).state) ||
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
     object(c.kit_result).state === 'running' ||
-    nestAskingForPoints(object(c.snapshots)) ||
+    nestAskingForPoints(object(c.snapshots));
+  return (
+    Date.now() < NEST.followUntil ||
+    [a?.client, ...list(a?.more_nests)].some(c => working(object(c))) ||
     object(h.slot_result).state === 'running' ||
     // A dry run asked for and not there yet: for a quarter of an hour at most. Saving the
     // keep numbers or a tidy-up removes the dry run, and the page then looked every 3
@@ -3156,15 +3188,17 @@ function askFor(c, op, body = {}, after = null) {
 async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
-  if (NEST.asking.has(op)) {
+  // Each nest this home backs up to has its own: Back up now on a second nest still goes.
+  const key = op + ' ' + text(body.nest);
+  if (NEST.asking.has(key)) {
     return false;
   }
-  NEST.asking.add(op);
+  NEST.asking.add(key);
   let answer;
   try {
     answer = await postControl(op, body);
   } finally {
-    NEST.asking.delete(op);
+    NEST.asking.delete(key);
   }
   if (answer.ok) {
     if (answer.message) {
@@ -3213,24 +3247,44 @@ function when(at) {
 }
 
 /* ---- this home's backups ---- */
-function nestPairCard() {
+/* The card that pairs this home with its first nest, or, once paired (`c`), with a new
+   invite from that nest: its owner replaced the slot, and every message says to paste it. */
+function nestPairCard(c = {}) {
   const card = el('article', 'card');
-  card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
-  card.append(
-    el(
-      'p',
-      '',
-      'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
-        'On a new server, paste your Recovery Kit instead: it is the same line.'
-    )
-  );
+  if (c.paired) {
+    const who = text(object(c.nest).from, 'the nest');
+    card.append(
+      el('h3', '', 'Pair with a new invite'),
+      el(
+        'p',
+        '',
+        'When ' +
+          who +
+          ' made your slot again and sent a new invite, paste it here: backups to this nest go to the new slot.'
+      )
+    );
+  } else {
+    card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
+    card.append(
+      el(
+        'p',
+        '',
+        'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
+          'On a new server, paste your Recovery Kit instead: it is the same line.'
+      )
+    );
+  }
   const box = el('textarea', 'copy-text');
   box.rows = 3;
   box.placeholder = 'NEST1-…';
   box.setAttribute('aria-label', 'Invite or Recovery Kit');
   card.append(
     box,
-    button('Pair with this nest', () => void nestAsk('nest-pair', { invite: box.value }), 'button')
+    button(
+      c.paired ? 'Pair with the new invite' : 'Pair with this nest',
+      () => void askFor(c, 'nest-pair', { invite: box.value }),
+      'button'
+    )
   );
   return card;
 }
@@ -4618,7 +4672,7 @@ function nestTypingIn() {
 function nestClientNodes(c) {
   const nodes = [el('h3', '', 'This home’s backups')];
   if (c.paired) {
-    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
+    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c), nestPairCard(c));
   } else {
     nodes.push(nestPairCard());
   }
@@ -6438,17 +6492,20 @@ function lightCard(d) {
   card.update(d);
   return card;
 }
-function applyAll(color, brightness) {
-  for (const card of cooling.lights.values()) {
-    card.cancelQueued();
-    void sendLight(card.data.key, { color, brightness, off: false, effect: '' });
+/* Every light, one after another: the control service changes one light at a time, so
+ * requests sent at once wait in turn and the later ones time out on the page. */
+async function toAllLights(body) {
+  const cards = [...cooling.lights.values()];
+  for (const card of cards) card.cancelQueued();
+  for (const card of cards) {
+    if (!(await sendLight(card.data.key, body))) return;
   }
 }
+function applyAll(color, brightness) {
+  return toAllLights({ color, brightness, off: false, effect: '' });
+}
 function allOff() {
-  for (const card of cooling.lights.values()) {
-    card.cancelQueued();
-    void sendLight(card.data.key, { off: true });
-  }
+  return toAllLights({ off: true });
 }
 function allLightsRow() {
   const row = el('div', 'light-all'),
@@ -7512,7 +7569,19 @@ function nekoserverTab(s) {
   nodes.push(betaChoice(r));
   const sources = recommendedSourcesCard(s);
   if (sources) nodes.push(sources);
-  if (upgradeAtWork(r, s, state.upgradeAsked)) {
+  const upgrade = object(r.upgrade_progress);
+  if (text(upgrade.phase) === 'back_failed') {
+    // The upgrade's record stays until a person runs setup: nothing is at work.
+    nodes.push(
+      el(
+        'p',
+        'callout',
+        'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in ' +
+          text(upgrade.previous, 'the previous release’s folder') +
+          '. App updates and the monthly check wait until then.'
+      )
+    );
+  } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
     nodes.push(
       el(
         'p',
@@ -7534,7 +7603,15 @@ function nekoserverTab(s) {
           (next.published_at ? ' · published ' + text(next.published_at).slice(0, 10) : '')
       )
     );
-    if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
+    if (r.put_back) {
+      card.append(
+        el(
+          'p',
+          'section-note',
+          'The last try at this release failed and was put back, so it is not installed by itself. Press Upgrade NekoServer to try again.'
+        )
+      );
+    } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
       // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
@@ -7596,6 +7673,33 @@ function systemUpdateRow(u) {
   );
   return row;
 }
+/* What NekoServer installs of the system's own updates by itself (setup's
+ * "security_updates" and "system_updates_monthly", both on unless switched off). A Linux
+ * that updates only as a whole (Arch, openSUSE Tumbleweed: "rolling") has no security
+ * updates alone, and its monthly night installs only after a startable snapshot. */
+function systemUpdatesNote(sys) {
+  const weekly = sys?.security_weekly !== false,
+    monthly = sys?.all_monthly !== false;
+  const rolling =
+    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
+  const installs = sys?.rolling
+    ? monthly
+      ? rolling +
+        ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs or limine-snapper-sync, or openSUSE’s own). Without one, it leaves them for you.'
+      : rolling +
+        ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
+    : weekly && monthly
+      ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.'
+      : weekly
+        ? 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
+        : monthly
+          ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
+          : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+  return (
+    installs +
+    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.'
+  );
+}
 function systemTab(s) {
   const sys = s.system_updates;
   const nodes = [
@@ -7632,11 +7736,7 @@ function systemTab(s) {
     nodes.push(el('p', '', 'The waiting updates are not known: ' + text(sys.note) + '.'));
   }
   nodes.push(
-    el(
-      'p',
-      'section-note',
-      'Installing system updates from here comes in a later release, with a recovery backup of the system first. Until then, update the system yourself as you do now. The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.'
-    ),
+    el('p', 'section-note', systemUpdatesNote(sys)),
     el(
       'p',
       'section-note',
@@ -9620,6 +9720,7 @@ function driveOutcome(job) {
     [
       [!j.result, null],
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
+      [r.state === 'problem', ['warning', 'Done, with a problem', text(r.message)]],
       [r.state === 'resumed', ['pass', 'Finished after a restart', text(r.message) + cut]],
       [r.state === 'undone', ['warning', 'Put back as it was', text(r.message) + cut]],
       [r.state === 'failed', ['fail', 'Not done', text(r.message)]],
@@ -10470,12 +10571,27 @@ function renderDrives() {
 /* ---------- add apps ---------- */
 /* The Add apps page: setup's first page as the server lists it (collect.rs add_apps),
  * each part with whether it is here, and the add at work or the last one. The ticks
- * chosen before Add are kept here until the page is reloaded; `asked` is the reading an
+ * chosen before Add are kept here until the page is reloaded (a Try again then starts
+ * with the tick its last add had); `asked` is the reading an
  * add was started on, so its buttons stay off until a reading shows it at work. */
 const ADD = { choices: {}, asked: null };
+/* The only parts an Add or Try again button is ever offered for: the ones the control
+ * service starts an add for (shared.json add_apps.items). Every other part has its own
+ * way: a terminal at the server, or a card on Your apps. */
+const ADD_ITEMS = new Set([
+  'media_photos',
+  'media_movies',
+  'movies_downloads',
+  'media_music',
+  'music_downloads',
+  'nextcloud',
+  'tv',
+  'family_nest',
+  'backup_cards'
+]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
-  needs_you: ['needs_setup', 'Installed, needs you'],
+  needs_you: ['needs_setup', 'Needs you'],
   unfinished: ['needs_setup', 'Not finished'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
@@ -10499,14 +10615,27 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
   let action = null;
-  const add = (words, again = false) => ({ kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words });
+  const added = ADD_ITEMS.has(text(item.id)) && text(item.way) === 'add';
+  const add = (words, again = false) =>
+    added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
+  const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
+    // Once that is done, Try again finishes it from here.
+    action = add('', true);
   } else if (state === 'unfinished') {
     lines.push(
       'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
     );
-    action = add('', true);
+    // Its own way when this page does not add it.
+    if (added) {
+      action = add('', true);
+    } else if (text(item.way) === 'card') {
+      lines.push('Use the ' + text(item.title, 'its') + ' card on Your apps.');
+      action = yourApps;
+    } else {
+      lines.push('Run  sudo bash install.sh  in a terminal on the server.');
+    }
   } else if (state === 'not_here') {
     lines.push('It can’t be added on this server: ' + text(item.reason, 'this PC can’t have it') + '.');
   } else if (state === 'terminal') {
@@ -10514,7 +10643,7 @@ function addCard(item, s = {}, busy = false) {
     lines.push('Run  sudo bash install.sh  on the server and switch it on on the first page.');
   } else if (state === 'card') {
     lines.push(text(item.why));
-    action = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
+    action = yourApps;
   } else if (state === 'needs_first') {
     lines.push('Comes once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {
@@ -10524,7 +10653,14 @@ function addCard(item, s = {}, busy = false) {
     lines.push(TAILSCALE_SIGN_IN);
     links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
   }
-  const choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
+  let choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
+  if (choice) {
+    // A Try again starts with the tick the last add of it was started with (the server's
+    // record), so a reload never puts back a tick the person took off.
+    const job = s.add_apps?.job;
+    const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+    choice = { ...choice, start: again ? job.choice : choice.default !== false };
+  }
   return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
 }
 /* What the add at work, or the last one, shows: a heading, the step setup is on with a
@@ -10559,7 +10695,7 @@ function addProgress(job) {
   } else if (status === 'pass') {
     shown.heading = title + ' is added';
   } else if (status === 'needs_you') {
-    shown.heading = title + ' is added, and still needs you';
+    shown.heading = title + ' still needs you';
   } else if (status === 'fail') {
     shown.heading = 'Adding ' + title + ' did not finish';
   } else if (status === 'refused') {
@@ -10567,7 +10703,7 @@ function addProgress(job) {
   } else if (status === 'stopped') {
     shown.heading = 'Adding ' + title + ' stopped part-way';
     shown.lines = [
-      'The server restarted, or the add was stopped, while setup ran. Press Add again: setup carries on where it stopped.'
+      'The server restarted, or the add was stopped, while setup ran. Press Try again on its card: setup carries on where it stopped.'
     ];
   } else {
     return null;
@@ -10589,7 +10725,7 @@ function addProgressBox(job) {
     box.append(
       el('p', '', p.step),
       bar,
-      el('p', 'section-note', 'It goes on if you close this page. This page updates about every 15 seconds.')
+      el('p', 'section-note', 'It goes on if you close this page. The server checks how far it is about once a minute.')
     );
   }
   for (const line of p.lines) box.append(el('p', '', line));
@@ -10622,7 +10758,7 @@ function addActionNode(item, card) {
   const nodes = [];
   if (card.choice) {
     const id = text(item.id);
-    if (!Object.hasOwn(ADD.choices, id)) ADD.choices[id] = card.choice.default !== false;
+    if (!Object.hasOwn(ADD.choices, id)) ADD.choices[id] = card.choice.start;
     const tick = inputOf('checkbox', '');
     tick.checked = ADD.choices[id];
     tick.addEventListener('change', () => {

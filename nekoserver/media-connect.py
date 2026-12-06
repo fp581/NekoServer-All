@@ -754,7 +754,8 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
     recommended sources it lacks are offered with one question, the ones that need no
     login only (RuTracker's is typed in Prowlarr, or in the picker of a first setup). Yes
     adds them all (through Byparr where Cloudflare guards the site); no, or nobody there
-    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once.
+    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once;
+    a source that could not be added is not kept, so it is offered again next time.
     Returns the names added."""
     record = safe_path(Path(root).joinpath(*RECOMMENDED_ADDED))
     try:
@@ -787,18 +788,19 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
         wanted = None
     if wanted is None:
         return []  # left for later: offered again next time
-    added = []
+    added, failed = [], set()
     for schema, name in zip(offered, names) if wanted else ():
         try:
             created_indexer(prepared(schema, profiles), name, key)
         except RuntimeError as exc:
-            print(f'{name}: not added ({exc}); add it in Prowlarr')
+            print(f'{name}: not added ({exc}); it is offered again next time, or add it in Prowlarr')
+            failed.add(name)
             continue
         print(f'{name}: added, a recommended download source')
         added.append(name)
     if not wanted:
         print('Prowlarr is left as it is; the new recommended sources can be added in Prowlarr')
-    atomic_write(record, json.dumps(sorted(done | set(names))) + '\n', 0o640)
+    atomic_write(record, json.dumps(sorted(done | (set(names) - failed))) + '\n', 0o640)
     return added
 
 
@@ -901,13 +903,14 @@ def signs_in(app, pro_key, found, key, apply):
 CLIENT = 'Neko-qBittorrent'  # the name of the download client setup makes in each Arr app
 
 
-def existing_client(app, key, found, expected, login_checked, refused=None):
+def existing_client(app, key, found, expected, login_checked, refused=None, apply=True):
     """The download client setup made earlier: its routing (host, port, category) is
     compared; servers mask passwords, so the login is tested through the app instead.
     With a login just checked against qBittorrent (`login_checked`), a client still
     holding an old one (the qBittorrent password changed with account-setup.py, say) is
-    given the new login. Never logs secrets. False when a person needs to look; a client
-    qBittorrent still refuses after its new login is saved goes into `refused`."""
+    given the new login (only said, without `apply`). Never logs secrets. False when a
+    person needs to look; a client qBittorrent still refuses after its new login is saved
+    goes into `refused`."""
     routing = {k: v for k, v in expected.items() if k not in ('username', 'password')}
     if not (found.get('enable') and fields_match(found, routing)):
         print(f'{app}: existing client differs or is disabled; review in UI')
@@ -921,6 +924,9 @@ def existing_client(app, key, found, expected, login_checked, refused=None):
         return True
     except RuntimeError:
         pass
+    if not apply:
+        print(f'{app}: its download client does not sign in to qBittorrent; setup would save the current login in it')
+        return True
     return new_login(app, key, found, expected['username'], expected['password'], refused)
 
 
@@ -1251,7 +1257,7 @@ def download_client(app, category, root, login, apply, verify_qbit, refused=None
         existing = listed(app, key, DOWNLOAD_CLIENTS)
         found = next((x for x in existing if x.get('name') == CLIENT), None)
         if found:
-            return existing_client(app, key, found, wanted, verify_qbit, refused)
+            return existing_client(app, key, found, wanted, verify_qbit, refused, apply)
         return new_client(app, key, wanted, apply)
     except RuntimeError as exc:
         print(f'{app}: skipped ({exc})')

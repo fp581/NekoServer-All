@@ -210,6 +210,24 @@ class SetupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'checkmodule .* failed: nekoserver.te:5: syntax error'):
             self.setup(failing)
 
+    def test_what_was_added_is_recorded_when_a_later_command_fails(self):
+        """restorecon fails after the labels, ports and switches were added: the record still
+        names them, so uninstall takes them away."""
+        selinux_on(self.root)
+        (self.root / 'srv/nekoserver/installer/runtime').mkdir(parents=True)
+        tools = FakeTools()
+
+        def failing(argv, **kwargs):
+            if argv[0] == 'restorecon':
+                return SimpleNamespace(returncode=1, stdout='', stderr='restorecon: no such file')
+            return tools(argv, **kwargs)
+
+        with self.assertRaisesRegex(RuntimeError, 'restorecon'):
+            self.setup(failing, plan=['system', 'storage', 'gateway_lan', 'samba'])
+        saved = json.loads(self.record.read_text())
+        self.assertTrue(saved['file_labels'])
+        self.assertTrue(saved['port_labels'])
+
     def test_a_policy_without_the_lighting_links_port_type_refuses_only_that(self):
         selinux_on(self.root)
         tools = FakeTools()

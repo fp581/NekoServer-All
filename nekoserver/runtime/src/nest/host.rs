@@ -394,9 +394,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     // The slot's image lives on the media drive: removing the slot while that drive is
     // away would drop it from the list and leave its image (perhaps hundreds of GB) on the
     // drive for good.
-    if !common::mounted(place.images.parent().unwrap_or(&place.images))
-        && !image_of(place, id).exists()
-    {
+    if images_drive_away(place) && !image_of(place, id).exists() {
         return Err(Error::new(
             "The media drive that holds this slot is not connected. Connect it, then remove the slot",
         ));
@@ -453,11 +451,22 @@ pub fn without_login(text: &str, id: &str) -> String {
         .collect()
 }
 
+/// Whether the drive that holds the slot images is not mounted: its mount point is then
+/// a folder of the system disk, which the drive hides again once it is back.
+pub fn images_drive_away(place: &Place) -> bool {
+    !common::mounted(place.images.parent().unwrap_or(&place.images))
+}
+
 /// Make a slot; its ID on success.
 pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
             "This server does not keep family backups: switch Family Nest on in setup",
+        ));
+    }
+    if images_drive_away(place) {
+        return Err(Error::new(
+            "The media drive is not connected. Connect it (or restart the server), then make the slot",
         ));
     }
     restic::new_enough(&place.restic)?;
@@ -476,10 +485,15 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
         )));
     }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
+    // Kept while the slot is being made: a restart part-way leaves it, and the next start
+    // takes away what was made (forget_unfinished).
+    let making = place.host_file(&format!("{slot}.making"));
+    common::atomic(&making, b"", 0o600)?;
     let made = make(place, &slot, request, bytes);
     if made.is_err() {
         undo(place, &slot);
     }
+    let _ = fs::remove_file(&making);
     made.map(|()| slot)
 }
 
@@ -612,6 +626,26 @@ fn undo(place: &Place, slot: &str) {
     let _ = fs::remove_file(image_of(place, slot));
     let _ = fs::remove_file(key_of(place, slot));
     let _ = fs::remove_file(invite_file(place, slot));
+}
+
+/// Take away what a slot cut off while it was being made (a restart or a power cut) left
+/// behind: its image, perhaps hundreds of GB, and its login. Only a slot marked as being
+/// made and not listed in slots.json: an image is never removed just because the list
+/// does not name it (a lost or older slots.json). nekoserver-nest@mount.service runs this
+/// at every start, when no slot is being made.
+pub fn forget_unfinished(place: &Place) {
+    let listed = slots(place);
+    for entry in fs::read_dir(place.host()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(slot) = name.strip_suffix(".making") else {
+            continue;
+        };
+        if !listed.iter().any(|s| s["id"] == slot) {
+            println!("Family Nest: removing {slot}, a slot cut off while it was being made");
+            undo(place, slot);
+        }
+        let _ = fs::remove_file(entry.path());
+    }
 }
 
 /// Mount one slot's image, if it is not mounted yet.
@@ -923,23 +957,36 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
 /// The maintenance of every slot; `asked`: from the page, not the schedule.
 pub fn maintain_all(place: &Place, asked: bool) -> Result<()> {
     let mut state = read(&place.host_file("maintenance.json"));
+    let today = super::local_now().0;
     let mut all_done = true;
     for slot in slots(place) {
         let id = slot["id"].as_str().unwrap_or("").to_string();
-        let result = maintain(place, &slot).unwrap_or_else(
+        // A slot tidied up today already is left alone when the daily run comes back for
+        // another slot's sake: it is not pruned again every 10 minutes.
+        if !asked && done_on(&state["slots"][&id], &today) {
+            continue;
+        }
+        let mut result = maintain(place, &slot).unwrap_or_else(
             |e| json!({"result": "failed", "at": super::now(), "message": e.to_string()}),
         );
         // Postponed or failed (not mounted, locked, a restic error): looked at again at the
         // next tick, not only tomorrow.
-        if result["result"] != "done" {
+        if result["result"] == "done" {
+            result["day"] = json!(today);
+        } else {
             all_done = false;
         }
         state["slots"][&id] = result;
     }
     if all_done && !asked {
-        state["last_day"] = json!(super::local_now().0);
+        state["last_day"] = json!(today);
     }
     write(&place.host_file("maintenance.json"), &state)
+}
+
+/// Whether a slot's last tidy-up (its entry in maintenance.json) was done on `day`.
+fn done_on(entry: &Value, day: &str) -> bool {
+    entry["result"] == "done" && entry["day"] == day
 }
 
 /// "Tidy up now" on the page: under the tidy-up's lock, as the daily one, so it never
@@ -1004,6 +1051,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_slot_tidied_up_today_is_not_tidied_up_again() {
+        // One slot postponed brings the daily run back at every tick: the slots done
+        // today are skipped, the postponed and failed ones tried again.
+        let day = "2026-12-06";
+        assert!(done_on(&json!({"result": "done", "day": day}), day));
+        assert!(!done_on(
+            &json!({"result": "done", "day": "2026-12-05"}),
+            day
+        ));
+        assert!(!done_on(&json!({"result": "postponed", "day": day}), day));
+        assert!(!done_on(&json!({"result": "failed"}), day));
+        assert!(!done_on(&Value::Null, day));
+        let source = include_str!("host.rs");
+        let body = &source[source.find("pub fn maintain_all(").unwrap()..];
+        assert!(body.contains("if !asked && done_on(&state[\"slots\"][&id], &today) {"));
+        assert!(body.contains("result[\"day\"] = json!(today);"));
+    }
+
+    #[test]
     fn removing_a_login_keeps_the_others() {
         let text = "nest-aa:$2y$hash1\nnest-ab:$2y$hash2\nnest-aab:$2y$hash3\n";
         assert_eq!(
@@ -1030,6 +1096,56 @@ mod tests {
         .unwrap();
         assert_eq!(r.name, "Grandma");
         assert_eq!(r.login, "amy@gmail.com");
+    }
+
+    #[test]
+    fn no_slot_is_made_on_the_system_disk_while_the_media_drive_is_away() {
+        // A media drive folder that is not a mount point: the drive is away.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-away-{}", std::process::id()));
+        let media = root.join("media");
+        fs::create_dir_all(&media).unwrap();
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "media_mount": media.display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
+        let refused = create(&place, &request).unwrap_err().to_string();
+        assert!(
+            refused.starts_with("The media drive is not connected"),
+            "{refused}"
+        );
+        assert!(!place.images.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_slot_cut_off_while_it_was_made_is_taken_away_at_start() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-unfinished-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        fs::create_dir_all(&place.images).unwrap();
+        fs::create_dir_all(place.host()).unwrap();
+        write(
+            &place.host_file("slots.json"),
+            &json!({"slots": [{"id": "nest-kept"}]}),
+        )
+        .unwrap();
+        for name in ["nest-kept", "nest-cutoff", "nest-unlisted"] {
+            fs::write(place.images.join(format!("{name}.img")), "").unwrap();
+        }
+        // Cut off while being made, and cut off once listed (only the mark was left).
+        for name in ["nest-cutoff", "nest-kept"] {
+            fs::write(place.host_file(&format!("{name}.making")), "").unwrap();
+        }
+        forget_unfinished(&place);
+        assert!(!place.images.join("nest-cutoff.img").exists());
+        assert!(place.images.join("nest-kept.img").exists());
+        // An image slots.json does not name, with no mark (an older slots.json): kept.
+        assert!(place.images.join("nest-unlisted.img").exists());
+        assert!(!place.host_file("nest-cutoff.making").exists());
+        assert!(!place.host_file("nest-kept.making").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

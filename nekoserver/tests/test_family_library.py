@@ -94,6 +94,22 @@ class ComposeTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-1], 'down')
             self.assertFalse(settings.exists())
 
+    def test_it_waits_for_tailscale_while_family_backups_are_not_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nest = Path(folder) / 'nest.json'
+            nest.write_text(json.dumps({'host': {'enabled': False}}))
+            said = []
+            with (
+                mock.patch.object(family_library.os, 'geteuid', return_value=0),
+                mock.patch.object(family_library.family_nest, 'SETTINGS', nest),
+                mock.patch.object(family_library, 'start') as start,
+                mock.patch.object(family_library, 'stop') as stop,
+            ):
+                family_library.run(SimpleNamespace(config=config('jellyfin'), apply=True, log=said.append))
+            start.assert_not_called()
+            stop.assert_called_once()
+            self.assertIn('waits for Tailscale', said[0])
+
 
 if __name__ == '__main__':
     unittest.main()

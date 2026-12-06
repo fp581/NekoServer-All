@@ -45,6 +45,7 @@ from neko_common import (
     checked_settings,
     ensure_directory,
     hold_operation,
+    immich_wanted,
     read_settings,
     safe_path,
 )
@@ -59,9 +60,12 @@ UNIT = FACTS['unit']
 LOCK_SECONDS = 600
 # The longest an add may take: setup's own longest run, as for an upgrade.
 LONGEST = 6 * 3600
+# Why an add can't start while another one holds the operation lock.
+BUSY_OPERATION = 'Another app is being added, or a drive move (migrate.py) or an upgrade is at work'
 
 # The steps whose result is the item's own: what the page says came of the add. An app is
-# also given its addresses, its backup and its tile on the dashboard (CONNECTING).
+# also given its addresses, its backup and its tile on the dashboard (CONNECTING). An
+# extra's page or card is set up by the dashboard's step, so that step is its own too.
 OWN_STEPS = {
     'media_photos': ('photos', 'accounts', 'photo_preservation', 'photo_backup'),
     'media_movies': ('media', 'accounts', 'onboarding'),
@@ -69,9 +73,9 @@ OWN_STEPS = {
     'media_music': ('media', 'accounts', 'music'),
     'music_downloads': ('media', 'accounts', 'onboarding', 'music'),
     'nextcloud': ('nextcloud', 'accounts'),
-    'tv': ('tv',),
-    'family_nest': ('family_nest', 'family_library', 'tailscale'),
-    'backup_cards': ('backup_cards',),
+    'tv': ('tv', 'dashboard'),
+    'family_nest': ('family_nest', 'family_library', 'tailscale', 'dashboard'),
+    'backup_cards': ('backup_cards', 'dashboard'),
 }
 CONNECTING = ('gateway_lan', 'gateway_tailnet', 'app_backup', 'dashboard')
 # Where the guides are read on the web (the same files are beside setup on the server).
@@ -98,11 +102,14 @@ def item_apps(extra):
 def switched_on(config, extra):
     """Whether the settings have this part switched on, as setup's first page reads them
     on a server set up already. The download VPN: setup's answer (the collector reads the
-    dashboard's own switch live)."""
+    dashboard's own switch live). Photos: Immich set up, as the photos step reads it (an
+    older release switched Immich off with photos.deploy_immich alone)."""
     if extra['id'] == 'download_vpn':
         import download_vpn
 
         return download_vpn.setting(config)
+    if extra['id'] == 'media_photos':
+        return immich_wanted(config)
     return explanations.extra_state(config, extra, server=True) is True
 
 
@@ -217,6 +224,8 @@ def switch_on(config, item, choice=None):
         explanations.set_extra(config, explanations.FINDING_SWITCH[extra['key']], bool(choice))
     elif which == 'big_picture':
         config.setdefault('tv', {})['big_picture'] = bool(choice)
+    if item == 'media_photos':
+        config.setdefault('photos', {})['deploy_immich'] = True
     with_its_apps(config, item, downloads=bool(choice) if which == 'downloads' else bool(extra.get('under')))
     return config
 
@@ -304,6 +313,18 @@ def write_report(config, row):
     upgrade.keep_report(report_path(config), row)
 
 
+def add_at_work(config):
+    """The add's report is that of an add still at work (another request's, holding the
+    lock): a refused request never replaces it."""
+    import json
+
+    try:
+        report = json.loads(safe_path(report_path(config)).read_text())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return isinstance(report, dict) and report.get('status') == 'running'
+
+
 def busy(config):
     """Why an add can't start now, or None: setup, an upgrade, a drive move, a backup or
     the monthly check is at work, or the computer waits for a restart."""
@@ -324,8 +345,10 @@ def fresh_log(config):
 
 def run_setup(project, settings, account, log_file, profile, run=subprocess.run):
     """This release's setup for `profile`, with the saved settings, without questions (its
-    input is empty) and without updating the system, as an upgrade runs it. Its exit code."""
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(LOCK_SECONDS)}
+    input is empty) and without updating the system, as an upgrade runs it. Its exit code.
+    Setup writes each line to the log at once (PYTHONUNBUFFERED), so the page shows where
+    it is, and the last lines reach the log even when the add is cut off."""
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(LOCK_SECONDS), 'PYTHONUNBUFFERED': '1'}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:
@@ -353,11 +376,16 @@ def step_states(config):
     return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
 
 
+def connecting(item):
+    """The steps that connect the item to the rest of the server (CONNECTING) for an app;
+    none for an extra, whose steps are all its own."""
+    return CONNECTING if item_apps(explanations.EXTRA_BY_ID[item]) else ()
+
+
 def own_steps(item, plan):
     """The steps whose result is the item's (OWN_STEPS, with CONNECTING for an app), in
     the order setup ran them."""
-    extra = explanations.EXTRA_BY_ID[item]
-    wanted = set(OWN_STEPS[item]) | (set(CONNECTING) if item_apps(extra) else set())
+    wanted = set(OWN_STEPS[item]) | set(connecting(item))
     return [step for step in plan if step in wanted]
 
 
@@ -376,22 +404,29 @@ def outcome(item, plan, states, config, ran, before=None):
     before = before or {}
     lines, links = [], []
     failed = waiting = False
+    joining = connecting(item)
+    main = explanations.EXTRA_BY_ID[item]['step']
     for step in own_steps(item, plan):
         record = states.get(step, {})
         status = record.get('status')
-        if status in ('success', 'unavailable'):
+        # A step this PC can't have is no failure (Photos without a backup drive), except
+        # the item's own main step: Steam on your TV not available here was not added.
+        if status == 'success' or (status == 'unavailable' and step != main):
             continue
-        if step in CONNECTING and status == before.get(step, {}).get('status'):
+        if step in joining and status == before.get(step, {}).get('status'):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
-        failed = failed or status in ('failed', 'running', None)
+        # A blocked step was skipped because a step it needs did not finish: nothing of
+        # the item's own was set up. Only a connecting step may wait without failing.
+        blocked = status == 'blocked' and step not in joining
+        failed = failed or blocked or status in ('failed', 'running', 'unavailable', None)
         waiting = waiting or status in ('needs_setup', 'blocked')
     if 'tailscale' in plan and states.get('tailscale', {}).get('status') != 'success':
         if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
             lines.append(
                 'Tailscale: this server is not signed in. Sign it in (on the server run  sudo tailscale up  and open '
-                'the link it prints), then add it again here or run setup again.'
+                'the link it prints), then run setup again in a terminal on the server (sudo bash install.sh).'
             )
             links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
     if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':
@@ -451,8 +486,6 @@ def setup_reached_steps(log_file, written):
 
 def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.time):
     """The whole add (see the top of this file). Returns its report row."""
-    import upgrade
-
     config = read_settings(settings)
     extra = explanations.EXTRA_BY_ID[item]
     unit = UNIT + instance_of(item, choice) + '.service'
@@ -471,14 +504,18 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
     }
     held = hold_operation(OPERATION_LOCK)
-    why = upgrade.BUSY_MOVE if held is None else busy(config)
+    why = BUSY_OPERATION if held is None else busy(config)
     if why:
         if held is not None:
             held.close()
         row.update(
             status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
         )
-        write_report(config, row)
+        if held is None and add_at_work(config):
+            # The page shows the add at work from its report: the refusal is said here only.
+            out(f'{extra["title"]} was not added: {row["said"][0]}')
+        else:
+            write_report(config, row)
         return row
     with held:
         try:
@@ -509,15 +546,18 @@ def added(item, choice, files, config, row, out, setup):
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
     before = step_states(config)
+    stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
         ran = setup_reached_steps(log_file, 0)
     except subprocess.TimeoutExpired:
-        ran = 'it ran for more than six hours and was stopped'
+        # Stopped in the middle of its steps: their records say how far it got.
+        ran = True
+        stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
     status, said, links = outcome(item, plan, step_states(config), read_settings(settings), ran, before)
-    row.update(status=status, said=said, links=links)
+    row.update(status=status, said=stopped + said, links=links)
 
 
 def instance_of(item, choice):

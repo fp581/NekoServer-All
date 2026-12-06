@@ -91,7 +91,9 @@ const CALLS = new Set([
   'fanRows',
   'groupableOutputs',
   // Family Nest: the folder a file brought back goes into.
-  'withoutTrailingSlashes'
+  'withoutTrailingSlashes',
+  // The Updates page's System tab: which system updates NekoServer installs by itself.
+  'systemUpdatesNote'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -116,12 +118,18 @@ const DETAILED = new Set([
   'nestVisible',
   'nestMachine',
   'nestBrowse',
+  'nestBusy',
+  'nestPair',
   'libraryMachine',
   'libraryMember',
   'libraryAdd',
   'libraryAdded',
   'libraryPick',
-  'vpnCard'
+  'vpnCard',
+  'addRetry',
+  'streamingKeyCard',
+  'lightsInTurn',
+  'nestTwoAsks'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -139,10 +147,12 @@ const ASK_PAGE = [
   'MEDIA',
   'renderMedia',
   'mediaState',
-  // Family Nest's Tailscale help (nestReach, nestShare below).
+  // Family Nest's Tailscale help (nestReach, nestShare below), and each nest's cards.
   'nestReachHelp',
   'nestShareHelp',
   'nestLastBackup',
+  'nestBusy',
+  'nestPairCard',
   'nestVisibleHelp',
   'nestMachineCard',
   'nestBrowseBox',
@@ -155,7 +165,17 @@ const ASK_PAGE = [
   'libraryShares',
   'fileTarget',
   // The Downloads through a VPN card (vpnCard below).
-  'vpnCard'
+  'vpnCard',
+  // An Add apps card, opened afresh (addRetry below).
+  'ADD',
+  'addCardNode',
+  // The card that takes the TMDB key (streamingKeyCard below).
+  'streamingKeyCard',
+  // All the lights at once (lightsInTurn below).
+  'cooling',
+  'allOff',
+  // Back up now on two nests (nestTwoAsks below).
+  'askFor'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -393,6 +413,9 @@ function keptPage() {
       },
       showModal() {
         node.open = true; // the PIN dialog
+      },
+      close() {
+        node.open = false;
       },
       setAttribute(name, value) {
         node[name] = value;
@@ -745,6 +768,18 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
 };
 
+// The pairing card for `c` (a nest of this home, or none): its words, and what pressing
+// its button with `invite` typed sends.
+SPECIAL.nestPair = async ({ c, invite }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true }));
+  const card = app.nestPairCard(c);
+  find(card, n => n.tag === 'textarea').value = invite;
+  await find(card, n => n.tag === 'button').clicked();
+  await settle();
+  return { words: shown(card), sent: sent.filter(([path]) => path !== '/api/control/nest-state') };
+};
+
 /* The family library's cards (docs/family-sharing-design.md idea 6). */
 // The library machine's card: the library part of the page's state.
 SPECIAL.libraryMachine = lib => {
@@ -792,6 +827,39 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
   return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
 };
 
+/* Back up now pressed on two nests, and twice on the first, while no answer has come:
+   the nests the requests were sent for. */
+SPECIAL.nestTwoAsks = async () => {
+  const sent = [];
+  globalThis.fetch = async (path, options) => {
+    sent.push(JSON.parse(options.body).nest);
+    return { json: async () => ({ ok: false, error: 'E47', message: 'Not now.' }) };
+  };
+  // Each press is taken (or dropped) before any answer can come.
+  await Promise.all(['grandma', 'grandma', 'uncle'].map(id => app.askFor({ id }, 'nest-backup')));
+  return sent;
+};
+
+/* All off with three lights: the most requests at work at once, and the lights sent. */
+SPECIAL.lightsInTurn = async () => {
+  let open = 0,
+    most = 0;
+  const sent = [];
+  globalThis.fetch = async (path, options) => {
+    if (path !== '/api/control/light') return new Promise(() => {});
+    sent.push(JSON.parse(options.body).device);
+    most = Math.max(most, ++open);
+    await ticks(3);
+    open -= 1;
+    return { json: async () => ({ ok: true }) };
+  };
+  for (const key of ['ram', 'board', 'strip']) {
+    app.cooling.lights.set(key, { data: { key }, cancelQueued() {} });
+  }
+  await app.allOff();
+  return { most, sent };
+};
+
 /* The Downloads through a VPN card on the Apps page, for a reading: every word it shows,
    then (when asked) a button pressed or a VPN file given, and what that sent.
    argument: {status, press: a button's words, file: {text, size}, user, password}. */
@@ -824,6 +892,29 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   }
   await settle();
   return { words, sent };
+};
+
+/* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its
+   tick shows ticked, then its Add or Try again pressed and confirmed, and what that sent.
+   argument: {item, s}. The server refuses the add, so the page only says so. */
+SPECIAL.addRetry = async ({ item, s }) => {
+  const byId = keptPage();
+  app.ADD.choices = {};
+  const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));
+  const card = app.addCardNode(item, [item], s, false);
+  const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
+  const pressed = find(card, n => n.tag === 'button' && ['Add', 'Try again'].includes(n.textContent));
+  await pressed.clicked();
+  await buttonNamed(byId('dialog-content'), 'Add').clicked();
+  await settle();
+  return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
+};
+
+/* The card on the Apps page that takes the TMDB key, for a reading: every word it shows. */
+SPECIAL.streamingKeyCard = status => {
+  keptPage();
+  const card = app.streamingKeyCard(status);
+  return card ? shown(card) : null;
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

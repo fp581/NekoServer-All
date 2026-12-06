@@ -19,6 +19,7 @@ class DrivesPageTests(unittest.TestCase):
             ('driveOutcome', {'working': True, 'step_words': 'Copying your photos while the apps keep running'}),
             ('driveOutcome', {'working': False, 'result': {'state': 'done', 'message': 'Your photos are on d3.'}}),
             ('driveOutcome', {'working': False, 'result': {'state': 'failed', 'message': 'Not enough room.'}}),
+            ('driveOutcome', {'working': False, 'result': {'state': 'problem', 'message': 'Moved, but setup failed.'}}),
             (
                 'driveOutcome',
                 {'working': False, 'result': {'state': 'undone', 'message': 'Put back.', 'power_cut': True}},
@@ -51,6 +52,7 @@ class DrivesPageTests(unittest.TestCase):
                 ['starting', 'Working on it…', 'Copying your photos while the apps keep running'],
                 ['pass', 'Done', 'Your photos are on d3.'],
                 ['fail', 'Not done', 'Not enough room.'],
+                ['warning', 'Done, with a problem', 'Moved, but setup failed.'],
                 ['warning', 'Put back as it was', 'Put back.' + cut],
                 ['pass', 'Finished after a restart', 'Moved.' + cut],
                 [

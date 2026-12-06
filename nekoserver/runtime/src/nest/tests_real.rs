@@ -45,6 +45,9 @@ impl Drop for Nest {
         let _ = self.server.wait();
         let mount = host::mount_of(&self.host, &self.slot);
         let _ = Command::new("umount").arg(&mount).status();
+        let _ = Command::new("umount")
+            .arg(self.base.join("host-media"))
+            .status();
     }
 }
 
@@ -101,6 +104,15 @@ impl Nest {
         ] {
             fs::create_dir_all(base.join(folder)).unwrap();
         }
+        // The media drive is a mount point, as on a real host: slots are made only on it
+        // (host::images_drive_away).
+        let media = base.join("host-media");
+        assert!(Command::new("mount")
+            .arg("--bind")
+            .args([&media, &media])
+            .status()
+            .unwrap()
+            .success());
         let port = free_port();
         let auth = base.join("auth/.htpasswd");
         fs::write(&auth, "").unwrap();
@@ -592,9 +604,9 @@ fn the_kit_is_saved_on_fat_and_exfat_usb_keys() {
             eprintln!("skipped {kind}: this kernel can't mount it");
             continue;
         }
-        let saved = super::kit::save(&invite, "a long passphrase", &mount, &base);
+        let saved = super::kit::save(&invite, "", "a long passphrase", &mount, &base);
         let _ = Command::new("umount").arg(&mount).status();
         let path = saved.unwrap_or_else(|e| panic!("{kind}: {e}"));
-        assert!(path.ends_with(super::kit::FILE_NAME), "{kind}");
+        assert!(path.ends_with(super::kit::file_name("")), "{kind}");
     }
 }

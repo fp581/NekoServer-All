@@ -633,6 +633,108 @@ class MissingDriveCheckTests(unittest.TestCase):
         self.assertIn('Both drives take new files', '\n'.join(said))
 
 
+class CheckStopsTheTimersTests(unittest.TestCase):
+    """The menu's "Check a drive" stops NekoServer's timers with the apps: a job one of them
+    starts would have systemd mount the drive again in the middle of the check."""
+
+    CONFIG = {'data_mount': '/srv/nekoserver', 'media_mount': '/mnt/nekoserver-media', 'storage': {}}
+
+    def check(self, damaged):
+        ran, said = [], []
+
+        def run(argv, **_):
+            ran.append(argv[:2] if argv[:2] == ['systemctl', 'list-units'] else argv)
+            listed = argv[:2] == ['systemctl', 'list-units']
+            return mock.Mock(
+                returncode=0, stdout='nekoserver-app-backup.timer loaded active waiting x\n' if listed else ''
+            )
+
+        rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
+        with (
+            mock.patch.object(recovery_wizard, 'drive_rows', return_value=rows),
+            mock.patch.object(recovery_wizard, 'is_mount_point', return_value=True),
+            mock.patch.object(recovery_wizard, 'mounted_drive', return_value=('/dev/sdb1', 'ext4', 'abcd-1234-ef')),
+            mock.patch.object(recovery_wizard, 'drive_facts', return_value=[]),
+            mock.patch.object(recovery_wizard, 'drive_approved', return_value=True),
+            mock.patch.object(recovery_wizard, 'repair_blocked', return_value=None),
+            mock.patch.object(recovery_wizard, 'unmounted', lambda folder, run: ran.append(['umount', folder])),
+            mock.patch.object(recovery_wizard, 'not_mounted'),
+            mock.patch.object(recovery_wizard, 'looked_at', return_value=damaged),
+            mock.patch.object(recovery_wizard, 'mounted_again'),
+            mock.patch.object(recovery_wizard, 'start_apps'),
+        ):
+            recovery_wizard.checked_drive(self.CONFIG, None, said.append, run, lambda f: False, lambda f: 0)
+        return ran
+
+    def test_the_timers_stop_before_the_unmount_and_start_after_a_good_check(self):
+        ran = self.check(damaged=False)
+        stop = ran.index(['systemctl', 'stop', 'nekoserver-app-backup.timer'])
+        self.assertLess(stop, ran.index(['umount', '/mnt/nekoserver-media']))
+        self.assertIn(['systemctl', 'start', 'nekoserver-app-backup.timer'], ran)
+
+    def test_after_damage_they_stay_stopped_with_the_apps(self):
+        ran = self.check(damaged=True)
+        self.assertIn(['systemctl', 'stop', 'nekoserver-app-backup.timer'], ran)
+        self.assertNotIn(['systemctl', 'start', 'nekoserver-app-backup.timer'], ran)
+
+
+class CheckOfAConnectedDriveTests(unittest.TestCase):
+    """A drive also connected elsewhere (one drive for the apps and the media, the system
+    disk) is refused before anything is stopped."""
+
+    def test_it_is_refused_and_the_apps_keep_running(self):
+        ran, said = [], []
+
+        def run(argv, **_):
+            ran.append(argv)
+            shown = '/mnt/nekoserver-drives/one ext4\n/srv/nekoserver ext4\n/mnt/nekoserver-media ext4\n'
+            return mock.Mock(returncode=0, stdout=shown if argv[0] == 'findmnt' else '')
+
+        self.check(run, said)
+        self.assertEqual([argv[0] for argv in ran], ['findmnt', 'findmnt'])
+        self.assertIn('at /mnt/nekoserver-drives/one, /srv/nekoserver', said[-1])
+        self.assertIn('the apps keep running', said[-1])
+
+    def test_a_drive_mounted_inside_it_is_refused_before_anything_stops(self):
+        ran, said = [], []
+
+        def run(argv, **_):
+            ran.append(argv)
+            inside = '/mnt/nekoserver-media ext4\n/mnt/nekoserver-media/library/existing/a ext4\n'
+            return mock.Mock(returncode=0, stdout=inside if '-R' in argv else '/mnt/nekoserver-media ext4\n')
+
+        self.check(run, said)
+        self.assertNotIn('systemctl', [argv[0] for argv in ran])
+        self.assertIn('/mnt/nekoserver-media/library/existing/a', said[-1])
+
+    def test_dockers_own_mounts_on_the_drive_do_not_refuse_it(self):
+        ran = []
+
+        def run(argv, **_):
+            ran.append(argv)
+            docker = (
+                '/mnt/nekoserver-media/docker/overlay2/x/merged overlay\n/mnt/nekoserver-media/docker/c/shm tmpfs\n'
+            )
+            return mock.Mock(returncode=0, stdout='/mnt/nekoserver-media ext4\n' + docker * ('-R' in argv))
+
+        with mock.patch.object(recovery_wizard, 'unmounted', side_effect=RuntimeError('stop here')):
+            with self.assertRaises(RuntimeError):
+                self.check(run, [])
+        self.assertIn('systemctl', [argv[0] for argv in ran])
+
+    def check(self, run, said):
+        rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
+        with (
+            mock.patch.object(recovery_wizard, 'drive_rows', return_value=rows),
+            mock.patch.object(recovery_wizard, 'is_mount_point', return_value=True),
+            mock.patch.object(recovery_wizard, 'mounted_drive', return_value=('/dev/sdb1', 'ext4', 'abcd-1234-ef')),
+            mock.patch.object(recovery_wizard, 'drive_facts', return_value=[]),
+            mock.patch.object(recovery_wizard, 'drive_approved', return_value=True),
+            mock.patch.object(recovery_wizard, 'repair_blocked', return_value=None),
+        ):
+            recovery_wizard.checked_drive({}, None, said.append, run, lambda f: False, lambda f: 0)
+
+
 class InstallPathTests(unittest.TestCase):
     """Recovery and repair never appear on the normal install path. They are reached by `install.sh
     --recover` alone."""

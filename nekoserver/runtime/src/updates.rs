@@ -175,6 +175,26 @@ pub(crate) fn forget(data: &Path, pending: &mut Value, app: &str) -> Result<()> 
     }
     Ok(())
 }
+/// Apps switched off since (not in `names`): their versions waiting, with their images,
+/// and their rows on the Updates page go.
+pub(crate) fn forget_all_but(data: &Path, pending: &mut Value, names: &[String]) -> Result<()> {
+    for list in ["apps", "installed"] {
+        let gone: Vec<String> = pending[list]
+            .as_object()
+            .into_iter()
+            .flat_map(|apps| apps.keys())
+            .filter(|app| !names.contains(app))
+            .cloned()
+            .collect();
+        for app in gone {
+            forget(data, pending, &app)?;
+            if let Some(installed) = pending["installed"].as_object_mut() {
+                installed.remove(&app);
+            }
+        }
+    }
+    Ok(())
+}
 /// After `sig` was installed: it and every version found before it are done with.
 pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let _held = hold(data)?;
@@ -398,7 +418,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.6`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.7`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -467,19 +487,25 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
     }
     let shown = release_shown(data, current);
     let tag = shown["available"]["tag"].as_str()?;
-    // A release whose upgrade already failed and was put back is not tried again by the
-    // update night: it was, every week, each time building it, running two setups and
-    // restarting every app twice. The Upgrade button still installs it.
-    let last = common::json(
-        &data.join("reports/jobs/upgrade.json"),
-        common::REPORT_LIMIT,
-    );
-    if last["tag"] == tag && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or("")) {
+    if put_back(data, tag) {
         return None;
     }
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
     let first_seen = saved["available"]["first_seen"].as_f64()?;
     (now - first_seen >= settle_days(cfg) as f64 * DAY).then(|| tag.to_string())
+}
+/// Whether the last upgrade to `tag` failed and was put back. The update night does not
+/// try such a release again: it did, every week, each time building it, running two
+/// setups and restarting every app twice. The Upgrade button still installs it. One that
+/// changed nothing (refused, or its download failed) is tried again.
+pub(crate) fn put_back(data: &Path, tag: &str) -> bool {
+    let last = common::json(
+        &data.join("reports/jobs/upgrade.json"),
+        common::REPORT_LIMIT,
+    );
+    last["tag"] == tag
+        && last["nothing_changed"] != true
+        && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
 }
 /// What the NekoServer tab shows: names, dates and a link only.
 pub(crate) fn release_for_dashboard(data: &Path) -> Value {
@@ -558,6 +584,13 @@ mod tests {
         std::fs::create_dir_all(report.parent().unwrap()).unwrap();
         std::fs::write(&report, r#"{"tag": "v1.3.0", "status": "partial"}"#).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
+        // Refused, or its download failed: nothing changed, so it is tried again.
+        let refused = r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true}"#;
+        std::fs::write(&report, refused).unwrap();
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
+            Some("v1.3.0")
+        );
         std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
@@ -730,6 +763,17 @@ mod tests {
         approve(&data, "sonarr", "0000").ok();
         forget(&data, &mut found, "sonarr").unwrap();
         assert!(found["apps"]["sonarr"].is_null());
+        // An app switched off: its version waiting and its row go; the others stay.
+        let mut found = json!({"apps": {"lidarr": [{"sig": "ab"}], "radarr": [{"sig": "cd"}]},
+            "installed": {"lidarr": {"version": "1"}, "radarr": {"version": "2"}, "bazarr": {}}});
+        let folder = candidate_folder(&data, "lidarr", "ab");
+        fs::create_dir_all(&folder).unwrap();
+        forget_all_but(&data, &mut found, &["radarr".to_string()]).unwrap();
+        assert_eq!(
+            found,
+            json!({"apps": {"radarr": [{"sig": "cd"}]}, "installed": {"radarr": {"version": "2"}}})
+        );
+        assert!(!folder.exists());
         let _ = fs::remove_dir_all(data);
     }
     #[test]

@@ -28,7 +28,7 @@ done
 BASE=${BASE:-$(mktemp -d /var/tmp/neko-nest.XXXXXX)}
 mkdir -p "$BASE"
 cleanup() {
-  for m in "$BASE"/*/mounts/*; do umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null; done
+  for m in "$BASE"/*/mounts/* "$BASE"/*/host-media; do umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null; done
   rm -rf "$BASE"
 }
 trap cleanup EXIT

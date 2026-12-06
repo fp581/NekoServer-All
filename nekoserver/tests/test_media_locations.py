@@ -1194,14 +1194,40 @@ class DriveFolderTests(unittest.TestCase):
             room[str(made)] = left
             self.assertEqual(media_locations.overflow_due(config, free), [])
         # The switch is the page's own "Send new downloads here", said as what it is.
+        downloads = self.pc.media / 'library' / 'downloads'
+        downloads.mkdir(parents=True, exist_ok=True)
         switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
         self.assertEqual(switched['state'], 'done', switched)
+        # qBittorrent's downloads stay on the full drive (one drive here): said, not hidden.
+        self.assertIn(media_locations.DOWNLOADS_ON_FULL.format(downloads=downloads), switched['notes'])
         self.assertIn('The drive your new films were saved on is full (less than 10 GB free)', switched['message'])
         self.assertIn(f'New films are saved in {made} now', switched['message'])
         entry = self.pc.settings()['placement']['movies']['extra'][0]
         self.assertEqual((entry['new_files'], 'when_full' in entry), (True, False))
         self.assertEqual(self.kind(switched)['target'], 'movies')
         self.assertEqual(media_locations.overflow_due(self.pc.settings(), free), [])  # done once
+
+    def test_an_extra_room_switch_the_apps_were_not_all_told_of_is_made_again(self):
+        """The timer's switch with Radarr restarting: the settings are put back, so the
+        next timer run finds the drive full again and makes the switch once more."""
+        self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
+        before = self.pc.settings()
+
+        def restarting(*args):
+            raise RuntimeError('Radarr did not answer (HTTP 503).')
+
+        steps = self.pc.steps()
+        self.pc.steps = lambda: {**steps, 'root_folders': restarting}
+        switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
+        self.assertEqual(switched['state'], 'partial', switched)
+        self.assertIn('made again in ten minutes', switched['message'])
+        self.assertEqual(self.pc.settings(), before)
+        # Only the backups' own list not brought up to date: the apps were told, so the
+        # switch stays (put back, it would be made again for good).
+        self.pc.steps = lambda: {**steps, 'jobs': restarting}
+        switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
+        self.assertEqual(switched['state'], 'partial', switched)
+        self.assertNotEqual(self.pc.settings(), before)
 
     def test_a_folder_nekoserver_made_stays_open_to_the_apps_when_new_films_go_elsewhere(self):
         """Choosing "Continue on this drive" on a second Extra drive keeps the first one's

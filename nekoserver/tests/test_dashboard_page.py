@@ -39,6 +39,34 @@ def status(**parts):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class DashboardPageTests(unittest.TestCase):
+    def test_the_system_tab_says_which_system_updates_nekoserver_installs(self):
+        both, weekly, monthly, none, unknown = page(
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True}),
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False}),
+            ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': True}),
+            ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': False}),
+            ('systemUpdatesNote', {}),
+        )
+        self.assertTrue(both.startswith('NekoServer installs the security updates on the weekly update night and all'))
+        self.assertIn('"system_updates_monthly": false', weekly)
+        self.assertIn('"security_updates": false', monthly)
+        self.assertTrue(none.startswith('NekoServer does not install system updates'))
+        self.assertEqual(unknown, both, 'on unless switched off, as the nights decide')
+        for said in (both, weekly, monthly):
+            self.assertNotIn('later release', said)
+
+    def test_the_system_tab_says_a_whole_system_linux_has_no_weekly_security_updates(self):
+        # On Arch or openSUSE Tumbleweed the weekly night installs nothing, and the monthly
+        # one only after a snapshot the boot menu can start.
+        rolling, rolling_off = page(
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'rolling': True}),
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False, 'rolling': True}),
+        )
+        self.assertTrue(rolling.startswith('This Linux updates only as a whole'))
+        self.assertNotIn('installs the security updates', rolling)
+        self.assertIn('snapshot of the system disk', rolling)
+        self.assertIn('does not install system updates', rolling_off)
+
     def test_each_waiting_version_says_when_it_really_installs(self):
         # The update night installs one version: the one you chose, else the newest that
         # has waited long enough. Only that one says it installs, and never on a past date.
@@ -1015,6 +1043,7 @@ class CatCompanionTests(unittest.TestCase):
                 'explanation': 'Stream your music collection.',
                 'requires': 'Room on the apps drive for your music.',
                 'state': state,
+                'way': 'add',
                 **more,
             }
 
@@ -1024,9 +1053,16 @@ class CatCompanionTests(unittest.TestCase):
             ('addCard', [item('addable', choice=choice), {}, False]),
             ('addCard', [item('addable'), {}, True]),
             ('addCard', [item('not_here', reason='No desktop on this PC'), {}, False]),
-            ('addCard', [item('terminal', why='Setup asks for the address of your alerts topic.'), {}, False]),
-            ('addCard', [item('card', id='download_vpn', why='Use the card on Your apps.'), {}, False]),
-            ('addCard', [item('card', id='download_vpn'), {'download_vpn': {'on': True}}, False]),
+            (
+                'addCard',
+                [
+                    item('terminal', id='notifications', way='terminal', why='Setup asks for your alerts topic.'),
+                    {},
+                    False,
+                ],
+            ),
+            ('addCard', [item('card', id='download_vpn', way='card', why='Use the card on Your apps.'), {}, False]),
+            ('addCard', [item('card', id='download_vpn', way='card'), {'download_vpn': {'on': True}}, False]),
             ('addCard', [item('needs_you', reason='Sign in to Steam on the TV'), {}, False]),
             ('addCard', [item('unfinished', reason='restic did not install'), {}, False]),
             ('addCard', [item('addable', id='family_nest'), {'tailscale': {'state': 'NeedsLogin'}}, False]),
@@ -1047,11 +1083,94 @@ class CatCompanionTests(unittest.TestCase):
             card['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False}
         )
         self.assertEqual(vpn_on['state'], 'installed')
-        self.assertEqual(needs_you['label'], 'Installed, needs you')
+        self.assertEqual(needs_you['label'], 'Needs you')
+        self.assertEqual(needs_you['action']['label'], 'Try again')
         self.assertIn('Still to do: Sign in to Steam on the TV.', needs_you['lines'])
         self.assertEqual(unfinished['action']['label'], 'Try again')
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
+
+    def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
+        # A second press on the same nest is still dropped (one request at a time).
+        self.assertEqual(page(('nestTwoAsks', None))[0], ['grandma', 'uncle'])
+
+    def test_all_off_sends_the_lights_one_after_another(self):
+        # The control service changes one light at a time: sent at once, the later ones
+        # would wait past the page's time limit and be shown as failed.
+        self.assertEqual(page(('lightsInTurn', None))[0], {'most': 1, 'sent': ['ram', 'board', 'strip']})
+
+    def test_a_try_again_after_a_reload_keeps_the_tick_its_add_was_started_with(self):
+        def item(state):
+            return {
+                'id': 'media_movies',
+                'title': 'Movies and shows',
+                'state': state,
+                'way': 'add',
+                'choice': {'label': 'Also find and download new ones', 'default': True},
+            }
+
+        def reading(choice, status='stopped', of='media_movies'):
+            return {'add_apps': {'job': {'item': of, 'choice': choice, 'status': status}}}
+
+        unticked, ticked, other, fresh = page(
+            ('addRetry', {'item': item('unfinished'), 's': reading(False)}),
+            ('addRetry', {'item': item('unfinished'), 's': reading(True, 'fail')}),
+            ('addRetry', {'item': item('unfinished'), 's': reading(False, of='media_music')}),
+            ('addRetry', {'item': item('addable'), 's': reading(False)}),
+        )
+        self.assertFalse(unticked['ticked'])
+        self.assertEqual(unticked['sent'], [['/api/control/app-add', {'item': 'media_movies', 'option': False}]])
+        self.assertTrue(ticked['ticked'])
+        self.assertEqual(ticked['sent'][0][1]['option'], True)
+        # Another item's add, or a first Add, starts with the tick's own default.
+        self.assertTrue(other['ticked'])
+        self.assertTrue(fresh['ticked'])
+        self.assertEqual(fresh['sent'][0][1]['option'], True)
+
+    def test_a_part_the_page_does_not_add_shows_its_own_way_when_not_finished(self):
+        terminal, vpn = page(
+            (
+                'addCard',
+                [{'id': 'notifications', 'title': 'Phone alerts', 'state': 'unfinished', 'way': 'terminal'}, {}, False],
+            ),
+            (
+                'addCard',
+                [
+                    {'id': 'download_vpn', 'title': 'Downloads through a VPN', 'state': 'unfinished', 'way': 'card'},
+                    {},
+                    False,
+                ],
+            ),
+        )
+        self.assertIsNone(terminal['action'])
+        self.assertIn('Run  sudo bash install.sh  in a terminal on the server.', terminal['lines'])
+        self.assertIn('Use the Downloads through a VPN card on Your apps.', vpn['lines'])
+        self.assertEqual(vpn['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False})
+
+    def test_no_part_outside_the_add_list_can_show_an_add_or_try_again_button(self):
+        sys.path.insert(0, str(ROOT))
+        import explanations
+
+        listed = json.loads((ROOT / 'runtime/src/shared.json').read_text())['add_apps']['items']
+        # The page's own list is the shared one.
+        source = (ROOT / 'dashboard/app.js').read_text()
+        mirrored = re.search(r'const ADD_ITEMS = new Set\(\[(.*?)\]\);', source, re.S).group(1)
+        self.assertEqual(re.findall(r"'([a-z_]+)'", mirrored), listed)
+        others = [e for e in explanations.EXTRAS if e['id'] not in listed]
+        self.assertTrue(others)
+        states = ['installed', 'needs_you', 'unfinished', 'addable', 'card', 'terminal', 'needs_first', 'not_here', 'x']
+        calls = [
+            (
+                'addCard',
+                [{'id': e['id'], 'title': e['title'], 'state': st, 'way': way, 'choice': {'label': 't'}}, {}, False],
+            )
+            for e in others
+            for st in states
+            for way in ('add', 'terminal', 'card', None)
+        ]
+        for call, card in zip(calls, page(*calls)):
+            self.assertNotEqual((card['action'] or {}).get('kind'), 'add', call)
+            self.assertIsNone(card['choice'], call)
 
     def test_add_apps_shows_the_step_setup_is_on_and_how_the_add_ended(self):
         running, starting, needs_you, stopped, failed, none = page(
@@ -1085,10 +1204,10 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(running['log'], ['[..] START media'])
         self.assertEqual(running['links'], [])  # only https links
         self.assertEqual((starting['step'], starting['percent']), ('Getting setup ready', 0))
-        self.assertEqual(needs_you['heading'], 'Steam on your TV is added, and still needs you')
+        self.assertEqual(needs_you['heading'], 'Steam on your TV still needs you')
         self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
         self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
-        self.assertIn('Press Add again', stopped['lines'][0])
+        self.assertIn('Press Try again', stopped['lines'][0])
         self.assertEqual(failed['heading'], 'Adding Nextcloud did not finish')
         self.assertIsNone(none)
         source = (ROOT / 'dashboard/app.js').read_text()
@@ -1106,6 +1225,31 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('Channel: beta', beta)
         self.assertIn('Channel: stable', unread)
+
+    def test_a_release_whose_upgrade_was_put_back_is_not_said_to_install_by_itself(self):
+        def reading(put_back):
+            available = {'tag': 'v9.0.0', 'first_seen': time.time()}
+            release = {'available': available, 'auto_upgrade': True, 'settle_days': 7, 'put_back': put_back}
+            return status(nekoserver_release=release, backups=[])
+
+        due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
+        self.assertIn('Installs by itself', due)
+        self.assertNotIn('Installs by itself', skipped)
+        self.assertIn('failed and was put back, so it is not installed by itself', skipped)
+        self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
+
+    def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
+        def reading(phase):
+            progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0'}
+            release = {'upgrading': True, 'upgrade_progress': progress}
+            return status(nekoserver_release=release, backups=[])
+
+        going_back, back_failed = page(
+            ('nekoserverWords', reading('going_back')), ('nekoserverWords', reading('back_failed'))
+        )
+        self.assertIn('An upgrade is at work', going_back)
+        self.assertNotIn('An upgrade is at work', back_failed)
+        self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
@@ -1773,6 +1917,20 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertEqual(said['sent'], [])
         self.assertIn('too big for a VPN file', said['said'])
 
+    def test_a_change_that_did_not_take_effect_is_said_with_a_way_to_try_again(self):
+        vpn = {'state': 'off', 'on': False, 'wanted': True, 'file': 'wireguard', 'not_applied': True}
+        said = self.card({**vpn, 'message': 'Nothing was changed yet: a backup was still running.'})
+        self.assertIn('Not switched on yet', said['words'])
+        self.assertIn('it still downloads from your home address', said['words'])
+        self.assertIn('a backup was still running', said['words'])
+        said = self.card(vpn, press='Try again')
+        self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
+        off = self.card({'state': 'up', 'on': True, 'wanted': False, 'file': 'wireguard', 'not_applied': True})
+        self.assertIn('Not switched off yet', off['words'])
+        self.assertNotIn('Connected', off['words'])
+        applied = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'not_applied': False})
+        self.assertNotIn('Try again', applied['words'])
+
     def test_its_alert_opens_the_vpns_own_guide(self):
         alert = {'id': 'download-vpn:down', 'level': 'warning', 'title': 'Downloads stopped', 'detail': 'x'}
         issues = page(['issueDetails', status(alerts=[alert])])[0]
@@ -1800,3 +1958,14 @@ class StreamingKeyAlertTests(unittest.TestCase):
             self.assertIn(said, guide)
         # The card's own heading is the one the guide names.
         self.assertIn("el('strong', '', 'Streaming in Jellyfin needs a TMDB key')", source)
+
+    @unittest.skipUnless(NODE, 'node is not installed')
+    def test_the_card_says_why_the_key_pasted_last_was_not_taken(self):
+        why = 'Streaming in Jellyfin could not take the key yet (Jellyfin is restarting). It is kept.'
+        said, plain = page(
+            ['streamingKeyCard', status(streaming_key_needed=True, streaming_key_why=why)],
+            ['streamingKeyCard', status(streaming_key_needed=True)],
+        )
+        self.assertIn(why, said)
+        self.assertIn('Streaming in Jellyfin needs a TMDB key', plain)
+        self.assertNotIn('could not take the key', plain)
