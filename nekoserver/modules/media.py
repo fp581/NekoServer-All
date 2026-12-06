@@ -24,6 +24,8 @@ from neko_common import (
     media_services,
     music_downloads,
     music_library,
+    pull_images,
+    services_to_pull,
 )
 
 
@@ -514,11 +516,24 @@ def vpn_changed(previous, content):
     return (BEHIND_VPN in previous) != (BEHIND_VPN in content)
 
 
-def stopped_before_change(context, name, dest, with_vpn, run=None):
+def stopped_before_change(context, name, dest, content, run=None):
     """qBittorrent's project stopped (with its current file) before it is set up with the
-    VPN or without it: one of its containers (the VPN's) comes or goes, and its page moves
-    from one to the other, which Docker can't do while the old one still holds the port."""
+    VPN or without it (`content`: the new file): one of its containers (the VPN's) comes or
+    goes, and its page moves from one to the other, which Docker can't do while the old one
+    still holds the port. The VPN's image is downloaded first, while the old project still
+    runs: a download that is refused or slow leaves qBittorrent running as it was."""
     run = run or run_cmd
+    with_vpn = BEHIND_VPN in content
+    if with_vpn:
+        staged = dest.with_name('compose.next.yaml')
+        atomic_write(staged, content, 0o640)
+        try:
+            base = ['docker', 'compose', '-f', str(staged), '-p', f'neko-{name}']
+            named = services_to_pull(base, name)
+            if named:
+                pull_images([*base, 'pull', '--quiet', *named], name, context.log)
+        finally:
+            staged.unlink(missing_ok=True)
     run(
         ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'down'], timeout=300
     )
@@ -552,7 +567,7 @@ def deployed(context, name, manifest, migration, new_definitions):
             atomic_write(backup, previous, 0o640)
         if vpn_changed(previous, content):
             try:
-                stopped_before_change(context, name, dest, BEHIND_VPN in content)
+                stopped_before_change(context, name, dest, content)
             except RuntimeError as exc:
                 return f'{name}: {exc}'
         atomic_write(dest, content, 0o640)

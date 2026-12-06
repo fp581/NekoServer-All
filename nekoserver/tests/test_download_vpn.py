@@ -291,7 +291,17 @@ class DeployTests(unittest.TestCase):
             dest = Path(folder) / 'compose.yaml'
             dest.write_text(qbittorrent())
             context = self.Context({'data_mount': folder})
-            media.stopped_before_change(context, 'qbittorrent', dest, True, run=lambda argv, timeout: ran.append(argv))
+            with (
+                mock.patch.object(media, 'services_to_pull', return_value=['gluetun']),
+                mock.patch.object(media, 'pull_images', side_effect=lambda argv, *a: ran.append(argv)),
+            ):
+                media.stopped_before_change(
+                    context, 'qbittorrent', dest, qbittorrent(gluetun()), run=lambda argv, timeout: ran.append(argv)
+                )
+            # The VPN's image is downloaded while qBittorrent still runs, and only then is it stopped.
+            self.assertEqual(ran[0][-3:], ['pull', '--quiet', 'gluetun'])
+            self.assertFalse((Path(folder) / 'compose.next.yaml').exists())
+        ran.pop(0)
         self.assertEqual(ran[0][-1], 'down')
         self.assertEqual(ran[0][:3], ['docker', 'compose', '-f'])
         self.assertIn('with the download VPN', context.logged[-1])
