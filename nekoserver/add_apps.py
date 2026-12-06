@@ -304,6 +304,18 @@ def write_report(config, row):
     upgrade.keep_report(report_path(config), row)
 
 
+def add_at_work(config):
+    """The add's report is that of an add still at work (another request's, holding the
+    lock): a refused request never replaces it."""
+    import json
+
+    try:
+        report = json.loads(safe_path(report_path(config)).read_text())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return isinstance(report, dict) and report.get('format') == FORMAT and report.get('status') == 'running'
+
+
 def busy(config):
     """Why an add can't start now, or None: setup, an upgrade, a drive move, a backup or
     the monthly check is at work, or the computer waits for a restart."""
@@ -478,7 +490,11 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         row.update(
             status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
         )
-        write_report(config, row)
+        if add_at_work(config):
+            # The page shows the add at work from its report: the refusal is said here only.
+            out(f'{extra["title"]}: not added. {row["said"][0]}')
+        else:
+            write_report(config, row)
         return row
     with held:
         try:

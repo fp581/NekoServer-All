@@ -319,6 +319,30 @@ class AddRunTests(unittest.TestCase):
         with mock.patch.object(add_apps, 'hold_operation', return_value=None):
             row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
         self.assertIn(upgrade.BUSY_MOVE, row['said'][0])
+        # With no add at work (a drive move holds the lock), the refusal is the page's report.
+        self.assertEqual(self.report()['status'], 'refused')
+
+    def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
+        seen = {}
+
+        def setup(project, settings, account, log_file, profile):
+            # Another Add pressed meanwhile: its service finds the lock held.
+            with mock.patch.object(add_apps, 'hold_operation', return_value=None):
+                seen['second'] = add_apps.add('nextcloud', None, self.settings, out=lambda _: None, setup=mock.Mock())
+            seen['report'] = self.report()
+            state = self.data / 'installer/state'
+            state.mkdir(parents=True)
+            (state / 'state.json').write_text(
+                json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'success'}})
+            )
+            with open(log_file, 'a') as log:
+                log.write('[2026-12-04T10:00:00+00:00] Finished: 2 of 2 steps done\n')
+            return 0
+
+        add_apps.add('tv', True, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(seen['second']['status'], 'refused')
+        self.assertEqual((seen['report']['item'], seen['report']['status']), ('tv', 'running'))
+        self.assertEqual((self.report()['item'], self.report()['status']), ('tv', 'pass'))
 
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
         def setup(project, settings, account, log_file, profile):
