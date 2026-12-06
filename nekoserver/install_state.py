@@ -269,11 +269,14 @@ def made_rows(config, name):
 
 def planned_steps(config, states, root):
     """The steps this server's setup is meant to run, in their order (config_checks), or
-    the recorded ones when the settings cannot say."""
+    the recorded ones when the settings cannot say. A step a newer release added and this
+    server never ran belongs to the update, not to a setup that broke off: it is left out."""
     try:
-        from config_checks import expected_steps
+        from config_checks import KNOWN_STEPS, expected_steps, new_step
 
         wanted = expected_steps(config, read_object(Path(root) / SETTINGS_TEMPLATE))
+        known = (config.get(KNOWN_STEPS) or {}).get('full')
+        wanted = [step for step in wanted if step in states or not new_step(step, known)]
     except (KeyError, TypeError, ValueError, AttributeError):
         wanted = []
     return [step for step in wanted if isinstance(step, str)] or sorted(states)

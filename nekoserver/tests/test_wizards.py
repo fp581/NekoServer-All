@@ -183,6 +183,47 @@ class WizardFlowTests(unittest.TestCase):
         self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
         self.assertFalse(any('No apps were set up' in line for line in out))
 
+    def test_saying_no_after_a_cut_off_update_does_not_say_the_apps_keep_running(self):
+        # A cut-off update leaves the apps stopped: stopping before the approval says so.
+        out = []
+        found = {'kind': 'unfinished', 'job': {'kind': 'upgrade'}, 'missing': []}
+        with (
+            mock.patch.object(wizard.neko_common, 'server_exists', return_value=True),
+            mock.patch.object(wizard, 'what_is_here', return_value=found),
+            mock.patch.object(wizard, 'chosen_here', return_value='continue'),
+        ):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertFalse(any('keep running as they are' in line for line in out))
+        self.assertTrue(any('your apps may be stopped' in line for line in out))
+        # With the apps drive away, none can run either.
+        out.clear()
+        found = {'kind': 'installed', 'job': None, 'missing': ['data_ssd']}
+        with (
+            mock.patch.object(wizard.neko_common, 'server_exists', return_value=True),
+            mock.patch.object(wizard, 'what_is_here', return_value=found),
+            mock.patch.object(wizard, 'chosen_here', return_value='update'),
+        ):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertFalse(any('keep running as they are' in line for line in out))
+        self.assertTrue(any('apps is not connected. Connect it' in line for line in out))
+
+    def test_a_settings_file_named_with_config_is_read_for_the_welcome(self):
+        # --config FILE hands setup a path: the welcome reads the settings in it, so a PC
+        # with no NekoServer yet gets the first install's welcome, not a traceback.
+        path = self.root / 'mine.json'
+        path.write_text(json.dumps({'data_mount': str(self.root / 'ssd')}))
+        out = []
+        with mock.patch.object(wizard.neko_common, 'SYSTEMD_UNITS', self.root / 'no-units'):
+            wizard.run(
+                mock.Mock(),
+                self.root / 'state',
+                prompt=answers('', 'no'),
+                output=out.append,
+                root=self.root,
+                config=str(path),
+            )
+        self.assertIn(wizard.WELCOME[0], out)
+
     def test_yes_runs_the_full_install_with_the_settings_file(self):
         execute = mock.Mock(return_value=0)
         out = []

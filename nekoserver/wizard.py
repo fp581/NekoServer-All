@@ -551,7 +551,7 @@ def review_page(path, chosen, asking):
     install = explanations.APPLY if neko_common.server_exists(config) else explanations.INSTALL
     question = (
         f'\n{install}? Type yes to go on, back to change your choices, or no to stop'
-        + (' (or use the setup window)' if window is not None else '')
+        + (' (or use the setup window)' if window is not None and setup_progress.has_window() else '')
         + ': '
     )
     answer = None
@@ -1556,9 +1556,11 @@ def finish_once(code, path, default_state, output, window, ran):
     window.delivered.wait(3)
     import finish_page
 
-    # Only where a window is open: on a PC without one (a server reached over ssh) there is
-    # no window to keep open and no reason to wait for an Enter.
-    again = keep_window_open(output, retries=finish_page.retries(shown_page)) if setup_progress.has_window() else None
+    # Only where a window is open: on this PC, or in a browser that fetched it through the
+    # SSH tunnel setup suggested (window.opened). Otherwise there is no window to keep open
+    # and no reason to wait for an Enter.
+    shown_anywhere = setup_progress.has_window() or window.opened
+    again = keep_window_open(output, retries=finish_page.retries(shown_page)) if shown_anywhere else None
     return (0 if complete and finished_all else 1), again
 
 
@@ -1657,7 +1659,7 @@ def run_steps(execute, path, default_state, straight, asking):
     default_state = checked_path(default_state)
     args = argparse.Namespace(
         all=False,
-        profile='full',
+        profile=None if straight else 'full',
         module=None,
         retry_failed=straight,
         apply=True,
@@ -1694,8 +1696,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     if settings is None:
         return 2
     path, created = settings
-    # `config` is None on a PC with no settings yet (a first install).
-    for line in welcome(config):
+    for line in welcome(read_json(path)):
         output(line)
     output(
         '\nYour settings are in '
@@ -1716,7 +1717,18 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         ):
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
-            if neko_common.server_exists(read_json(path) or {}):
+            # A cut-off update or drive move leaves the apps stopped, and with the apps drive
+            # away none can run, so "keep running" would be wrong there.
+            if (found.get('job') or {}).get('kind') in JOBS_CUT_OFF:
+                output(
+                    'Nothing was changed. What was cut off is still not finished, so your apps may be stopped. '
+                    'Run  sudo bash install.sh  again to finish it.'
+                )
+            elif 'data_ssd' in (found.get('missing') or ()):
+                output(
+                    f"Nothing was changed. {MISSING_SAID['data_ssd']} Connect it, then run  sudo bash install.sh  again."
+                )
+            elif neko_common.server_exists(read_json(path) or {}):
                 # A server set up before: its apps were not touched and keep running, so
                 # "No apps were set up" would be wrong.
                 output('Nothing was changed. Your apps keep running as they are.')

@@ -5,6 +5,7 @@ file is kept root-only in the SSD's secrets, never in the settings file."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -284,13 +285,36 @@ class DeployTests(unittest.TestCase):
         def log(self, line):
             self.logged.append(line)
 
+    def test_the_vpn_file_is_asked_for_before_the_shared_lock_is_taken(self):
+        happened = []
+        context = mock.Mock(apply=True, config={'data_mount': '/x', 'media': {'services': ['qbittorrent']}})
+        with (
+            mock.patch.object(download_vpn, 'for_setup', side_effect=lambda *a: happened.append('asked')),
+            mock.patch('recovery_tools.guarded', side_effect=lambda *a: happened.append('locked')),
+        ):
+            media.run(context)
+        self.assertEqual(happened, ['asked', 'locked'])
+
     def test_qbittorrent_is_stopped_before_it_moves_into_the_vpn_or_out_of_it(self):
         ran = []
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / 'compose.yaml'
             dest.write_text(qbittorrent())
             context = self.Context({'data_mount': folder})
-            media.stopped_before_change(context, 'qbittorrent', dest, True, run=lambda argv, timeout: ran.append(argv))
+            with (
+                mock.patch.object(media, 'services_to_pull', return_value=['gluetun']),
+                mock.patch.object(media, 'pull_images', side_effect=lambda argv, *a: ran.append(argv)),
+                mock.patch.object(media, 'compose_image_override', return_value=['-f', 'pins']),
+            ):
+                media.stopped_before_change(
+                    context, 'qbittorrent', dest, qbittorrent(gluetun()), run=lambda argv, timeout: ran.append(argv)
+                )
+            # The VPN's image is downloaded while qBittorrent still runs, and only then is it stopped.
+            self.assertEqual(ran[0][-3:], ['pull', '--quiet', 'gluetun'])
+            # With the images maintenance pinned: qBittorrent's tested one is never downloaded anew.
+            self.assertIn('pins', ran[0])
+            self.assertFalse((Path(folder) / 'compose.next.yaml').exists())
+        ran.pop(0)
         self.assertEqual(ran[0][-1], 'down')
         self.assertEqual(ran[0][:3], ['docker', 'compose', '-f'])
         self.assertIn('with the download VPN', context.logged[-1])
@@ -540,6 +564,45 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(download_vpn.apply_once(self.config, lambda line: None), 0)
         chosen = json.loads((download_vpn.folder(self.folder) / download_vpn.FACTS['choice']).read_text())
         self.assertGreater(chosen['chosen_at'], self.written()['applied_at'])
+
+    def test_switching_off_takes_prowlarrs_proxy_away_even_when_qbittorrent_fails(self):
+        # The VPN is stopped before qBittorrent's start fails: Prowlarr must not go on
+        # sending every search to a proxy that is gone.
+        with (
+            mock.patch.object(media, 'redeploy', side_effect=RuntimeError('the downloads drive is away')),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value='') as proxy,
+        ):
+            self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
+        proxy.assert_called_once_with(self.config, False, mock.ANY)
+        self.assertIn('qBittorrent could not be set up', self.written()['message'])
+
+    def test_the_other_kinds_file_stays_until_qbittorrent_is_set_up_with_the_new_one(self):
+        # An OpenVPN file kept before, then a WireGuard file: the newer one is used, and the
+        # old one, which gluetun's project still binds, goes only once that is set up again.
+        files = download_vpn.folder(self.folder)
+        old = files / download_vpn.KINDS['openvpn']
+        old.write_text('client\n')
+        os.utime(old, (1, 1))
+        download_vpn.choose(self.folder, True)
+        self.assertEqual(download_vpn.kept(self.folder), 'wireguard')
+        # Whichever kind it is: an older WireGuard file gives way to a newer OpenVPN one.
+        wireguard = files / download_vpn.KINDS['wireguard']
+        os.utime(wireguard, (0, 0))
+        self.assertEqual(download_vpn.kept(self.folder), 'openvpn')
+        os.utime(wireguard)
+        locked = mock.patch('recovery_tools.lock', return_value=mock.MagicMock())
+        with locked, mock.patch.object(media, 'redeploy', side_effect=RuntimeError('no')):
+            download_vpn.apply(self.config, lambda line: None)
+        self.assertTrue(old.exists())
+        with (
+            locked,
+            mock.patch.object(media, 'redeploy'),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
+        ):
+            self.assertEqual(download_vpn.apply(self.config, lambda line: None), 0)
+        self.assertFalse(old.exists())
+        self.assertTrue((files / download_vpn.KINDS['wireguard']).exists())
 
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY

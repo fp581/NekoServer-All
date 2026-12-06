@@ -9,6 +9,7 @@ import time
 import shutil
 from stat import S_IMODE, S_IRWXG, S_ISDIR, S_ISGID
 import subprocess
+import sys
 from pathlib import Path
 from neko_common import (
     APP_PORTS,
@@ -24,6 +25,8 @@ from neko_common import (
     media_services,
     music_downloads,
     music_library,
+    pull_images,
+    services_to_pull,
 )
 
 
@@ -465,9 +468,14 @@ def _run(context):
     context.log('Prepared all media Compose manifests without touching existing projects')
     library_folders(context, (films, music), uid, gid)
     # Folders the person chose to copy into the library: now that its folders are there.
+    # Only at a terminal: a big copy can take hours, and an unattended run (an upgrade, the
+    # update night) has a time limit and holds the lock the backups wait for.
     import existing_page
 
-    existing_page.copy(context)
+    if sys.stdin.isatty():
+        existing_page.copy(context)
+    elif context.config.get(existing_page.COPIES):
+        context.log('The folders waiting to be copied into the library are copied at the next setup run in a terminal')
     app_folders(selected, configs, uid, gid, context.log)
     # The download sources NekoServer adds to Prowlarr's catalogue (Torrentio), in its
     # custom definitions folder before it starts; Prowlarr reads that folder only then.
@@ -514,11 +522,24 @@ def vpn_changed(previous, content):
     return (BEHIND_VPN in previous) != (BEHIND_VPN in content)
 
 
-def stopped_before_change(context, name, dest, with_vpn, run=None):
+def stopped_before_change(context, name, dest, content, run=None):
     """qBittorrent's project stopped (with its current file) before it is set up with the
-    VPN or without it: one of its containers (the VPN's) comes or goes, and its page moves
-    from one to the other, which Docker can't do while the old one still holds the port."""
+    VPN or without it (`content`: the new file): one of its containers (the VPN's) comes or
+    goes, and its page moves from one to the other, which Docker can't do while the old one
+    still holds the port. The VPN's image is downloaded first, while the old project still
+    runs: a download that is refused or slow leaves qBittorrent running as it was."""
     run = run or run_cmd
+    with_vpn = BEHIND_VPN in content
+    if with_vpn:
+        staged = dest.with_name('compose.next.yaml')
+        atomic_write(staged, content, 0o640)
+        try:
+            base = ['docker', 'compose', '-f', str(staged), '-p', f'neko-{name}', *compose_image_override(staged)]
+            named = services_to_pull(base, name)
+            if named:
+                pull_images([*base, 'pull', '--quiet', *named], name, context.log)
+        finally:
+            staged.unlink(missing_ok=True)
     run(
         ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'down'], timeout=300
     )
@@ -552,7 +573,7 @@ def deployed(context, name, manifest, migration, new_definitions):
             atomic_write(backup, previous, 0o640)
         if vpn_changed(previous, content):
             try:
-                stopped_before_change(context, name, dest, BEHIND_VPN in content)
+                stopped_before_change(context, name, dest, content)
             except RuntimeError as exc:
                 return f'{name}: {exc}'
         atomic_write(dest, content, 0o640)
@@ -703,4 +724,11 @@ def network_exists():
 def run(context):
     from recovery_tools import guarded
 
+    if context.apply and 'qbittorrent' in media_services(context.config):
+        import download_vpn
+
+        # The VPN file is asked for before the shared lock is taken: a person who leaves
+        # that question open must not hold up the nightly backups. The step then finds the
+        # file kept (or the VPN switched off) and asks nothing.
+        download_vpn.for_setup(context.config, context.log)
     return guarded(context, _run)

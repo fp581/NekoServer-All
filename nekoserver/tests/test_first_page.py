@@ -242,6 +242,21 @@ class TerminalTests(Base):
         started = wizard.wait_to_start(self.path, prompt, said.append, None)
         return started, asked, said, json.loads(self.path.read_text())
 
+    def test_the_review_names_no_setup_window_where_none_opened(self):
+        # A PC without a desktop: the window object is there, but no browser shows it.
+        asked = []
+
+        def answered(path, config, question, asking):
+            asked.append(question)
+            return wizard.APPROVED
+
+        with (
+            mock.patch.object(wizard, 'review_answer', answered),
+            mock.patch.object(wizard.setup_progress, 'has_window', return_value=False),
+        ):
+            wizard.review_page(self.path, wizard.NOTHING_AHEAD, (None, lambda line: None, mock.Mock(), None))
+        self.assertNotIn('setup window', asked[0])
+
     def test_the_same_page_and_review_then_one_approval(self):
         started, asked, said, saved = self.run_page('', 'yes')
         self.assertTrue(started)

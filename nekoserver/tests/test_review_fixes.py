@@ -2486,18 +2486,24 @@ class ImportLayoutTests(unittest.TestCase):
         def reason(source):
             return source_import.import_one(source, self.media, False, (None, None), None, {})['reason']
 
-        tiny = mock.Mock(free=4)
+        tiny = mock.Mock(free=4, total=0)
         with mock.patch.object(source_import.shutil, 'disk_usage', return_value=tiny):
             full = reason(self.entry)
-        self.assertIn('the library drive has 4 bytes free', full)
+        self.assertIn('the library drive has 0 bytes free besides the 5 GB or 5% it keeps free', full)
         # Sizes that round alike still say how much is missing.
-        alike = mock.Mock(free=1_499_000_000)
+        alike = mock.Mock(free=1_499_000_000 + 5 * 1024**3, total=0)
         with mock.patch.object(source_import.shutil, 'disk_usage', return_value=alike):
             with mock.patch.object(
                 source_import, 'planned_copies', return_value=[(None, None, mock.Mock(st_size=1_503_000_000))]
             ):
                 said = reason(self.entry)
-        self.assertIn('it needs 1.5 GB and the library drive has 1.5 GB free (4.0 MB too little)', said)
+        self.assertIn('it needs 1.5 GB and the library drive has 1.5 GB free besides', said)
+        self.assertIn('(4.0 MB too little)', said)
+        # The drive filling up part-way (downloads write there too) is said as that, not as
+        # a problem with the person's folder.
+        full_now = OSError(28, 'No space left on device')
+        with mock.patch.object(source_import, 'copy_source', side_effect=full_now):
+            self.assertIn('The library drive is full, so copying stopped part-way', reason(self.entry))
         noted = reason({'type': 'remote', 'uri': 'nfs://nas/films', 'category': 'movies'})
         self.assertIn('has no folder on this PC yet', noted)
         for said in (full, noted):
@@ -4067,6 +4073,15 @@ class MediaManagerLoginTests(unittest.TestCase):
             self.account_setup.arr(client, self.entry, self.config, 'sonarr')
         self.assertNotIn(('POST', '/api/v3/system/restart'), client.calls)
 
+    def test_basic_sign_in_chosen_in_the_app_is_proved_with_the_password(self):
+        # "Basic (Browser Popup)" picked in the app's own first-run box: the page the app
+        # loads first is asked with the saved login, and it proves the password.
+        host = {'authenticationMethod': 'basic', 'authenticationRequired': 'enabled', 'username': 'neko_a'}
+        client = FakeClient({'/api/v3/config/host': host, '/initialize.json': b'{"apiKey": "key123"}'})
+        self.account_setup.arr(client, self.entry, self.config, 'sonarr')
+        self.assertEqual(client.headers['Authorization'], 'Basic bmVrb19hOnB3')  # neko_a:pw
+        self.assertNotIn(('POST', '/login'), client.calls)
+
     def test_a_page_with_another_apps_key_is_not_verified(self):
         host = {
             'authenticationMethod': 'forms',
@@ -4123,6 +4138,32 @@ class SeerrLoginTests(unittest.TestCase):
         self.assertNotIn('hostname', bodies[1])
         self.assertTrue(state['has_password'] and state['initialized'])
         self.assertIn(('GET', '/api/v1/auth/me'), client.calls)
+
+    def test_a_seerr_finished_by_hand_gets_the_saved_password(self):
+        # The person finished Seerr's own first-run page (Jellyfin sign-in): Seerr is
+        # initialized and user 1, with the saved email, has no password yet.
+        import account_setup
+
+        entry = {'username': 'neko_s@server.invalid', 'password': 'pw', 'allow_create': True}
+        jellyfin = {'username': 'neko_j', 'password': 'jpw', 'state': 'verified'}
+        state = {'has_password': False}
+        client = FakeClient(
+            {
+                ('POST', '/api/v1/auth/local'): lambda _: (
+                    {'id': 1} if state['has_password'] else account_setup.HTTPFailure(401)
+                ),
+                ('GET', '/api/v1/settings/public'): {'initialized': True},
+                ('POST', '/api/v1/auth/jellyfin'): lambda body: (
+                    account_setup.HTTPFailure(500) if 'hostname' in body else {'id': 1}
+                ),
+                ('GET', '/api/v1/auth/me'): {'id': 1, 'email': 'neko_s@server.invalid'},
+                ('GET', '/api/v1/user/1/settings/password'): lambda _: {'hasPassword': state['has_password']},
+                ('POST', '/api/v1/user/1/settings/password'): lambda _: state.update(has_password=True) or {},
+                ('POST', '/api/v1/auth/logout'): {},
+            }
+        )
+        account_setup.seerr(client, entry, jellyfin)
+        self.assertTrue(state['has_password'])
 
     def test_a_session_for_another_user_is_not_verified(self):
         import account_setup

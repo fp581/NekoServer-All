@@ -7,6 +7,7 @@ changes. No look: trusted, as before. All simulated: no real Docker, drive or ap
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -180,6 +181,7 @@ class TheTable(unittest.TestCase):
             (refused, GONE),
             (account_setup.NotAnswering(503, 5), UNKNOWN),  # still starting: refused nothing
             (account_setup.NotRunning('not running'), UNKNOWN),
+            (subprocess.TimeoutExpired('docker', 60), UNKNOWN),  # Docker slow to answer
         ]
         with tempfile.TemporaryDirectory() as tmp:
             config = {'data_mount': tmp}
@@ -199,6 +201,16 @@ class TheTable(unittest.TestCase):
             self.assertEqual(state, UNKNOWN)
             with mock.patch('os.geteuid', return_value=1000):
                 self.assertEqual(resume_checks.logins(config, Looks({}))[0], UNKNOWN)  # only root reads them
+
+    def test_a_restarting_download_vpn_is_could_not_check(self):
+        # qBittorrent behind a VPN container that is restarting cannot be asked: that is
+        # "could not check", never a refused login.
+        vpn_id = 'b' * 64
+        app = {'HostConfig': {'NetworkMode': 'container:' + vpn_id}}
+        restarting = [{'State': {'Running': False, 'Restarting': True}}]
+        with mock.patch.object(account_setup, 'docker', return_value=json.dumps(restarting)):
+            with self.assertRaises(account_setup.NotRunning):
+                account_setup.door('qbittorrent', app)
 
     def test_a_look_that_breaks_is_could_not_check(self):
         def broken(config, looks):
@@ -321,7 +333,7 @@ class ContinueLooksAgain(unittest.TestCase):
         self.assertEqual(ran, ['onboarding'])
 
     def test_a_full_run_looks_at_nothing(self):
-        # Every step runs anyway (the wizard's Continue runs the full profile).
+        # Every step runs anyway (the wizard's usual run runs the full profile).
         args = argparse.Namespace(profile='full', module=None, retry_failed=True, retry_step=None)
         with mock.patch.object(resume_checks, 'looked') as looked:
             self.assertEqual(installer.looked_again(args, {}, self.DONE, {}), {})

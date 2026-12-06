@@ -101,12 +101,15 @@ def display_environment(runtime):
     env = []
     display = os.environ.get('DISPLAY', '')
     wayland = os.environ.get('WAYLAND_DISPLAY', '')
-    if re.fullmatch(r':\d+(?:\.\d+)?', display):
+    local = re.fullmatch(r':\d+(?:\.\d+)?', display)
+    if local:
         env.append('DISPLAY=' + display)
     if re.fullmatch(r'wayland-\d+', wayland) and (runtime / wayland).exists():
         env.append('WAYLAND_DISPLAY=' + wayland)
-    elif not wayland:
-        # sudo may strip WAYLAND_DISPLAY; use an actual socket in this user's runtime.
+    elif not wayland and local:
+        # sudo may strip WAYLAND_DISPLAY; use an actual socket in this user's runtime. Only
+        # from a terminal on the desktop itself: over SSH there is no local DISPLAY, and a
+        # window opened on the PC's own screen would be one the person cannot see.
         sockets = sorted(p for p in runtime.glob('wayland-*') if re.fullmatch(r'wayland-\d+', p.name) and p.is_socket())
         if len(sockets) == 1:
             env.append('WAYLAND_DISPLAY=' + sockets[0].name)

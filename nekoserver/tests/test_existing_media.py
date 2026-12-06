@@ -1025,7 +1025,7 @@ class CopyTests(unittest.TestCase):
     def setUp(self):
         self.pc = Server(self)
 
-    def preview(self, free=10**9):
+    def preview(self, free=10**10):
         return existing_media.copy_preview(
             self.pc.config,
             'movies',
@@ -1033,7 +1033,7 @@ class CopyTests(unittest.TestCase):
             find=self.pc.find,
             kind=self.pc.kind,
             fstab=self.pc.fstab,
-            usage=lambda root: SimpleNamespace(free=free),
+            usage=lambda root: SimpleNamespace(free=free, total=0),
         )
 
     def test_the_preview_says_size_room_and_conflicts_and_copies_nothing(self):
@@ -1045,10 +1045,13 @@ class CopyTests(unittest.TestCase):
         self.assertEqual((shown['files'], shown['bytes']), (1, 400))
         self.assertEqual(shown['conflicts'], ['Brazil (1985)/Brazil.mkv'])
         self.assertEqual((shown['source'], shown['destination']), (str(self.pc.films), str(library)))
-        self.assertEqual((shown['free'], shown['fits'], shown['source_kept']), (10**9, True, True))
+        self.assertEqual((shown['free'], shown['fits'], shown['source_kept']), (10**10, True, True))
         self.assertEqual((tree(self.pc.films), tree(library)), (before, had), 'a preview writes nothing')
         # Too little room is said in the preview, not found out half-way.
         self.assertFalse(self.preview(free=399)['fits'])
+        # The drive keeps 5 GB (or 5% of it) free for downloads, imports and streaming.
+        self.assertFalse(self.preview(free=5 * 1024**3 + 399)['fits'])
+        self.assertTrue(self.preview(free=5 * 1024**3 + 400)['fits'])
         # What goes into the source list for source_import (which keeps the source).
         self.assertEqual(
             shown['entry'],
@@ -1529,7 +1532,7 @@ class CopyNowTests(unittest.TestCase):
         (report / 'source-import.json').write_text(json.dumps({'apply': apply, 'sources': [row]}))
         return 0
 
-    def copy(self, free=10**9):
+    def copy(self, free=10**10):
         verified = []
         result = existing_media.copy_now(
             self.pc.config,
@@ -1540,7 +1543,7 @@ class CopyNowTests(unittest.TestCase):
             find=self.pc.find,
             kind=self.pc.kind,
             fstab=self.pc.fstab,
-            usage=lambda root: SimpleNamespace(free=free),
+            usage=lambda root: SimpleNamespace(free=free, total=0),
         )
         return result, verified
 
@@ -1562,7 +1565,7 @@ class CopyNowTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             self.copy(free=599)
         self.assertIn('needs 600 bytes', str(caught.exception))
-        self.assertIn('has 599 bytes free, so nothing was copied', str(caught.exception))
+        self.assertIn('has 599 bytes free, of which 5 GB or 5% of the drive stays free', str(caught.exception))
         self.assertEqual(self.runs, [])
         self.assertFalse((self.pc.ssd / 'config').exists())
         self.assertEqual(existing_media.size_words(1_500_000_000), '1.5 GB')

@@ -63,12 +63,11 @@ def folder(data):
 
 
 def kept(data):
-    """The kind of VPN file kept ('wireguard' or 'openvpn'), or None."""
-    for kind, name in KINDS.items():
-        path = folder(data) / name
-        if path.is_file() and not path.is_symlink():
-            return kind
-    return None
+    """The kind of VPN file kept ('wireguard' or 'openvpn'), or None. Both kinds are there
+    only while the newer one waits to be set up (download_vpn.rs keep): it is the one."""
+    paths = [(folder(data) / name, kind) for kind, name in KINDS.items()]
+    found = [(path.stat().st_mtime_ns, kind) for path, kind in paths if path.is_file() and not path.is_symlink()]
+    return max(found)[1] if found else None
 
 
 def has_login(data):
@@ -299,7 +298,9 @@ def prowlarr_proxy(config, on, log=print, opener=None):
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
-        return 'Prowlarr could not be changed now; setup tries again when it next runs'
+        return 'Prowlarr could not be changed now; setup tries again when it next runs' + (
+            '' if on else '. Until then its searches fail: they still go to the VPN, which is off'
+        )
     log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
     return ''
 
@@ -417,9 +418,20 @@ def apply_once(config, log):
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 # Docker taking longer than its time limit, or a file that could not be
                 # written, is said on the card too, never left as a crash with no report.
-                report(config, False, f'qBittorrent could not be set up: {exc}', asked_at)
+                # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
+                # stops sending its searches to it all the same.
+                said = '' if vpn else prowlarr_proxy(config, False, log)
+                report(
+                    config, False, f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''), asked_at
+                )
                 log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
                 return 1
+            if vpn:
+                # Set up with the new file: the other kind's, and the OpenVPN login once
+                # WireGuard is used, are bound no more.
+                login = [FACTS['user'], FACTS['password']] if vpn == 'wireguard' else []
+                for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
+                    (folder(data) / name).unlink(missing_ok=True)
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
         said = (
             f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '

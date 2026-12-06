@@ -119,7 +119,11 @@ def docker(args, input_text=None):
         check=False,
     )
     if result.returncode:
-        raise RuntimeError('Local account setup command failed; private output was suppressed')
+        # Docker did not show a container (slow, or one being recreated): no app was asked
+        # anything, so it is said as an app that could not be reached. A command run in an
+        # app (Nextcloud's occ, an unknown user, say) that fails is the app's own answer.
+        failed = RuntimeError if checked[0] == 'compose' else NotRunning
+        raise failed('Local account setup command failed; private output was suppressed')
     return result.stdout + (result.stderr if args and args[0] == 'logs' else '')
 
 
@@ -148,8 +152,9 @@ def check(condition):
 
 class NotRunning(RuntimeError):
     """The app is not running at all: its step did not start it (a download that failed,
-    a port another program holds). Nothing about its login is known, and nothing in the
-    browser can finish it: it is tried again once its app runs."""
+    a port another program holds), or Docker could not show it running. Nothing about its
+    login is known, and nothing in the browser can finish it: it is tried again once its
+    app runs."""
 
 
 class NotAnswering(HTTPFailure):
@@ -317,30 +322,35 @@ def arr(client, entry, config, app):
     else:
         check(current.get('username') == entry['username'])
     verified = client.call(endpoint)
+    # "Basic (Browser Popup)" is the app's other sign-in, chosen in its own first-run box.
+    method = str(verified.get('authenticationMethod', '')).lower()
     check(
         verified.get('username') == entry['username']
-        and str(verified.get('authenticationMethod', '')).lower() == 'forms'
+        and method in ('forms', 'basic')
         and str(verified.get('authenticationRequired', '')).lower() in SIGN_IN_REQUIRED
     )
     # API-key success is not proof of the selected login password. Use a fresh
-    # cookie session without the API key and verify an authenticated page.
+    # session without the API key and verify an authenticated page.
     client.headers.pop('X-Api-Key', None)
     client.jar.clear()
-    try:
-        client.call(
-            '/login',
-            'POST',
-            form={'username': entry['username'], 'password': entry['password'], 'rememberMe': 'false'},
-            raw=True,
-        )
-    except HTTPFailure as exc:
-        if exc.code != 302 or not client.jar:
-            raise
-    check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
-    # The API itself wants the key even with a session cookie (401 without it, since
-    # Sonarr v4), so the cookie is proved on the page the web app loads first: it
-    # carries the API key only for a signed-in session, and sends out to the sign-in
-    # page otherwise.
+    if method == 'basic':
+        login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
+        client.headers['Authorization'] = 'Basic ' + login
+    else:
+        try:
+            client.call(
+                '/login',
+                'POST',
+                form={'username': entry['username'], 'password': entry['password'], 'rememberMe': 'false'},
+                raw=True,
+            )
+        except HTTPFailure as exc:
+            if exc.code != 302 or not client.jar:
+                raise
+        check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
+    # The API itself wants the key even with a session (401 without it, since Sonarr
+    # v4), so the session is proved on the page the web app loads first: it carries the
+    # API key only for a signed-in session, and sends out to the sign-in page otherwise.
     page = client.call('/initialize.json', raw=True)
     try:
         loaded = json.loads(page)
@@ -459,7 +469,9 @@ def seerr(client, entry, jellyfin_entry):
         return SEERR_PASSWORD_OFF
     if not result:
         allowed(entry)
-        check(client.call(SEERR_PUBLIC).get('initialized') is False)
+        # Seerr may be initialized already: its own first-run page, finished by hand, signs
+        # in with Jellyfin and leaves user 1 without a password. The checks below still
+        # prove user 1 has the saved email and no password before one is set.
         check(jellyfin_entry and jellyfin_entry['state'] == 'verified')
         sign_in = {
             'username': jellyfin_entry['username'],
@@ -609,10 +621,12 @@ def door(project, value):
     check(re.fullmatch(CONTAINER_ID, vpn))
     found = json.loads(docker(['inspect', vpn]))
     check(isinstance(found, list) and len(found) == 1)
+    if found[0].get('State', {}).get('Running') is not True:
+        # Restarting: qBittorrent cannot be reached now, which says nothing about its login.
+        raise NotRunning('qBittorrent cannot be reached: the download VPN it runs behind is not running')
     labels = found[0].get('Config', {}).get('Labels', {})
     check(
-        found[0].get('State', {}).get('Running') is True
-        and labels.get('com.docker.compose.project') == 'neko-' + project
+        labels.get('com.docker.compose.project') == 'neko-' + project
         and labels.get('com.docker.compose.service') == VPN['service']
     )
     return found[0]
@@ -649,10 +663,11 @@ def verify_project(config, app, quarantined=False):
     values = json.loads(docker(['inspect', ids[0]]))
     check(isinstance(values, list) and len(values) == 1)
     value = values[0]
+    if value.get('State', {}).get('Running') is not True:
+        raise stopped  # restarting: nothing can be asked of it now
     labels = value.get('Config', {}).get('Labels', {})
     check(
-        value.get('State', {}).get('Running') is True
-        and labels.get('com.docker.compose.project') == 'neko-' + project
+        labels.get('com.docker.compose.project') == 'neko-' + project
         and labels.get('com.docker.compose.service') == service
     )
     expected = (
@@ -872,12 +887,14 @@ def account_step(config, app, client, entry, client_factory, opened):
 
 
 def not_verified(config, app, entry, exc, output, pending):
-    """An account step that failed with `exc`: marked to be set up again, added to
-    `pending`, and said with its reason and what to do."""
-    if not isinstance(exc, NotRunning):
-        # Not for an app that never ran: it refused nothing, and marked "needs setup" the
-        # next run would ask "couldn't sign in ... with the saved credentials" of it.
-        store.update(config, app, state='needs_setup')
+    """An account step that failed with `exc`: added to `pending`, and said with its
+    reason and what to do."""
+    silent = stopped_answering(exc)
+    answered = not (silent or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError)))
+    # Only a login the app answered and refused needs setting up again. An app that never
+    # ran, or did not answer in time, refused nothing: its login keeps the state it had, so
+    # a slow PC never turns a good login into one the next run asks to be typed again.
+    store.update(config, app, state='needs_setup' if answered else entry['state'])
     pending.append(app)
     # The reason, never the password: the checks' own messages name no values.
     # (A reply of another shape, a list where a record was expected, reaches here
@@ -887,11 +904,10 @@ def not_verified(config, app, entry, exc, output, pending):
     # own "not ready" while it restarts) refused nothing either: said as that, and tried
     # again, never "has an account of its own": on a slow drive every app's step can time
     # out, and the person must not be told to re-type a login that is right.
-    silent = stopped_answering(exc)
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
-    advice = what_to_do(app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
+    advice = what_to_do(app, entry, answered=answered)
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')

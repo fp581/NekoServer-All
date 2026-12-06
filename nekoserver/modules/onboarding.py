@@ -294,6 +294,14 @@ BY_HAND = {
             'server. Link Seerr to your media server again (Seerr, Settings), or take Seerr out of media.services too'
         ),
     ),
+    'seerr': (
+        ('jellyfin',),
+        (
+            'Seerr is no longer in media.services: Jellyfin Enhanced and the Streamyfin plugin still send requests '
+            'to it. In Jellyfin (Dashboard, Plugins) switch off Seerr in Jellyfin Enhanced and clear the Seerr '
+            'address in the Streamyfin plugin'
+        ),
+    ),
 }
 
 
@@ -393,7 +401,8 @@ def extras_without_a_terminal(ctx, settings):
         rows += media_libraries.streamyfin_rows(
             client, root, True, settings.get('streamyfin', True), 'seerr' in services
         )
-        return rows + media_libraries.streaming_rows(client, root, True, settings.get('streaming', True))
+        streaming = settings.get('streaming', True)
+        return rows + media_libraries.streaming_rows(client, root, True, streaming, 'prowlarr' in services)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
         return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS]
     finally:
