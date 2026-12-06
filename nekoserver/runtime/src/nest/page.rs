@@ -583,9 +583,16 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             "Choose at most {MOST_FOLDERS} folders"
         )));
     }
+    // A folder chosen before stays chosen while its drive is not connected, so changing
+    // the time or the limit never needs it taken off the list.
+    let saved = client::folders(&read(&place.client_file("settings.json")));
     let mut chosen = vec![];
     for folder in &folders {
-        let path = valid_folder(place, folder.as_str().unwrap_or(""))?;
+        let word = folder.as_str().unwrap_or("");
+        let path = match saved.iter().find(|p| *p == Path::new(word.trim_end_matches('/'))) {
+            Some(kept) => kept.clone(),
+            None => valid_folder(place, word)?,
+        };
         if !chosen.contains(&path) {
             chosen.push(path);
         }
@@ -600,12 +607,6 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             "Choose an upload limit from 0 (no limit) to 10000 Mbps",
         ));
     }
-    let settings = json!({
-        "folders": chosen.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "time": time,
-        "limit_mbps": limit,
-    });
-    write(&place.client_file("settings.json"), &settings)?;
     // The slot's size, when its host made it bigger: only the host can make it so, and
     // nothing at the nest tells this home, so the page says it (the usage and the "full"
     // messages are measured against it).
@@ -620,6 +621,12 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             common::atomic_json(&place.pairing_file(), &invite.to_value())?;
         }
     }
+    let settings = json!({
+        "folders": chosen.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "time": time,
+        "limit_mbps": limit,
+    });
+    write(&place.client_file("settings.json"), &settings)?;
     Ok(ok("Saved."))
 }
 
@@ -871,6 +878,26 @@ mod tests {
         assert!(valid_folder(&p, "/").is_err());
         assert!(valid_folder(&p, &root.join("missing").display().to_string()).is_err());
         assert!(valid_folder(&p, &root.join("nest/private").display().to_string()).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_on_a_drive_that_is_away_never_blocks_the_other_settings() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-settings-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let away = root.join("usb/Photos").display().to_string();
+        write(&p.client_file("settings.json"), &json!({"folders": [away], "time": "02:00"})).unwrap();
+        client_settings(&p, &json!({"folders": [away], "time": "03:00"})).unwrap();
+        let saved = read(&p.client_file("settings.json"));
+        assert_eq!((saved["folders"][0].as_str(), saved["time"].as_str()), (Some(&*away), Some("03:00")));
+        // A new folder that is not there is still refused.
+        let new = root.join("usb/Films").display().to_string();
+        assert!(client_settings(&p, &json!({"folders": [away, new], "time": "03:00"})).is_err());
+        // A slot size that is refused keeps the whole change out.
+        assert!(client_settings(&p, &json!({"folders": [away], "time": "04:00", "quota_gb": 0})).is_err());
+        assert_eq!(read(&p.client_file("settings.json"))["time"], "03:00");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
