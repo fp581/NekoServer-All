@@ -308,6 +308,18 @@ class AtTheStartTests(Jobs):
         self.assertIn('stay on Apps drive', result['message'])
         self.assertIsNone(saved_journal(self.root))
 
+    def test_a_copy_cut_off_on_a_drive_that_is_away_is_named(self):
+        staging = self.root / f'drives/d3/nekoserver-new-photos-{ID}'
+        journal(self.root, 'move', 'copy', {'kind': 'photos', 'to': 'd3'}, staging=str(staging), here='ssd', to='d3')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        storage_jobs.write_state('journal.json', dict(saved, committed=False), self.root / 'state')
+        self.unplug('d3')
+        with mock.patch.object(storage_jobs, 'run'):
+            storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'undone')
+        self.assertIn(f'What was copied so far stays in {staging}', result['message'])
+
     def test_a_delete_whose_drive_is_away_waits_for_it_and_holds_up_nothing(self):
         gone = self.root / f'drives/d3/nekoserver-deleting-photos-{ID}'
         self.files(gone, **{'x.jpg': 'one'})

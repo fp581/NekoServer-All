@@ -2681,7 +2681,9 @@ def without_drive(job, saved, gone):
     here, to = undo.get('here'), undo.get('to')
     if not saved.get('committed'):
         undo_cut_off(job, saved)
-        job.result('undone', f'The power went off during the job. {words} Nothing was changed.', power_cut=True)
+        kept = undo.get('staging') if job.action == 'move' and to in gone else None
+        also = f' What was copied so far stays in {kept}: delete it once the drive is back.' if kept else ''
+        job.result('undone', f'The power went off during the job. {words} Nothing was changed.{also}', power_cut=True)
         job.done()
         return None
     if job.action == 'delete_old':
