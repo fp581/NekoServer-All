@@ -690,6 +690,24 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
             shown = '/mnt/nekoserver-drives/one\n/srv/nekoserver\n/mnt/nekoserver-media\n'
             return mock.Mock(returncode=0, stdout=shown if argv[0] == 'findmnt' else '')
 
+        self.check(run, said)
+        self.assertEqual([argv[0] for argv in ran], ['findmnt', 'findmnt'])
+        self.assertIn('at /mnt/nekoserver-drives/one, /srv/nekoserver', said[-1])
+        self.assertIn('the apps keep running', said[-1])
+
+    def test_a_drive_mounted_inside_it_is_refused_before_anything_stops(self):
+        ran, said = [], []
+
+        def run(argv, **_):
+            ran.append(argv)
+            inside = '/mnt/nekoserver-media\n/mnt/nekoserver-media/library/existing/a\n'
+            return mock.Mock(returncode=0, stdout=inside if '-R' in argv else '/mnt/nekoserver-media\n')
+
+        self.check(run, said)
+        self.assertNotIn('systemctl', [argv[0] for argv in ran])
+        self.assertIn('/mnt/nekoserver-media/library/existing/a', said[-1])
+
+    def check(self, run, said):
         rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
         with (
             mock.patch.object(recovery_wizard, 'drive_rows', return_value=rows),
@@ -700,9 +718,6 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
             mock.patch.object(recovery_wizard, 'repair_blocked', return_value=None),
         ):
             recovery_wizard.checked_drive({}, None, said.append, run, lambda f: False, lambda f: 0)
-        self.assertEqual([argv[0] for argv in ran], ['findmnt'])
-        self.assertIn('also connected at /mnt/nekoserver-drives/one, /srv/nekoserver', said[-1])
-        self.assertIn('the apps keep running', said[-1])
 
 
 class InstallPathTests(unittest.TestCase):
