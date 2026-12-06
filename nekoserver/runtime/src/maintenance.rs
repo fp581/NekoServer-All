@@ -6018,7 +6018,7 @@ fn cut_off_reason(phase: Option<&str>) -> String {
         None => "before it took the snapshot",
     };
     format!(
-        "The run was cut off (a power cut or a restart) {when}. The apps were started again with their versions from before the run; it is tried again at its next time"
+        "The run was cut off (a power cut or a restart) {when}. The apps it had stopped were started again as they were before it stopped them (apps it had already updated keep their new versions); it is tried again at its next time"
     )
 }
 /// The update was installed (the journal says so): finishing it never rolls back.
@@ -8525,6 +8525,10 @@ pub(crate) mod tests {
         assert!(cut_off_reason(None).contains("before it took the snapshot"));
         assert!(cut_off_reason(Some("odd")).contains("restart) part-way"));
         assert!(cut_off_reason(Some("updating")).contains("it is tried again at its next time"));
+        // Never that every app runs its old version: those updated earlier that night keep
+        // the new one.
+        assert!(!cut_off_reason(None).contains("versions from before the run"));
+        assert!(cut_off_reason(None).contains("already updated keep their new versions"));
     }
     /// A failed run is tried again the next night, three nights running, then left to
     /// next month: the count carries over through the report of the failed run only
