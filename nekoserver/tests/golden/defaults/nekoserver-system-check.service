@@ -5,6 +5,6 @@ After=docker.service
 Requires=docker.service
 [Service]
 Type=oneshot
-UMask=0077
+UMask=0022
 TimeoutStartSec=30min
 ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.6/nekoserver-runtime system-check --config /etc/nekoserver-backups/maintenance.json

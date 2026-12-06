@@ -1,7 +1,8 @@
 //! What the Updates page's System tab shows: the Linux package updates waiting, whether
-//! the computer needs a restart, and the system's release. Read-only: it never installs,
-//! removes or refreshes a package (installing them is the update nights' job,
-//! system_update.rs; see MONTHLY-MAINTENANCE.md, "System updates").
+//! the computer needs a restart, and the system's release. It never installs or removes
+//! a package (installing them is the update nights' job, system_update.rs; see
+//! MONTHLY-MAINTENANCE.md, "System updates"); it only refreshes the package lists first
+//! where the query reads the lists kept (Debian, Ubuntu and openSUSE).
 //!
 //! `system-check --config /etc/nekoserver-backups/maintenance.json` is what
 //! nekoserver-system-check.timer runs daily. The answer is written to
@@ -233,6 +234,35 @@ struct Query<T> {
     good: &'static [i32],
     read: fn(&str) -> T,
     missing: Option<&'static str>,
+}
+
+/// Per family: the refresh of the package lists the update query reads. dnf and
+/// checkupdates download fresh lists themselves; apt and zypper read the lists kept,
+/// which nothing else refreshes when the update nights' system updates are off.
+fn lists_refresh(family: &str) -> Option<&'static [&'static str]> {
+    match family {
+        "debian" => Some(&["apt-get", "-q", "update"]),
+        "suse" => Some(&["zypper", "--non-interactive", "refresh"]),
+        _ => None,
+    }
+}
+
+/// Why the package lists could not be refreshed, or None when they were (or need not be).
+fn not_refreshed(family: &str, call: Call) -> Option<String> {
+    let argv = lists_refresh(family)?;
+    let (code, said) = call(argv, QUERY_TIMEOUT);
+    let failed = if code == 0 {
+        system_update::fetch_failure(&said)?
+    } else {
+        format!(
+            "{} {} ended with exit code {code}",
+            argv[0],
+            argv[argv.len() - 1]
+        )
+    };
+    Some(format!(
+        "The package lists could not be refreshed, so the updates waiting are not known ({failed})"
+    ))
 }
 
 /// Per family: the query of the updates waiting. Never an install, a removal or a refresh.
@@ -597,7 +627,11 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
         return result;
     };
     let family = family.unwrap_or_default();
-    let (found, why) = match pending(&query, call) {
+    let refreshed = match not_refreshed(family, call) {
+        Some(why) => Err(why),
+        None => pending(&query, call),
+    };
+    let (found, why) = match refreshed {
         Ok(mut found) => {
             if matches!(family, "fedora" | "rhel") {
                 dnf_installed(&mut found, call);
@@ -871,6 +905,61 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             .contains("security patches, not the packages"));
         // Debian says it in the list itself: no extra query, no note.
         assert!(security_query("debian").is_none());
+    }
+
+    #[test]
+    fn updates_are_never_read_from_lists_that_were_not_refreshed() {
+        // Debian: the lists are refreshed before the simulation reads them.
+        let asked = std::cell::RefCell::new(vec![]);
+        let apt = |argv: &[&str], _: u64| {
+            asked.borrow_mut().push(argv.join(" "));
+            match argv {
+                ["apt-get", "-q", "update"] => (
+                    0,
+                    "Hit:1 http://deb.debian.org/debian bookworm InRelease\n".to_string(),
+                ),
+                ["apt-get", "-s", ..] => (0, String::new()),
+                _ => (MISSING, String::new()),
+            }
+        };
+        let found = status(&os("debian"), &apt, &no_kernels(), 0.0);
+        assert_eq!(found["count"], 0);
+        assert!(
+            asked.borrow()[0] == "apt-get -q update",
+            "{:?}",
+            asked.borrow()
+        );
+        // A list that did not download (apt-get still ends with 0): not "none waiting".
+        let offline = |argv: &[&str], _: u64| {
+            match argv {
+            ["apt-get", "-q", "update"] => (
+                0,
+                "Err:1 http://deb.debian.org/debian bookworm InRelease\n  Temporary failure resolving 'deb.debian.org'\n".to_string(),
+            ),
+            ["apt-get", "-s", ..] => (0, String::new()),
+            _ => (MISSING, String::new()),
+        }
+        };
+        let found = status(&os("debian"), &offline, &no_kernels(), 0.0);
+        assert!(found["count"].is_null(), "{found}");
+        assert!(found["note"]
+            .as_str()
+            .unwrap()
+            .contains("could not be refreshed"));
+        // openSUSE: a refresh that failed.
+        let zypper = |argv: &[&str], _: u64| match argv {
+            ["zypper", "--non-interactive", "refresh"] => (4, String::new()),
+            ["zypper", ..] => (0, String::new()),
+            _ => (MISSING, String::new()),
+        };
+        let found = status(&os("suse"), &zypper, &no_kernels(), 0.0);
+        assert!(found["count"].is_null(), "{found}");
+        assert!(found["note"]
+            .as_str()
+            .unwrap()
+            .contains("zypper refresh ended with exit code 4"));
+        // dnf and checkupdates download fresh lists themselves.
+        assert!(lists_refresh("fedora").is_none() && lists_refresh("arch").is_none());
     }
 
     #[test]
