@@ -2773,9 +2773,15 @@ def finish_cut_move(job, saved):
         saved = read_state(JOURNAL, job.state)
     if saved.get('phase') == 'unswitch':
         unswitch(job, kind, here, saved['undo'].get('stopped'), saved['undo'].get('why', ''))
-    stopped = migrate.stop_writers(
-        out=job.out, note=lambda units: job.journal('start', True, stopped=units), own=left_alone()
-    )
+    # What an earlier attempt stopped is kept with what this one stops: a finish that
+    # failed after stopping the apps leaves them stopped, and "Try again" must start them.
+    earlier = job.undo().get('stopped') or []
+
+    def note(units):
+        job.journal('start', True, stopped=list(dict.fromkeys([*earlier, *units])))
+
+    stopped = migrate.stop_writers(out=job.out, note=note, own=left_alone())
+    stopped = list(dict.fromkeys([*earlier, *stopped]))
     if not away(job.config, here):
         news = paths(job.config, kind, saved['undo']['to'])
         for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
@@ -2825,7 +2831,10 @@ def finish_held(job, saved):
         job.done()
         return 0 if state == 'done' else 1
     except Exception as error:  # noqa: BLE001
-        job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
+        # The apps it stopped stay stopped: started on the new place now, what they wrote
+        # there would be deleted by the copy "Try again" makes from the old place.
+        held = '. The apps it stopped stay stopped until it is finished' if job.undo().get('stopped') else ''
+        job.result('failed', f'Finishing the job at the start stopped: {error}{held}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
     looked_again(job)

@@ -461,6 +461,34 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('resumed', True))
 
+    def test_a_finish_that_fails_with_the_apps_stopped_starts_them_at_try_again(self):
+        """The finish stops the apps, then its copy fails: they stay stopped (said), and
+        "Try again", with nothing running by then, still starts them and finishes."""
+        self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
+        self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        self.committed('move', kind='photos', to='media')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        saved['undo'].update(here='ssd', to='media')
+        storage_jobs.write_state('journal.json', saved, self.root / 'state')
+        running = [UNIT]
+
+        def stop_writers(out=print, note=None, own=()):
+            stopped, running[:] = list(running), []
+            note(stopped)
+            return stopped
+
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
+        ):
+            self.assertEqual(self.finish(), 1)
+        self.assertEqual(self.started, [])
+        self.assertIn('The apps it stopped stay stopped until it is finished', last_result(self.root)['message'])
+        with mock.patch.object(migrate, 'stop_writers', stop_writers):
+            self.assertEqual(self.run_job('retry'), 0)
+        self.assertIn([UNIT], self.started)
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
+
     def test_the_finish_copies_with_the_last_copys_care(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
