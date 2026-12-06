@@ -197,8 +197,15 @@ def targets(config, drive, rows=None, used=None, inventory=None):
         from modules.storage import inventory_now
 
         rows, inventory = lsblk(), inventory_now()
-    mount_key = DRIVES[drive][0]
-    need = int((used if used is not None else used_bytes(mount_path(config[mount_key]))) * MARGIN)
+    from modules import storage
+    from storage_jobs import du
+
+    folder = mount_path(config[DRIVES[drive][0]])
+    if used is None:
+        # A role kept as a folder of the system disk holds that folder, not the whole disk.
+        kept = storage.system_folder(config.get('storage', {}).get(drive), drive)
+        used = du([folder]) if kept else used_bytes(folder)
+    need = int(used * MARGIN)
     taken = set().union(
         *(disk_of(rows, config['storage'][k]['uuid']) for k in DRIVES if config.get('storage', {}).get(k))
     )
