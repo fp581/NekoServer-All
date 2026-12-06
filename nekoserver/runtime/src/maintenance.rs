@@ -203,17 +203,8 @@ fn space_needed(app: u64, media: u64, images: u64, audit: bool) -> (u64, u64) {
 }
 /// (free, size) bytes of the drive holding `path`.
 fn drive_space(path: &Path) -> Result<(u64, u64)> {
-    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| Error::new("Invalid path"))?;
-    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(name.as_ptr(), s.as_mut_ptr()) } != 0 {
-        return Err(Error::new("Cannot check free space"));
-    }
-    let s = unsafe { s.assume_init() };
-    Ok((
-        s.f_bavail.saturating_mul(s.f_frsize),
-        s.f_blocks.saturating_mul(s.f_frsize),
-    ))
+    let (size, free) = common::room(path).map_err(|_| Error::new("Cannot check free space"))?;
+    Ok((free, size))
 }
 /// The space the run keeps free on a drive of `size` bytes: `maintenance.minimum_free_gb`
 /// (room for the apps' files to keep growing after the update), but at most a fifth of
@@ -3663,11 +3654,7 @@ fn remove_update_run(
 ) -> Result<()> {
     remove_run(&folder.join(run))?;
     removed.push(json!(run));
-    for copy in failed_copies(data, run)? {
-        fs::remove_dir_all(common::safe(&copy)?)?;
-        removed.push(json!({"run": run, "drive": "ssd", "failed_update": copy}));
-    }
-    Ok(())
+    remove_failed_copies(data, run, removed)
 }
 /// An update that does not fit: the unfinished update snapshots of `app` (its updates
 /// that were undone) are removed, oldest first, until it fits, with their copies on the

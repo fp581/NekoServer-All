@@ -215,6 +215,14 @@ pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many
     let words = if n == N::from(1) { one } else { many };
     format!("{n} {words}")
 }
+/// The first `n` of `items` joined with ", ", and " and M more" for the rest.
+pub fn first_few(items: &[String], n: usize) -> String {
+    let mut shown = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
+    if items.len() > n {
+        shown += &format!(" and {} more", items.len() - n);
+    }
+    shown
+}
 /// `result`, with a later failure (unmounting, writing the report) added after its own
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
@@ -906,16 +914,26 @@ pub(crate) fn shut_down(look: &std::io::Result<fs::Metadata>) -> bool {
     look.as_ref()
         .is_err_and(|e| e.raw_os_error() == Some(libc::EIO))
 }
-/// Bytes free for this program on the filesystem holding `path`.
-pub fn free_bytes(path: &Path) -> Result<u128> {
+/// (total, free) bytes of the filesystem holding `path`; free is what this program
+/// may use.
+pub fn room(path: &Path) -> Result<(u64, u64)> {
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
     if unsafe { libc::statvfs(c.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: statvfs returned 0, so it filled the buffer.
     let stat = unsafe { stat.assume_init() };
-    Ok(stat.f_bavail as u128 * stat.f_frsize as u128)
+    let unit = stat.f_frsize.max(1);
+    Ok((
+        stat.f_blocks.saturating_mul(unit),
+        stat.f_bavail.saturating_mul(unit),
+    ))
+}
+/// Bytes free for this program on the filesystem holding `path`.
+pub fn free_bytes(path: &Path) -> Result<u128> {
+    Ok(room(path)?.1 as u128)
 }
 pub fn file(path: &Path) -> Result<File> {
     safe(path)?;
@@ -1942,6 +1960,41 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod first_few_tests {
+    use super::first_few;
+
+    /// The "a, b and 3 more" wording of backups, the host snapshot and the card checks.
+    #[test]
+    fn first_few_names_some_and_counts_the_rest() {
+        let names = |n: usize| (1..=n).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        assert_eq!(first_few(&[], 3), "");
+        assert_eq!(first_few(&names(1), 3), "f1");
+        assert_eq!(first_few(&names(3), 3), "f1, f2, f3");
+        assert_eq!(first_few(&names(5), 3), "f1, f2, f3 and 2 more");
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::{free_bytes, room};
+    use std::path::Path;
+
+    /// The one free-space reader (the nest's slots, the update run, backups): a real
+    /// folder gives its drive's figures, a missing or impossible path an error.
+    #[test]
+    fn room_reads_the_drive_and_refuses_a_bad_path() {
+        let here = std::env::temp_dir();
+        let (total, free) = room(&here).unwrap();
+        assert!(total > 0 && free <= total, "{total} {free}");
+        // Other programs write meanwhile: the second look need not match to the byte.
+        assert!(free_bytes(&here).unwrap() <= total as u128);
+        assert!(room(Path::new("/nonexistent/neko-room")).is_err());
+        assert!(free_bytes(Path::new("/nonexistent/neko-room")).is_err());
+        assert!(room(Path::new("bad\0path")).is_err());
+    }
+}
+
 #[cfg(test)]
 mod media_answer_tests {
     use super::{immich_wanted, media_group, media_services};

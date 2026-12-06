@@ -56,7 +56,8 @@ extern "C" fn on_stop(_: libc::c_int) {
 /// Short coded answers, shown by the page like the server's other errors.
 /// The longest request line the control service reads.
 pub(crate) const REQUEST_LINE: u64 = 128 * 1024;
-fn refuse(code: &str, message: &str) -> Value {
+/// A refusal the page shows like the server's other errors: `code` and its sentence.
+pub(crate) fn refuse(code: &str, message: &str) -> Value {
     json!({"ok": false, "error": code, "message": message})
 }
 /// A refusal with the code's own standard sentence.
@@ -65,7 +66,9 @@ fn coded(code: &str) -> Value {
 }
 
 /* ---------- PIN ---------- */
-pub(crate) fn random_hex(bytes: usize) -> Result<String> {
+/// `bytes` random bytes from the kernel, as lowercase hex. The system's own error is
+/// returned as it is, so a caller that words it itself (Ask Neko) keeps its sentence.
+pub(crate) fn random_hex(bytes: usize) -> std::io::Result<String> {
     let mut buf = vec![0u8; bytes];
     fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
     use std::fmt::Write as _;
@@ -611,16 +614,17 @@ pub struct Lighting {
     pending: bool,
     /// OpenRGB's devices with their lasting names, asked for at most every few seconds.
     devices: Option<(Instant, Vec<(String, openrgb::Device)>)>,
-    openrgb: openrgb::Address,
+    /// The Unix socket that leads to OpenRGB.
+    openrgb: PathBuf,
     config: PathBuf,
 }
 impl Lighting {
-    pub fn new(chosen: Value, openrgb: impl Into<openrgb::Address>, config: PathBuf) -> Self {
+    pub fn new(chosen: Value, openrgb: PathBuf, config: PathBuf) -> Self {
         Lighting {
             chosen,
             pending: true,
             devices: None,
-            openrgb: openrgb.into(),
+            openrgb,
             config,
         }
     }
@@ -628,7 +632,7 @@ impl Lighting {
         common::atomic_json(&self.config.join("lights.json"), &self.chosen)
     }
     fn ask(&self) -> std::io::Result<(openrgb::Client, Vec<(String, openrgb::Device)>)> {
-        let mut client = openrgb::Client::connect(self.openrgb.clone())?;
+        let mut client = openrgb::Client::connect(&self.openrgb)?;
         let devices = client.devices()?;
         let named = openrgb::identities(&devices)
             .into_iter()
@@ -1099,6 +1103,8 @@ pub struct Options {
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
 }
+/// The tests' starting point; the control service builds its Options in full.
+#[cfg(test)]
 impl Default for Options {
     fn default() -> Self {
         Options {
@@ -2569,13 +2575,13 @@ mod tests {
         assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
-    fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
+    fn service(board: &fans::tests::Board, pin: Option<&str>, openrgb: &Path) -> Arc<Service> {
         let config = board.0.join("config");
         let run_dir = board.0.join("run");
         fs::create_dir_all(&config).unwrap();
         fs::create_dir_all(&run_dir).unwrap();
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
-        let mut lights = Lighting::new(json!({}), port, config.clone());
+        let mut lights = Lighting::new(json!({}), openrgb.to_path_buf(), config.clone());
         lights.pending = false;
         Service::new(
             Fans::new(controller, config, run_dir),
@@ -2798,7 +2804,7 @@ mod tests {
     #[test]
     fn an_approved_update_goes_on_only_with_the_signature_the_card_showed() {
         let board = fans::tests::Board::new("ask-approve");
-        let s = service(&board, Some("4321"), 1);
+        let s = service(&board, Some("4321"), &openrgb::tests::nowhere());
         let config = board.0.join("no-settings.json");
         let (shown, newer) = ("a".repeat(16), "b".repeat(16));
         let waiting = |sig: &str| assist::Repair {
@@ -2919,11 +2925,11 @@ mod tests {
     fn adding_an_app_needs_the_pin_even_on_the_server() {
         let board = fans::tests::Board::new("add-pin");
         let add = json!({"op": "app_add", "item": "media_music", "local": true});
-        let none = service(&board, None, 1);
+        let none = service(&board, None, &openrgb::tests::nowhere());
         let refused = answer(&none, &add);
         assert_eq!(refused["error"], "E43");
         assert!(refused["message"].as_str().unwrap().contains("need a PIN"));
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         assert_eq!(answer(&s, &add)["error"], "E43");
         let token = answer(&s, &json!({"op": "unlock", "pin": "2468"}))["token"].clone();
         let mut unlocked = add.clone();
@@ -2945,14 +2951,14 @@ mod tests {
         let restart = json!({"op": "app_restart", "app": "jellyfin", "local": true});
         let close = json!({"op": "desktop_force", "pid": 4242, "start": 1, "local": true});
         // No PIN chosen: app controls are off everywhere, and the page says why.
-        let none = service(&board, None, 1);
+        let none = service(&board, None, &openrgb::tests::nowhere());
         for request in [&restart, &close] {
             let refused = answer(&none, request);
             assert_eq!(refused["error"], "E43");
             assert!(refused["message"].as_str().unwrap().contains("need a PIN"));
         }
         // A PIN chosen: being on the server itself is not enough (fans and lights are).
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         for request in [&restart, &close] {
             assert_eq!(answer(&s, request)["error"], "E43", "{request}");
         }
@@ -3052,7 +3058,7 @@ mod tests {
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
         let s = Service::with(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(Some(pin_record("2468", "salt"))),
             false,
             Options {
@@ -3137,7 +3143,7 @@ mod tests {
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
         let s = Service::with(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(Some(pin_record("2468", "salt"))),
             false,
             Options {
@@ -3193,7 +3199,7 @@ mod tests {
             "cards_take_back",
             "cards_check",
         ];
-        let none = service(&board, None, 1);
+        let none = service(&board, None, &openrgb::tests::nowhere());
         for op in ops {
             let refused = answer(&none, &json!({"op": op, "local": true}));
             assert_eq!(refused["error"], "E43");
@@ -3202,7 +3208,7 @@ mod tests {
                 .unwrap()
                 .contains("Backup cards page needs a PIN"));
         }
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         for op in ops {
             assert_eq!(
                 answer(&s, &json!({"op": op, "local": true}))["error"],
@@ -3239,7 +3245,7 @@ mod tests {
         let output = controller.inventory.outputs[0].id.clone();
         let s = Service::with(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(None),
             false,
             Options {
@@ -3268,7 +3274,7 @@ mod tests {
     #[test]
     fn changes_need_the_server_itself_or_the_pin() {
         let board = fans::tests::Board::new("gate");
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         let change = |extra: Value| {
             let mut r =
@@ -3340,7 +3346,7 @@ mod tests {
     #[test]
     fn a_crashed_service_still_hands_fans_back() {
         let board = fans::tests::Board::new("restore");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 1);
         answer(
             &s,
@@ -3392,7 +3398,7 @@ mod tests {
     #[test]
     fn stopping_waits_for_detection_to_hand_fans_back() {
         let board = fans::tests::Board::new("detect-stop");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         assert_eq!(
             answer(&s, &json!({"op": "detect", "local": true}))["ok"],
             true
@@ -3429,7 +3435,7 @@ mod tests {
         // limit, or the test fails at random on a busy CI machine.
         let (port, _) = openrgb::tests::fake_server(vec![body], Duration::from_millis(2000));
         let board = fans::tests::Board::new("slow-rgb");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         let output = first_output(&s, 0);
         let busy = s.clone();
         let slow = thread::spawn(move || {
@@ -3471,7 +3477,7 @@ mod tests {
         ];
         let (port, seen) = openrgb::tests::fake_server(devices, Duration::ZERO);
         let board = fans::tests::Board::new("twins");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         s.lights.lock().unwrap().chosen =
             json!({"Vengeance · Desk strip · I2C: address 0x58": {"color": "#00ff00"}});
         let status = answer(&s, &json!({"op": "status"}));
@@ -3538,7 +3544,7 @@ mod tests {
     fn detection_needs_a_temperature_it_can_read() {
         let board = fans::tests::Board::new("detect-blind");
         fs::remove_file(board.hwmon().join("hwmon1/temp1_input")).unwrap();
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let r = answer(&s, &json!({"op": "detect", "local": true}));
         assert_eq!(r["error"], "E42");
         assert!(r["message"].as_str().unwrap().contains("temperature"));
@@ -3549,7 +3555,7 @@ mod tests {
     #[test]
     fn detection_stops_when_a_temperature_stops_reading() {
         let board = fans::tests::Board::new("detect-lost");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         assert_eq!(
             answer(&s, &json!({"op": "detect", "local": true}))["ok"],
             true
@@ -3587,7 +3593,7 @@ mod tests {
     #[test]
     fn a_change_that_cant_be_saved_is_refused() {
         let board = fans::tests::Board::new("readonly");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         // The settings folder is gone (a full or broken disk behaves the same).
         fs::remove_dir_all(board.0.join("config")).unwrap();
@@ -3619,7 +3625,7 @@ mod tests {
     #[test]
     fn a_fan_that_wont_go_back_is_kept_and_retried() {
         let board = fans::tests::Board::new("stuck");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         let set = |mode: Value| {
             answer(
@@ -3684,7 +3690,7 @@ mod tests {
     #[test]
     fn detection_wont_start_while_a_fan_isnt_back() {
         let board = fans::tests::Board::new("detect-stuck");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         answer(
             &s,
@@ -3706,7 +3712,7 @@ mod tests {
     #[test]
     fn detection_keeps_its_journal_until_the_records_are_moved() {
         let board = fans::tests::Board::new("detect-move");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let run = board.0.join("run");
         assert_eq!(
             answer(&s, &json!({"op": "detect", "local": true}))["ok"],
@@ -3730,16 +3736,16 @@ mod tests {
         let strip = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
         let (port, seen) = openrgb::tests::fake_server(vec![strip.clone()], Duration::ZERO);
         let board = fans::tests::Board::new("late-light");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         let mut l = s.lights.lock().unwrap();
         let hub = openrgb::tests::device_at("Fan hub", "HID: hub", &[("Direct", 0)], 2, false);
         let (both, _) = openrgb::tests::fake_server(vec![strip, hub], Duration::ZERO);
-        l.openrgb = both.into();
+        l.openrgb = both.clone();
         let hub_key = l.status()["devices"][1]["key"]
             .as_str()
             .unwrap()
             .to_string();
-        l.openrgb = port.into();
+        l.openrgb = port;
         l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, hub_key.clone(): {"color": "#00ff00"}});
         assert!(
             l.apply(None).is_ok(),
@@ -3748,7 +3754,7 @@ mod tests {
         assert!(l.apply(Some("Strip · Desk strip · HID")).is_ok());
         assert!(l.apply(Some(&hub_key)).is_err(), "a change to it waits");
         l.pending = false;
-        l.openrgb = both.into();
+        l.openrgb = both;
         l.devices = None;
         l.devices();
         assert!(l.pending, "the fan hub came back without its lighting");
@@ -3770,7 +3776,7 @@ mod tests {
         let (port, _) =
             openrgb::tests::fake_server(vec![keyboard("HID: /dev/hidraw5")], Duration::ZERO);
         let board = fans::tests::Board::new("hidraw");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         s.lights.lock().unwrap().chosen =
             json!({"Keyboard · Desk strip · serial KB7731A": {"color": "#123456"}});
         let status = answer(&s, &json!({"op": "status"}));
@@ -3780,7 +3786,7 @@ mod tests {
         // After a restart the same keyboard is /dev/hidraw2: same name, same colour.
         let (port, _) =
             openrgb::tests::fake_server(vec![keyboard("HID: /dev/hidraw2")], Duration::ZERO);
-        s.lights.lock().unwrap().openrgb = port.into();
+        s.lights.lock().unwrap().openrgb = port;
         s.lights.lock().unwrap().devices = None;
         let status = answer(&s, &json!({"op": "status"}));
         assert_eq!(status["lights"]["devices"][0]["chosen"]["color"], "#123456");
@@ -3945,7 +3951,7 @@ mod tests {
         let body =
             openrgb::tests::device_bytes("Strip", &[("Direct", 0), ("Breathing", 1)], 2, false);
         let (port, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
-        let mut client = openrgb::Client::connect(port).unwrap();
+        let mut client = openrgb::Client::connect(&port).unwrap();
         let devices = client.devices().unwrap();
         apply_light(
             &mut client,
@@ -4255,7 +4261,7 @@ mod tests {
     #[test]
     fn a_curve_needs_a_temperature_the_board_has() {
         let board = fans::tests::Board::new("curve-sensor");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         let sensor = s.fans.lock().unwrap().controller.inventory.temps[0]
             .id
@@ -4279,7 +4285,7 @@ mod tests {
     #[test]
     fn fan_groups_share_one_setting_and_are_kept() {
         let board = fans::tests::Board::new("groups");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let (a, b) = (first_output(&s, 0), first_output(&s, 1));
         let ask = |request: Value| {
             let mut r = request;
@@ -4357,7 +4363,7 @@ mod tests {
     #[test]
     fn fans_can_be_named_and_unnamed() {
         let board = fans::tests::Board::new("fan-names");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let fan = s.fans.lock().unwrap().controller.inventory.fans[0]
             .id
             .clone();
@@ -4508,7 +4514,7 @@ mod review_rgb_extra_tests {
         lighting.apply(None).unwrap();
         lighting.pending = false;
         let (port2, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
-        lighting.openrgb = port2.into();
+        lighting.openrgb = port2;
         lighting.devices = None;
         let status = lighting.status();
         assert_eq!(status["devices"][0]["chosen"]["color"], "#00ff00");
@@ -4560,7 +4566,7 @@ mod review_tests {
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
         let s = Service::new(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(None),
             false,
         );

@@ -1164,19 +1164,6 @@ fn asks() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, As
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A random id for an ask: 32 hex characters from the kernel's random numbers.
-fn new_id() -> std::result::Result<String, String> {
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|e| format!("no random numbers ({e})"))?;
-    use std::fmt::Write as _;
-    Ok(bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    }))
-}
-
 /// Start answering in the background (the turn is held until the answer has ended) and
 /// return the ask's id. `owner` is who may read it.
 #[allow(clippy::too_many_arguments)]
@@ -1190,7 +1177,8 @@ pub fn begin(
     repairs: Vec<(String, String)>,
     limits: Limits,
 ) -> std::result::Result<String, String> {
-    let id = new_id()?;
+    // A random id: 32 hex characters from the kernel's random numbers.
+    let id = crate::control::random_hex(16).map_err(|e| format!("no random numbers ({e})"))?;
     {
         let mut all = asks();
         all.retain(|_, a| a.ended.is_none_or(|t| t.elapsed() < KEEP_AFTER));

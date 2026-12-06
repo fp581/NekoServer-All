@@ -290,14 +290,6 @@ fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
         )
     })
 }
-/// This PC's connections and their addresses (`ip -j address show up`).
-fn interfaces() -> Result<Value> {
-    let (code, text) = common::command(&["ip", "-j", "address", "show", "up"], 10)?;
-    if code != 0 {
-        return Err(Error::new("LAN inspection failed"));
-    }
-    Ok(serde_json::from_str(&text)?)
-}
 /// How often the start check looks again for the home-network address.
 const LAN_POLL: Duration = Duration::from_secs(5);
 /// How long it waits for it (shared.json gateway_start; the unit allows that long).
@@ -344,7 +336,12 @@ pub fn run(a: &Args, gateway: bool) -> Result<()> {
         return Err(Error::new(&reason));
     }
     if gateway {
-        wait_for_lan(&cfg, lan_wait(), interfaces, std::thread::sleep)?;
+        wait_for_lan(
+            &cfg,
+            lan_wait(),
+            crate::home_address::interfaces,
+            std::thread::sleep,
+        )?;
     } else {
         copies(&cfg)?;
     }

@@ -499,16 +499,9 @@ fn unchanged_while_copied(files: &[Value], missing: &[String], selected: &[Sourc
             .filter(|m| !(missing.contains(m) && after_missing.contains(m)))
             .cloned(),
     );
-    let shown = changed
-        .iter()
-        .take(3)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = changed.len().saturating_sub(3);
     Err(Error::new(&format!(
-        "Host inventory changed during snapshot: {shown}{} changed while it was copied, so this run is not kept; the next one tries again",
-        if more > 0 { format!(" and {more} more") } else { String::new() }
+        "Host inventory changed during snapshot: {} changed while it was copied, so this run is not kept; the next one tries again",
+        common::first_few(&changed, 3)
     )))
 }
 /// The HDD's folder of settings backups: root's own and private, without the half-made

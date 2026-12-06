@@ -2733,7 +2733,7 @@ function cardsInside(inside, total) {
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
-function cardsSummary(set, now = Date.now() / 1000) {
+function cardsSummary(set) {
   const cards = list(set.cards);
   if (!cards.length) {
     return ['No card is set up yet. Plug in an empty SD card or USB stick and choose it on the Backup cards page.'];
@@ -10575,20 +10575,6 @@ function renderDrives() {
  * with the tick its last add had); `asked` is the reading an
  * add was started on, so its buttons stay off until a reading shows it at work. */
 const ADD = { choices: {}, asked: null };
-/* The only parts an Add or Try again button is ever offered for: the ones the control
- * service starts an add for (shared.json add_apps.items). Every other part has its own
- * way: a terminal at the server, or a card on Your apps. */
-const ADD_ITEMS = new Set([
-  'media_photos',
-  'media_movies',
-  'movies_downloads',
-  'media_music',
-  'music_downloads',
-  'nextcloud',
-  'tv',
-  'family_nest',
-  'backup_cards'
-]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Needs you'],
@@ -10615,7 +10601,10 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
   let action = null;
-  const added = ADD_ITEMS.has(text(item.id)) && text(item.way) === 'add';
+  // Only the parts the control service adds come with way "add" (shared.json
+  // add_apps.items; the collector gives every other part its own way): only they get an
+  // Add or Try again button.
+  const added = text(item.way) === 'add';
   const add = (words, again = false) =>
     added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };

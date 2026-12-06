@@ -238,12 +238,7 @@ def healthy_status(now):
                     'unverified': 0,
                 },
             ],
-            'recovery': {
-                'status': 'pass',
-                'checkpoint': True,
-                'reason': None,
-                'latest_rehearsal': {'at': now - 6 * day, 'status': 'pass'},
-            },
+            'recovery': {'latest_rehearsal': {'at': now - 6 * day}},
             'heartbeat': {
                 'status': 'pass',
                 'last_attempt': now - 240,

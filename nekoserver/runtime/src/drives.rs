@@ -224,7 +224,6 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
             "drive_words": drive.as_deref().and_then(drive_words),
             "drive": drive,
             "array": array,
-            "mounted_at": mounts.iter().find(|m| m.starts_with('/')),
             "fstype": shown.and_then(|n| text(&n["fstype"])),
             "label": shown.and_then(|n| text(&n["label"])),
             "used_bytes": sum("fsused"),

@@ -289,8 +289,9 @@ fn default_route() -> Option<String> {
         .find_map(|r| r["dev"].as_str().map(str::to_string))
 }
 
-/// This PC's connections and their addresses.
-fn interfaces() -> Result<Value> {
+/// This PC's connections and their addresses (`ip -j address show up`); the start check
+/// (startup.rs) reads them too.
+pub(crate) fn interfaces() -> Result<Value> {
     let (code, text) = common::command(&["ip", "-j", "address", "show", "up"], 10)?;
     if code != 0 {
         return Err(Error::new("LAN inspection failed"));
