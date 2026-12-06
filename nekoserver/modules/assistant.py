@@ -196,6 +196,8 @@ def need_pin(ctx, ask=None):
     chosen = dashboard.choose_pin(binary, ctx.log, ask) if ask else dashboard.choose_pin(binary, ctx.log)
     if not chosen:
         raise NotHere(NO_PIN)
+    # The control service reads the PIN when it starts, and the dashboard step started it.
+    dashboard.restart_control(ctx.log)
 
 
 def dashboard_step():

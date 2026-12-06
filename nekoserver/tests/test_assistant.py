@@ -185,7 +185,9 @@ class PinTests(unittest.TestCase):
         program = Path(tmp) / 'nekoserver-runtime'
         if binary:
             program.write_text('')
-        dashboard = SimpleNamespace(runtime_binary=lambda: program, choose_pin=mock.Mock(return_value=False))
+        dashboard = SimpleNamespace(
+            runtime_binary=lambda: program, choose_pin=mock.Mock(return_value=False), restart_control=mock.Mock()
+        )
         for p in (
             mock.patch.object(assistant, 'PIN_FILE', pin_file),
             mock.patch.object(assistant, 'dashboard_step', return_value=dashboard),
@@ -210,8 +212,11 @@ class PinTests(unittest.TestCase):
                 assistant.need_pin(ctx)
             dashboard.choose_pin.assert_called_once()
             self.assertIn('needs a dashboard PIN', str(said.exception))
+            dashboard.restart_control.assert_not_called()
             dashboard.choose_pin.return_value = True
             assistant.need_pin(context({}))  # a PIN chosen there: on with the install
+            # The control service, started without a PIN, starts again to read it.
+            dashboard.restart_control.assert_called_once()
 
     def test_unattended_or_without_the_dashboard_it_is_said(self):
         with tempfile.TemporaryDirectory() as tmp:
