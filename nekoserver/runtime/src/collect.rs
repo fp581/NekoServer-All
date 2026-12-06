@@ -3229,7 +3229,12 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
-        if !failed && !stale {
+        // Paired a day ago and nothing backed up since: no folders chosen, or none worked.
+        let none_yet = last.is_none()
+            && nest["paired_at"]
+                .as_f64()
+                .is_some_and(|at| now as f64 - at > 86_400.0);
+        if !failed && !stale && !none_yet {
             continue;
         }
         let title = match (failed, last) {
@@ -3238,7 +3243,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 "No backup to {who} for {} days",
                 now.saturating_sub(at) / 86_400
             ),
-            (false, None) => continue,
+            (false, None) => format!("Nothing is backed up to {who} yet"),
         };
         out.add(
             format!(
@@ -3251,6 +3256,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             title,
             &match text(&nest["message"]) {
+                _ if nest["no_folders"] == true => {
+                    "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
+                }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
                 said => format!("{said} The Family Nest page has Test the connection."),
             },
@@ -4222,8 +4230,11 @@ pub fn run(a: &Args) -> Result<()> {
                         let one = place.for_nest(&id);
                         let invite = crate::nest::client::paired(&one)?;
                         let status = crate::nest::read(&one.client_file("status.json"));
+                        let settings = crate::nest::read(&one.client_file("settings.json"));
                         Some(json!({"id": id, "from": invite.from, "state": status["state"],
-                            "message": status["message"], "last_success": status["last_success"]["at"]}))
+                            "message": status["message"], "last_success": status["last_success"]["at"],
+                            "paired_at": modified_at(&one.pairing_file()),
+                            "no_folders": crate::nest::client::folders(&settings).is_empty()}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -8448,6 +8459,8 @@ mod split_tests {
             {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
             {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+            {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
+            {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -8456,9 +8469,14 @@ mod split_tests {
             titles,
             [
                 "Backups to Dana failed",
-                "No backup to the family nest for 5 days"
+                "No backup to the family nest for 5 days",
+                "Nothing is backed up to Ari yet"
             ]
         );
+        assert!(out.0[2]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("No folders are chosen"));
         assert_eq!(out.0[0]["id"], "nest:backup:n2");
         assert!(out.0[0]["detail"]
             .as_str()
