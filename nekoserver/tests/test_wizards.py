@@ -183,6 +183,19 @@ class WizardFlowTests(unittest.TestCase):
         self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
         self.assertFalse(any('No apps were set up' in line for line in out))
 
+    def test_saying_no_after_a_cut_off_update_does_not_say_the_apps_keep_running(self):
+        # A cut-off update leaves the apps stopped: stopping before the approval says so.
+        out = []
+        found = {'kind': 'unfinished', 'job': {'kind': 'upgrade'}, 'missing': []}
+        with (
+            mock.patch.object(wizard.neko_common, 'server_exists', return_value=True),
+            mock.patch.object(wizard, 'what_is_here', return_value=found),
+            mock.patch.object(wizard, 'chosen_here', return_value='continue'),
+        ):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertFalse(any('keep running as they are' in line for line in out))
+        self.assertTrue(any('your apps may be stopped' in line for line in out))
+
     def test_yes_runs_the_full_install_with_the_settings_file(self):
         execute = mock.Mock(return_value=0)
         out = []
