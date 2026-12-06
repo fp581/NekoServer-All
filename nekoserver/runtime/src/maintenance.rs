@@ -5498,11 +5498,11 @@ pub fn update_apps(a: &Args) -> Result<()> {
     let release = (only.is_none() && result.is_ok() && night(&cfg))
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten();
-    // The system's own security updates (system_update.rs), after the apps' night went
-    // well, while the night lasts, as their own job: not on a night that upgrades
-    // NekoServer itself (that one restarts every service already).
+    // The system's own security updates (system_update.rs), after the apps' night, also
+    // when an app's update failed (they do not depend on it), while the night lasts, as
+    // their own job: not on a night that upgrades NekoServer itself (that one restarts
+    // every service already).
     let system = only.is_none()
-        && result.is_ok()
         && release.is_none()
         && night(&cfg)
         && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
@@ -6726,6 +6726,12 @@ pub(crate) mod tests {
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its journal was written changed nothing, and says so.
         assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+    }
+    #[test]
+    fn an_app_update_that_fails_never_holds_the_security_updates_up() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("let system = only.is_none()").unwrap()..];
+        assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
