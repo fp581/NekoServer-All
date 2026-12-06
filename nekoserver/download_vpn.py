@@ -26,6 +26,7 @@ without the VPN, Prowlarr's proxy set or taken away, and what was done written d
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -316,9 +317,15 @@ def streaming_on(config):
 
 def deployed(data):
     """qBittorrent was last set up behind the VPN (the report below says so)."""
+    root = os.path.realpath(data)
+    path = os.path.realpath(os.path.join(root, FACTS['report']))
+    # The SSD's path comes from the settings file: the report is read only once it is
+    # proved to lie on the SSD with every link followed.
+    if not path.startswith(root + os.sep):
+        return False
     try:
-        value = json.loads(safe_path(Path(data) / FACTS['report']).read_text(encoding='utf-8'))
-    except (OSError, ValueError, RuntimeError):
+        value = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
         return False
     return isinstance(value, dict) and value.get('on') is True
 
