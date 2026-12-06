@@ -1152,10 +1152,12 @@ class CatCompanionTests(unittest.TestCase):
         import explanations
 
         listed = json.loads((ROOT / 'runtime/src/shared.json').read_text())['add_apps']['items']
-        # The page's own list is the shared one.
-        source = (ROOT / 'dashboard/app.js').read_text()
-        mirrored = re.search(r'const ADD_ITEMS = new Set\(\[(.*?)\]\);', source, re.S).group(1)
-        self.assertEqual(re.findall(r"'([a-z_]+)'", mirrored), listed)
+        # The collector turns way "add" into "terminal" for every part outside the list
+        # (collect.rs add_apps), so the page never gets "add" for one.
+        collect = (ROOT / 'runtime/src/collect.rs').read_text()
+        self.assertIn(
+            'if item["way"] == "add" && !listed {\n                shown["way"] = json!("terminal");', collect
+        )
         others = [e for e in explanations.EXTRAS if e['id'] not in listed]
         self.assertTrue(others)
         states = ['installed', 'needs_you', 'unfinished', 'addable', 'card', 'terminal', 'needs_first', 'not_here', 'x']
@@ -1166,7 +1168,7 @@ class CatCompanionTests(unittest.TestCase):
             )
             for e in others
             for st in states
-            for way in ('add', 'terminal', 'card', None)
+            for way in ('terminal', 'card', None)
         ]
         for call, card in zip(calls, page(*calls)):
             self.assertNotEqual((card['action'] or {}).get('kind'), 'add', call)

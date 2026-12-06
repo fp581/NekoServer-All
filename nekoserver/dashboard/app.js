@@ -10575,20 +10575,6 @@ function renderDrives() {
  * with the tick its last add had); `asked` is the reading an
  * add was started on, so its buttons stay off until a reading shows it at work. */
 const ADD = { choices: {}, asked: null };
-/* The only parts an Add or Try again button is ever offered for: the ones the control
- * service starts an add for (shared.json add_apps.items). Every other part has its own
- * way: a terminal at the server, or a card on Your apps. */
-const ADD_ITEMS = new Set([
-  'media_photos',
-  'media_movies',
-  'movies_downloads',
-  'media_music',
-  'music_downloads',
-  'nextcloud',
-  'tv',
-  'family_nest',
-  'backup_cards'
-]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Needs you'],
@@ -10615,7 +10601,10 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
   let action = null;
-  const added = ADD_ITEMS.has(text(item.id)) && text(item.way) === 'add';
+  // Only the parts the control service adds come with way "add" (shared.json
+  // add_apps.items; the collector gives every other part its own way): only they get an
+  // Add or Try again button.
+  const added = text(item.way) === 'add';
   const add = (words, again = false) =>
     added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
