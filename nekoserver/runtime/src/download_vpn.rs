@@ -262,8 +262,10 @@ fn login_part(value: &str) -> bool {
 const CONTROL: &str = "# NekoServer's dashboard asks only these (download_vpn.rs).\n[[roles]]\nname = \"nekoserver-dashboard\"\nroutes = [\"GET /v1/publicip/ip\", \"GET /v1/vpn/status\"]\nauth = \"none\"\n";
 
 /// The VPN file kept for gluetun, with its login when it needs one (`login`: the username
-/// and password; None keeps the ones kept before), replacing the file kept before. The
-/// file is checked first; nothing is changed when it is refused.
+/// and password; None keeps the ones kept before), replacing the file kept before. A file
+/// of the other kind stays until download_vpn.py apply has set qBittorrent up with the
+/// new one: gluetun's project binds it until then. The file is checked first; nothing is
+/// changed when it is refused.
 pub(crate) fn keep(
     data: &Path,
     text: &str,
@@ -289,21 +291,9 @@ pub(crate) fn keep(
         common::directory(&dir, 0o700)?;
         fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         common::atomic(&dir.join(checked.kind.file()), text.as_bytes(), 0o600)?;
-        let other = match checked.kind {
-            Kind::WireGuard => Kind::OpenVpn,
-            Kind::OpenVpn => Kind::WireGuard,
-        };
-        remove(&dir.join(other.file()))?;
-        match (checked.kind, login) {
-            (Kind::OpenVpn, Some((u, p))) => {
-                common::atomic(&user, u.as_bytes(), 0o600)?;
-                common::atomic(&password, p.as_bytes(), 0o600)?;
-            }
-            (Kind::WireGuard, _) => {
-                remove(&user)?;
-                remove(&password)?;
-            }
-            _ => {}
+        if let (Kind::OpenVpn, Some((u, p))) = (checked.kind, login) {
+            common::atomic(&user, u.as_bytes(), 0o600)?;
+            common::atomic(&password, p.as_bytes(), 0o600)?;
         }
         common::atomic(&dir.join(fact("control")), CONTROL.as_bytes(), 0o600)
     })();
@@ -312,19 +302,21 @@ pub(crate) fn keep(
     })?;
     Ok(checked.kind)
 }
-fn remove(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
-}
 
 /// The kind of VPN file kept, if one is.
 pub(crate) fn kept(data: &Path) -> Option<Kind> {
     let dir = folder(data);
+    // Both kinds are there only while the newer one waits to be set up (keep): it is the one.
     [Kind::WireGuard, Kind::OpenVpn]
         .into_iter()
-        .find(|k| fs::symlink_metadata(dir.join(k.file())).is_ok_and(|m| m.file_type().is_file()))
+        .filter_map(|k| {
+            let meta = fs::symlink_metadata(dir.join(k.file())).ok()?;
+            meta.file_type()
+                .is_file()
+                .then(|| (meta.modified().ok(), k))
+        })
+        .max_by_key(|(when, _)| *when)
+        .map(|(_, k)| k)
 }
 
 /// The dashboard's switch, kept beside the file: it wins over "download_vpn" under
@@ -576,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_is_kept_root_only_with_its_login_and_replaces_the_other_kind() {
+    fn the_file_is_kept_root_only_with_its_login_and_the_newer_kind_counts() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = std::env::temp_dir().join(format!("neko-vpn-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -606,11 +598,19 @@ mod tests {
         );
         // Replaced by an OpenVPN file again: the login kept before is used.
         assert_eq!(keep(&tmp, OPENVPN, None), Ok(Kind::OpenVpn));
-        // Replaced by a WireGuard file: the OpenVPN file and its login are gone.
+        // Replaced by a WireGuard file: the OpenVPN file and its login stay until apply has
+        // set qBittorrent up without them (gluetun binds them until then); the newer counts.
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(dir.join("custom.ovpn"))
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
         assert_eq!(keep(&tmp, WIREGUARD, None), Ok(Kind::WireGuard));
         assert_eq!(kept(&tmp), Some(Kind::WireGuard));
-        for gone in ["custom.ovpn", "openvpn_user", "openvpn_password"] {
-            assert!(!dir.join(gone).exists(), "{gone}");
+        for stays in ["custom.ovpn", "openvpn_user", "openvpn_password"] {
+            assert!(dir.join(stays).exists(), "{stays}");
         }
         let control = fs::read_to_string(dir.join("control.toml")).unwrap();
         assert!(control.contains("routes = [\"GET /v1/publicip/ip\", \"GET /v1/vpn/status\"]"));

@@ -5,6 +5,7 @@ file is kept root-only in the SSD's secrets, never in the settings file."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -552,6 +553,28 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
         proxy.assert_called_once_with(self.config, False, mock.ANY)
         self.assertIn('qBittorrent could not be set up', self.written()['message'])
+
+    def test_the_other_kinds_file_stays_until_qbittorrent_is_set_up_with_the_new_one(self):
+        # An OpenVPN file kept before, then a WireGuard file: the newer one is used, and the
+        # old one, which gluetun's project still binds, goes only once that is set up again.
+        files = download_vpn.folder(self.folder)
+        old = files / download_vpn.KINDS['openvpn']
+        old.write_text('client\n')
+        os.utime(old, (1, 1))
+        download_vpn.choose(self.folder, True)
+        self.assertEqual(download_vpn.kept(self.folder), 'wireguard')
+        locked = mock.patch('recovery_tools.lock', return_value=mock.MagicMock())
+        with locked, mock.patch.object(media, 'redeploy', side_effect=RuntimeError('no')):
+            download_vpn.apply(self.config, lambda line: None)
+        self.assertTrue(old.exists())
+        with (
+            locked,
+            mock.patch.object(media, 'redeploy'),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
+        ):
+            self.assertEqual(download_vpn.apply(self.config, lambda line: None), 0)
+        self.assertFalse(old.exists())
+        self.assertTrue((files / download_vpn.KINDS['wireguard']).exists())
 
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY

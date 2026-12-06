@@ -63,12 +63,11 @@ def folder(data):
 
 
 def kept(data):
-    """The kind of VPN file kept ('wireguard' or 'openvpn'), or None."""
-    for kind, name in KINDS.items():
-        path = folder(data) / name
-        if path.is_file() and not path.is_symlink():
-            return kind
-    return None
+    """The kind of VPN file kept ('wireguard' or 'openvpn'), or None. Both kinds are there
+    only while the newer one waits to be set up (download_vpn.rs keep): it is the one."""
+    paths = {kind: folder(data) / name for kind, name in KINDS.items()}
+    found = [kind for kind, path in paths.items() if path.is_file() and not path.is_symlink()]
+    return sorted(found, key=lambda kind: paths[kind].stat().st_mtime_ns)[-1] if found else None
 
 
 def has_login(data):
@@ -427,6 +426,12 @@ def apply_once(config, log):
                 )
                 log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
                 return 1
+            if vpn:
+                # Set up with the new file: the other kind's, and the OpenVPN login once
+                # WireGuard is used, are bound no more.
+                login = [FACTS['user'], FACTS['password']] if vpn == 'wireguard' else []
+                for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
+                    (folder(data) / name).unlink(missing_ok=True)
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
         said = (
             f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '
