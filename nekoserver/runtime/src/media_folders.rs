@@ -191,7 +191,7 @@ impl Folders {
         if self.busy() {
             return refuse("E47", busy());
         }
-        let Ok(id) = random_id() else {
+        let Ok(id) = crate::control::random_hex(8) else {
             return refuse("E46", NOT_STARTED);
         };
         let mut asked = asked;
@@ -218,12 +218,6 @@ impl Folders {
 
 fn refuse(code: &str, message: &str) -> Value {
     json!({"ok": false, "error": code, "message": message})
-}
-fn random_id() -> std::io::Result<String> {
-    use std::io::Read;
-    let mut buf = [0u8; 8];
-    fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// An absolute path as written: no '..', '.', empty parts or trailing slash, no control

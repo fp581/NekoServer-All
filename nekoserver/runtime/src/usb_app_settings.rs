@@ -213,9 +213,7 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
     common::atomic(&into.join(crate::maintenance::SECRETS_CERT), &cert, 0o600)?;
     // The archive's password: 32 random bytes, written as hex for openssl, kept on the SSD
     // only while it is used.
-    let mut random = [0u8; 32];
-    fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let password: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let password = crate::control::random_hex(32)?;
     common::directory(scratch, 0o700)?;
     let pass_file = scratch.join(format!("usb-app-settings-{}.pass", std::process::id()));
     common::atomic(&pass_file, password.as_bytes(), 0o600)?;
