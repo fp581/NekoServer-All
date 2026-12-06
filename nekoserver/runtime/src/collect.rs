@@ -1983,9 +1983,6 @@ fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f6
         None => installed.is_some_and(|t| now - t > max + 86400.0),
     }
 }
-/// The report still says "running" but its service is not: the run was cut off (a power
-/// cut or restart) before it could record how it ended. Runs started in the last two
-/// minutes are left alone, so one that is just finishing isn't misread.
 /// The other services a job's run is at work as, which write its report: the system
 /// updates run as one service per kind (nekoserver-system-update@security or @all), and
 /// "Update now" writes the weekly updates' report from its own service
@@ -1997,6 +1994,9 @@ fn runs_also_as(unit: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+/// The report still says "running" but its service is not: the run was cut off (a power
+/// cut or restart) before it could record how it ended. Runs started in the last two
+/// minutes are left alone, so one that is just finishing isn't misread.
 fn cut_off(show: &str, started: Option<f64>, now: f64) -> bool {
     let state = show
         .lines()
