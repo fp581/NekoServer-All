@@ -1246,6 +1246,18 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('failed and was put back, so it is not installed by itself', skipped)
         self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
+    def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
+        def reading(phase):
+            release = {'upgrading': True, 'upgrade_progress': {'phase': phase, 'to': 'v9.0.0'}}
+            return status(nekoserver_release=release, backups=[])
+
+        going_back, back_failed = page(
+            ('nekoserverWords', reading('going_back')), ('nekoserverWords', reading('back_failed'))
+        )
+        self.assertIn('An upgrade is at work', going_back)
+        self.assertNotIn('An upgrade is at work', back_failed)
+        self.assertIn('sudo bash install.sh', back_failed)
+
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
             ('nekoserverWords', status(nekoserver_release={}, backups=[])),
