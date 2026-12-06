@@ -83,17 +83,33 @@ fn words(list: &[&str]) -> Vec<String> {
 }
 
 /// apt, without a question (the service sets DEBIAN_FRONTEND=noninteractive), keeping a
-/// settings file a person changed.
+/// settings file a person changed, and waiting up to 10 minutes for dpkg's lock (Ubuntu's
+/// own automatic updates may hold it at night) instead of failing at once.
 fn apt(rest: &[&str]) -> Vec<String> {
     let mut all = words(&[
         "apt-get",
         "-y",
+        "-o",
+        "DPkg::Lock::Timeout=600",
         "-o",
         "Dpkg::Options::=--force-confdef",
         "-o",
         "Dpkg::Options::=--force-confold",
     ]);
     all.extend(words(rest));
+    all
+}
+
+/// zypper, without a question: a package whose licence must be agreed to (NVIDIA's
+/// repository, say) would otherwise stop the whole install.
+fn zypper(rest: &[&str]) -> Vec<String> {
+    let mut all = words(&[
+        "zypper",
+        "--non-interactive",
+        rest[0],
+        "--auto-agree-with-licenses",
+    ]);
+    all.extend(words(&rest[1..]));
     all
 }
 
@@ -117,23 +133,21 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
             install.extend(security.iter().cloned());
             vec![install]
         }
-        // Never removes a package; new ones an update needs come in.
-        ("debian", Kind::All) => vec![apt(&["upgrade", "--with-new-pkgs"])],
+        // Never removes a package a person or another package needs; new ones an update
+        // needs come in. Each kernel update is a new package, so the ones nothing needs
+        // any more are removed after (apt keeps the running kernel and the newest), or
+        // /boot fills up and later kernel updates fail.
+        ("debian", Kind::All) => vec![
+            apt(&["upgrade", "--with-new-pkgs"]),
+            apt(&["autoremove", "--purge"]),
+        ],
         ("fedora" | "rhel", Kind::Security) => {
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
         }
         ("fedora" | "rhel", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
-        ("suse", Kind::Security) => vec![words(&[
-            "zypper",
-            "--non-interactive",
-            "patch",
-            "--category",
-            "security",
-        ])],
-        ("suse", Kind::All) if rolling => {
-            vec![words(&["zypper", "--non-interactive", "dist-upgrade"])]
-        }
-        ("suse", Kind::All) => vec![words(&["zypper", "--non-interactive", "update"])],
+        ("suse", Kind::Security) => vec![zypper(&["patch", "--category", "security"])],
+        ("suse", Kind::All) if rolling => vec![zypper(&["dist-upgrade"])],
+        ("suse", Kind::All) => vec![zypper(&["update"])],
         ("arch", Kind::All) => vec![words(&["pacman", "-Syu", "--noconfirm"])],
         _ => return Plan::Skip("This Linux has no NekoServer package support".into()),
     };
@@ -283,6 +297,8 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
+/// The longest wait for a Family Nest backup to finish before the restart.
+const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
 
@@ -300,7 +316,12 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
-    let _lock = crate::maintenance::job_lock_within(&data, LOCK_WAIT)?;
+    let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
+        Ok(lock) => lock,
+        // Recorded, so the Backups page never keeps showing the last result for a night
+        // whose updates were not installed.
+        Err(e) => return backup::execute_with(Some(&data), "system_updates", &cfgpath, || Err(e)),
+    };
     common::stage("");
     // The night that started this may have ended while another job held the lock.
     if !crate::maintenance::night(&cfg) {
@@ -317,7 +338,7 @@ pub fn run(a: &Args) -> Result<()> {
             return Ok(backup::Outcome { partial: None });
         };
         let refresh: &[&str] = match family {
-            "debian" => &["apt-get", "update"],
+            "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
             "fedora" | "rhel" => &["dnf", "-q", "makecache"],
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
@@ -329,7 +350,7 @@ pub fn run(a: &Args) -> Result<()> {
             if code != 0 {
                 return Err(Error::new(&format!(
                     "The package lists could not be refreshed: {}",
-                    last_line(&said)
+                    reason(&said, &common::last_stderr())
                 )));
             }
             not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
@@ -342,7 +363,7 @@ pub fn run(a: &Args) -> Result<()> {
             vec![]
         };
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
-        let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
+        let mut commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
                 return Ok(backup::Outcome { partial: None });
@@ -356,7 +377,17 @@ pub fn run(a: &Args) -> Result<()> {
             common::stage("taking a snapshot of the system disk");
             println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
         }
+        if family == "arch" {
+            clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
+        }
+        // An install that was cut off left packages half set up, and apt refuses to run
+        // ("dpkg was interrupted") until dpkg sets them up. Only then: dpkg, unlike apt,
+        // never waits for another install at work (Ubuntu's own automatic updates).
+        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
+            commands.insert(0, words(&["dpkg", "--configure", "-a"]));
+        }
         let mut tool_asks_restart = false;
+        let mut printed = String::new();
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
@@ -368,6 +399,7 @@ pub fn run(a: &Args) -> Result<()> {
                     .saturating_sub(started.elapsed().as_secs())
                     .max(60);
                 let (code, said) = common::command(&argv, left)?;
+                printed.push_str(&format!("{said}\n{}\n", common::last_stderr()));
                 match ended(argv[0], code) {
                     Ended::Done => break,
                     Ended::NeedsRestart => {
@@ -379,7 +411,7 @@ pub fn run(a: &Args) -> Result<()> {
                         return Err(Error::new(&format!(
                             "{} stopped: {}",
                             argv[0],
-                            last_line(&said)
+                            reason(&said, &common::last_stderr())
                         )))
                     }
                 }
@@ -389,12 +421,25 @@ pub fn run(a: &Args) -> Result<()> {
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
         let restart = tool_asks_restart || crate::system_check::restart_required(family);
+        if let Some(line) = step_failed(&printed).filter(|_| restart) {
+            return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
+        }
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
+        // A Family Nest backup takes none of the jobs' locks and can run for hours: the
+        // restart waits a while for it, and is left for later rather than cut it off.
+        let waited = std::time::Instant::now();
+        while restart && nest_backup_at_work() && waited.elapsed() < NEST_WAIT {
+            common::stage("waiting for a Family Nest backup to finish before the restart");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
-        let after = after_updates(restart, crate::maintenance::night(&cfg));
+        let after = after_updates(
+            restart,
+            crate::maintenance::night(&cfg) && !nest_backup_at_work(),
+        );
         let scheduled = match after {
             After::Restart => {
                 // Started a minute from now, so this report is written first.
@@ -418,16 +463,6 @@ pub fn run(a: &Args) -> Result<()> {
                 scheduled
             }
             After::Later => {
-                // The System tab looks again now, so it says the restart is needed today.
-                let _ = common::probe(
-                    &[
-                        "systemctl",
-                        "start",
-                        "--no-block",
-                        "nekoserver-system-check.service",
-                    ],
-                    30,
-                );
                 println!("System updates: installed; {RESTART_LATER}");
                 Ok(())
             }
@@ -436,6 +471,20 @@ pub fn run(a: &Args) -> Result<()> {
                 Ok(())
             }
         };
+        if after != After::Restart {
+            // The System tab looks again now, so it no longer lists the updates just
+            // installed, and says when the restart is needed today. After a restart its
+            // timer looks once the computer is up.
+            let _ = common::probe(
+                &[
+                    "systemctl",
+                    "start",
+                    "--no-block",
+                    "nekoserver-system-check.service",
+                ],
+                30,
+            );
+        }
         let left = left_over(&after, &scheduled, &missing);
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
@@ -471,6 +520,59 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
             "The package lists could not be refreshed, so the updates waiting are not known: {failed}"
         ))),
         None => Ok(why),
+    }
+}
+
+/// Whether a Family Nest backup is at work: this home's own, or a relative's into one of
+/// this server's slots (none when Family Nest is off).
+fn nest_backup_at_work() -> bool {
+    use crate::nest::host;
+    let settings = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+    crate::nest::Place::from_settings(&settings).is_ok_and(|place| {
+        (place.client_enabled() && crate::nest::client::backup_at_work(&place))
+            || (place.host_enabled()
+                && host::slots(&place).iter().any(|slot| {
+                    host::backup_at_work(&host::mount_of(&place, slot["id"].as_str().unwrap_or("")))
+                }))
+    })
+}
+
+/// A step after the install that failed while the package tool still ended with 0: a
+/// pacman hook ("error: command failed to execute correctly") or an rpm scriptlet
+/// ("scriptlet failed", "Non-fatal POSTTRANS scriptlet failure"). A new kernel's boot
+/// files are written in such a step.
+fn step_failed(said: &str) -> Option<String> {
+    said.lines()
+        .map(str::trim)
+        .find(|line| {
+            line.contains("command failed to execute correctly") || line.contains("scriptlet fail")
+        })
+        .map(str::to_string)
+}
+
+/// Whether dpkg was cut off part-way: it left files in its `updates` folder, which apt
+/// refuses to run beside.
+fn dpkg_interrupted(updates: &Path) -> bool {
+    std::fs::read_dir(updates).is_ok_and(|mut files| files.next().is_some())
+}
+
+/// pacman's lock, removed when a pacman that was cut off left it behind (no program has
+/// it open, as setup checks it: host.py PACMAN_LOCK); otherwise every later run would fail
+/// with "unable to lock database". One in use is left alone.
+fn clear_stale_lock(lock: &Path) {
+    let open = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|process| {
+            std::fs::read_dir(process.path().join("fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == lock))
+        });
+    if !open && std::fs::remove_file(lock).is_ok() {
+        println!("System updates: pacman's lock ({}) was left by a pacman that was cut off (no program had it open): removed", lock.display());
     }
 }
 
@@ -543,7 +645,8 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over: left for a person, and said (RESTART_LATER).
+    /// One is needed, but the night is over or a Family Nest backup is at work: left for a
+    /// person, and said (RESTART_LATER).
     Later,
     Nothing,
 }
@@ -555,7 +658,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
     }
 }
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but the night was over when they were installed, so it was not restarted. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 fn last_line(said: &str) -> String {
     said.trim()
@@ -563,6 +666,12 @@ fn last_line(said: &str) -> String {
         .last()
         .unwrap_or("no reason given")
         .to_string()
+}
+
+/// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
+/// pacman write their errors), or its last output line when it wrote no error.
+fn reason(said: &str, err: &str) -> String {
+    last_line(if err.trim().is_empty() { said } else { err })
 }
 
 /// Whether the night should start the system updates of `kind` (maintenance.json
@@ -575,8 +684,13 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     cfg["maintenance"][key] != false
 }
 
-/// Start them (their own job, after the night's locks are let go).
-pub fn start(kind: Kind) {
+/// Start them (their own job, after the night's locks are let go), while the night lasts
+/// (`in_night`); otherwise it is said, so their skipped run is seen in the log.
+pub fn start(kind: Kind, in_night: bool) {
+    if !in_night {
+        println!("System updates: not started, because the night's own work ran past the end of the night; the next night that runs them starts them");
+        return;
+    }
     let unit = format!(
         "nekoserver-system-update@{}.service",
         if kind == Kind::Security {
@@ -693,13 +807,32 @@ mod tests {
         match plan("debian", false, Kind::All, &[], false) {
             // upgrade (with new packages), never dist-upgrade or full-upgrade: nothing removed.
             Plan::Run(c) => {
-                assert!(c[0].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]))
+                assert!(c[0].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]));
+                // Old kernels are removed after, so /boot never fills up.
+                assert!(c[1].ends_with(&["autoremove".to_string(), "--purge".to_string()]));
             }
             other => panic!("{other:?}"),
         }
         assert_eq!(
             plan("suse", false, Kind::All, &[], false),
-            Plan::Run(vec![words(&["zypper", "--non-interactive", "update"])])
+            Plan::Run(vec![words(&[
+                "zypper",
+                "--non-interactive",
+                "update",
+                "--auto-agree-with-licenses"
+            ])])
+        );
+        // A licence to agree to never stops the security patches either.
+        assert_eq!(
+            plan("suse", false, Kind::Security, &[], false),
+            Plan::Run(vec![words(&[
+                "zypper",
+                "--non-interactive",
+                "patch",
+                "--auto-agree-with-licenses",
+                "--category",
+                "security"
+            ])])
         );
     }
 
@@ -722,7 +855,8 @@ mod tests {
             Plan::Run(vec![words(&[
                 "zypper",
                 "--non-interactive",
-                "dist-upgrade"
+                "dist-upgrade",
+                "--auto-agree-with-licenses"
             ])])
         );
     }
@@ -733,13 +867,19 @@ mod tests {
         // job's lock and the install can run into the morning.
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn run(").unwrap()..];
-        let lock = body.find("job_lock_within(&data, LOCK_WAIT)?").unwrap();
+        let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
+        // A wait that gave up is recorded in the job's report.
+        assert!(body[lock..]
+            .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
+        assert!(body.contains(
+            "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
+        ));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
         let install = body.find("installing the system updates").unwrap();
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("let after = after_updates(restart, crate::maintenance::night(&cfg));")
+            .find("crate::maintenance::night(&cfg) && !nest_backup_at_work(),")
             .unwrap();
         assert!(install < guard && guard < restart);
         assert!(body[guard..restart].contains("After::Restart => {"));
@@ -767,13 +907,20 @@ mod tests {
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (10 minutes), one install, the minute of checks and the wait for the restart,
+        // (10 minutes), one install, the minute of checks, the wait for a Family Nest
+        // backup and the wait for the restart,
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
         assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
-        let longest =
-            LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60 + RESTART_WAIT;
+        let longest = LOCK_WAIT.as_secs()
+            + REFRESH_LIMIT
+            + 600
+            + 600
+            + INSTALL_LIMIT
+            + 60
+            + NEST_WAIT.as_secs()
+            + RESTART_WAIT;
         assert!(longest < 6 * 3600, "{longest} seconds");
     }
     #[test]
@@ -832,6 +979,65 @@ mod tests {
         // Other tools have no such codes.
         assert_eq!(ended("apt-get", 102), Ended::Failed);
         assert_eq!(ended("dnf", 0), Ended::Done);
+    }
+    #[test]
+    fn a_package_tools_error_is_the_reason_never_its_last_output_line() {
+        let err = "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.\n";
+        assert_eq!(
+            reason(
+                "Reading package lists...\nReading state information...\n",
+                err
+            ),
+            err.trim()
+        );
+        assert_eq!(reason("", ""), "no reason given");
+        assert_eq!(reason("Error: nothing to do\n", ""), "Error: nothing to do");
+    }
+    #[test]
+    fn a_busy_or_cut_off_package_tool_does_not_fail_the_night() {
+        // apt waits for dpkg's lock.
+        for kind in [Kind::Security, Kind::All] {
+            let Plan::Run(c) = plan("debian", false, kind, &words(&["openssl"]), false) else {
+                panic!()
+            };
+            assert!(
+                c[0].contains(&"DPkg::Lock::Timeout=600".to_string()),
+                "{c:?}"
+            );
+        }
+        // A dpkg that was cut off is finished first, only then (dpkg never waits).
+        let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!dpkg_interrupted(&dir));
+        assert!(!dpkg_interrupted(&dir.join("absent")));
+        // pacman's lock left behind is removed; one a program has open is kept.
+        let lock = dir.join("db.lck");
+        let held = std::fs::File::create(&lock).unwrap();
+        clear_stale_lock(&lock);
+        assert!(lock.exists());
+        assert!(dpkg_interrupted(&dir));
+        drop(held);
+        clear_stale_lock(&lock);
+        assert!(!lock.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+    #[test]
+    fn a_failed_boot_files_step_stops_the_restart() {
+        let pacman = "(2/4) Updating linux initcpios...\n==> ERROR: No space left on device\nerror: command failed to execute correctly\n";
+        assert_eq!(
+            step_failed(pacman).as_deref(),
+            Some("error: command failed to execute correctly")
+        );
+        let dnf = "Non-fatal POSTTRANS scriptlet failure in rpm package kernel-core\n";
+        assert!(step_failed(dnf).is_some());
+        assert_eq!(step_failed("(2/4) Updating linux initcpios...\n"), None);
+        // Looked at before the restart, only when one is needed.
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let check = run
+            .find("step_failed(&printed).filter(|_| restart)")
+            .unwrap();
+        assert!(check < run.find("\"shutdown\",").unwrap());
     }
     #[test]
     fn apps_not_running_again_are_named() {

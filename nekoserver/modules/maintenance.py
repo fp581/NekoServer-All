@@ -186,9 +186,14 @@ def definitions(config, binary, guard):
         # a question from the package tools; never cut off part-way by a time limit
         # shorter than an update needs. The system's usual file mode (UMask 0022): the
         # stricter one of NekoServer's own jobs would leave installed files unreadable.
+        # Wants, not Requires, Docker: Docker's own package restarts docker.service while it
+        # is installed, and with Requires systemd would stop this job, and the package tool
+        # in it, half-way through the install.
         'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
-        + shared
+        + shared.replace('Requires=docker.service', 'Wants=docker.service')
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
+        # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
+        + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'
         + 'TimeoutStartSec=6h\n'
         + f'ExecStart={binary} system-update --kind %i --config {guard}\n',
         # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
@@ -238,8 +243,10 @@ def definitions(config, binary, guard):
         + shared
         + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         + f'ExecStart={binary} system-check --config {guard}\n',
+        # Also once after each start, so a restart that finished the night's system updates
+        # is not followed by a day of listing them as waiting.
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
-        f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
+        f'OnCalendar=*-*-* 13:51:00 {zone}\nOnBootSec=10min\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'
         f'OnCalendar=*-*-* 13:41:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         **(streaming_units(config, binary, guard) if streaming_on(config) else {}),

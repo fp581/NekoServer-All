@@ -97,11 +97,15 @@ fn apt_updates(text: &str) -> Vec<Value> {
 
 /// `dnf -q check-update`: "kernel.x86_64   6.11.4-301.fc41   updates" (no current version).
 /// dnf4 puts a long name on a line of its own and its version and source on the next,
-/// indented one: such updates must be counted too.
+/// indented one: such updates must be counted too. The "Obsoleting Packages" section at
+/// the end repeats updates already listed above it, so the list ends there.
 fn dnf_updates(text: &str) -> Vec<Value> {
     let mut found = Vec::new();
     let mut wrapped: Option<String> = None; // a name alone on its line, waiting for its version
     for line in text.lines() {
+        if line.starts_with("Obsoleting") {
+            break;
+        }
         let mut parts: Vec<String> = line.split_whitespace().map(str::to_string).collect();
         let indented = line.starts_with(' ');
         if wrapped.is_some() && indented && parts.len() == 2 {
@@ -115,7 +119,7 @@ fn dnf_updates(text: &str) -> Vec<Value> {
                 continue;
             }
         }
-        if parts.len() == 3 && parts[0].contains('.') && parts[0] != "Obsoleting" {
+        if parts.len() == 3 && parts[0].contains('.') {
             let (name, arch) = parts[0].rsplit_once('.').unwrap_or((&parts[0], ""));
             let mut package = update(name, "", &parts[1], None);
             package["arch"] = json!(arch); // for `dnf_installed`, which takes it away
@@ -792,12 +796,13 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
                 ["name"],
             "kernel"
         );
-        // dnf4 wraps a long name onto a line of its own; an obsoleted package's indented
-        // line is not an update.
+        // dnf4 wraps a long name onto a line of its own; the obsoleting section repeats an
+        // update listed above it, and its obsoleted package is not an update.
         let wrapped = dnf_updates(
             "kernel.x86_64                     6.11.4-301.fc41          updates\n\
              python3-a-very-long-package-name-indeed.noarch\n\
              \x20                                 1.2.3-1.fc40             updates\n\
+             grub2.x86_64                      2.12-1.fc41              updates\n\
              Obsoleting Packages\n\
              grub2.x86_64                      2.12-1.fc41              updates\n\
              \x20   grub2-old.x86_64              2.06-1.fc40              @updates\n",

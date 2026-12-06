@@ -3696,9 +3696,14 @@ pub(crate) fn note_failed_report(
 }
 /// A job's report as it starts. The last success is kept as saved: one saved while the
 /// clock was ahead is still the last success after the clock is put back (the dashboard
-/// shows it as now).
+/// shows it as now). So are the nights a failed run was tried again, while it is set to
+/// try again, for a run that is cut off.
 fn running_row(name: &str, now: f64, old: &Value) -> Value {
-    json!({"job":name,"status":"running","started_at":now,"finished_at":null,"last_success":common::kept_time(&old["last_success"])})
+    let mut row = json!({"job":name,"status":"running","started_at":now,"finished_at":null,"last_success":common::kept_time(&old["last_success"])});
+    if old["retry_at"].is_string() {
+        row["retries"] = old["retries"].clone();
+    }
+    row
 }
 pub(crate) fn guard_data(cfgpath: &Path, data: &Path) -> Result<()> {
     let c = common::json(cfgpath, 64000);
@@ -9849,6 +9854,13 @@ mod tests {
         let row = running_row("archive", now, &json!({"last_success": now + 86400.0}));
         assert_eq!(row["last_success"], now + 86400.0);
         assert!(running_row("archive", now, &json!({}))["last_success"].is_null());
+        // The nights a failed monthly run was tried again, only while it is set to retry.
+        let failed = json!({"status": "fail", "retries": 2, "retry_at": "the monthly update tries again on x"});
+        assert_eq!(running_row("maintenance", now, &failed)["retries"], 2);
+        let passed = json!({"status": "pass", "retries": 2});
+        assert!(running_row("maintenance", now, &passed)
+            .get("retries")
+            .is_none());
     }
 
     fn bytes_read() -> u64 {

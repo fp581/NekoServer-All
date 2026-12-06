@@ -192,6 +192,14 @@ pub fn tick(place: &Place) -> Result<()> {
     }
 }
 
+/// Whether a backup to any nest is at work now: its job holds that nest's backup.lock.
+pub fn backup_at_work(place: &Place) -> bool {
+    place.nests().iter().any(|id| {
+        let lock = place.for_nest(id).client_file("backup.lock");
+        lock.exists() && common::lock(&lock).is_err()
+    })
+}
+
 /// What a job's "running" mark says once the job was cut off.
 pub const CUT_OFF: &str =
     "This stopped before it finished (the server may have restarted). Try again.";
@@ -1095,6 +1103,12 @@ mod tests {
         )
         .unwrap();
         assert!(restore_at_work(&place));
+        // A backup is at work only while its job holds the backup's lock.
+        assert!(!backup_at_work(&place));
+        let held = common::lock(&place.client_file("backup.lock")).unwrap();
+        assert!(backup_at_work(&place));
+        drop(held);
+        assert!(!backup_at_work(&place));
         let _ = std::fs::remove_dir_all(&root);
     }
 

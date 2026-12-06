@@ -184,18 +184,20 @@ fn image_bytes(names: &[String]) -> Result<u64> {
         .values()
         .fold(0u64, |sum, size| sum.saturating_add(*size)))
 }
-/// (SSD, HDD) bytes a monthly run needs, before the reserve. The HDD holds the snapshot
-/// (app data, media paths and the saved images), the unpacked restore test and, for a
-/// rollback, an unpacked copy of the media paths. The SSD holds the rollback copy of the
-/// app data and the new images the update downloads. 1 GiB to spare on each.
-fn space_needed(app: u64, media: u64, images: u64) -> (u64, u64) {
+/// (SSD, HDD) bytes a run needs, before the reserve. The HDD holds the snapshot (app
+/// data, media paths and the saved images), the unpacked restore test and, for an
+/// update's rollback, an unpacked copy of the media paths. The SSD holds an update's
+/// rollback copy of the app data and the new images it downloads; the monthly check
+/// (`audit`) writes neither. 1 GiB to spare on each.
+fn space_needed(app: u64, media: u64, images: u64, audit: bool) -> (u64, u64) {
     let spare = 1u64 << 30;
-    let ssd = app.saturating_add(images).saturating_add(spare);
+    let update = |bytes: u64| if audit { 0 } else { bytes };
+    let ssd = update(app.saturating_add(images)).saturating_add(spare);
     let hdd = app
         .saturating_add(media)
         .saturating_add(images)
         .saturating_add(app.saturating_add(media))
-        .saturating_add(media)
+        .saturating_add(update(media))
         .saturating_add(spare);
     (ssd, hdd)
 }
@@ -3191,40 +3193,59 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
     }
 }
 
-fn automated_media_ready(report: &Value) -> bool {
+/// The media check's rows that are not ready, named ("seerr:current_libraries:
+/// needs_setup"), less the playback checks only a person can witness. Before the snapshot
+/// (`waiting` None), a connection a person has yet to finish (needs_setup) is no reason
+/// to stop, and those rows are returned; after the update, only those same rows may wait.
+fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
     let manual = [
         "end_to_end_media",
         "navidrome:authenticated_playback_or_transfer",
         "qbittorrent:authenticated_playback_or_transfer",
     ];
+    let not_ready = |why: &str| {
+        Error::new(&format!(
+            "Live automated media connections are not ready ({why})"
+        ))
+    };
     if report["services"].as_object().is_none_or(|v| v.is_empty()) {
-        return false;
+        return Err(not_ready("the media check found no app"));
     }
+    let (mut person, mut blocking) = (vec![], vec![]);
     for group in ["services", "integrations", "readiness"] {
         let Some(rows) = report[group].as_object() else {
-            return false;
+            return Err(not_ready(&format!("the media check has no {group}")));
         };
         for (key, row) in rows {
-            if row["result"] == "pass" {
-                continue;
-            }
-            if group == "readiness"
-                && manual.contains(&key.as_str())
-                && row["result"] == "needs_setup"
+            let result = row["result"].as_str().unwrap_or("no result");
+            if result == "pass"
+                || (group == "readiness"
+                    && manual.contains(&key.as_str())
+                    && result == "needs_setup")
             {
                 continue;
             }
-            return false;
+            let said = format!("{key}: {result}");
+            match waiting {
+                None if group != "services" && result == "needs_setup" => person.push(said),
+                Some(before) if before.contains(&said) => person.push(said),
+                _ => blocking.push(said),
+            }
         }
     }
-    true
+    if !blocking.is_empty() {
+        return Err(not_ready(&blocking.join(", ")));
+    }
+    Ok(person)
 }
 
-fn integrations(cfgpath: &Path, cfg: &Value, checking: bool) -> Result<()> {
+/// The media apps' connections, checked before the snapshot (`waiting` None) and after
+/// the update (`waiting`: what the first check found waiting for a person). See media_ready.
+fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
     // Its own stage, so a failure here is not reported as "while checking free space".
     common::stage("checking the connections between the media apps");
     if common::media_services(cfg).is_empty() {
-        return Ok(());
+        return Ok(vec![]);
     }
     let exe = std::env::current_exe()?;
     let report = Path::new(string(cfg, "data_mount")?).join("reports/media/latest.json");
@@ -3239,15 +3260,15 @@ fn integrations(cfgpath: &Path, cfg: &Value, checking: bool) -> Result<()> {
         "--output",
         &*output,
     ];
-    if checking {
+    if waiting.is_some() {
         args.push("--checking");
     }
     let (code, _) = common::command(&args, 900)?;
-    // Exit 3 also includes intentionally unwitnessed human playback checks.
-    if ![0, 3].contains(&code) || !automated_media_ready(&load(&report)?) {
-        return Err(Error::new("Live automated media connections are not ready"));
+    // 2: a row failed, 3: a row needs setup; the report names them either way.
+    if ![0, 2, 3].contains(&code) {
+        return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
     }
-    Ok(())
+    media_ready(&load(&report)?, waiting)
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
@@ -4223,7 +4244,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     common::directory(&data.join("backups/maintenance-work"), 0o700)?;
     common::directory(&work, 0o700)?;
     let (models, rows) = running_models(cfg, &names, &snapshot)?;
-    integrations(cfgpath, cfg, false)?;
+    let waiting = integrations(cfgpath, cfg, None)?;
     no_other_writers(&rows, data, media, &paths)?;
     // The new version was downloaded by the daily check, while the apps ran: the
     // running apps, the snapshot and a rollback use the current images by their IDs. The
@@ -4259,7 +4280,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
         Plan::Audit => Value::Null,
     };
     save_journal(
-        &json!({"format":"neko-maintenance-resume-v1","version":VERSION,"run":run,"kind":if audit {"audit"} else {"update"},"phase":"snapshot","snapshot":snapshot,"storage":cfg["storage"],"data_mount":cfg["data_mount"],"media_mount":cfg["media_mount"],"models":models,"containers":rows,"rehearsals":[],"candidate":candidate}),
+        &json!({"format":"neko-maintenance-resume-v1","version":VERSION,"run":run,"kind":if audit {"audit"} else {"update"},"phase":"snapshot","snapshot":snapshot,"storage":cfg["storage"],"data_mount":cfg["data_mount"],"media_mount":cfg["media_mount"],"models":models,"containers":rows,"rehearsals":[],"candidate":candidate,"notes":notes}),
     )?;
     common::stage("stopping the apps for a consistent snapshot");
     stop(&rows)?;
@@ -4311,7 +4332,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
             if signed_in == Some(true) {
                 signed_in_again(data, &names[0])?;
             }
-            integrations(cfgpath, cfg, true).and_then(|_| mounts(cfgpath, cfg, false))
+            integrations(cfgpath, cfg, Some(&waiting)).and_then(|_| mounts(cfgpath, cfg, false))
         },
         || {
             // Persist successful image identities for installer reruns and reboot reproducibility.
@@ -4401,7 +4422,7 @@ fn room(
     } else {
         prune_updates(data, media, &names[0], None)?
     };
-    let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?);
+    let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?, audit);
     // The USB drive is not used by monthly maintenance.
     let one = common::same_filesystem(data, media);
     for (root, needed, what) in space_checks(one, (data, ssd), (media, hdd)) {
@@ -4734,13 +4755,25 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Err(e) => return if recover { Err(e) } else { reported(e) },
     };
     if recover {
-        for job in ["maintenance", "updates"] {
-            finish_report(
-                &data.join(format!("reports/jobs/{job}.json")),
-                installed,
-                cut_in.as_deref(),
-                unwell.as_deref(),
-            )?;
+        let report = data.join("reports/jobs/maintenance.json");
+        // The running report carries the count of the nights tried so far (running_row).
+        let tried = load(&report).map_or(0, |r| r["retries"].as_u64().unwrap_or(0));
+        let cut_off = finish_report(&report, installed, cut_in.as_deref(), unwell.as_deref())?;
+        finish_report(
+            &data.join("reports/jobs/updates.json"),
+            installed,
+            cut_in.as_deref(),
+            unwell.as_deref(),
+        )?;
+        if cut_off {
+            // Stopped by its time limit before the snapshot: checking every copy took
+            // too long, so the next run puts the snapshot first.
+            if cut_in.is_none() && std::env::var("SERVICE_RESULT").is_ok_and(|r| r == "timeout") {
+                mark_night_ran_out(&data);
+            }
+            if tried < RETRY_NIGHTS {
+                retry_next_night(&cfg, &cfgpath, &data, tried);
+            }
         }
         return Ok(());
     }
@@ -4771,18 +4804,24 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // Said first, so the reason survives whatever happens while putting things right.
         println!("Monthly update: {failure}");
         let installed = committed();
-        let phase = load(Path::new(*JOURNAL))
-            .ok()
-            .and_then(|j| j["phase"].as_str().map(str::to_string));
+        let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
+        let phase = journal["phase"].as_str().map(str::to_string);
         let unwell = match resume_unwell(&cfgpath, &cfg) {
             Ok(unwell) => unwell,
             Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
         };
         tidy_after_failure(&cfg);
         if installed {
-            // The update was installed and its apps are now open again: a success.
+            // The check passed and its apps are now open again: a success, with what it
+            // left out (the journal keeps its notes).
             println!("Monthly update: installed; reopening the apps needed a second try");
-            return Ok(backup::Outcome::default());
+            let notes = &journal["notes"];
+            return Ok(backup::Outcome {
+                partial: notes
+                    .as_array()
+                    .is_some_and(|n| !n.is_empty())
+                    .then(|| notes.clone()),
+            });
         }
         if failure.to_string().starts_with("Night window ended") {
             // The night ran out: after the snapshot and its restore test (only the update
@@ -4812,24 +4851,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // A failed run comes back the next night (a few nights), not next month: a month
         // without a verified snapshot and the updates is too long for a passing trouble.
         Err(failure) if !common::postponed(&failure) && tried < RETRY_NIGHTS => {
-            let again = again_next_night(&cfg);
-            // On a line of its own too: a long failure text leaves no room for it in the
-            // report's reason (300 characters, in the log's last line as well).
-            println!(
-                "Monthly update: {again} (night {} of {RETRY_NIGHTS})",
-                tried + 1
-            );
-            let note = |key: &str, value: Value| {
-                backup::note_failed_report(&cfgpath, &data, "maintenance", key, value)
-            };
-            let _ = note("retries", json!(tried + 1));
-            let _ = note("retry_at", json!(again));
-            // The time itself too, for programs (the dashboard), when it was arranged.
-            let next = again.strip_prefix(TRIES_AGAIN_ON);
-            let _ = note("next_attempt", json!(next));
             Err(Error::new(&format!(
-                "{failure}; {again} (night {} of {RETRY_NIGHTS})",
-                tried + 1
+                "{failure}; {}",
+                retry_next_night(&cfg, &cfgpath, &data, tried)
             )))
         }
         Err(failure) if !common::postponed(&failure) => Err(Error::new(&format!(
@@ -4839,8 +4863,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // after the month's snapshot and restore test went well, while the night lasts,
         // as their own job.
         Ok(()) => {
-            if night(&cfg) && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
-                crate::system_update::start(crate::system_update::Kind::All);
+            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+                crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
             }
             Ok(())
         }
@@ -5171,6 +5195,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             println!("{name}: {version} found; it is installed on an update night once it has waited {}, or at the next one if you choose \"Install at the next update night\" on the dashboard", common::plural(settle, "day", "days"));
         }
     }
+    crate::updates::forget_all_but(data, &mut pending, &names)?;
     crate::updates::save_pending(data, &pending)?;
     let _ = fs::remove_dir_all(common::safe(&work)?);
     // The images of versions no longer waiting (a newer one replaced them, the app runs
@@ -5503,17 +5528,16 @@ pub fn update_apps(a: &Args) -> Result<()> {
     let release = (only.is_none() && result.is_ok() && night(&cfg))
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten();
-    // The system's own security updates (system_update.rs), after the apps' night went
-    // well, while the night lasts, as their own job: not on a night that upgrades
-    // NekoServer itself (that one restarts every service already).
+    // The system's own security updates (system_update.rs), after the apps' night, also
+    // when an app's update failed (they do not depend on it), while the night lasts, as
+    // their own job: not on a night that upgrades NekoServer itself (that one restarts
+    // every service already).
     let system = only.is_none()
-        && result.is_ok()
         && release.is_none()
-        && night(&cfg)
         && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
     drop((_usb, _lock));
     if system {
-        crate::system_update::start(crate::system_update::Kind::Security);
+        crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));
     }
     if let Some(tag) = release {
         start_release(&cfg, &tag);
@@ -5645,9 +5669,8 @@ fn install_due(
             Err(failure) => {
                 println!("App update: {app}: {failure}");
                 let installed = committed();
-                let phase = load(Path::new(*JOURNAL))
-                    .ok()
-                    .and_then(|j| j["phase"].as_str().map(str::to_string));
+                let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
+                let phase = journal["phase"].as_str();
                 if let Err(e) = resume(cfgpath, cfg) {
                     return Err(left_broken(&app, &failure, &e, undone));
                 }
@@ -5655,15 +5678,26 @@ fn install_due(
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                } else if failure.to_string() == NIGHT_BEFORE_STOP {
+                } else if failure.to_string().starts_with("Night window ended") {
+                    // Nothing was installed: its snapshot goes, so the Updates page never
+                    // lists it as an update that was undone.
+                    if let Some(snapshot) = journal["snapshot"].as_str() {
+                        let _ = fs::remove_dir_all(snapshot);
+                    }
                     failed.push(format!(
                         "{app}: the night ended first; it is updated on the next update night"
                     ));
                 } else {
-                    if rolled_back(phase.as_deref()) {
+                    if rolled_back(phase) {
                         undone.set(true);
                     }
-                    failed.push(format!("{app} {version}: {failure}; undone, {app} runs its previous version and the update is tried again next week"));
+                    // Without a journal the run stopped before anything was changed, and the
+                    // app is as it was (perhaps not running: the reason says so).
+                    let after = match phase {
+                        None => "nothing was changed".to_string(),
+                        Some(_) => format!("undone, {app} runs its previous version"),
+                    };
+                    failed.push(format!("{app} {version}: {failure}; {after} and the update is tried again next week"));
                 }
             }
         }
@@ -5684,19 +5718,37 @@ fn install_due(
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
 /// installed (it stands), else a failure saying when it was cut off.
-/// `unwell`: what an app that did not come back healthy said.
+/// `unwell`: what an app that did not come back healthy said. Whether it closed the run
+/// as a failure.
 fn finish_report(
     report: &Path,
     installed: bool,
     cut_in: Option<&str>,
     unwell: Option<&str>,
-) -> Result<()> {
+) -> Result<bool> {
     if !report.exists() {
-        return Ok(());
+        return Ok(false);
     }
     let mut value = load(report)?;
+    // Putting the earlier version back failed during the run ("; then: ", its journal
+    // kept) and is done now, with every app well: the report says the update was undone
+    // after all.
+    let reason = value["reason"].as_str().unwrap_or("").to_string();
+    if value["status"] == "fail"
+        && value["rolled_back"] != true
+        && reason.contains("; then: ")
+        && cut_in.is_some()
+        && !installed
+        && unwell.is_none()
+    {
+        value["rolled_back"] = json!(true);
+        value["reason"] = json!(format!(
+            "{reason}; the earlier version was put back at a later try"
+        ));
+        return common::atomic_json(report, &value).map(|_| false);
+    }
     if value["status"] != "running" {
-        return Ok(());
+        return Ok(false);
     }
     let now = common::now();
     value["status"] = json!(if installed { "pass" } else { "fail" });
@@ -5714,7 +5766,25 @@ fn finish_report(
             value["rolled_back"] = json!(true);
         }
     }
-    common::atomic_json(report, &value)
+    common::atomic_json(report, &value).map(|_| !installed)
+}
+/// Arrange the failed monthly run's next night (after `tried` nights) and note it in its
+/// report: what is said about it.
+fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> String {
+    let again = again_next_night(cfg);
+    let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
+    // On a line of its own too: a long failure text leaves no room for it in the
+    // report's reason (300 characters, in the log's last line as well).
+    println!("Monthly update: {said}");
+    let note = |key: &str, value: Value| {
+        backup::note_failed_report(cfgpath, data, "maintenance", key, value)
+    };
+    let _ = note("retries", json!(tried + 1));
+    let _ = note("retry_at", json!(again));
+    // The time itself too, for programs (the dashboard), when it was arranged.
+    let next = again.strip_prefix(TRIES_AGAIN_ON);
+    let _ = note("next_attempt", json!(next));
+    said
 }
 /// How many nights running a failed monthly run is tried again before it is left to the
 /// next month.
@@ -5939,6 +6009,10 @@ fn again_next_night(cfg: &Value) -> String {
     let Some(day) = next_night(time) else {
         return "it runs again next month".to_string();
     };
+    let day = past_update_night(
+        &day,
+        cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed"),
+    );
     // The service runs with TZ set to the server's time zone, like the monthly timer.
     let zone = std::env::var("TZ").unwrap_or_default();
     let when = format!("{day} {time}:00 {zone}").trim().to_string();
@@ -5965,6 +6039,16 @@ fn retry_timer(units: &Path, when: &str, systemctl: &dyn Fn(&[&str]) -> bool) ->
         && systemctl(&["daemon-reload"])
         && systemctl(&["enable", RETRY_NIGHT_TIMER])
         && systemctl(&["restart", RETRY_NIGHT_TIMER])
+}
+/// `day` ("YYYY-MM-DD"), or the day after when it is the weekly update night (`update_day`,
+/// "Mon" to "Sun"): both start at the same time, and one would lose its night.
+fn past_update_night(day: &str, update_day: &str) -> String {
+    match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+        Ok(date) if date.format("%a").to_string() == update_day => date
+            .succ_opt()
+            .map_or(day.to_string(), |next| next.format("%Y-%m-%d").to_string()),
+        _ => day.to_string(),
+    }
 }
 /// Tomorrow's date (local time, "YYYY-MM-DD") for a valid "HH:MM", else None.
 fn next_night(time: &str) -> Option<String> {
@@ -6021,7 +6105,7 @@ fn cut_off_reason(phase: Option<&str>) -> String {
         None => "before it took the snapshot",
     };
     format!(
-        "The run was cut off (a power cut or a restart) {when}. The apps were started again with their versions from before the run; it is tried again at its next time"
+        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them (apps it had already updated keep their new versions); it is tried again at its next time"
     )
 }
 /// The update was installed (the journal says so): finishing it never rolls back.
@@ -6714,6 +6798,26 @@ pub(crate) mod tests {
         assert!(body[..late]
             .trim_end()
             .ends_with("if !audit && !in_window() {\n        return Err(Error::new("));
+        // An update the night ended for after its snapshot is deferred, not undone, and
+        // its snapshot is not left to be listed as an undone update.
+        let due = &source[source.find("fn install_due(").unwrap()..];
+        let deferred = due
+            .find("} else if failure.to_string().starts_with(\"Night window ended\") {")
+            .unwrap();
+        assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
+        assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
+        // One that stopped before its journal was written changed nothing, and says so.
+        assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+    }
+    #[test]
+    fn an_app_update_that_fails_never_holds_the_security_updates_up() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("let system = only.is_none()").unwrap()..];
+        assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
+        // Past the night they are not started, and that is said (system_update::start).
+        assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
+        assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
+        assert!(source.contains("start(crate::system_update::Kind::All, night(&cfg))"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
@@ -6975,6 +7079,14 @@ pub(crate) mod tests {
         assert!(!body[..body.find("\n}\n").unwrap()].contains("systemd-run"));
         // The report has the time for programs too.
         assert!(source.contains("note(\"next_attempt\", json!(next))"));
+        // A check reopened at the second try keeps what it left out: its journal has it.
+        assert!(source.contains("\"candidate\":candidate,\"notes\":notes}"));
+        // A monthly check cut off (a power cut, its time limit) gets its next night too.
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.contains("let notes = &journal[\"notes\"];"));
+        let recover = &run[run.find("if recover {\n        let report").unwrap()..];
+        assert!(recover[..recover.find("return Ok(());").unwrap()]
+            .contains("retry_next_night(&cfg, &cfgpath, &data, tried);"));
         let _ = fs::remove_dir_all(units);
     }
     #[test]
@@ -7830,10 +7942,12 @@ pub(crate) mod tests {
         let gib = 1u64 << 30;
         // 10 GiB of app data, no media paths, 1 GiB of images (shared by 20 containers:
         // image_bytes counts it once).
-        let (ssd, hdd) = space_needed(10 * gib, 0, gib);
+        let (ssd, hdd) = space_needed(10 * gib, gib, gib, false);
         assert_eq!(ssd, 12 * gib); // rollback copy + new images + spare
-        assert_eq!(hdd, 22 * gib); // snapshot (11) + restore test (10) + spare
-        assert_eq!(space_needed(u64::MAX, 1, 1).0, u64::MAX);
+        assert_eq!(hdd, 25 * gib); // snapshot (12) + restore test (11) + media copy + spare
+        assert_eq!(space_needed(u64::MAX, 1, 1, false).0, u64::MAX);
+        // The monthly check downloads nothing and rolls nothing back.
+        assert_eq!(space_needed(10 * gib, gib, gib, true), (gib, 24 * gib));
     }
     #[test]
     fn the_reserve_is_at_most_a_fifth_of_the_drive() {
@@ -8218,17 +8332,40 @@ pub(crate) mod tests {
     #[test]
     fn monthly_manual_playback_does_not_block_healthy_automation() {
         let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":"pass"},"end_to_end_media":{"result":"needs_setup"},"navidrome:authenticated_playback_or_transfer":{"result":"needs_setup"}}});
-        assert!(automated_media_ready(&report));
+        assert!(media_ready(&report, None).unwrap().is_empty());
     }
     #[test]
-    fn monthly_automated_failures_and_missing_configuration_still_block() {
-        for state in ["fail", "warning", "needs_setup"] {
-            let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":state}}});
-            assert!(!automated_media_ready(&report));
+    fn a_step_only_a_person_can_finish_never_holds_the_runs_up() {
+        let row = |state: &str| json!({"services":{"seerr":{"result":"pass"}},"integrations":{},"readiness":{"seerr:current_libraries":{"result":state}}});
+        // Before the snapshot it waits for a person, and is named.
+        let waiting = media_ready(&row("needs_setup"), None).unwrap();
+        assert_eq!(waiting, ["seerr:current_libraries: needs_setup"]);
+        // After the update the same row may still wait; one that passed before may not.
+        assert!(media_ready(&row("needs_setup"), Some(&waiting)).is_ok());
+        let said = media_ready(&row("needs_setup"), Some(&[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.contains("seerr:current_libraries: needs_setup"),
+            "{said}"
+        );
+        // A failure blocks, and is named.
+        for state in ["fail", "warning"] {
+            let said = media_ready(&row(state), None).unwrap_err().to_string();
+            assert!(
+                said.contains(&format!("seerr:current_libraries: {state}")),
+                "{said}"
+            );
         }
-        assert!(!automated_media_ready(
-            &json!({"services":{},"integrations":{},"readiness":{}})
-        ));
+        // An app's own service is never only waiting for a person.
+        let service =
+            json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
+        assert!(media_ready(&service, None).is_err());
+        assert!(media_ready(
+            &json!({"services":{},"integrations":{},"readiness":{}}),
+            None
+        )
+        .is_err());
     }
     #[test]
     fn root_scope_excludes_downloads_and_includes_all_state() {
@@ -8532,8 +8669,12 @@ pub(crate) mod tests {
         );
         assert!(cut_off_reason(Some("backed_up")).contains("testing the snapshot"));
         assert!(cut_off_reason(None).contains("before it took the snapshot"));
-        assert!(cut_off_reason(Some("odd")).contains("restart) part-way"));
+        assert!(cut_off_reason(Some("odd")).contains("time limit) part-way"));
         assert!(cut_off_reason(Some("updating")).contains("it is tried again at its next time"));
+        // Never that every app runs its old version: those updated earlier that night keep
+        // the new one.
+        assert!(!cut_off_reason(None).contains("versions from before the run"));
+        assert!(cut_off_reason(None).contains("already updated keep their new versions"));
     }
     /// A failed run is tried again the next night, three nights running, then left to
     /// next month: the count carries over through the report of the failed run only
@@ -9505,6 +9646,21 @@ pub(crate) mod tests {
         let report = std::env::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
         for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
+            // Closed as a failure once; a report no longer running is left as it is.
+            assert!(finish_report(&report, false, Some("updating"), unwell).unwrap());
+            assert!(!finish_report(&report, false, Some("updating"), unwell).unwrap());
+            // A way back that failed in the run and was finished at a later try.
+            let broken = r#"{"status":"fail","reason":"immich: refused; then: not ready"}"#;
+            fs::write(&report, broken).unwrap();
+            // Without a journal nothing was put back now (an app left unwell in the run).
+            finish_report(&report, false, None, unwell).unwrap();
+            assert!(load(&report).unwrap()["rolled_back"].is_null());
+            finish_report(&report, false, Some("restoring"), unwell).unwrap();
+            assert_eq!(
+                load(&report).unwrap()["rolled_back"] == true,
+                unwell.is_none()
+            );
+            fs::write(&report, r#"{"status":"running"}"#).unwrap();
             finish_report(&report, false, Some("updating"), unwell).unwrap();
             let saved = load(&report).unwrap();
             assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
@@ -9940,6 +10096,9 @@ pub(crate) mod tests {
         );
         assert!(next_night_at("2:30", early, &new_york).is_none());
         assert!(next_night_at("02:30", early, &|_| None).is_none());
+        // Never on the weekly update night (2026-11-04 is a Wednesday).
+        assert_eq!(past_update_night("2026-11-04", "Wed"), "2026-11-05");
+        assert_eq!(past_update_night("2026-11-04", "Sat"), "2026-11-04");
         // The real clock: the day after today's local date, in the same form.
         let today = local_date(unsafe { libc::time(std::ptr::null_mut()) }).unwrap();
         assert_eq!(
