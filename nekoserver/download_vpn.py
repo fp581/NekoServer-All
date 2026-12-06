@@ -65,9 +65,9 @@ def folder(data):
 def kept(data):
     """The kind of VPN file kept ('wireguard' or 'openvpn'), or None. Both kinds are there
     only while the newer one waits to be set up (download_vpn.rs keep): it is the one."""
-    paths = {kind: folder(data) / name for kind, name in KINDS.items()}
-    found = [kind for kind, path in paths.items() if path.is_file() and not path.is_symlink()]
-    return sorted(found, key=lambda kind: paths[kind].stat().st_mtime_ns)[-1] if found else None
+    paths = [(folder(data) / name, kind) for kind, name in KINDS.items()]
+    found = [(path.stat().st_mtime_ns, kind) for path, kind in paths if path.is_file() and not path.is_symlink()]
+    return max(found)[1] if found else None
 
 
 def has_login(data):
