@@ -140,13 +140,42 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
     Plan::Run(run)
 }
 
-/// The packages `apt-get -s upgrade` would update from a security archive: its lines
+/// The dry run the weekly night reads its security updates from, with the rule the monthly
+/// night installs with (`upgrade --with-new-pkgs`): plain `upgrade` holds back an update
+/// that needs a new package, so a security fix that needs one would never be listed.
+fn security_simulation() -> Vec<String> {
+    apt(&["-s", "upgrade", "--with-new-pkgs"])
+}
+
+/// The security updates waiting, from the dry run's answer (`security_simulation`): a
+/// dry run that failed or did not end is a failure, never "none waiting".
+fn security_listed(answer: Result<(i32, String)>) -> Result<Vec<String>> {
+    match answer {
+        Ok((0, said)) => Ok(security_packages(&said)),
+        Ok((code, said)) => Err(Error::new(&format!(
+            "The security updates waiting could not be listed (apt-get exit code {code}): {}",
+            last_line(&said)
+        ))),
+        Err(e) => Err(Error::new(&format!(
+            "The security updates waiting could not be listed: {e}"
+        ))),
+    }
+}
+
+/// The installed packages the dry run would update from a security archive: its lines
 /// "Inst openssl [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])".
+/// A new package one of them needs ("Inst libnew (1.0 ...)", no version before) is not
+/// named: `install --only-upgrade` brings it in as the update's dependency.
 pub fn security_packages(simulated: &str) -> Vec<String> {
     let mut found: Vec<String> = simulated
         .lines()
         .filter_map(|line| line.strip_prefix("Inst "))
         .filter(|rest| rest.contains("-security"))
+        .filter(|rest| {
+            rest.split_whitespace()
+                .nth(1)
+                .is_some_and(|installed| installed.starts_with('['))
+        })
         .filter_map(|rest| rest.split_whitespace().next())
         .filter(|name| {
             name.bytes()
@@ -265,7 +294,9 @@ pub fn run(a: &Args) -> Result<()> {
             }
         }
         let security = if family == "debian" && kind == Kind::Security {
-            security_packages(&common::probe(&["apt-get", "-s", "upgrade"], 600).1)
+            let simulation = security_simulation();
+            let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
+            security_listed(common::command(&argv, 600))?
         } else {
             vec![]
         };
@@ -455,6 +486,44 @@ mod tests {
         assert_eq!(
             plan("fedora", false, Kind::Security, &[], false),
             Plan::Run(vec![words(&["dnf", "-y", "upgrade", "--security"])])
+        );
+    }
+
+    #[test]
+    fn a_security_fix_that_needs_a_new_package_is_listed_and_installed() {
+        // Listed with the monthly night's rule, so an update needing a new package is not
+        // held back out of the list.
+        let simulation = security_simulation();
+        assert_eq!(simulation[0], "apt-get");
+        assert!(simulation.ends_with(&words(&["-s", "upgrade", "--with-new-pkgs"])));
+        let simulated = "Inst libssl3 [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])\n\
+            Inst libnew1 (1.0-1 Debian-Security:12/stable-security [amd64])\n\
+            Inst openssl [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])\n";
+        let security = security_listed(Ok((0, simulated.into()))).unwrap();
+        // The fix is counted; the new package it needs comes with it.
+        assert_eq!(security, ["libssl3", "openssl"]);
+        match plan("debian", false, Kind::Security, &security, false) {
+            Plan::Run(commands) => assert!(commands[0]
+                .windows(2)
+                .any(|w| w == ["install", "--only-upgrade"])),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_dry_run_that_failed_is_never_nothing_waiting() {
+        let failed = security_listed(Ok((100, "E: Could not get lock /var/lib/dpkg/lock".into())));
+        let said = failed.unwrap_err().to_string();
+        assert!(
+            said.contains("could not be listed (apt-get exit code 100)"),
+            "{said}"
+        );
+        assert!(said.contains("Could not get lock"), "{said}");
+        let cut = security_listed(Err(Error::new("Command timeout or oversized output")));
+        assert!(cut.unwrap_err().to_string().contains("could not be listed"));
+        assert_eq!(
+            security_listed(Ok((0, String::new()))).unwrap(),
+            Vec::<String>::new()
         );
     }
 
