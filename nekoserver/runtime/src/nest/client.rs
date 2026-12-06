@@ -453,7 +453,11 @@ impl<'a> Backup<'a> {
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
         self.status["progress"] = Value::Null;
-        self.status["usage"] = self.usage();
+        // A size that could not be read keeps the last one known.
+        let usage = self.usage();
+        if !usage.is_null() {
+            self.status["usage"] = usage;
+        }
         if ended.kind == Kind::Done {
             self.status["last_success"] = point;
             self.status["unreadable"] = Value::Null;
@@ -554,9 +558,17 @@ impl<'a> Backup<'a> {
         ) else {
             return Value::Null;
         };
-        let stats: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(Value::Null);
-        let used = stats["total_size"].as_u64().unwrap_or(0);
-        usage_value(used, self.invite.quota_gb)
+        usage_from_stats(done.code, &done.stdout, self.invite.quota_gb)
+    }
+}
+
+/// The slot's use from `restic stats --json`, or Null when restic could not say (it
+/// failed, or said no size): never 0 % used, which would look like an empty slot.
+fn usage_from_stats(code: i32, stdout: &str, quota_gb: u64) -> Value {
+    let stats: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+    match stats["total_size"].as_u64() {
+        Some(used) if code == 0 => usage_value(used, quota_gb),
+        _ => Value::Null,
     }
 }
 
@@ -1147,6 +1159,14 @@ mod tests {
         assert_eq!(usage_value(95_000_000_000, 100)["nearly_full"], true);
         assert_eq!(usage_value(95_000_000_000, 100)["percent"], 95.0);
         assert_eq!(usage_value(1, 0)["nearly_full"], false);
+        // restic could not say: no size at all, never 0 % used.
+        assert_eq!(
+            usage_from_stats(0, r#"{"total_size": 5000000000}"#, 10)["percent"],
+            50.0
+        );
+        assert_eq!(usage_from_stats(1, "", 10), Value::Null);
+        assert_eq!(usage_from_stats(0, "{}", 10), Value::Null);
+        assert_eq!(usage_from_stats(1, r#"{"total_size": 0}"#, 10), Value::Null);
     }
 
     #[test]
