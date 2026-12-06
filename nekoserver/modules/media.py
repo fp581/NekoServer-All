@@ -724,4 +724,11 @@ def network_exists():
 def run(context):
     from recovery_tools import guarded
 
+    if context.apply and 'qbittorrent' in media_services(context.config):
+        import download_vpn
+
+        # The VPN file is asked for before the shared lock is taken: a person who leaves
+        # that question open must not hold up the nightly backups. The step then finds the
+        # file kept (or the VPN switched off) and asks nothing.
+        download_vpn.for_setup(context.config, context.log)
     return guarded(context, _run)

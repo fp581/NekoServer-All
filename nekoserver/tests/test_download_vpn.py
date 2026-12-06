@@ -285,6 +285,16 @@ class DeployTests(unittest.TestCase):
         def log(self, line):
             self.logged.append(line)
 
+    def test_the_vpn_file_is_asked_for_before_the_shared_lock_is_taken(self):
+        happened = []
+        context = mock.Mock(apply=True, config={'data_mount': '/x', 'media': {'services': ['qbittorrent']}})
+        with (
+            mock.patch.object(download_vpn, 'for_setup', side_effect=lambda *a: happened.append('asked')),
+            mock.patch('recovery_tools.guarded', side_effect=lambda *a: happened.append('locked')),
+        ):
+            media.run(context)
+        self.assertEqual(happened, ['asked', 'locked'])
+
     def test_qbittorrent_is_stopped_before_it_moves_into_the_vpn_or_out_of_it(self):
         ran = []
         with tempfile.TemporaryDirectory() as folder:
