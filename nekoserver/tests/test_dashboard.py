@@ -633,6 +633,18 @@ class FanAndLightControlTests(unittest.TestCase):
                 self.assertTrue(dashboard.restart_control(print))
                 self.assertEqual(run.call_args[0][0], ['systemctl', 'try-restart', dashboard.CONTROL])
 
+    def test_the_collector_may_ask_the_vpn_its_outside_address_on_this_pc_only(self):
+        # The VPN card's outside address comes from gluetun's control server, published on
+        # 127.0.0.1: the collector opens an IPv4 connection to it, and to nothing else.
+        collector = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60)[
+            'nekoserver-dashboard-collect.service'
+        ].splitlines()
+        families = next(row for row in collector if row.startswith('RestrictAddressFamilies='))
+        self.assertIn('AF_INET', families.split('=', 1)[1].split())
+        self.assertIn('IPAddressDeny=any', collector)
+        self.assertIn('IPAddressAllow=localhost', collector)
+        self.assertIn('SocketAddr::from(([127, 0, 0, 1], port))', (ROOT / 'runtime/src/download_vpn.rs').read_text())
+
     def test_the_download_vpns_folder_is_writable_only_with_the_download_apps(self):
         # The Apps page keeps the VPN file through the control service: without its folder
         # in ReadWritePaths the file could not be kept ("Read-only file system").

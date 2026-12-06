@@ -584,7 +584,9 @@ def units(data, code, config, port, interval, public=None, control=False):
         # AF_NETLINK: `ip` lists this PC's addresses, so a home-network address the router
         # took away is said on the page (collect.rs home_network) instead of "unknown".
         # Without CAP_NET_ADMIN that socket can only read: no link or address is changed.
-        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n'
+        # AF_INET, to the computer's own loopback only: the VPN card's outside address is
+        # read from gluetun's control server on 127.0.0.1 (download_vpn.rs outside_address).
+        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
         + SERVICE_SANDBOX
         # Only what its readings need: the drives' SMART health (smartctl: raw commands to
         # a disk, and NVMe's admin commands), Btrfs's error counts (an admin call), and
