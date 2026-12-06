@@ -89,6 +89,7 @@ class Jobs(unittest.TestCase):
             mock.patch.object(migrate, 'start_again', lambda stopped, out=print: self.started.append(stopped)),
             mock.patch.object(migrate, 'server_check', return_value=None),
             mock.patch.object(migrate, 'nothing_at_work', return_value=None),
+            mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 0),
             # The look written after a job reads the computer's disks: never in these tests.
             mock.patch.object(storage_jobs, 'look', lambda config: {'disks': []}),
         ):

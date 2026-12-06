@@ -320,6 +320,30 @@ class AtTheStartTests(Jobs):
         self.assertEqual(result['state'], 'undone')
         self.assertIn(f'What was copied so far stays in {staging}', result['message'])
 
+    def test_a_drive_that_comes_up_late_at_the_start_keeps_the_move(self):
+        self.files(self.root / 'drives/d3/photos/immich-library', **{'x.jpg': 'one'})
+        self.config['locations'] = {'photos': 'd3'}
+        self.write_settings()
+        journal(
+            self.root,
+            'move',
+            'start',
+            {'kind': 'photos', 'to': 'd3'},
+            staging=str(self.root / f'drives/d3/nekoserver-new-photos-{ID}'),
+            here='ssd',
+            to='d3',
+            change=[['locations', 'photos', 'd3']],
+            was=None,
+        )
+        self.unplug('d3')
+        with (
+            mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 60),
+            mock.patch.object(storage_jobs.time, 'sleep', lambda seconds: self.plug_in('d3')),
+        ):
+            self.resume_and_finish()
+        self.assertEqual(self.saved()['locations'], {'photos': 'd3'})
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
+
     def test_a_delete_whose_drive_is_away_waits_for_it_and_holds_up_nothing(self):
         gone = self.root / f'drives/d3/nekoserver-deleting-photos-{ID}'
         self.files(gone, **{'x.jpg': 'one'})

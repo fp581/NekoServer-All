@@ -2563,6 +2563,10 @@ def mirror_result(job, fields, power_cut=False):
     return 0 if fields['state'] in ('done', 'resumed') else 1
 
 
+# How long the start waits for a drive of a cut-off job (setup's x-systemd.device-timeout).
+DRIVE_WAIT_SECONDS = 90
+
+
 def resume(config, settings_files, state=None, folder=None, out=print, hand_off=True):
     """At the start of the computer, before Docker: a job a power cut stopped is undone
     (before its commit point) or finished (after it). A finish that needs Docker (setup run
@@ -2573,7 +2577,11 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         return 0
     job = Job(saved['request'], config, settings_files, state, folder, out)
     job.started = saved.get('started_at', job.started)
-    gone = [p for p in cut_places(config, saved) if away(config, p)]
+    places, deadline = cut_places(config, saved), time.monotonic() + DRIVE_WAIT_SECONDS
+    # A drive mounted with nofail may come up after this unit starts (a USB disk spinning
+    # up): it is given setup's device timeout before it counts as away.
+    while (gone := [p for p in places if away(config, p)]) and time.monotonic() < deadline:
+        time.sleep(5)
     if gone:
         saved = without_drive(job, saved, gone)
         if saved is None:
