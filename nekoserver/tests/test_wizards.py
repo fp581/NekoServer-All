@@ -195,6 +195,17 @@ class WizardFlowTests(unittest.TestCase):
             wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertFalse(any('keep running as they are' in line for line in out))
         self.assertTrue(any('your apps may be stopped' in line for line in out))
+        # With the apps drive away, none can run either.
+        out.clear()
+        found = {'kind': 'installed', 'job': None, 'missing': ['data_ssd']}
+        with (
+            mock.patch.object(wizard.neko_common, 'server_exists', return_value=True),
+            mock.patch.object(wizard, 'what_is_here', return_value=found),
+            mock.patch.object(wizard, 'chosen_here', return_value='update'),
+        ):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertFalse(any('keep running as they are' in line for line in out))
+        self.assertTrue(any('apps is not connected' in line for line in out))
 
     def test_a_settings_file_named_with_config_is_read_for_the_welcome(self):
         # --config FILE hands setup a path: the welcome reads the settings in it, so a PC

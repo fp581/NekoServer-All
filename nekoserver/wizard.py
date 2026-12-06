@@ -1717,18 +1717,16 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         ):
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
-            cut_off = (found.get('job') or {}).get('kind') in JOBS_CUT_OFF
-            if cut_off or 'data_ssd' in (found.get('missing') or ()):
-                # A cut-off update or drive move leaves the apps stopped, and with the apps
-                # drive away none can run, so "keep running" would be wrong.
+            # A cut-off update or drive move leaves the apps stopped, and with the apps drive
+            # away none can run, so "keep running" would be wrong there.
+            if (found.get('job') or {}).get('kind') in JOBS_CUT_OFF:
                 output(
-                    'Nothing was changed. '
-                    + (
-                        'What was cut off is still not finished'
-                        if cut_off
-                        else 'The drive that holds the apps is not connected'
-                    )
-                    + ', so your apps may be stopped. Run  sudo bash install.sh  again to finish it.'
+                    'Nothing was changed. What was cut off is still not finished, so your apps may be stopped. '
+                    'Run  sudo bash install.sh  again to finish it.'
+                )
+            elif 'data_ssd' in (found.get('missing') or ()):
+                output(
+                    f"Nothing was changed. {MISSING_SAID['data_ssd']} Connect it, then run  sudo bash install.sh  again."
                 )
             elif neko_common.server_exists(read_json(path) or {}):
                 # A server set up before: its apps were not touched and keep running, so
