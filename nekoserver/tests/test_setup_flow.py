@@ -316,6 +316,10 @@ class SetupWindowTests(unittest.TestCase):
             'asking': 'daily',
             'weekdays': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
             'night_end': 6,
+            # What runs at each time, as guided_setup sends it for a server with every job.
+            'daily_words': "the media apps' snapshot at the time you choose, the music copy 30 minutes before "
+            "it and the copy of this PC's own settings an hour after it",
+            'weekly_words': "your photos and your Nextcloud files, with Immich's database copy 45 minutes before it",
         }
         question = {
             'seq': 7,
