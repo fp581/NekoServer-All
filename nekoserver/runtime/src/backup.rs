@@ -3545,7 +3545,7 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let mut row = running_row(name, now, &old);
     common::atomic_json(&path, &row)?;
     // After the report says "running", so a HDD that takes no writes is the job's reason.
-    let result = drives_take_writes(cfg).and_then(|()| operation());
+    let result = hdd_takes_writes(cfg).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
     let row = report_that_fits(settled_report(row, &old, &result, keeps));
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
@@ -3772,23 +3772,13 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
         crate::collect::check_drive_choice()
     ))
 }
-/// Before a job writes anything: the drives the backups write take new files (the SSD
-/// and the HDD; a drive that only holds films or music is never written by them).
-/// Otherwise a drive Linux turned read-only makes the job fail part-way with only
-/// "Read-only file system (os error 30)".
-fn drives_take_writes(cfgpath: &Path) -> Result<()> {
-    let cfg = common::json(cfgpath, 64000);
-    let mut drives = vec![];
-    for (key, mount_key) in [("data_ssd", "data_mount"), ("media_hdd", "media_mount")] {
-        drives.push((key, drive_mount(&cfg, key, mount_key)?));
-    }
-    match drives
-        .iter()
-        .find_map(|(key, path)| no_writes(key, path, false))
-    {
-        Some(why) => Err(Error::new(&why)),
-        None => Ok(()),
-    }
+/// Before a job writes anything: the HDD takes new files, like the SSD before it (a drive
+/// that only holds films or music is never written by the backups). Otherwise a drive
+/// Linux turned read-only makes the job fail part-way with only "Read-only file system
+/// (os error 30)".
+fn hdd_takes_writes(cfgpath: &Path) -> Result<()> {
+    let hdd = drive_mount(&common::json(cfgpath, 64000), "media_hdd", "media_mount")?;
+    no_writes("media_hdd", &hdd, false).map_or(Ok(()), |why| Err(Error::new(&why)))
 }
 /// A job interrupted while running is recorded as failed.
 /// A cut-off snapshot left something to finish: its resume journal, or a report still
@@ -3937,7 +3927,7 @@ fn make_room_with(
     size: &dyn Fn(&str) -> u128,
     short: &dyn Fn(u128) -> String,
 ) -> Result<Vec<String>> {
-    let have = free()?;
+    let mut have = free()?;
     if have >= needed {
         return Ok(vec![]);
     }
@@ -3957,7 +3947,6 @@ fn make_room_with(
         )));
     }
     let mut removed = vec![];
-    let mut have = have;
     loop {
         let found = common::complete_snapshots(root)?;
         let [(_, oldest), _, ..] = found.as_slice() else {
@@ -11063,9 +11052,7 @@ mod tests {
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
         let running = body.find("running_row(").unwrap();
         assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
-        assert!(running < body.find("drives_take_writes(cfg)").unwrap());
-        let drives = &source[source.find("fn drives_take_writes(").unwrap()..];
-        assert!(!drives[..drives.find("\n}\n").unwrap()].contains("drives_in_use"));
+        assert!(running < body.find("hdd_takes_writes(cfg)").unwrap());
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()

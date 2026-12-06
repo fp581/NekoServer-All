@@ -691,15 +691,16 @@ fn stop_cleanly(running: &[Value], containers: &[Value]) -> Result<()> {
         let app = row["service"].as_str().unwrap_or("");
         let v = named(app, inspect(row["id"].as_str().unwrap()))?;
         if v["State"]["Running"] == true {
-            return named(app, Err(Error::new("Application writer still running")));
+            return Err(Error::new(&format!(
+                "{app}: Application writer still running"
+            )));
         }
         if row["was_running"] == true
             && (v["State"]["ExitCode"] == 137 || v["State"]["OOMKilled"] == true)
         {
-            return named(
-                app,
-                Err(Error::new("Application did not shut down cleanly")),
-            );
+            return Err(Error::new(&format!(
+                "{app}: Application did not shut down cleanly"
+            )));
         }
     }
     Ok(())
