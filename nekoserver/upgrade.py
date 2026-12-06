@@ -938,7 +938,13 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
         if not settled(config, said.append, journal, saved, check, by_hand=True):
             return False
     out(said[-1])
-    row = {'job': 'upgrade', 'unit': RESUME_UNIT, 'tag': saved['to'], 'started_at': time.time(), 'finished_at': time.time()}
+    row = {
+        'job': 'upgrade',
+        'unit': RESUME_UNIT,
+        'tag': saved['to'],
+        'started_at': time.time(),
+        'finished_at': time.time(),
+    }
     if numbers(VERSION) >= numbers(str(saved['to'])):
         row.update(status='pass', last_success=row['finished_at'])
     else:
