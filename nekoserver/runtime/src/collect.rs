@@ -4010,7 +4010,7 @@ pub fn run(a: &Args) -> Result<()> {
     result["collect_interval"] = json!(interval);
     result["late_after"] = json!(late_after(interval));
     result["updates"] = updates(&cfg, ok);
-    // NekoServer's own release: this one, the newest offered, an upgrade at work.
+    // The system's own updates waiting, as the daily system check found them.
     result["system_updates"] = if ok {
         system_updates(&data.join(crate::updates::FOLDER).join("system.json"))
     } else {
@@ -4024,6 +4024,7 @@ pub fn run(a: &Args) -> Result<()> {
     ] {
         result["system_updates"][key] = json!(crate::system_update::wanted(&cfg, kind));
     }
+    // NekoServer's own release: this one, the newest offered, an upgrade at work.
     result["nekoserver_release"] = if ok {
         let mut shown = crate::updates::release_for_dashboard(data);
         shown["upgrading"] = json!(Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists());
