@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.7
+
+Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
+
 ### Fixed
 - **Add apps no longer says "Installed" when the add failed.** An app counts as installed only when its setup step did not fail, and a card shows **Not finished** with **Try again** (or **needs you**) after an add that ended that way, until a later add or setup run ends well.
 - **Add apps never offers Try again for a part it cannot add.** Phone alerts, outage warnings and Ask Neko say to run `sudo bash install.sh` in a terminal on the server; the download VPN points to its card on Your apps.

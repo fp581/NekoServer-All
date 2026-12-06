@@ -2612,7 +2612,7 @@ mod tests {
 
     #[test]
     fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
-        // Until 1.2.9 and 2.0.0-rc.6 the key went into the secrets folder itself, which this
+        // Until 1.2.9 and 2.0.0-rc.7 the key went into the secrets folder itself, which this
         // service may not write to, so every save failed with "Is it connected?".
         let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);

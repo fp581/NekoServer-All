@@ -7,4 +7,4 @@ Requires=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=30min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.6/media-connect.py --config /srv/nekoserver/installer/releases/v2.0.0-rc.6/config.json --indexers --no-picker --apply --answer-recommended %i
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.7/media-connect.py --config /srv/nekoserver/installer/releases/v2.0.0-rc.7/config.json --indexers --no-picker --apply --answer-recommended %i
