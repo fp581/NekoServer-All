@@ -217,7 +217,8 @@ class AppStillStartingAfterAnUpdate(unittest.TestCase):
         self.assertIn('did not answer within 2 seconds', text)
         self.assertIn('once Jellyfin administrator answers', text)
         self.assertNotIn('type the login', text)
-        self.assertEqual(saved.get('state'), 'needs_setup')
+        # It refused nothing: the login it took before stays verified.
+        self.assertEqual(saved.get('state', 'verified'), 'verified')
 
 
 def qbittorrent(let_in, password='pw'):

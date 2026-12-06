@@ -178,7 +178,7 @@ class KeptSettingsTests(unittest.TestCase):
         """An account step that timed out part-way (HTTP 0, apps on a slow hard disk, say)
         is said as an app that stopped answering, never as "an account of its own"."""
         self.keep('navidrome')  # even where a kept login would be the usual advice
-        entry = {'username': 'neko-admin', 'allow_create': True}
+        entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': True}
         for code in (0, 502, 503):
             lines, pending = [], []
             with mock.patch.object(account_setup.store, 'update'):
@@ -197,6 +197,26 @@ class KeptSettingsTests(unittest.TestCase):
                 self.config, 'navidrome', entry, account_setup.HTTPFailure(401), lines.append, []
             )
         self.assertIn('Choose c instead only if Navidrome administrator already had an account', lines[0])
+
+    def test_a_slow_app_keeps_the_state_of_its_login(self):
+        """An app that did not answer in time, or that Docker could not show, refused
+        nothing: a verified login stays verified, and only a refused one needs setup."""
+        entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': False}
+        slow = (
+            account_setup.NotAnswering(0, 180),
+            account_setup.HTTPFailure(503),
+            account_setup.NotRunning('Local account setup command failed'),
+            TimeoutError(),
+        )
+        for exc in slow:
+            with mock.patch.object(account_setup.store, 'update') as update:
+                account_setup.not_verified(self.config, 'jellyfin', entry, exc, lambda line: None, [])
+            update.assert_called_once_with(self.config, 'jellyfin', state='verified')
+        with mock.patch.object(account_setup.store, 'update') as update:
+            account_setup.not_verified(
+                self.config, 'jellyfin', entry, account_setup.HTTPFailure(401), lambda line: None, []
+            )
+        update.assert_called_once_with(self.config, 'jellyfin', state='needs_setup')
 
     def test_an_app_that_only_started_once_is_not_said_to_have_an_account(self):
         """Seerr's first account step failed (Jellyfin not verified yet), after Seerr had

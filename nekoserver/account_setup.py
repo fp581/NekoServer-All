@@ -119,7 +119,9 @@ def docker(args, input_text=None):
         check=False,
     )
     if result.returncode:
-        raise RuntimeError('Local account setup command failed; private output was suppressed')
+        # Docker did not show what was asked (slow, or a container being recreated): no app
+        # was asked anything, so it is said as an app that could not be reached.
+        raise NotRunning('Local account setup command failed; private output was suppressed')
     return result.stdout + (result.stderr if args and args[0] == 'logs' else '')
 
 
@@ -148,8 +150,9 @@ def check(condition):
 
 class NotRunning(RuntimeError):
     """The app is not running at all: its step did not start it (a download that failed,
-    a port another program holds). Nothing about its login is known, and nothing in the
-    browser can finish it: it is tried again once its app runs."""
+    a port another program holds), or Docker could not show it running. Nothing about its
+    login is known, and nothing in the browser can finish it: it is tried again once its
+    app runs."""
 
 
 class NotAnswering(HTTPFailure):
@@ -872,12 +875,14 @@ def account_step(config, app, client, entry, client_factory, opened):
 
 
 def not_verified(config, app, entry, exc, output, pending):
-    """An account step that failed with `exc`: marked to be set up again, added to
-    `pending`, and said with its reason and what to do."""
-    if not isinstance(exc, NotRunning):
-        # Not for an app that never ran: it refused nothing, and marked "needs setup" the
-        # next run would ask "couldn't sign in ... with the saved credentials" of it.
-        store.update(config, app, state='needs_setup')
+    """An account step that failed with `exc`: added to `pending`, and said with its
+    reason and what to do."""
+    silent = stopped_answering(exc)
+    answered = not (silent or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError)))
+    # Only a login the app answered and refused needs setting up again. An app that never
+    # ran, or did not answer in time, refused nothing: its login keeps the state it had, so
+    # a slow PC never turns a good login into one the next run asks to be typed again.
+    store.update(config, app, state='needs_setup' if answered else entry['state'])
     pending.append(app)
     # The reason, never the password: the checks' own messages name no values.
     # (A reply of another shape, a list where a record was expected, reaches here
@@ -887,11 +892,10 @@ def not_verified(config, app, entry, exc, output, pending):
     # own "not ready" while it restarts) refused nothing either: said as that, and tried
     # again, never "has an account of its own": on a slow drive every app's step can time
     # out, and the person must not be told to re-type a login that is right.
-    silent = stopped_answering(exc)
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
-    advice = what_to_do(app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
+    advice = what_to_do(app, entry, answered=answered)
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')

@@ -60,7 +60,7 @@ class PhotosFirstTests(unittest.TestCase):
 
     def said(self, exc, app='immich'):
         lines, pending = [], []
-        entry = {'username': 'admin@example.invalid', 'allow_create': True}
+        entry = {'username': 'admin@example.invalid', 'state': 'planned', 'allow_create': True}
         account_setup.not_verified(self.config, app, entry, exc, lines.append, pending)
         self.assertEqual(pending, [app])
         return ' '.join(lines)
