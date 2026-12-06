@@ -342,17 +342,20 @@ impl Gate {
         }
         // The wrong PINs and lockouts too, whatever the PIN: otherwise every restart of
         // this service (each setup run, upgrade or Drives job) would give every device
-        // fresh tries and the shared 50 again.
+        // fresh tries and the shared 50 again. A lockout lasts until the time it was
+        // written to end, never a whole lockout again from each restart.
         if found["format"] == "neko-unlocks-v1" {
+            let now = seconds_now();
             for (source, row) in found["strikes"]
                 .as_object()
                 .into_iter()
                 .flatten()
                 .take(MAX_SOURCES)
             {
-                let for_secs = row["locked_for"]
+                let for_secs = row["locked_until"]
                     .as_u64()
                     .unwrap_or(0)
+                    .saturating_sub(now)
                     .min(LONGEST_LOCKOUT.as_secs());
                 self.strikes.insert(
                     source.clone(),
@@ -394,8 +397,8 @@ impl Gate {
             .iter()
             .filter(|(_, s)| !s.quiet())
             .map(|(source, s)| {
-                let locked_for = s.wait().map_or(0, |d| d.as_secs());
-                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_for": locked_for}))
+                let locked_until = s.wait().map_or(0, |d| now + d.as_secs());
+                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_until": locked_until}))
             })
             .collect();
         let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
@@ -4001,6 +4004,14 @@ mod tests {
         // the devices used are still used.
         assert_eq!(again.unlock("4321", &phone)["ok"], false);
         assert!(again.shared.left <= left);
+        // A lockout that ended while the service ran on is not started again by a restart.
+        let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let row = &mut record["strikes"]["remote:phone@example.com"];
+        assert!(row["locked_until"].as_u64().unwrap() > seconds_now());
+        row["locked_until"] = json!(seconds_now() - 60);
+        fs::write(&file, record.to_string()).unwrap();
+        let mut later = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(later.unlock("4321", &phone)["ok"], true);
         fs::remove_dir_all(&folder).unwrap();
     }
     /// A job of the Drives page starts this service again (it runs setup); the page must
