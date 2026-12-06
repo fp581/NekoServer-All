@@ -5769,6 +5769,15 @@ impl UsbRun {
         let dest = self.dest.to_string_lossy();
         let mut argv = vec!["mount"];
         if self.fstype == "exfat" {
+            // A desktop that mounted the drive itself (under /run/media) makes Linux reuse
+            // that mount, with the desktop user's rights, instead of a private one.
+            let (_, mounted) =
+                common::command(&["findmnt", "-n", "-o", "TARGET", "--source", &device], 10)?;
+            for target in mounted.lines().map(str::trim).filter(|t| !t.is_empty()) {
+                success(&["umount", target], 30).map_err(|e| {
+                    Error::new(&format!("The desktop has the USB drive open at {target} and it could not be unmounted ({e}): close what uses it there, or switch off auto-mount for that drive"))
+                })?;
+            }
             argv.extend(exfat_mount_arguments());
         }
         argv.extend(["-o", &options, &device, &dest]);
@@ -7268,6 +7277,12 @@ mod tests {
         assert!(
             mount.find("self.same_nas_disk(&device)").unwrap()
                 < mount.find("vec![\"mount\"]").unwrap()
+        );
+        // An exFAT drive the desktop mounted is unmounted there first: Linux would
+        // otherwise reuse that mount, which other accounts can read.
+        assert!(
+            mount.find("\"--source\", &device").unwrap()
+                < mount.find("exfat_mount_arguments()").unwrap()
         );
         let ready = body("    fn usb_ready(&self) -> Result<bool> {");
         let mounted = ready
