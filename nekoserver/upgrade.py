@@ -851,9 +851,10 @@ def resume_held(settings, out, setup, journal):
             f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
-        # 1, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
-        # dashboard never shows a cut-off upgrade as a success.
-        return 1
+        # 2, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
+        # dashboard never shows a cut-off upgrade as a success. Nothing changed either, so
+        # the update night tries that release again.
+        return 2
     config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
         return 0
@@ -937,7 +938,7 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
         if not settled(config, said.append, journal, saved, check, by_hand=True):
             return False
     out(said[-1])
-    row = {'job': 'upgrade', 'unit': RESUME_UNIT, 'started_at': time.time(), 'finished_at': time.time()}
+    row = {'job': 'upgrade', 'unit': RESUME_UNIT, 'tag': saved['to'], 'started_at': time.time(), 'finished_at': time.time()}
     if numbers(VERSION) >= numbers(str(saved['to'])):
         row.update(status='pass', last_success=row['finished_at'])
     else:
@@ -970,7 +971,9 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     # by the lock, and must not write its report over the running upgrade's, or the
     # dashboard would call the running one failed.
     at_work = read(journal) if journal.exists() else None
-    tag = unit.split('@', 1)[1] if '@' in unit else None
+    # The release it tried: the update night does not try one that was put back again
+    # (updates.rs release_due), only the Upgrade button does. A resume names it in the record.
+    tag = unit.split('@', 1)[1] if '@' in unit else (at_work or {}).get('to')
     if at_work and tag and str(at_work.get('to') or '') != tag:
         return work(out)
     said = []
@@ -982,9 +985,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     row = {
         'job': 'upgrade',
         'unit': unit,
-        # The release it tried: the update night does not try one that was put back again
-        # (updates.rs release_due), only the Upgrade button does.
-        'tag': unit.split('@', 1)[1] if '@' in unit else None,
+        'tag': tag,
         'status': 'running',
         'started_at': now(),
         'finished_at': None,

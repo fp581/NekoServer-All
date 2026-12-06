@@ -819,7 +819,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_cut_off_upgrade_is_put_right_at_the_next_start(self):
         upgrade.record('downloading', self.journal, to=NEWER, previous=str(self.previous))
-        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 1)
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 2)
         self.assertFalse(self.journal.exists())
         upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
@@ -1006,6 +1006,7 @@ class UpgradeTests(unittest.TestCase):
         # The report ends too, or the dashboard goes on saying the upgrade needs you.
         path, row = kept.call_args.args
         self.assertEqual((path, row['status']), (self.data / 'reports/jobs/upgrade.json', 'partial'))
+        self.assertEqual(row['tag'], NEWER)  # the update night does not try it again
         self.assertEqual(row['missing'], [self.said[-1]])
         self.assertFalse(upgrade.settle_after_setup(config, self.said.append, self.journal))  # none left
         # Some other release than the two the record names: left for the resume service.
@@ -1161,14 +1162,30 @@ class UpgradeReportTests(unittest.TestCase):
             now=self.now,
             out=lambda line: None,
         )
-        self.assertEqual(row, 1)
+        self.assertEqual(row, 2)
         report = json.loads(self.path.read_text())
         self.assertEqual(report['status'], 'partial')
+        # Nothing changed: the update night tries that release again.
+        self.assertEqual((report['tag'], report['nothing_changed']), (NEWER, True))
         self.assertEqual(report['last_success'], earlier['last_success'])
         self.assertIn(f'The upgrade to {NEWER} was cut off while it downloaded', report['missing'][0])
         self.assertIn(f'still runs {VERSION}', report['missing'][0])
         # Its service still ends well: nothing needs you.
         self.assertEqual(upgrade.service_code(row, self.journal), 0)
+
+    def test_a_release_put_back_at_a_restart_keeps_its_tag(self):
+        """The resume service (no tag in its name) puts the release back: the report still
+        names it, so the update night does not try it again (updates.rs release_due)."""
+        self.journal.write_text(json.dumps({'format': upgrade.FORMAT, 'to': NEWER, 'phase': 'back_failed'}))
+
+        def put_back(out):
+            self.journal.unlink()
+            out('This server runs 0.45.7 again')
+            return 1
+
+        upgrade.reported(self.config, upgrade.RESUME_UNIT, put_back, journal=self.journal, now=self.now, out=print)
+        report = json.loads(self.path.read_text())
+        self.assertEqual((report['status'], report['tag'], report['nothing_changed']), ('partial', NEWER, False))
 
     def test_an_error_still_ends_the_report(self):
         self.journal.write_text('{}')
