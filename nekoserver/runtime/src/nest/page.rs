@@ -110,14 +110,18 @@ fn ok(message: &str) -> Value {
     json!({"ok": true, "message": message})
 }
 
-/// Start the job `job` (nekoserver-nest@<job>.service), without waiting for it.
-fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
-    // A job for another nest than the first names it: nekoserver-nest@backup.n2.service.
-    let unit = match place.nest.as_str() {
+/// The service of the job `job` for the place's nest. A job for another nest than the
+/// first names it: nekoserver-nest@backup.n2.service.
+fn unit(place: &Place, job: &str) -> String {
+    match place.nest.as_str() {
         "" => format!("{}{job}.service", super::fact("unit")),
         id => format!("{}{job}.{id}.service", super::fact("unit")),
-    };
-    match common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 {
+    }
+}
+
+/// Start the job `job` (nekoserver-nest@<job>.service), without waiting for it.
+fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
+    match common::probe(&["systemctl", "start", "--no-block", &unit(place, job)], 30).0 {
         0 => Ok(ok(message)),
         _ => Err(Error::new(
             "The job could not be started. Is the server still being set up?",
@@ -132,21 +136,23 @@ fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
 /// restore is running already"). A mark younger than a minute is left: its job may be
 /// starting.
 fn settle_cut_off_jobs(place: &Place) {
+    // This home's jobs run for each nest; the host's slot job is one for the server.
+    let host = place.for_nest("");
     let marks = [
-        (place.client_file("restore.json"), "restore"),
-        (place.client_file("kit-result.json"), "kit"),
-        (place.client_file("check.json"), "check"),
-        (place.client_file("browse.json"), "browse"),
-        (place.host_file("slot-result.json"), "slot"),
+        (place.client_file("restore.json"), "restore", place),
+        (place.client_file("kit-result.json"), "kit", place),
+        (place.client_file("check.json"), "check", place),
+        (place.client_file("browse.json"), "browse", place),
+        (place.host_file("slot-result.json"), "slot", &host),
     ];
-    for (file, job) in marks {
+    for (file, job, its) in marks {
         let mut mark = read(&file);
         let running = mark["state"] == "running" || mark["running"] == true;
         let since = mark["at"]
             .as_u64()
             .or(mark["started_at"].as_u64())
             .unwrap_or(0);
-        if !running || super::now().saturating_sub(since) < 60 || job_at_work(job) {
+        if !running || super::now().saturating_sub(since) < 60 || job_at_work(&unit(its, job)) {
             continue;
         }
         mark["state"] = json!("failed");
@@ -195,10 +201,9 @@ fn browse(place: &Place, request: &Value) -> Result<Value> {
     start(place, "browse", "Looking inside the restore point.")
 }
 
-/// Whether the Family Nest job `job` is starting or at work.
-fn job_at_work(job: &str) -> bool {
-    let unit = format!("{}{job}.service", super::fact("unit"));
-    let (_, said) = common::probe(&["systemctl", "is-active", &unit], 10);
+/// Whether the Family Nest job's service `unit` is starting or at work.
+fn job_at_work(unit: &str) -> bool {
+    let (_, said) = common::probe(&["systemctl", "is-active", unit], 10);
     matches!(said.trim(), "active" | "activating" | "reloading")
 }
 
@@ -820,6 +825,24 @@ mod tests {
     fn place(root: &Path) -> Place {
         Place::from_settings(&json!({"data_mount": root.display().to_string(), "mounts": root.join("mounts").display().to_string(),
             "client": {"enabled": true}})).unwrap()
+    }
+
+    #[test]
+    fn a_job_for_another_nest_is_asked_about_by_its_own_service() {
+        // A restore from the second nest runs as nekoserver-nest@restore.n2.service: the
+        // page that settles cut-off jobs asks about that service, as it was started.
+        let first = place(Path::new("/nonexistent"));
+        assert_eq!(unit(&first, "restore"), "nekoserver-nest@restore.service");
+        assert_eq!(
+            unit(&first.for_nest("n2"), "restore"),
+            "nekoserver-nest@restore.n2.service"
+        );
+        let source = include_str!("page.rs");
+        let settle = &source[source.find("fn settle_cut_off_jobs(").unwrap()..];
+        let settle = &settle[..settle.find("\n}\n").unwrap()];
+        assert!(settle.contains("job_at_work(&unit(its, job))"));
+        // The host's slot job is one for the whole server, whichever nest is looked at.
+        assert!(settle.contains("(place.host_file(\"slot-result.json\"), \"slot\", &host)"));
     }
 
     #[test]
