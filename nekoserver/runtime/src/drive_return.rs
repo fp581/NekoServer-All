@@ -1084,7 +1084,10 @@ mod tests {
         // And every job shared.json can recover is finished once the drive is back.
         for job in common::SHARED["recovery"].as_object().unwrap().values() {
             let unit = job["service"].as_str().unwrap();
-            assert!(RESUMES.contains(&unit), "{unit} is not started when a drive returns");
+            assert!(
+                RESUMES.contains(&unit),
+                "{unit} is not started when a drive returns"
+            );
         }
         assert!(!cut_off_job("nekoserver-no-such-resume.service"));
         // Asked before the service runs: afterwards the journal is gone.
