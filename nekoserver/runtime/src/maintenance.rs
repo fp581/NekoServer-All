@@ -3193,40 +3193,59 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
     }
 }
 
-fn automated_media_ready(report: &Value) -> bool {
+/// The media check's rows that are not ready, named ("seerr:current_libraries:
+/// needs_setup"), less the playback checks only a person can witness. Before the snapshot
+/// (`waiting` None), a connection a person has yet to finish (needs_setup) is no reason
+/// to stop, and those rows are returned; after the update, only those same rows may wait.
+fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
     let manual = [
         "end_to_end_media",
         "navidrome:authenticated_playback_or_transfer",
         "qbittorrent:authenticated_playback_or_transfer",
     ];
+    let not_ready = |why: &str| {
+        Error::new(&format!(
+            "Live automated media connections are not ready ({why})"
+        ))
+    };
     if report["services"].as_object().is_none_or(|v| v.is_empty()) {
-        return false;
+        return Err(not_ready("the media check found no app"));
     }
+    let (mut person, mut blocking) = (vec![], vec![]);
     for group in ["services", "integrations", "readiness"] {
         let Some(rows) = report[group].as_object() else {
-            return false;
+            return Err(not_ready(&format!("the media check has no {group}")));
         };
         for (key, row) in rows {
-            if row["result"] == "pass" {
-                continue;
-            }
-            if group == "readiness"
-                && manual.contains(&key.as_str())
-                && row["result"] == "needs_setup"
+            let result = row["result"].as_str().unwrap_or("no result");
+            if result == "pass"
+                || (group == "readiness"
+                    && manual.contains(&key.as_str())
+                    && result == "needs_setup")
             {
                 continue;
             }
-            return false;
+            let said = format!("{key}: {result}");
+            match waiting {
+                None if group != "services" && result == "needs_setup" => person.push(said),
+                Some(before) if before.contains(&said) => person.push(said),
+                _ => blocking.push(said),
+            }
         }
     }
-    true
+    if !blocking.is_empty() {
+        return Err(not_ready(&blocking.join(", ")));
+    }
+    Ok(person)
 }
 
-fn integrations(cfgpath: &Path, cfg: &Value, checking: bool) -> Result<()> {
+/// The media apps' connections, checked before the snapshot (`waiting` None) and after
+/// the update (`waiting`: what the first check found waiting for a person). See media_ready.
+fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
     // Its own stage, so a failure here is not reported as "while checking free space".
     common::stage("checking the connections between the media apps");
     if common::media_services(cfg).is_empty() {
-        return Ok(());
+        return Ok(vec![]);
     }
     let exe = std::env::current_exe()?;
     let report = Path::new(string(cfg, "data_mount")?).join("reports/media/latest.json");
@@ -3241,15 +3260,15 @@ fn integrations(cfgpath: &Path, cfg: &Value, checking: bool) -> Result<()> {
         "--output",
         &*output,
     ];
-    if checking {
+    if waiting.is_some() {
         args.push("--checking");
     }
     let (code, _) = common::command(&args, 900)?;
-    // Exit 3 also includes intentionally unwitnessed human playback checks.
-    if ![0, 3].contains(&code) || !automated_media_ready(&load(&report)?) {
-        return Err(Error::new("Live automated media connections are not ready"));
+    // 2: a row failed, 3: a row needs setup; the report names them either way.
+    if ![0, 2, 3].contains(&code) {
+        return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
     }
-    Ok(())
+    media_ready(&load(&report)?, waiting)
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
@@ -4225,7 +4244,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     common::directory(&data.join("backups/maintenance-work"), 0o700)?;
     common::directory(&work, 0o700)?;
     let (models, rows) = running_models(cfg, &names, &snapshot)?;
-    integrations(cfgpath, cfg, false)?;
+    let waiting = integrations(cfgpath, cfg, None)?;
     no_other_writers(&rows, data, media, &paths)?;
     // The new version was downloaded by the daily check, while the apps ran: the
     // running apps, the snapshot and a rollback use the current images by their IDs. The
@@ -4313,7 +4332,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
             if signed_in == Some(true) {
                 signed_in_again(data, &names[0])?;
             }
-            integrations(cfgpath, cfg, true).and_then(|_| mounts(cfgpath, cfg, false))
+            integrations(cfgpath, cfg, Some(&waiting)).and_then(|_| mounts(cfgpath, cfg, false))
         },
         || {
             // Persist successful image identities for installer reruns and reboot reproducibility.
@@ -8278,17 +8297,40 @@ pub(crate) mod tests {
     #[test]
     fn monthly_manual_playback_does_not_block_healthy_automation() {
         let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":"pass"},"end_to_end_media":{"result":"needs_setup"},"navidrome:authenticated_playback_or_transfer":{"result":"needs_setup"}}});
-        assert!(automated_media_ready(&report));
+        assert!(media_ready(&report, None).unwrap().is_empty());
     }
     #[test]
-    fn monthly_automated_failures_and_missing_configuration_still_block() {
-        for state in ["fail", "warning", "needs_setup"] {
-            let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":state}}});
-            assert!(!automated_media_ready(&report));
+    fn a_step_only_a_person_can_finish_never_holds_the_runs_up() {
+        let row = |state: &str| json!({"services":{"seerr":{"result":"pass"}},"integrations":{},"readiness":{"seerr:current_libraries":{"result":state}}});
+        // Before the snapshot it waits for a person, and is named.
+        let waiting = media_ready(&row("needs_setup"), None).unwrap();
+        assert_eq!(waiting, ["seerr:current_libraries: needs_setup"]);
+        // After the update the same row may still wait; one that passed before may not.
+        assert!(media_ready(&row("needs_setup"), Some(&waiting)).is_ok());
+        let said = media_ready(&row("needs_setup"), Some(&[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.contains("seerr:current_libraries: needs_setup"),
+            "{said}"
+        );
+        // A failure blocks, and is named.
+        for state in ["fail", "warning"] {
+            let said = media_ready(&row(state), None).unwrap_err().to_string();
+            assert!(
+                said.contains(&format!("seerr:current_libraries: {state}")),
+                "{said}"
+            );
         }
-        assert!(!automated_media_ready(
-            &json!({"services":{},"integrations":{},"readiness":{}})
-        ));
+        // An app's own service is never only waiting for a person.
+        let service =
+            json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
+        assert!(media_ready(&service, None).is_err());
+        assert!(media_ready(
+            &json!({"services":{},"integrations":{},"readiness":{}}),
+            None
+        )
+        .is_err());
     }
     #[test]
     fn root_scope_excludes_downloads_and_includes_all_state() {
