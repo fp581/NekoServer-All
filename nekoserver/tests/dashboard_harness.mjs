@@ -124,7 +124,8 @@ const DETAILED = new Set([
   'libraryAdded',
   'libraryPick',
   'vpnCard',
-  'addRetry'
+  'addRetry',
+  'streamingKeyCard'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -161,7 +162,9 @@ const ASK_PAGE = [
   'vpnCard',
   // An Add apps card, opened afresh (addRetry below).
   'ADD',
-  'addCardNode'
+  'addCardNode',
+  // The card that takes the TMDB key (streamingKeyCard below).
+  'streamingKeyCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -849,6 +852,13 @@ SPECIAL.addRetry = async ({ item, s }) => {
   await buttonNamed(byId('dialog-content'), 'Add').clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
+};
+
+/* The card on the Apps page that takes the TMDB key, for a reading: every word it shows. */
+SPECIAL.streamingKeyCard = status => {
+  keptPage();
+  const card = app.streamingKeyCard(status);
+  return card ? shown(card) : null;
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

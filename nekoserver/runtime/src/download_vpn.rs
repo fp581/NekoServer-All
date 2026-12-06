@@ -405,9 +405,13 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     // A change asked for on the dashboard that is not set up yet.
     let changing =
         choice["chosen_at"].as_f64().unwrap_or(0.0) > report["applied_at"].as_f64().unwrap_or(0.0);
+    // Set up, and still not as it is switched: the change did not take effect (the
+    // report's message says why). A VPN switched on with no file kept is said apart.
+    let not_applied = !changing && wanted != on && (on || kept(data).is_some());
     Some(json!({
         "on": on,
         "wanted": wanted,
+        "not_applied": not_applied,
         "file": kept(data).map(Kind::name),
         "state": state,
         "address": address,
@@ -645,6 +649,24 @@ mod tests {
         assert_eq!(card["changing"], true);
         assert_eq!(card["streaming"], true);
         assert_eq!(card["file"], Value::Null);
+        // Still changing, so not said as not applied.
+        assert_eq!(card["not_applied"], false);
+        // Set up after the switch, and still off: not applied. With no file kept that is
+        // the card's "No file" instead.
+        let report = json!({"on": false, "wanted": true, "applied_at": 150.0, "message": "busy"});
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
+        fs::write(folder(&tmp).join(Kind::WireGuard.file()), "[Interface]\n").unwrap();
+        let card = reading(&cfg, Some(&tmp)).unwrap();
+        assert_eq!(
+            (card["changing"].as_bool(), card["not_applied"].as_bool()),
+            (Some(false), Some(true))
+        );
+        // Set up as switched: applied.
+        let report = json!({"on": false, "wanted": false, "applied_at": 250.0});
+        choose(&tmp, false, 200.0).unwrap();
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
         fs::remove_dir_all(&tmp).unwrap();
     }
 

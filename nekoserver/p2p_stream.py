@@ -67,8 +67,9 @@ TMDB_QUESTION = 'tmdb_key'  # its words are in questions.py
 # A server with no TMDB key says so to the dashboard, which asks for it (its card on the
 # Apps page). The key pasted there waits in a folder of its own in the SSD's secrets,
 # readable by root only (shared.json "streaming_key"), for nekoserver-streaming-key.service,
-# which gives it to the plugin and removes it. KEY_OLD is where earlier releases put
-# it: a key left there (by hand, or by an older release) is taken too.
+# which gives it to the plugin and removes it then (or once TMDB refuses it). A key that
+# could not be given yet stays there for the next setup or upgrade. KEY_OLD is where
+# earlier releases put it: a key left there (by hand, or by an older release) is taken too.
 NEEDS_KEY = ('reports', 'streaming-needs-key.json')
 KEY_FOLDER = tuple(SHARED['streaming_key']['folder'].split('/'))
 KEY_WAITING = (*KEY_FOLDER, SHARED['streaming_key']['file'])
@@ -242,7 +243,8 @@ def connect(
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one).
     `given`: a TMDB key the person just gave on the dashboard, which replaces any key
-    the plugin has."""
+    the plugin has. A key pasted there that could not be given then (KEY_WAITING) is
+    given here."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     if not wanted:
         return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
@@ -262,12 +264,19 @@ def connect(
         raise RuntimeError('jellyfin: unsupported P2P Stream settings')
     key = prowlarr_key(root) if with_prowlarr else None
     sources = prowlarr_sources(key) if key else []
+    waiting = None if given else waiting_key(root)
+    if waiting and tmdb_check(waiting) == REFUSED:
+        log(f'jellyfin: {NOT_ACCEPTED}')
+        forget_key(root)
+        waiting = None
     # Asked only when no key is known: P2P Stream's own, then one the person gave Jellyfin.
-    tmdb = given or (None if current.get('TmdbApiKey') else own_tmdb_key(client) or ask_tmdb_key(ask))
+    tmdb = given or waiting or (None if current.get('TmdbApiKey') else own_tmdb_key(client) or ask_tmdb_key(ask))
     wanted_now = wanted_settings(current, sources, key, tmdb)
     if wanted_now != current:
         client.call(settings_endpoint(), 'POST', wanted_now)
         log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
+    if waiting:
+        forget_key(root)
     catalog_folders(root)
     ensure_libraries(client, root, log)
     key_needed(root, not wanted_now.get('TmdbApiKey'))
@@ -284,12 +293,13 @@ NO_TMDB = (
 )
 
 
-def key_needed(root, needed):
-    """Tells the dashboard whether to ask for the TMDB key (NEEDS_KEY)."""
+def key_needed(root, needed, why=''):
+    """Tells the dashboard whether to ask for the TMDB key (NEEDS_KEY), and why the key
+    pasted last was not taken."""
     report = safe_path(Path(root).joinpath(*NEEDS_KEY))
     if needed:
         report.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(report, json.dumps({'needed': True}) + '\n', 0o644)
+        atomic_write(report, json.dumps({'needed': True, **({'why': why} if why else {})}) + '\n', 0o644)
     else:
         report.unlink(missing_ok=True)
 
@@ -337,57 +347,117 @@ def refresh_sources(config, log=print, factory=None):
             client.close()
 
 
-# One read-only TMDB request that answers 401 for a key TMDB does not know.
-TMDB_CHECK = 'https://api.themoviedb.org/3/configuration?api_key='
+# One read-only TMDB request that answers 401 for a key TMDB does not know. The short API
+# Key goes in its address; the long API Read Access Token (it starts with "eyJ") is
+# refused there, and goes in the Authorization header instead.
+TMDB_CHECK = 'https://api.themoviedb.org/3/configuration'
+REFUSED, ACCEPTED, UNCHECKED = 'refused', 'accepted', 'unchecked'
 
 
-def tmdb_refuses(key, send=None):
-    """TMDB answers that it does not know the key. A key that could not be checked (no
-    internet, TMDB busy) is not refused: it is given, and streaming says later if it fails."""
+def tmdb_check(key, send=None):
+    """What TMDB says of the key: REFUSED when it does not know it, ACCEPTED, or UNCHECKED
+    when it could not be asked (no internet, TMDB busy). An unchecked key is still given,
+    and that is said."""
     import outside_request
 
-    happened, status = (send or outside_request.send)(TMDB_CHECK + urllib.parse.quote(key, safe=''))
-    return happened == outside_request.REFUSED and status == 401
+    if key.startswith('eyJ'):
+        happened, status = (send or outside_request.send)(TMDB_CHECK, headers={'Authorization': f'Bearer {key}'})
+    else:
+        happened, status = (send or outside_request.send)(TMDB_CHECK + '?api_key=' + urllib.parse.quote(key, safe=''))
+    if happened == outside_request.ACCEPTED:
+        return ACCEPTED
+    return REFUSED if happened == outside_request.REFUSED and status == 401 else UNCHECKED
 
 
-def give_key(config, log=print, factory=None):
-    """The TMDB key pasted on the dashboard (KEY_WAITING, else one left at KEY_OLD) given
-    to P2P Stream, which is installed first when it is not; the key's files are removed
-    either way, so a key that did not work is pasted again. Returns 0 when streaming has
-    its key."""
-    root = config['data_mount']
-    places = [safe_path(Path(root).joinpath(*place)) for place in (KEY_WAITING, KEY_OLD)]
-    key = ''
-    for place in places:
+NOT_ACCEPTED = (
+    'TMDB did not accept that key, so it was not saved: copy it again from themoviedb.org '
+    '(Settings, API, "API Key") and paste it on the dashboard'
+)
+# How often the pasted key is tried while Jellyfin or Prowlarr is busy (restarting, or
+# scanning), and the seconds between tries: within the service's time limit (15 minutes).
+TRIES, BETWEEN_TRIES = 3, 120
+
+
+def key_places(root):
+    return [safe_path(Path(root).joinpath(*place)) for place in (KEY_WAITING, KEY_OLD)]
+
+
+def waiting_key(root):
+    """The TMDB key pasted on the dashboard (KEY_WAITING, else one left at KEY_OLD), or ''."""
+    for place in key_places(root):
         if place.is_file():
-            key = key or place.read_text().strip()
-            place.unlink()
+            key = place.read_text().strip()
+            if key:
+                return key
+    return ''
+
+
+def forget_key(root):
+    """The pasted key's files removed, once the key is given or TMDB refused it."""
+    for place in key_places(root):
+        place.unlink(missing_ok=True)
+
+
+def give_key(config, log=print, factory=None, sleep=None):
+    """The TMDB key pasted on the dashboard given to P2P Stream, which is installed first
+    when it is not. It is removed once it is given or TMDB refuses it. While Jellyfin or
+    Prowlarr is busy it is tried again a few times; after that it is kept, for the next
+    setup or upgrade to give, and the dashboard says why. Returns 0 when streaming has its
+    key."""
+    root = config['data_mount']
+    key = waiting_key(root)
     if not key:
         log('No TMDB key is waiting: paste it on the dashboard again')
         return 1
+    for attempt in range(TRIES):
+        if attempt:
+            (sleep or time.sleep)(BETWEEN_TRIES)
+        checked, why = given_once(config, root, key, log, factory)
+        if checked == REFUSED:
+            forget_key(root)
+            key_needed(root, True, NOT_ACCEPTED)
+            log(NOT_ACCEPTED)
+            return 1
+        if why is None:
+            break
+        log(f'Streaming in Jellyfin could not take the key yet ({why})')
+    else:
+        key_needed(
+            root,
+            True,
+            f'Streaming in Jellyfin could not take the key yet ({why}). It is kept, and given when setup '
+            'or an upgrade next runs; to try now, paste it again in a few minutes.',
+        )
+        return 1
+    forget_key(root)
+    if checked == UNCHECKED:
+        log(
+            'TMDB could not be reached to check the key, so it was saved without being checked. '
+            'If films you do not have still never play, copy the key again from themoviedb.org and paste it again'
+        )
+    log('Streaming in Jellyfin has its TMDB key: search in Jellyfin for a film you do not have')
+    return 0
+
+
+def given_once(config, root, key, log, factory):
+    """One try at giving the key: (what TMDB said of it, None when it was given, else why not)."""
     client = None
+    checked = None
     try:
         client = signed_in(config, factory)
         if client is None:
             raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
-        if tmdb_refuses(key):
-            log(
-                'TMDB did not accept that key, so it was not saved: copy it again from themoviedb.org '
-                '(Settings, API, "API Key") and paste it on the dashboard'
-            )
-            return 1
+        checked = tmdb_check(key)
+        if checked == REFUSED:
+            return checked, None
         rows = connect(client, root, True, log=log, given=key)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
-        log(f'Streaming in Jellyfin could not take the key yet ({exc})')
-        return 1
+        return checked, str(exc)
     finally:
         if client is not None:
             client.close()
-    if any(r.get('status') != 'pass' for r in rows):
-        log('Streaming in Jellyfin: ' + '; '.join(str(r.get('reason')) for r in rows if r.get('status') != 'pass'))
-        return 1
-    log('Streaming in Jellyfin has its TMDB key: search in Jellyfin for a film you do not have')
-    return 0
+    left = [str(r.get('reason')) for r in rows if r.get('status') != 'pass']
+    return checked, '; '.join(left) or None
 
 
 if __name__ == '__main__':

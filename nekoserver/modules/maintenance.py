@@ -200,17 +200,18 @@ def definitions(config, binary, guard):
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # The TMDB key pasted on the dashboard (control.rs keeps it in its own folder in the
         # SSD's secrets, shared.json "streaming_key"), given to streaming in Jellyfin;
-        # p2p_stream.py removes it once read.
+        # p2p_stream.py removes it once it is given (or refused by TMDB).
         'nekoserver-streaming-key.service': '[Unit]\nDescription=NekoServer give streaming in Jellyfin its TMDB key\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
         # The download VPN switched on or off, or given a new file, on the dashboard
         # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
-        # and Prowlarr set up for it (download_vpn.py).
+        # and Prowlarr set up for it (download_vpn.py). It may wait for a backup that holds
+        # the shared lock, and set up again a change made meanwhile, so it has longer.
         SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
         + shared
-        + ONESHOT_HALF_HOUR
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).

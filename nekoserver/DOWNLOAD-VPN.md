@@ -16,7 +16,7 @@ It is **off** unless you switch it on. It needs **Also find and download new one
 
 **In setup:** on the first page, under **More options**, switch on **Downloads through a VPN**. When setup reaches the apps, it asks where the file is on this PC (for example `/home/you/Downloads/vpn.conf`), and for an OpenVPN file that asks for one, the username and password. If you skip the question, the VPN stays off and qBittorrent downloads as before; you can add the file later on the dashboard.
 
-**On the dashboard:** open **Your apps**. The **Downloads through a VPN** card has **Switch on** and **Switch off**, and a place to give a new VPN file (with its username and password, for an OpenVPN file that asks for them). Every change needs the PIN. The change takes about a minute: qBittorrent stops and starts again inside the VPN (or outside it). The dashboard's switch wins over the one on setup's first page, until you change that one again.
+**On the dashboard:** open **Your apps**. The **Downloads through a VPN** card has **Switch on** and **Switch off**, and a place to give a new VPN file (with its username and password, for an OpenVPN file that asks for them). Every change needs the PIN. The change takes about a minute: qBittorrent stops and starts again inside the VPN (or outside it). If you press the switch again while it is changing, that change is made right after. A backup or monthly update running at that moment is waited for (up to 15 minutes); if it runs longer, nothing is changed and the card says so. The dashboard's switch wins over the one on setup's first page, until you change that one again.
 
 The VPN file and its login are kept on the apps drive in `secrets/download-vpn`, readable only by the system. They are never written into `my-config.json`, never shown again, and not part of the backups: after a new apps drive, give the file again on the dashboard.
 
@@ -25,6 +25,7 @@ The VPN file and its login are kept on the apps drive in `secrets/download-vpn`,
 - **Connected**, with the address the world sees for your downloads: that is the VPN's address, not your home's.
 - **Connecting**: the VPN is starting.
 - **Not connected**: the VPN is switched on but down. qBittorrent downloads nothing until it connects, and nothing goes out from your home address; Prowlarr's searches fail too. **Needs attention** says so too, and so does your phone if you have phone alerts. The provider may be down, your plan may have ended, or the server in your file may have changed: download a fresh file from your provider and give it on the card. To download without the VPN for now, press **Switch off**.
+- **Not switched on yet** or **Not switched off yet**: the last change did not take effect; the card says why (a backup that ran too long, say). **Needs attention** says so too, and so does your phone if you have phone alerts. Press **Try again** once that is fixed.
 - **Off**: qBittorrent downloads from your home address.
 
 ## Good to know

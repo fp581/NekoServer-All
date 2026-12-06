@@ -3026,6 +3026,17 @@ fn recommended_sources(report: &Value) -> Value {
         .collect();
     json!(names)
 }
+/// Whether streaming in Jellyfin asks for its TMDB key, and why the key pasted last was not
+/// taken (empty when nothing is said), as a short safe reason (common::sanitize).
+fn streaming_key(report: &Value) -> (bool, String) {
+    let needed = report["needed"] == true;
+    let why = if needed {
+        common::sanitize(report["why"].as_str().unwrap_or(""))
+    } else {
+        String::new()
+    };
+    (needed, why)
+}
 /// The steps of setup that failed in its last run, as setup wrote them down
 /// (installer.py, reports/setup-unfinished.json): each with its reason and, when the
 /// reason is a kind setup knows a fix for (known_fixes.py), the fix. Only what the page
@@ -3864,9 +3875,32 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
         );
     }
+    // Switched one way and set up the other once the change was done (download_vpn.rs
+    // reading): switched on, downloads still come from the home address.
+    if s["download_vpn"]["not_applied"] == true {
+        let on = s["download_vpn"]["wanted"] == true;
+        out.add(
+            VPN_NOT_APPLIED.into(),
+            "warning",
+            if on {
+                "The download VPN was switched on but is not on"
+            } else {
+                "The download VPN was switched off but is still on"
+            }
+            .into(),
+            if on {
+                "qBittorrent is not behind the VPN, so it still downloads from your home address. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup that ran too long, say). Press Try again there once that is fixed."
+            } else {
+                "qBittorrent still runs behind the VPN. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
+            },
+        );
+    }
 }
 /// The alert of a download VPN that is down (notify.rs gives it its phone label).
 pub(crate) const VPN_DOWN: &str = "download-vpn:down";
+/// The alert of a download VPN switch that did not take effect (notify.rs gives it its
+/// phone label).
+pub(crate) const VPN_NOT_APPLIED: &str = "download-vpn:not-applied";
 /// Streaming in Jellyfin is set up but has no TMDB key (p2p_stream.py says so): what the
 /// server does not have cannot be looked up, so it never plays. The Apps page's card takes
 /// the key; this says so where problems are looked for, and to the phone.
@@ -4134,10 +4168,17 @@ pub fn run(a: &Args) -> Result<()> {
         json!([])
     };
     // Streaming in Jellyfin has no TMDB key yet (p2p_stream.py writes it): the Apps page
-    // asks for it.
-    result["streaming_key_needed"] = json!(
-        ok && common::json(&data.join("reports/streaming-needs-key.json"), 4000)["needed"] == true
-    );
+    // asks for it, and says why the key pasted last was not taken.
+    let (needed, why) = if ok {
+        streaming_key(&common::json(
+            &data.join("reports/streaming-needs-key.json"),
+            8000,
+        ))
+    } else {
+        (false, String::new())
+    };
+    result["streaming_key_needed"] = json!(needed);
+    result["streaming_key_why"] = json!(why);
     // Downloads through a VPN: whether it is on and up, and the address it shows outside
     // (the Apps page's card; Needs attention when it is on but down).
     if let Some(vpn) = crate::download_vpn::reading(&cfg, ok.then_some(data)) {
@@ -4863,6 +4904,25 @@ mod streaming_key_tests {
             Some("Streaming in Jellyfin needs a free TMDB key")
         );
     }
+    /// Why the key pasted last was not taken reaches the Apps page's card.
+    #[test]
+    fn why_the_pasted_key_was_not_taken_is_shown() {
+        let why =
+            "Streaming in Jellyfin could not take the key yet (Jellyfin is restarting). It is kept";
+        assert_eq!(
+            streaming_key(&json!({"needed": true, "why": format!("{why}.")})),
+            (true, why.to_string())
+        );
+        assert_eq!(
+            streaming_key(&json!({"needed": true})),
+            (true, String::new())
+        );
+        assert_eq!(
+            streaming_key(&json!({"needed": false, "why": why})),
+            (false, String::new())
+        );
+        assert_eq!(streaming_key(&json!({})), (false, String::new()));
+    }
 }
 #[cfg(test)]
 mod vpn_tests {
@@ -4899,6 +4959,37 @@ mod vpn_tests {
             crate::notify::label_of(VPN_DOWN).as_deref(),
             Some("Downloads stopped: the download VPN is not connected")
         );
+    }
+    /// A switch that did not take effect once the change was done needs attention, said
+    /// for the way it was switched; a change that took effect says nothing.
+    #[test]
+    fn a_download_vpn_switch_that_did_not_take_effect_needs_attention() {
+        let raised = |vpn: Value| {
+            alerts(&json!({ "download_vpn": vpn }))
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == VPN_NOT_APPLIED)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let on = raised(json!({"state": "off", "wanted": true, "not_applied": true}));
+        assert_eq!(on.len(), 1);
+        assert_eq!(on[0]["level"], "warning");
+        assert_eq!(
+            on[0]["title"],
+            "The download VPN was switched on but is not on"
+        );
+        let detail = on[0]["detail"].as_str().unwrap();
+        assert!(detail.contains("home address"), "{detail}");
+        assert!(detail.contains("Try again"), "{detail}");
+        let off = raised(json!({"state": "up", "wanted": false, "not_applied": true}));
+        assert_eq!(
+            off[0]["title"],
+            "The download VPN was switched off but is still on"
+        );
+        assert!(raised(json!({"state": "up", "wanted": true, "not_applied": false})).is_empty());
+        assert!(crate::notify::label_of(VPN_NOT_APPLIED).is_some());
     }
 }
 #[cfg(test)]
