@@ -74,7 +74,10 @@ SLEEP_TARGETS = (
 )
 MASKS_BEFORE = '/etc/nekoserver-os/sleep-masks-before.json'
 CONTROL_GROUP = 'nekoserver-control'
-COMPOSE_PREFIX = 'neko-'
+# The apps' Docker projects and networks are named neko-<app>; Family Nest's, the family
+# library's and the apps' shared network are named nekoserver-... (shared.json "nest").
+COMPOSE_PREFIXES = ('neko-', 'nekoserver-')
+NEST = SHARED['nest']
 DEFAULT_MOUNTS = {
     'data_mount': '/srv/nekoserver',
     'media_mount': '/mnt/nekoserver-media',
@@ -126,6 +129,7 @@ SYSTEM_PATHS = (
     '/var/lib/nekoserver-dashboard-prefs',
     '/var/lib/private/nekoserver-dashboard-prefs',
     '/var/lib/nekoserver-control',
+    os.path.dirname(NEST['settings']),  # Family Nest's and the family library's settings
 )
 # systemd's record of when each NekoServer timer last ran goes too: left behind, a setup run
 # on this PC later counts every night since as a missed backup (the timers are persistent),
@@ -225,6 +229,7 @@ SSD_DATA = (
     'docker-engine',
     'gateway',
     'installer',
+    NEST['folder'],  # Family Nest: the pairing, the maintenance keys, the Tailscale identities
     'reports',
     'scripts',
     'secrets',
@@ -915,17 +920,18 @@ class Plan:
         return 'ActiveState=failed' in said.split()
 
     def compose_projects(self):
-        """The apps' Docker projects (neko-jellyfin, neko-immich, ...) with containers."""
+        """The apps' Docker projects (neko-jellyfin, neko-immich, ..., and Family Nest's
+        nekoserver-nest and nekoserver-library) with containers."""
         if not shutil.which('docker') or self.docker_down():
             return []
         out = self.run(['docker', 'ps', '-a', '--format', '{{.Label "com.docker.compose.project"}}'], 60)
-        return sorted({line.strip() for line in out.splitlines() if line.strip().startswith(COMPOSE_PREFIX)})
+        return sorted({line.strip() for line in out.splitlines() if line.strip().startswith(COMPOSE_PREFIXES)})
 
     def docker_networks(self):
         if not shutil.which('docker') or self.docker_down():
             return []
         out = self.run(['docker', 'network', 'ls', '--format', '{{.Name}}'], 60)
-        return sorted({line.strip() for line in out.splitlines() if line.strip().startswith(COMPOSE_PREFIX)})
+        return sorted({line.strip() for line in out.splitlines() if line.strip().startswith(COMPOSE_PREFIXES)})
 
     def mount_of(self, drive):
         """Where a drive is mounted, as the settings name it: the SSD, the HDD, the USB
@@ -2582,6 +2588,7 @@ def _remove_mounts(plan, path, call, out):
             + backup.name
             + ')'
         )
+    _unmount_nest_slots(plan, call, out, left)
     _unmount_inside(plan, inside, call, out, left)
     for folder in (plan.external, plan.media, plan.data):
         if plan.mounted(folder) and unmounted(folder, call, out, left):
@@ -2589,6 +2596,24 @@ def _remove_mounts(plan, path, call, out):
     # Last: the drives under EXTRA_MOUNTS, one of which may hold the two roles as folders.
     _unmount_extra(plan, call, out, left)
     return left
+
+
+def _unmount_nest_slots(plan, call, out, left):
+    """Family Nest's slots (each family member's disk image on the media drive, mounted
+    under /srv/nekoserver-nest): unmounted before the drives, which they keep busy, and
+    their empty folders removed."""
+    top = plan.at(NEST['mounts'])
+    if not top.is_dir():
+        return
+    for place in sorted(top.iterdir()):
+        folder = NEST['mounts'] + '/' + place.name
+        if os.path.ismount(str(place)) and not unmounted(folder, call, out, left):
+            continue
+        _remove_mount_folder(plan, folder, out, left)
+    try:
+        top.rmdir()
+    except OSError:
+        pass  # a slot is still mounted there: said above
 
 
 def _remove_mount_folder(plan, folder, out, left):
