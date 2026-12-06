@@ -1,0 +1,28 @@
+name: Accessibility problem
+description: Something in setup or the dashboard is hard or impossible to use with a screen reader, the keyboard, zoom or another aid.
+labels: [accessibility]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is hard to use
+      description: Which page or step, what you tried to do, and what stopped you.
+    validations:
+      required: true
+  - type: input
+    id: aid
+    attributes:
+      label: What you use
+      description: For example a screen reader (Orca, NVDA, VoiceOver), keyboard only, zoom, high contrast or reduced motion.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      placeholder: Firefox on Ubuntu 24.04, Safari on an iPhone
+  - type: input
+    id: version
+    attributes:
+      label: NekoServer version
+      description: Shown at the bottom of the dashboard.

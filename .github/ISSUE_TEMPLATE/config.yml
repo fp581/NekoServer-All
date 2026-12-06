@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/fp581/NekoServer-All/security/advisories/new
+    about: Report a vulnerability privately, not in a public issue.
+  - name: Guides and questions
+    url: https://github.com/fp581/NekoServer-All/wiki
+    about: The wiki explains setup, the dashboard, backups and what to do when something goes wrong.
