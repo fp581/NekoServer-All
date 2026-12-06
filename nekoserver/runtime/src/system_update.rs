@@ -250,6 +250,11 @@ pub fn run(a: &Args) -> Result<()> {
     common::stage("waiting for a backup or another job at work to finish");
     let _lock = crate::maintenance::job_lock(&data)?;
     common::stage("");
+    // The night that started this may have ended while another job held the lock.
+    if !crate::maintenance::night(&cfg) {
+        println!("System updates: the night ended while another job was at work, so they wait for the next night");
+        return Ok(());
+    }
     backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
         crate::maintenance::no_upgrade()?;
         let Some((family, rolling)) = family(&os) else {
@@ -308,9 +313,12 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = not_back(&before, &running_containers());
-        if restart {
-            // Within the night (the night that started this checked it); started a minute
-            // from now, so this report is written first.
+        // The install can take hours: the restart happens only while it is still night.
+        let restart_now = restart && crate::maintenance::night(&cfg);
+        if restart && !restart_now {
+            println!("System updates: installed; the computer needs a restart to finish them (a new kernel or system library), and the night is over, so it is not restarted now. Restart it when nobody is using it; the System tab says restart required until then");
+        } else if restart_now {
+            // Started a minute from now, so this report is written first.
             let _ = common::probe(
                 &[
                     "shutdown",
@@ -325,7 +333,7 @@ pub fn run(a: &Args) -> Result<()> {
             println!("System updates: installed");
         }
         Ok(backup::Outcome {
-            partial: (!missing.is_empty() && !restart).then(|| {
+            partial: (!missing.is_empty() && !restart_now).then(|| {
                 json!([format!(
                     "Not running again after the system updates: {}",
                     missing.join(", ")
@@ -467,6 +475,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_night_is_checked_again_after_the_wait_and_before_the_restart() {
+        // The night that started the job was checked hours before: the wait for another
+        // job's lock and the install can run into the morning.
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn run(").unwrap()..];
+        let lock = body.find("job_lock(&data)?").unwrap();
+        let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
+        let install = body.find("installing the system updates").unwrap();
+        assert!(lock < first && first < install);
+        let restart = body.find("\"shutdown\",").unwrap();
+        let guard = body
+            .find("let restart_now = restart && crate::maintenance::night(&cfg);")
+            .unwrap();
+        assert!(install < guard && guard < restart);
+        assert!(body[guard..restart].contains("} else if restart_now {"));
+    }
     #[test]
     fn apps_not_running_again_are_named() {
         let before = words(&["jellyfin", "immich_server", "neko-navidrome"]);
