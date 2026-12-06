@@ -5,12 +5,12 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
 import account_store
 import account_setup
+from guided_setup import terminal_qr
 from modules.accounts import finish_pending, where_saved
 from types import SimpleNamespace
 from neko_common import (
@@ -84,25 +84,6 @@ def saved_logins(settings):
     config = json.loads(settings_path(settings).read_text())
     verify_storage(config, keys=('data_ssd',))
     return account_store.load(config)['apps']
-
-
-def terminal_qr(text):
-    """`text` as a QR code drawn in the terminal, or '' without qrencode. The text goes in
-    on qrencode's input, not on its command line, where other accounts could read it."""
-    if not shutil.which('qrencode'):
-        return ''
-    try:
-        result = subprocess.run(
-            ['qrencode', '-t', 'ANSIUTF8', '-m', '2'],
-            input=text,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    return result.stdout if result.returncode == 0 else ''
 
 
 def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
