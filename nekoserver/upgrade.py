@@ -347,8 +347,8 @@ def setup_problem(setup, project, settings, account, log_file):
     and install.sh ends with it for its own refusals before the installer starts (the
     setup lock held by another run, its preflight, a missing prerequisite). So what the
     run wrote to the log decides: a FAILED line is a failed step (even one new in the
-    release, which the check never looks at), and without the installer's Finished line
-    the steps never ran (a refusal, not a fault of the services)."""
+    release, which the check never looks at), and without any START or Finished line of
+    the installer the steps never ran (a refusal with any exit code, which changed nothing)."""
     import installer
 
     log_file = Path(log_file)
@@ -367,18 +367,22 @@ def setup_problem(setup, project, settings, account, log_file):
     failed = FAILED_LINE.findall(said)
     if code == installer.STEP_FAILED or failed:
         return f'its setup ended with a failed step ({"; ".join(failed) or f"exit code {code}"}; the log: {log_file})'
-    if code != installer.WAITING:
-        return f'its setup stopped (exit code {code}; the log says why: {log_file})'
-    if FINISHED_LINE.search(said):
+    if code == installer.WAITING and FINISHED_LINE.search(said):
         return None
-    last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
-    return f'its setup stopped before any step ran ({last}; the log: {log_file})'
+    if not STARTED_LINE.search(said):
+        last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
+        return f'{REFUSED} ({last}; the log: {log_file})'
+    return f'its setup stopped (exit code {code}; the log says why: {log_file})'
 
 
 # The installer's own lines in setup's log (installer.MARKERS), each after a time stamp:
-# a step that failed, and the end of a run, which install.sh's own refusals never reach.
+# a step that failed, the end of a run, and any line of a run that began (a step started
+# or the end), which install.sh's own refusals never reach.
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
+STARTED_LINE = re.compile(r'^\[[^\]\n]*\] (START |Finished: )', re.MULTILINE)
+# A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
+REFUSED = 'its setup stopped before any step ran'
 
 
 def log_since(log_file, written):
@@ -711,6 +715,11 @@ def upgrade_held(
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file)
+    if problem and problem.startswith(REFUSED):
+        # Nothing was changed, so the older setup is not run (it would be refused the same way).
+        journal.unlink(missing_ok=True)
+        out(f'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {VERSION}')
+        return 2
     if problem is None:
         record('verifying', journal)
         problem = checked(check or (lambda: verify(config, tag, before)))
