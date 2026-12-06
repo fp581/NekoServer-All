@@ -402,6 +402,37 @@ class WithoutAKeyboardTests(unittest.TestCase):
             self.assertIsNone(account_credentials.run(ctx))
         made.assert_called_once_with(ctx.config, ['lidarr'], output=print)
 
+    def test_the_first_app_of_a_server_set_up_without_any_gets_a_strong_login(self):
+        """No logins saved yet, but setup finished this server before (its dashboard step is
+        done): the first app added from the dashboard gets a strong login made for it."""
+
+        def run(previous):
+            ctx = SimpleNamespace(
+                apply=True, config={'data_mount': '/srv/nekoserver'}, plan=('media',), log=print, previous=previous
+            )
+            with (
+                no_terminal(),
+                mock.patch.object(account_credentials, 'verify_storage'),
+                mock.patch.object(account_store, 'enabled', return_value=True),
+                mock.patch.object(account_store, 'selected', return_value=['jellyfin']),
+                mock.patch.object(account_store, 'load', return_value={'apps': {}}),
+                mock.patch.object(account_store, 'fresh', return_value=True),
+                mock.patch.object(account_credentials, 'lock'),
+                mock.patch.object(account_store, 'made_for_you') as made,
+                mock.patch.object(account_store, 'collect', side_effect=AssertionError('asked')),
+            ):
+                return account_credentials.run(ctx), made
+
+        result, made = run({'storage': {'status': 'success'}, 'dashboard': {'status': 'success'}})
+        self.assertIsNone(result)
+        made.assert_called_once_with({'data_mount': '/srv/nekoserver'}, ['jellyfin'], output=print)
+        # A first installation (no earlier run finished it) still chooses at a terminal.
+        for previous in ({}, {'dashboard': {'status': 'failed'}}):
+            result, made = run(previous)
+            self.assertEqual(result['status'], 'needs_setup')
+            self.assertIn('in a terminal window', result['reason'])
+            made.assert_not_called()
+
     def test_the_vpn_without_its_file_stays_off_and_says_where_to_add_it(self):
         said = []
         with (

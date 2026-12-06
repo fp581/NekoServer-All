@@ -48,7 +48,7 @@ def run(ctx):
     missing = set(apps) - saved.keys()
     unattended = bool(missing) and not sys.stdin.isatty()
     if unattended:
-        waiting = without_you(ctx.config, sorted(missing), first=not saved)
+        waiting = without_you(ctx.config, sorted(missing), first=not saved and not set_up_already(ctx))
         if waiting:
             return waiting
     if 'navidrome' in missing and navidrome_is_new(ctx.config):
@@ -61,11 +61,22 @@ def run(ctx):
     ctx.log('Account choices saved under the private SSD secrets/accounts directory')
 
 
+def set_up_already(ctx):
+    """An earlier setup run finished this server: setup's record of the steps has its
+    dashboard step done (the step that installs the dashboard, its control service and the
+    Add apps page's unit). A server set up without any app has no logins saved, and is no
+    first installation for that (logins saved already say the same)."""
+    previous = getattr(ctx, 'previous', None) or {}
+    record = previous.get('dashboard')
+    return isinstance(record, dict) and record.get('status') == 'success'
+
+
 def without_you(config, missing, first):
     """Setup runs without a keyboard (an app added from the dashboard's Add apps page) and
     these apps have no login yet: None when each one can be given a strong login made for
     it, as "Create strong passwords for me" makes them, or the step's needs_setup result.
-    A first installation chooses how logins are made at a terminal, and an app that has
+    A first installation (`first`: no login saved and no earlier setup run finished the
+    server, set_up_already) chooses how logins are made at a terminal, and an app that has
     data already needs the login it knows, which only a person can give."""
     if first:
         return {
