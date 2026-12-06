@@ -213,6 +213,11 @@ fn drive_space(path: &Path) -> Result<(u64, u64)> {
 fn reserve_for(setting: u64, size: u64) -> u64 {
     setting.min(size / 5)
 }
+/// `maintenance.minimum_free_gb` in bytes (20 GB when it is not set).
+fn reserve_setting(cfg: &Value) -> u64 {
+    let gb = cfg["maintenance"]["minimum_free_gb"].as_u64().unwrap_or(20);
+    gb.saturating_mul(1 << 30)
+}
 fn size(root: &Path, paths: &[String]) -> Result<u64> {
     if paths.is_empty() {
         return Ok(0);
@@ -4398,10 +4403,7 @@ fn room(
     common::stage("checking free space");
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
-    let setting = cfg["maintenance"]["minimum_free_gb"]
-        .as_u64()
-        .unwrap_or(20)
-        .saturating_mul(1 << 30);
+    let setting = reserve_setting(cfg);
     let app_bytes = size(data, &paths.0)?;
     let media_bytes = size(media, &paths.1)?;
     let mut retention = if audit {
@@ -5230,10 +5232,7 @@ fn no_download_room(
     space: Result<(u64, u64)>,
     images: fn(&[String]) -> Result<u64>,
 ) -> Option<String> {
-    let setting = cfg["maintenance"]["minimum_free_gb"]
-        .as_u64()
-        .unwrap_or(20)
-        .saturating_mul(1 << 30);
+    let setting = reserve_setting(cfg);
     let (free, drive) = match space {
         Ok(found) => found,
         Err(e) => {
