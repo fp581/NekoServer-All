@@ -318,7 +318,7 @@ def setup_profile(config, modules=None):
     return min(fits)[2] if fits else 'full'
 
 
-# How long setup waits for the backups' lock (as storage_jobs.SETUP_LOCK_WAIT), and the
+# How long setup waits for the backups' lock (an upgrade's, a Drives job's), and the
 # longest it may run before it is stopped: an upgrade's, a way back's and an add's.
 SETUP_LOCK_WAIT = 600
 SETUP_LONGEST = 6 * 3600

@@ -20,7 +20,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from neko_common import LOCK_WAIT, SHARED
+from neko_common import SHARED
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -1424,15 +1424,10 @@ def drop_fstab_line(mountpoint, fstab=None):
         run(['systemctl', 'daemon-reload'])
 
 
-# How long the setup a job runs again waits for the backups' lock: a nightly job
-# takes it for a moment before it sees the job and gives way.
-SETUP_LOCK_WAIT = 600
-
-
 def setup_again(job):
     """Setup without questions, so every service and backup knows the new place
     (migrate.setup_again: the way an upgrade and a drive move run it). It waits for the
-    backups' lock instead of refusing its steps."""
+    backups' lock instead of refusing its steps (upgrade.launch_setup)."""
     import migrate
 
     log = job.state / f'setup-{job.id}.log'
@@ -1441,11 +1436,9 @@ def setup_again(job):
     # umask, the one it has when started by hand, not this one.
     wanted = system_umask()
     before = None if wanted is None else os.umask(wanted)
-    os.environ[LOCK_WAIT] = str(SETUP_LOCK_WAIT)
     try:
         migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
     finally:
-        os.environ.pop(LOCK_WAIT, None)
         old_setup_logs_gone(job.state)
         if before is not None:
             os.umask(before)
