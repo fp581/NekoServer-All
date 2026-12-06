@@ -123,7 +123,8 @@ const DETAILED = new Set([
   'libraryAdd',
   'libraryAdded',
   'libraryPick',
-  'vpnCard'
+  'vpnCard',
+  'streamingKeyCard'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -157,7 +158,9 @@ const ASK_PAGE = [
   'libraryShares',
   'fileTarget',
   // The Downloads through a VPN card (vpnCard below).
-  'vpnCard'
+  'vpnCard',
+  // The card that takes the TMDB key (streamingKeyCard below).
+  'streamingKeyCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -826,6 +829,13 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   }
   await settle();
   return { words, sent };
+};
+
+/* The card on the Apps page that takes the TMDB key, for a reading: every word it shows. */
+SPECIAL.streamingKeyCard = status => {
+  keptPage();
+  const card = app.streamingKeyCard(status);
+  return card ? shown(card) : null;
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

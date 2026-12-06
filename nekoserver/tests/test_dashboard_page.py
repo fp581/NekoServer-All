@@ -1828,3 +1828,14 @@ class StreamingKeyAlertTests(unittest.TestCase):
             self.assertIn(said, guide)
         # The card's own heading is the one the guide names.
         self.assertIn("el('strong', '', 'Streaming in Jellyfin needs a TMDB key')", source)
+
+    @unittest.skipUnless(NODE, 'node is not installed')
+    def test_the_card_says_why_the_key_pasted_last_was_not_taken(self):
+        why = 'Streaming in Jellyfin could not take the key yet (Jellyfin is restarting). It is kept.'
+        said, plain = page(
+            ['streamingKeyCard', status(streaming_key_needed=True, streaming_key_why=why)],
+            ['streamingKeyCard', status(streaming_key_needed=True)],
+        )
+        self.assertIn(why, said)
+        self.assertIn('Streaming in Jellyfin needs a TMDB key', plain)
+        self.assertNotIn('could not take the key', plain)

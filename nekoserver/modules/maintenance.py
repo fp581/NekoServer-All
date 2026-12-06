@@ -196,7 +196,7 @@ def definitions(config, binary, guard):
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # The TMDB key pasted on the dashboard (control.rs keeps it in its own folder in the
         # SSD's secrets, shared.json "streaming_key"), given to streaming in Jellyfin;
-        # p2p_stream.py removes it once read.
+        # p2p_stream.py removes it once it is given (or refused by TMDB).
         'nekoserver-streaming-key.service': '[Unit]\nDescription=NekoServer give streaming in Jellyfin its TMDB key\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'

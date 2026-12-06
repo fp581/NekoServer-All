@@ -1758,9 +1758,11 @@ function streamingKeyCard(s) {
       'p',
       '',
       "To stream films and shows the server doesn't have, Jellyfin looks them up on TMDB. The key is free: make an account at themoviedb.org, open Settings, API, and copy the API Key."
-    ),
-    form
+    )
   );
+  // Why the key pasted last was not taken (p2p_stream.py says it).
+  if (text(s.streaming_key_why)) card.append(longText('', text(s.streaming_key_why)));
+  card.append(form);
   return card;
 }
 /* Downloads through a VPN (DOWNLOAD-VPN.md): qBittorrent's whole traffic and Prowlarr's

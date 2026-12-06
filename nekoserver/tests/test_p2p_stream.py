@@ -327,7 +327,9 @@ class DashboardKeyTests(unittest.TestCase):
             mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
             mock.patch.object(p2p_stream, 'tmdb_check', return_value=checked),
         ):
-            return p2p_stream.give_key({'data_mount': str(self.root)}, said.append, factory=lambda app: jellyfin)
+            return p2p_stream.give_key(
+                {'data_mount': str(self.root)}, said.append, factory=lambda app: jellyfin, sleep=lambda s: None
+            )
 
     def test_a_key_tmdb_refuses_is_not_saved_and_the_card_stays(self):
         jellyfin = Jellyfin()
@@ -338,8 +340,10 @@ class DashboardKeyTests(unittest.TestCase):
         said = []
         self.assertEqual(self.give(jellyfin, said, checked=p2p_stream.REFUSED), 1)
         self.assertFalse(jellyfin.settings.get('TmdbApiKey'))
-        self.assertTrue(self.needed.exists())  # the dashboard goes on asking
+        self.assertTrue(self.needed.exists())  # the dashboard goes on asking, and says why
+        self.assertIn('TMDB did not accept that key', json.loads(self.needed.read_text())['why'])
         self.assertIn('TMDB did not accept that key', said[-1])
+        self.assertFalse(self.waiting.exists())
 
     def test_a_new_key_pasted_replaces_the_one_the_plugin_has(self):
         jellyfin = Jellyfin()
@@ -405,16 +409,51 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertFalse([line for line in said if '0123456789abcdef' in line])
         self.assertIn('has its TMDB key', said[-1])
 
-    def test_a_key_that_could_not_be_given_is_removed_and_said(self):
+    def test_a_key_that_could_not_be_given_is_kept_and_the_dashboard_says_why(self):
         self.waiting.parent.mkdir(parents=True)
         self.waiting.write_text('0123456789abcdef0123456789abcdef')
-        said = []
+        said, slept = [], []
         with mock.patch('account_store.get', return_value=None):
-            self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
-        self.assertFalse(self.waiting.exists())
+            given = p2p_stream.give_key({'data_mount': str(self.root)}, said.append, sleep=slept.append)
+        self.assertEqual(given, 1)
+        self.assertEqual(len(slept), p2p_stream.TRIES - 1)  # tried again while Jellyfin is busy
+        self.assertTrue(self.waiting.exists())  # kept for the next try
         self.assertIn('could not take the key yet', said[-1])
-        self.assertEqual(p2p_stream.give_key({'data_mount': str(self.root)}, said.append), 1)
-        self.assertIn('No TMDB key is waiting', said[-1])
+        why = json.loads(self.needed.read_text())['why']
+        self.assertIn("Jellyfin's login is not saved yet", why)
+        self.assertIn('It is kept', why)
+
+    def test_a_key_kept_while_jellyfin_was_busy_is_given_by_the_next_setup(self):
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef')
+        jellyfin = Jellyfin()
+        with (
+            mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+            mock.patch.object(p2p_stream, 'tmdb_check', return_value=p2p_stream.ACCEPTED),
+        ):
+            p2p_stream.connect(jellyfin, self.root, True, ask=lambda prompt: '', log=lambda line: None)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+        self.assertFalse(self.waiting.exists())
+        self.assertFalse(self.needed.exists())
+
+    def test_a_busy_jellyfin_that_answers_on_a_later_try_takes_the_key(self):
+        jellyfin = Jellyfin()
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef')
+        real = p2p_stream.connect
+        tries = []
+
+        def busy_once(*args, **kwargs):
+            tries.append(1)
+            if len(tries) == 1:
+                raise RuntimeError('Jellyfin is restarting')
+            return real(*args, **kwargs)
+
+        with mock.patch.object(p2p_stream, 'connect', side_effect=busy_once):
+            self.assertEqual(self.give(jellyfin, []), 0)
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+        self.assertFalse(self.waiting.exists())
 
     def test_a_key_left_where_older_releases_put_it_is_taken_too(self):
         old = self.root.joinpath(*p2p_stream.KEY_OLD)

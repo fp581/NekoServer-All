@@ -2967,6 +2967,17 @@ fn recommended_sources(report: &Value) -> Value {
         .collect();
     json!(names)
 }
+/// Whether streaming in Jellyfin asks for its TMDB key, and why the key pasted last was not
+/// taken (empty when nothing is said), as a short safe reason (common::sanitize).
+fn streaming_key(report: &Value) -> (bool, String) {
+    let needed = report["needed"] == true;
+    let why = if needed {
+        common::sanitize(report["why"].as_str().unwrap_or(""))
+    } else {
+        String::new()
+    };
+    (needed, why)
+}
 /// The steps of setup that failed in its last run, as setup wrote them down
 /// (installer.py, reports/setup-unfinished.json): each with its reason and, when the
 /// reason is a kind setup knows a fix for (known_fixes.py), the fix. Only what the page
@@ -4075,10 +4086,17 @@ pub fn run(a: &Args) -> Result<()> {
         json!([])
     };
     // Streaming in Jellyfin has no TMDB key yet (p2p_stream.py writes it): the Apps page
-    // asks for it.
-    result["streaming_key_needed"] = json!(
-        ok && common::json(&data.join("reports/streaming-needs-key.json"), 4000)["needed"] == true
-    );
+    // asks for it, and says why the key pasted last was not taken.
+    let (needed, why) = if ok {
+        streaming_key(&common::json(
+            &data.join("reports/streaming-needs-key.json"),
+            8000,
+        ))
+    } else {
+        (false, String::new())
+    };
+    result["streaming_key_needed"] = json!(needed);
+    result["streaming_key_why"] = json!(why);
     // Downloads through a VPN: whether it is on and up, and the address it shows outside
     // (the Apps page's card; Needs attention when it is on but down).
     if let Some(vpn) = crate::download_vpn::reading(&cfg, ok.then_some(data)) {
@@ -4681,6 +4699,25 @@ mod streaming_key_tests {
             crate::notify::label_of(STREAMING_KEY_NEEDED).as_deref(),
             Some("Streaming in Jellyfin needs a free TMDB key")
         );
+    }
+    /// Why the key pasted last was not taken reaches the Apps page's card.
+    #[test]
+    fn why_the_pasted_key_was_not_taken_is_shown() {
+        let why =
+            "Streaming in Jellyfin could not take the key yet (Jellyfin is restarting). It is kept";
+        assert_eq!(
+            streaming_key(&json!({"needed": true, "why": format!("{why}.")})),
+            (true, why.to_string())
+        );
+        assert_eq!(
+            streaming_key(&json!({"needed": true})),
+            (true, String::new())
+        );
+        assert_eq!(
+            streaming_key(&json!({"needed": false, "why": why})),
+            (false, String::new())
+        );
+        assert_eq!(streaming_key(&json!({})), (false, String::new()));
     }
 }
 #[cfg(test)]
