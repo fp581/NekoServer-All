@@ -118,6 +118,7 @@ const DETAILED = new Set([
   'nestVisible',
   'nestMachine',
   'nestBrowse',
+  'nestBusy',
   'libraryMachine',
   'libraryMember',
   'libraryAdd',
@@ -143,10 +144,11 @@ const ASK_PAGE = [
   'MEDIA',
   'renderMedia',
   'mediaState',
-  // Family Nest's Tailscale help (nestReach, nestShare below).
+  // Family Nest's Tailscale help (nestReach, nestShare below), and each nest's cards.
   'nestReachHelp',
   'nestShareHelp',
   'nestLastBackup',
+  'nestBusy',
   'nestVisibleHelp',
   'nestMachineCard',
   'nestBrowseBox',

@@ -3081,15 +3081,17 @@ function nestOn(s = state.status) {
 }
 /* A job of the page is at work: the page looks again soon. */
 function nestBusy(a = NEST.answer) {
-  const c = object(a?.client),
-    h = object(a?.host);
-  return (
-    Date.now() < NEST.followUntil ||
+  const h = object(a?.host);
+  // Each nest this home backs up to, the first and those added after it.
+  const working = c =>
     ['scanning', 'uploading'].includes(object(c.status).state) ||
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
     object(c.kit_result).state === 'running' ||
-    nestAskingForPoints(object(c.snapshots)) ||
+    nestAskingForPoints(object(c.snapshots));
+  return (
+    Date.now() < NEST.followUntil ||
+    [a?.client, ...list(a?.more_nests)].some(c => working(object(c))) ||
     object(h.slot_result).state === 'running' ||
     // A dry run asked for and not there yet: for a quarter of an hour at most. Saving the
     // keep numbers or a tidy-up removes the dry run, and the page then looked every 3

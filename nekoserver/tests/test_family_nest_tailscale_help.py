@@ -254,3 +254,13 @@ class BringBackOneFileTests(unittest.TestCase):
         top = {**self.LISTED, 'path': '/srv/photos'}
         [at_top] = page(('nestBrowse', {'browse': top, 'point': self.POINT, 'target': '/srv/r'}))
         self.assertNotIn('\nUp\n', '\n' + at_top['words'] + '\n')
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class EachNestTests(unittest.TestCase):
+    def test_the_page_looks_again_while_a_later_nest_is_at_work(self):
+        busy, idle = page(
+            ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'uploading'}}]}),
+            ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'completed'}}]}),
+        )
+        self.assertEqual((busy, idle), (True, False))
