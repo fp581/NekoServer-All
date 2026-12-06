@@ -1633,7 +1633,8 @@ fn job_row(
     // schedule's, an upgrade's own instance).
     let mut row = json!({"id":key,"name":name,"status":state,"last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":reason,"restore":restore_tests(cfg,key),"unit":format!("{}.service", job.unit)});
     job.mark(&mut row, state, away);
-    if let Some(stuck) = unfinished_night(Path::new(common::journal("maintenance")), key, now) {
+    let journal = Path::new(common::journal("maintenance"));
+    if let Some(stuck) = unfinished_night(journal, key, now, state == "running") {
         row["status"] = json!("fail");
         row["reason"] = json!(stuck);
         row["unit"] = json!(common::SHARED["recovery"]["maintenance"]["service"]);
@@ -1646,10 +1647,11 @@ const NIGHT_RECORD_STUCK: f64 = 4.0 * 3600.0;
 /// Why the row of `key` ("maintenance" or "updates") fails when that night's record has
 /// stood for hours. A monthly check stuck this way (a health check that never passes)
 /// is retried every hour while every nightly backup and setup waits for it, so the
-/// dashboard must say so.
-fn unfinished_night(journal: &Path, key: &str, now: f64) -> Option<String> {
+/// dashboard must say so. While its job is `running`, it is at work: one step (the
+/// snapshot, the restore test) can take longer than that.
+fn unfinished_night(journal: &Path, key: &str, now: f64, running: bool) -> Option<String> {
     let since = modified_at(journal)?;
-    if now - since < NIGHT_RECORD_STUCK {
+    if running || now - since < NIGHT_RECORD_STUCK {
         return None;
     }
     let record = common::json(journal, 2_000_000);
@@ -5579,11 +5581,13 @@ mod os_tests {
         let written = modified_at(&record).unwrap();
         // Fresh: a night at work, not stuck.
         assert_eq!(
-            unfinished_night(&record, "maintenance", written + 60.0),
+            unfinished_night(&record, "maintenance", written + 60.0, false),
             None
         );
         let later = written + 5.0 * 3600.0;
-        let said = unfinished_night(&record, "maintenance", later).unwrap();
+        // A check still at work (its job running) is not stuck, however long its step takes.
+        assert_eq!(unfinished_night(&record, "maintenance", later, true), None);
+        let said = unfinished_night(&record, "maintenance", later, false).unwrap();
         assert!(
             said.starts_with("The monthly check did not finish"),
             "{said}"
@@ -5591,17 +5595,18 @@ mod os_tests {
         assert!(said.contains("\"restoring\" 5 hours ago"), "{said}");
         assert!(said.contains("nightly backups and setup wait"), "{said}");
         // Said on the monthly check's row only; an update night's on the updates row.
-        assert_eq!(unfinished_night(&record, "updates", later), None);
+        assert_eq!(unfinished_night(&record, "updates", later, false), None);
         fs::write(&record, r#"{"kind": "update", "phase": "updating"}"#).unwrap();
         let said = unfinished_night(
             &record,
             "updates",
             modified_at(&record).unwrap() + 5.0 * 3600.0,
+            false,
         );
         assert!(said.unwrap().starts_with("The update night did not finish"));
         // No record: nothing to say.
         assert_eq!(
-            unfinished_night(&dir.join("none.json"), "maintenance", later),
+            unfinished_night(&dir.join("none.json"), "maintenance", later, false),
             None
         );
         let _ = fs::remove_dir_all(&dir);
