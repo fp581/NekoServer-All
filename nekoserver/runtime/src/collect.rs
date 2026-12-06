@@ -4094,20 +4094,31 @@ pub fn run(a: &Args) -> Result<()> {
     let _lock = common::lock(&parent.join("collector.lock"))?;
     let now = common::now();
     let data = Path::new(text(&cfg["data_mount"]));
-    let first = app_drive(
-        &cfg,
-        "data_ssd",
-        data,
-        Some(text(&cfg["storage"]["data_ssd"]["uuid"])),
-        text(&cfg["storage"]["data_ssd"]["fstype"]),
-    );
-    let previous = if first["status"] == "mounted" {
+    let ssd = || {
+        let drive = &cfg["storage"]["data_ssd"];
+        app_drive(
+            &cfg,
+            "data_ssd",
+            data,
+            Some(text(&drive["uuid"])),
+            text(&drive["fstype"]),
+        )
+    };
+    let previous = if ssd()["status"] == "mounted" {
         common::json(&internal.join("collector.json"), 2_000_000)
     } else {
         empty()
     };
     let mut cache = smart_kept(&previous["smart"], SMART_KEPT);
     let (disks, mounted, ok, media_ok) = storage(&cfg, &mut cache, now)?;
+    // A report on the app SSD, read only when the SSD is there (empty when not).
+    let ssd_report = |rel: &str, limit| {
+        if ok {
+            common::json(&data.join(rel), limit)
+        } else {
+            empty()
+        }
+    };
     let arrays = arrays_section(
         &mounted,
         &mut cache,
@@ -4123,13 +4134,9 @@ pub fn run(a: &Args) -> Result<()> {
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
     let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
-    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&if ok{common::json(&data.join("reports/acceptance/latest.json"),2_000_000)}else{empty()},&cfg,now)});
+    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
     result["notifications"] = notification_status(now);
-    result["setup"] = setup_unfinished(&if ok {
-        common::json(&data.join("reports/setup-unfinished.json"), 200_000)
-    } else {
-        empty()
-    });
+    result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
     result["containers"] = containers;
     result["container_services"] = services;
     result["gpu_telemetry"] = gpu_telemetry();
@@ -4189,24 +4196,11 @@ pub fn run(a: &Args) -> Result<()> {
     };
     // New recommended download sources an update found Prowlarr lacking, waiting for
     // "Add them" or "No thanks" (media-connect.py writes the list).
-    result["recommended_sources"] = if ok {
-        recommended_sources(&common::json(
-            &data.join("reports/recommended-sources.json"),
-            64000,
-        ))
-    } else {
-        json!([])
-    };
+    result["recommended_sources"] =
+        recommended_sources(&ssd_report("reports/recommended-sources.json", 64000));
     // Streaming in Jellyfin has no TMDB key yet (p2p_stream.py writes it): the Apps page
     // asks for it, and says why the key pasted last was not taken.
-    let (needed, why) = if ok {
-        streaming_key(&common::json(
-            &data.join("reports/streaming-needs-key.json"),
-            8000,
-        ))
-    } else {
-        (false, String::new())
-    };
+    let (needed, why) = streaming_key(&ssd_report("reports/streaming-needs-key.json", 8000));
     result["streaming_key_needed"] = json!(needed);
     result["streaming_key_why"] = json!(why);
     // Downloads through a VPN: whether it is on and up, and the address it shows outside
@@ -4283,22 +4277,13 @@ pub fn run(a: &Args) -> Result<()> {
     // (unplugged since the readings began, or remounted read-only after errors): a
     // failed private write must never freeze the page on an older, healthier reading.
     let mut kept = Ok(());
-    if ok {
-        let check = app_drive(
-            &cfg,
-            "data_ssd",
-            data,
-            Some(text(&cfg["storage"]["data_ssd"]["uuid"])),
-            text(&cfg["storage"]["data_ssd"]["fstype"]),
+    if ok && ssd()["status"] == "mounted" {
+        kept = save_state(
+            &internal,
+            &json!({"cpu":cpu,"history":result["history"],"smart":cache}),
         );
-        if check["status"] == "mounted" {
-            kept = save_state(
-                &internal,
-                &json!({"cpu":cpu,"history":result["history"],"smart":cache}),
-            );
-            if let Err(e) = &kept {
-                unwritable(&mut result, &e.to_string());
-            }
+        if let Err(e) = &kept {
+            unwritable(&mut result, &e.to_string());
         }
     }
     let mut b = serde_json::to_vec(&result)?;
@@ -6961,8 +6946,9 @@ mod user_panel_tests {
         assert!(body("fn app_drive(").contains("crate::backup::checked_drive(cfg, key, path)"));
         assert!(body("fn storage(").contains("app_drive(cfg, key, &path, expected, fs)"));
         let run = body("pub fn run(a: &Args)");
+        assert_eq!(run.matches("app_drive(").count(), 1);
         assert_eq!(
-            run.matches("app_drive(").count(),
+            run.matches("ssd()[\"status\"] == \"mounted\"").count(),
             2,
             "reading and saving the state"
         );
