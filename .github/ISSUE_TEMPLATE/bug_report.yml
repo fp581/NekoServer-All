@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in NekoServer does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. Please leave passwords, keys, PINs and addresses out of everything you paste.
+        For a security problem, do not open an issue: see [SECURITY.md](https://github.com/fp581/NekoServer-All/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: NekoServer version
+      description: Shown at the bottom of the dashboard.
+      placeholder: 1.2.9
+    validations:
+      required: true
+  - type: input
+    id: linux
+    attributes:
+      label: Linux and its version
+      placeholder: Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: attention
+    attributes:
+      label: Needs attention and logs
+      description: What the dashboard's Needs attention page says (a screenshot helps), and the step's log if setup failed (setup prints where it is).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Setup
+        - Dashboard
+        - Backups or restore
+        - Updates
+        - Drives
+        - An app (Jellyfin, Immich, Nextcloud, ...)
+        - Family Nest
+        - Something else
+    validations:
+      required: true
