@@ -732,17 +732,21 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates']);
+const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade']);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the monthly run and the
-   * weekly update night (each app is stopped while its new version goes in). While one
+  /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
+   * weekly update night (each app is stopped while its new version goes in) and a
+   * NekoServer upgrade (its setup restarts the apps). While one
    * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const note = id.startsWith('app:') && busy ? ' A backup or an app update is running, so this may be expected.' : '';
+    const note =
+      id.startsWith('app:') && busy
+        ? ' A backup, an app update or an upgrade is running, so this may be expected.'
+        : '';
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Server needs attention'),
@@ -3182,15 +3186,17 @@ function askFor(c, op, body = {}, after = null) {
 async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
-  if (NEST.asking.has(op)) {
+  // Each nest this home backs up to has its own: Back up now on a second nest still goes.
+  const key = op + ' ' + text(body.nest);
+  if (NEST.asking.has(key)) {
     return false;
   }
-  NEST.asking.add(op);
+  NEST.asking.add(key);
   let answer;
   try {
     answer = await postControl(op, body);
   } finally {
-    NEST.asking.delete(op);
+    NEST.asking.delete(key);
   }
   if (answer.ok) {
     if (answer.message) {
@@ -6464,17 +6470,20 @@ function lightCard(d) {
   card.update(d);
   return card;
 }
-function applyAll(color, brightness) {
-  for (const card of cooling.lights.values()) {
-    card.cancelQueued();
-    void sendLight(card.data.key, { color, brightness, off: false, effect: '' });
+/* Every light, one after another: the control service changes one light at a time, so
+ * requests sent at once wait in turn and the later ones time out on the page. */
+async function toAllLights(body) {
+  const cards = [...cooling.lights.values()];
+  for (const card of cards) card.cancelQueued();
+  for (const card of cards) {
+    if (!(await sendLight(card.data.key, body))) return;
   }
 }
+function applyAll(color, brightness) {
+  return toAllLights({ color, brightness, off: false, effect: '' });
+}
 function allOff() {
-  for (const card of cooling.lights.values()) {
-    card.cancelQueued();
-    void sendLight(card.data.key, { off: true });
-  }
+  return toAllLights({ off: true });
 }
 function allLightsRow() {
   const row = el('div', 'light-all'),
@@ -7538,7 +7547,19 @@ function nekoserverTab(s) {
   nodes.push(betaChoice(r));
   const sources = recommendedSourcesCard(s);
   if (sources) nodes.push(sources);
-  if (upgradeAtWork(r, s, state.upgradeAsked)) {
+  const upgrade = object(r.upgrade_progress);
+  if (text(upgrade.phase) === 'back_failed') {
+    // The upgrade's record stays until a person runs setup: nothing is at work.
+    nodes.push(
+      el(
+        'p',
+        'callout',
+        'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in ' +
+          text(upgrade.previous, 'the previous release’s folder') +
+          '. App updates and the monthly check wait until then.'
+      )
+    );
+  } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
     nodes.push(
       el(
         'p',
@@ -7560,7 +7581,15 @@ function nekoserverTab(s) {
           (next.published_at ? ' · published ' + text(next.published_at).slice(0, 10) : '')
       )
     );
-    if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
+    if (r.put_back) {
+      card.append(
+        el(
+          'p',
+          'section-note',
+          'The last try at this release failed and was put back, so it is not installed by itself. Press Upgrade NekoServer to try again.'
+        )
+      );
+    } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
       // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
@@ -10539,7 +10568,7 @@ const ADD_ITEMS = new Set([
 ]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
-  needs_you: ['needs_setup', 'Installed, needs you'],
+  needs_you: ['needs_setup', 'Needs you'],
   unfinished: ['needs_setup', 'Not finished'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
@@ -10569,6 +10598,8 @@ function addCard(item, s = {}, busy = false) {
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
+    // Once that is done, Try again finishes it from here.
+    action = add('', true);
   } else if (state === 'unfinished') {
     lines.push(
       'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
@@ -10604,7 +10635,7 @@ function addCard(item, s = {}, busy = false) {
     // A Try again starts with the tick the last add of it was started with (the server's
     // record), so a reload never puts back a tick the person took off.
     const job = s.add_apps?.job;
-    const again = state === 'unfinished' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+    const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
     choice = { ...choice, start: again ? job.choice : choice.default !== false };
   }
   return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
@@ -10641,7 +10672,7 @@ function addProgress(job) {
   } else if (status === 'pass') {
     shown.heading = title + ' is added';
   } else if (status === 'needs_you') {
-    shown.heading = title + ' is added, and still needs you';
+    shown.heading = title + ' still needs you';
   } else if (status === 'fail') {
     shown.heading = 'Adding ' + title + ' did not finish';
   } else if (status === 'refused') {
@@ -10649,7 +10680,7 @@ function addProgress(job) {
   } else if (status === 'stopped') {
     shown.heading = 'Adding ' + title + ' stopped part-way';
     shown.lines = [
-      'The server restarted, or the add was stopped, while setup ran. Press Add again: setup carries on where it stopped.'
+      'The server restarted, or the add was stopped, while setup ran. Press Try again on its card: setup carries on where it stopped.'
     ];
   } else {
     return null;

@@ -1145,9 +1145,10 @@ def make_control_folders(data, cards=False, nest=False):
 
 
 def restart_control(log):
-    """The control service started again, when it runs, so that a folder made after it
-    started becomes one it may write to (ReadWritePaths). Returns whether it was; a server
-    whose dashboard is not set up yet has no control service to restart."""
+    """The control service started again, when it runs, so that what changed after it
+    started counts: a folder made since becomes one it may write to (ReadWritePaths), and
+    a PIN chosen since is read. Returns whether it was; a server whose dashboard is not set
+    up yet has no control service to restart."""
     if not (SYSTEMD_UNITS / CONTROL).exists():
         return False
     result = subprocess.run(
@@ -1156,7 +1157,7 @@ def restart_control(log):
     if result.returncode:
         log(
             f'The dashboard\'s control service could not be restarted ({(result.stderr or "").strip()[:200]}). '
-            f'Until it is, it can\'t write to the new folder. Run:  sudo systemctl restart {CONTROL}'
+            f'Until it is, it does not see what setup just changed. Run:  sudo systemctl restart {CONTROL}'
         )
         return False
     return True

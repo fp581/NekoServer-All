@@ -157,13 +157,14 @@ pub(crate) fn app_name(app: &str) -> &'static str {
 /// An interrupted backup, snapshot or update that still has to be finished: until it
 /// is, it may start or stop these same apps.
 pub fn unfinished_job(journals: &[&Path]) -> Option<&'static str> {
-    const WHAT: [&str; 6] = [
+    const WHAT: [&str; 7] = [
         "An interrupted monthly update",
         "An interrupted app backup",
         "An interrupted host backup",
         "An interrupted Immich snapshot",
         "A NekoServer upgrade",
         "A move to a new drive",
+        "A change on the Drives page",
     ];
     journals
         .iter()
@@ -171,11 +172,11 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<&'static str> {
         .find(|(p, _)| p.exists())
         .map(|(_, w)| w)
 }
-pub fn journals() -> [&'static Path; 6] {
+pub fn journals() -> [&'static Path; 7] {
     // Unit tests never read this PC's own journals: on a PC running NekoServer, a real
     // unfinished job would answer before the check a test is about.
     if cfg!(test) {
-        return [Path::new("/nonexistent/neko-tests/journal.json"); 6];
+        return [Path::new("/nonexistent/neko-tests/journal.json"); 7];
     }
     [
         Path::new(*maintenance::JOURNAL),
@@ -184,6 +185,7 @@ pub fn journals() -> [&'static Path; 6] {
         Path::new(*IMMICH_SNAPSHOT_RESUME),
         Path::new(*maintenance::UPGRADE_JOURNAL),
         Path::new(maintenance::MIGRATE_JOURNAL),
+        &crate::storage::JOURNAL,
     ]
 }
 
@@ -799,9 +801,14 @@ mod tests {
     fn an_unfinished_job_blocks_restarts_and_says_which() {
         let root = std::env::temp_dir().join(format!("neko-apps-journal-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let files = ["m.json", "a.json", "h.json", "i.json"].map(|n| root.join(n));
+        let files = [
+            "m.json", "a.json", "h.json", "i.json", "u.json", "g.json", "d.json",
+        ]
+        .map(|n| root.join(n));
         let paths = files.iter().map(PathBuf::as_path).collect::<Vec<_>>();
         assert_eq!(unfinished_job(&paths), None);
+        fs::write(&files[6], "{}").unwrap();
+        assert_eq!(unfinished_job(&paths), Some("A change on the Drives page"));
         fs::write(&files[3], "{}").unwrap();
         assert_eq!(
             unfinished_job(&paths),
@@ -814,6 +821,10 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.
+        assert_eq!(
+            *crate::storage::JOURNAL,
+            Path::new("/etc/nekoserver-backups/storage/journal.json")
+        );
         assert!(include_str!("../../recovery_tools.py")
             .contains("SNAPSHOT_RESUME = neko_common.RECOVERY['immich_snapshot'][0]"));
     }

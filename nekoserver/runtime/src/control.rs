@@ -342,17 +342,20 @@ impl Gate {
         }
         // The wrong PINs and lockouts too, whatever the PIN: otherwise every restart of
         // this service (each setup run, upgrade or Drives job) would give every device
-        // fresh tries and the shared 50 again.
+        // fresh tries and the shared 50 again. A lockout lasts until the time it was
+        // written to end, never a whole lockout again from each restart.
         if found["format"] == "neko-unlocks-v1" {
+            let now = seconds_now();
             for (source, row) in found["strikes"]
                 .as_object()
                 .into_iter()
                 .flatten()
                 .take(MAX_SOURCES)
             {
-                let for_secs = row["locked_for"]
+                let for_secs = row["locked_until"]
                     .as_u64()
                     .unwrap_or(0)
+                    .saturating_sub(now)
                     .min(LONGEST_LOCKOUT.as_secs());
                 self.strikes.insert(
                     source.clone(),
@@ -394,8 +397,8 @@ impl Gate {
             .iter()
             .filter(|(_, s)| !s.quiet())
             .map(|(source, s)| {
-                let locked_for = s.wait().map_or(0, |d| d.as_secs());
-                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_for": locked_for}))
+                let locked_until = s.wait().map_or(0, |d| now + d.as_secs());
+                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_until": locked_until}))
             })
             .collect();
         let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
@@ -650,9 +653,10 @@ impl Lighting {
         }
         self.devices.as_ref().map(|(_, d)| d)
     }
-    /// Send the chosen lighting to every device (or just `only`). Succeeds only when
-    /// every device it was meant for was found and sent its lighting; a device that is
-    /// missing for now (still starting, unplugged) keeps it pending.
+    /// Send the chosen lighting to every device there (or just `only`). A light that is
+    /// missing (still starting, unplugged) fails only a change to it: the others are not
+    /// sent theirs again and again while it is away, and when it comes back, devices()
+    /// finds it not showing its choice and makes the lighting pending again.
     fn apply(&mut self, only: Option<&str>) -> std::io::Result<()> {
         let (mut client, named) = self.ask()?;
         let wanted = self
@@ -673,8 +677,8 @@ impl Lighting {
             }
         }
         self.devices = None; // read again, so the next look sees what they show now
-        if missing > 0 {
-            return Err(std::io::Error::other("Not every light was found"));
+        if missing > 0 && only.is_some() {
+            return Err(std::io::Error::other("That light was not found"));
         }
         Ok(())
     }
@@ -1839,21 +1843,19 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
         );
     }
     // The release check needs every drive (drive_missing): with one unplugged it would
-    // never start, so the answer says the newest beta comes with a later daily check.
-    let checking = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none()
-        && common::probe(
-            &[
-                "systemctl",
-                "start",
-                "--no-block",
-                "nekoserver-update-check.service",
-            ],
-            30,
-        )
-        .0 == 0;
-    let message = match (channel, checking) {
-        ("beta", true) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
-        ("beta", false) => "You joined the beta. The newest beta is offered here after the next daily check.",
+    // never start, so the answer says the newest beta comes with a later daily check. A
+    // check already at work looked on the old channel as it began, and starting it again
+    // only joins it, so the answer says to look again once it has finished.
+    let drives = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none();
+    let unit = "nekoserver-update-check.service";
+    // The check is a oneshot: while it works, systemd calls it "activating".
+    let running = crate::assist::unit_active(unit);
+    let checking =
+        drives && !running && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    let message = match (channel, checking, running) {
+        ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
+        ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
+        ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
         _ => "You left the beta. Only stable releases are offered from now on; this server stays on the release it runs until a newer stable one comes out.",
     };
     json!({"ok": true, "message": message})
@@ -2558,6 +2560,9 @@ mod tests {
                 assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
             }
         }
+        // Joining the beta asks whether a check is at work already before starting one.
+        let joining = &source[source.find("fn choose_channel(").unwrap()..];
+        assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
@@ -3712,19 +3717,37 @@ mod tests {
         assert_eq!(kept.values().next().unwrap().enable, "5");
     }
 
-    /// Lighting stays pending until every saved device has been found and sent its
-    /// lighting, so a device that shows up late still gets it.
+    /// A saved light that is not there keeps only a change to it waiting: the lights that
+    /// are there are set and nothing stays pending (or they would be sent their lighting
+    /// every 10 s for as long as it is away), and a light that shows up late is noticed
+    /// by the look at the devices, which makes the lighting pending again.
     #[test]
-    fn lights_stay_pending_until_every_device_got_its_setting() {
-        let body = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
-        let (port, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
+    fn a_missing_light_keeps_only_itself_waiting() {
+        let strip = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
+        let (port, seen) = openrgb::tests::fake_server(vec![strip.clone()], Duration::ZERO);
         let board = fans::tests::Board::new("late-light");
         let s = service(&board, None, port);
         let mut l = s.lights.lock().unwrap();
-        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, "Fan hub · Desk strip · HID": {"color": "#00ff00"}});
-        assert!(l.apply(None).is_err(), "the fan hub isn't there yet");
+        let hub = openrgb::tests::device_at("Fan hub", "HID: hub", &[("Direct", 0)], 2, false);
+        let (both, _) = openrgb::tests::fake_server(vec![strip, hub], Duration::ZERO);
+        l.openrgb = both.into();
+        let hub_key = l.status()["devices"][1]["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        l.openrgb = port.into();
+        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, hub_key.clone(): {"color": "#00ff00"}});
+        assert!(
+            l.apply(None).is_ok(),
+            "the strip is set while the fan hub is away"
+        );
         assert!(l.apply(Some("Strip · Desk strip · HID")).is_ok());
-        assert!(l.apply(Some("Fan hub · Desk strip · HID")).is_err());
+        assert!(l.apply(Some(&hub_key)).is_err(), "a change to it waits");
+        l.pending = false;
+        l.openrgb = both.into();
+        l.devices = None;
+        l.devices();
+        assert!(l.pending, "the fan hub came back without its lighting");
         drop(l);
         thread::sleep(Duration::from_millis(200));
         assert!(
@@ -3982,6 +4005,14 @@ mod tests {
         // the devices used are still used.
         assert_eq!(again.unlock("4321", &phone)["ok"], false);
         assert!(again.shared.left <= left);
+        // A lockout that ended while the service ran on is not started again by a restart.
+        let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let row = &mut record["strikes"]["remote:phone@example.com"];
+        assert!(row["locked_until"].as_u64().unwrap() > seconds_now());
+        row["locked_until"] = json!(seconds_now() - 60);
+        fs::write(&file, record.to_string()).unwrap();
+        let mut later = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(later.unlock("4321", &phone)["ok"], true);
         fs::remove_dir_all(&folder).unwrap();
     }
     /// A job of the Drives page starts this service again (it runs setup); the page must

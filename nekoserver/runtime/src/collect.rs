@@ -1633,7 +1633,8 @@ fn job_row(
     // schedule's, an upgrade's own instance).
     let mut row = json!({"id":key,"name":name,"status":state,"last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":reason,"restore":restore_tests(cfg,key),"unit":format!("{}.service", job.unit)});
     job.mark(&mut row, state, away);
-    if let Some(stuck) = unfinished_night(Path::new(common::journal("maintenance")), key, now) {
+    let journal = Path::new(common::journal("maintenance"));
+    if let Some(stuck) = unfinished_night(journal, key, now, state == "running") {
         row["status"] = json!("fail");
         row["reason"] = json!(stuck);
         row["unit"] = json!(common::SHARED["recovery"]["maintenance"]["service"]);
@@ -1646,10 +1647,11 @@ const NIGHT_RECORD_STUCK: f64 = 4.0 * 3600.0;
 /// Why the row of `key` ("maintenance" or "updates") fails when that night's record has
 /// stood for hours. A monthly check stuck this way (a health check that never passes)
 /// is retried every hour while every nightly backup and setup waits for it, so the
-/// dashboard must say so.
-fn unfinished_night(journal: &Path, key: &str, now: f64) -> Option<String> {
+/// dashboard must say so. While its job is `running`, it is at work: one step (the
+/// snapshot, the restore test) can take longer than that.
+fn unfinished_night(journal: &Path, key: &str, now: f64, running: bool) -> Option<String> {
     let since = modified_at(journal)?;
-    if now - since < NIGHT_RECORD_STUCK {
+    if running || now - since < NIGHT_RECORD_STUCK {
         return None;
     }
     let record = common::json(journal, 2_000_000);
@@ -3227,7 +3229,14 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
-        if !failed && !stale {
+        // Paired a day ago and nothing backed up since: no folders chosen, or none worked.
+        // A first backup still uploading can take longer than a day, and is no fault.
+        let none_yet = last.is_none()
+            && !crate::nest::client::RUNNING.contains(&text(&nest["state"]))
+            && nest["paired_at"]
+                .as_f64()
+                .is_some_and(|at| now as f64 - at > 86_400.0);
+        if !failed && !stale && !none_yet {
             continue;
         }
         let title = match (failed, last) {
@@ -3236,7 +3245,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 "No backup to {who} for {} days",
                 now.saturating_sub(at) / 86_400
             ),
-            (false, None) => continue,
+            (false, None) => format!("Nothing is backed up to {who} yet"),
         };
         out.add(
             format!(
@@ -3249,6 +3258,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             title,
             &match text(&nest["message"]) {
+                _ if nest["no_folders"] == true => {
+                    "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
+                }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
                 said => format!("{said} The Family Nest page has Test the connection."),
             },
@@ -4140,6 +4152,8 @@ pub fn run(a: &Args) -> Result<()> {
         // The update night upgrades to it by itself once it has waited this long.
         shown["auto_upgrade"] = json!(crate::updates::auto_upgrade(&cfg));
         shown["settle_days"] = json!(crate::updates::settle_days(&cfg));
+        let offered = shown["available"]["tag"].as_str().map(str::to_string);
+        shown["put_back"] = json!(offered.is_some_and(|tag| crate::updates::put_back(data, &tag)));
         shown
     } else {
         json!({})
@@ -4218,8 +4232,11 @@ pub fn run(a: &Args) -> Result<()> {
                         let one = place.for_nest(&id);
                         let invite = crate::nest::client::paired(&one)?;
                         let status = crate::nest::read(&one.client_file("status.json"));
+                        let settings = crate::nest::read(&one.client_file("settings.json"));
                         Some(json!({"id": id, "from": invite.from, "state": status["state"],
-                            "message": status["message"], "last_success": status["last_success"]["at"]}))
+                            "message": status["message"], "last_success": status["last_success"]["at"],
+                            "paired_at": modified_at(&one.pairing_file()),
+                            "no_folders": crate::nest::client::folders(&settings).is_empty()}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -4299,7 +4316,8 @@ fn unwritable(result: &mut Value, why: &str) {
 }
 
 /// How far an upgrade at work is, for the bar on the Updates page's NekoServer tab: the
-/// stage upgrade.py's record is at, its release, and while the runtime is got ready, what
+/// stage upgrade.py's record is at, its release, the folder of the release it puts back
+/// when it fails, and while the runtime is got ready, what
 /// runtime/build.py (or the download of the release's own build) last said: the crates
 /// compiled of those to compile. Null when no upgrade is at work. What the runtime said
 /// before this upgrade started (an earlier build) is left out.
@@ -4314,6 +4332,7 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
     json!({
         "phase": phase,
         "to": saved["to"],
+        "previous": saved["previous"],
         "runtime": if fresh { json!({
             "state": runtime["runtime"],
             "source": runtime["source"],
@@ -4389,11 +4408,12 @@ fn add_state(
     if item["on"] == true {
         let apps = item["apps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         // An app's Compose file is written before Docker starts it, so a step that failed
-        // after that (or never ran, waiting on one that failed) leaves the app not finished.
+        // after that, was cut off (still "running"), or never ran, waiting on one that
+        // failed, leaves the app not finished.
         let here = if apps.is_empty() {
             matches!(status, "success" | "needs_setup")
         } else {
-            !matches!(status, "failed" | "blocked")
+            !matches!(status, "failed" | "blocked" | "running")
                 && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
@@ -4468,10 +4488,16 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
         .flatten()
         .filter_map(|row| Some((row[0].as_str()?, row[1].as_str()?)))
         .collect::<Vec<_>>();
+    // A step a cut-off run left "running" is not this add's until this add starts it again.
+    let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
+    let started_now = |record: &Value| {
+        chrono::DateTime::parse_from_rfc3339(text(&record["started_at"]))
+            .is_ok_and(|t| t.timestamp_millis() as f64 / 1000.0 >= began)
+    };
     let step = (status == "running")
         .then(|| {
             plan.iter()
-                .position(|(id, _)| states[*id]["status"] == "running")
+                .position(|(id, _)| states[*id]["status"] == "running" && started_now(&states[*id]))
         })
         .flatten()
         .map(|at| json!({"index": at + 1, "count": plan.len(), "title": chars(plan[at].1, 120)}));
@@ -4497,10 +4523,15 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     // The tick it was started with (finding and downloading, Big Picture), so a Try again
     // after a reload sends the same one.
     let choice = report["choice"].as_bool();
+    // A refused add ran no setup: the log is an earlier add's.
+    let log = if status == "refused" {
+        vec![]
+    } else {
+        log_tail(&data.join(text(&facts["log"])), 12)
+    };
     json!({"item": report["item"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
         "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
-        "said": said, "links": links, "guide": guide,
-        "log": log_tail(&data.join(text(&facts["log"])), 12)})
+        "said": said, "links": links, "guide": guide, "log": log})
 }
 /// The last `lines` lines of a log, each cut short, with what looks like a secret taken
 /// out (common::sanitize); empty when it can't be read.
@@ -4698,6 +4729,9 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
+        // A step a power cut stopped part-way stays "running": not finished either.
+        fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -4747,10 +4781,14 @@ mod add_apps_tests {
             .join("\n")
             + "\npassword=hunter2\n";
         fs::write(data.join("installer/adds/add.log"), log).unwrap();
-        let states = json!({"system": {"status": "success"}, "media": {"status": "running"}});
-        let job = add_job(&data, &states, &|unit| {
-            unit == "nekoserver-add@media_music:downloads.service"
-        });
+        let at_work = |unit: &str| unit == "nekoserver-add@media_music:downloads.service";
+        // A step left "running" by a run before this add (started at 100) is not its step.
+        let left =
+            json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
+        assert_eq!(add_job(&data, &left, &at_work)["step"], Value::Null);
+        let states = json!({"system": {"status": "success"},
+            "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
+        let job = add_job(&data, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
@@ -4781,6 +4819,11 @@ mod add_apps_tests {
             "Steam on your TV: Sign in to Steam on the TV"
         );
         assert_eq!(ended["links"][0]["label"], "Tailscale machines");
+        // A refused add shows no log: the one there is an earlier add's.
+        let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
+            "said": ["A backup or an app update is running. Nothing was changed."]});
+        fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
+        assert_eq!(add_job(&data, &states, &|_| false)["log"], json!([]));
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
@@ -4833,7 +4876,7 @@ mod upgrade_progress_tests {
         assert_eq!(upgrade_progress(&journal, &progress), Value::Null);
         fs::write(
             &journal,
-            r#"{"phase":"installing","to":"v1.2.9","started_at":100}"#,
+            r#"{"phase":"installing","to":"v1.2.9","previous":"/srv/v1.2.8","started_at":100}"#,
         )
         .unwrap();
         // An earlier build's word is not this upgrade's.
@@ -4849,6 +4892,7 @@ mod upgrade_progress_tests {
         let shown = upgrade_progress(&journal, &progress);
         assert_eq!(shown["phase"], "installing");
         assert_eq!(shown["to"], "v1.2.9");
+        assert_eq!(shown["previous"], "/srv/v1.2.8");
         assert_eq!(shown["runtime"]["state"], "building");
         assert_eq!(shown["runtime"]["crates_done"], 40);
         assert_eq!(shown["runtime"]["crates_total"], 160);
@@ -5555,11 +5599,13 @@ mod os_tests {
         let written = modified_at(&record).unwrap();
         // Fresh: a night at work, not stuck.
         assert_eq!(
-            unfinished_night(&record, "maintenance", written + 60.0),
+            unfinished_night(&record, "maintenance", written + 60.0, false),
             None
         );
         let later = written + 5.0 * 3600.0;
-        let said = unfinished_night(&record, "maintenance", later).unwrap();
+        // A check still at work (its job running) is not stuck, however long its step takes.
+        assert_eq!(unfinished_night(&record, "maintenance", later, true), None);
+        let said = unfinished_night(&record, "maintenance", later, false).unwrap();
         assert!(
             said.starts_with("The monthly check did not finish"),
             "{said}"
@@ -5567,17 +5613,18 @@ mod os_tests {
         assert!(said.contains("\"restoring\" 5 hours ago"), "{said}");
         assert!(said.contains("nightly backups and setup wait"), "{said}");
         // Said on the monthly check's row only; an update night's on the updates row.
-        assert_eq!(unfinished_night(&record, "updates", later), None);
+        assert_eq!(unfinished_night(&record, "updates", later, false), None);
         fs::write(&record, r#"{"kind": "update", "phase": "updating"}"#).unwrap();
         let said = unfinished_night(
             &record,
             "updates",
             modified_at(&record).unwrap() + 5.0 * 3600.0,
+            false,
         );
         assert!(said.unwrap().starts_with("The update night did not finish"));
         // No record: nothing to say.
         assert_eq!(
-            unfinished_night(&dir.join("none.json"), "maintenance", later),
+            unfinished_night(&dir.join("none.json"), "maintenance", later, false),
             None
         );
         let _ = fs::remove_dir_all(&dir);
@@ -8417,6 +8464,9 @@ mod split_tests {
             {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
             {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+            {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
+            {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
+            {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -8425,9 +8475,14 @@ mod split_tests {
             titles,
             [
                 "Backups to Dana failed",
-                "No backup to the family nest for 5 days"
+                "No backup to the family nest for 5 days",
+                "Nothing is backed up to Ari yet"
             ]
         );
+        assert!(out.0[2]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("No folders are chosen"));
         assert_eq!(out.0[0]["id"], "nest:backup:n2");
         assert!(out.0[0]["detail"]
             .as_str()

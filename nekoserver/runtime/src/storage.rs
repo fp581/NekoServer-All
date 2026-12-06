@@ -34,6 +34,10 @@ fn listed(key: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// The Drives page's record of a job that is not finished: until it is, nothing else may
+/// start or stop the apps (apps::journals).
+pub(crate) static JOURNAL: std::sync::LazyLock<PathBuf> =
+    std::sync::LazyLock::new(|| Path::new(fact("state")).join(fact("journal")));
 /// A request younger than this whose service has not started yet is still on its way.
 const ON_ITS_WAY: Duration = Duration::from_secs(60);
 const NOT_STARTED: &str = "The change could not be started, so nothing was changed. Try again; if it keeps failing, restart the server.";

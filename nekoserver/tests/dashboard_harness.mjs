@@ -125,7 +125,9 @@ const DETAILED = new Set([
   'libraryPick',
   'vpnCard',
   'addRetry',
-  'streamingKeyCard'
+  'streamingKeyCard',
+  'lightsInTurn',
+  'nestTwoAsks'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -164,7 +166,12 @@ const ASK_PAGE = [
   'ADD',
   'addCardNode',
   // The card that takes the TMDB key (streamingKeyCard below).
-  'streamingKeyCard'
+  'streamingKeyCard',
+  // All the lights at once (lightsInTurn below).
+  'cooling',
+  'allOff',
+  // Back up now on two nests (nestTwoAsks below).
+  'askFor'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -802,6 +809,39 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
   await settle();
   app.NEST.found = {};
   return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
+};
+
+/* Back up now pressed on two nests, and twice on the first, while no answer has come:
+   the nests the requests were sent for. */
+SPECIAL.nestTwoAsks = async () => {
+  const sent = [];
+  globalThis.fetch = async (path, options) => {
+    sent.push(JSON.parse(options.body).nest);
+    return { json: async () => ({ ok: false, error: 'E47', message: 'Not now.' }) };
+  };
+  // Each press is taken (or dropped) before any answer can come.
+  await Promise.all(['grandma', 'grandma', 'uncle'].map(id => app.askFor({ id }, 'nest-backup')));
+  return sent;
+};
+
+/* All off with three lights: the most requests at work at once, and the lights sent. */
+SPECIAL.lightsInTurn = async () => {
+  let open = 0,
+    most = 0;
+  const sent = [];
+  globalThis.fetch = async (path, options) => {
+    if (path !== '/api/control/light') return new Promise(() => {});
+    sent.push(JSON.parse(options.body).device);
+    most = Math.max(most, ++open);
+    await ticks(3);
+    open -= 1;
+    return { json: async () => ({ ok: true }) };
+  };
+  for (const key of ['ram', 'board', 'strip']) {
+    app.cooling.lights.set(key, { data: { key }, cancelQueued() {} });
+  }
+  await app.allOff();
+  return { most, sent };
 };
 
 /* The Downloads through a VPN card on the Apps page, for a reading: every word it shows,

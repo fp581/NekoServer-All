@@ -1083,11 +1083,21 @@ class CatCompanionTests(unittest.TestCase):
             card['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False}
         )
         self.assertEqual(vpn_on['state'], 'installed')
-        self.assertEqual(needs_you['label'], 'Installed, needs you')
+        self.assertEqual(needs_you['label'], 'Needs you')
+        self.assertEqual(needs_you['action']['label'], 'Try again')
         self.assertIn('Still to do: Sign in to Steam on the TV.', needs_you['lines'])
         self.assertEqual(unfinished['action']['label'], 'Try again')
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
+
+    def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
+        # A second press on the same nest is still dropped (one request at a time).
+        self.assertEqual(page(('nestTwoAsks', None))[0], ['grandma', 'uncle'])
+
+    def test_all_off_sends_the_lights_one_after_another(self):
+        # The control service changes one light at a time: sent at once, the later ones
+        # would wait past the page's time limit and be shown as failed.
+        self.assertEqual(page(('lightsInTurn', None))[0], {'most': 1, 'sent': ['ram', 'board', 'strip']})
 
     def test_a_try_again_after_a_reload_keeps_the_tick_its_add_was_started_with(self):
         def item(state):
@@ -1194,10 +1204,10 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(running['log'], ['[..] START media'])
         self.assertEqual(running['links'], [])  # only https links
         self.assertEqual((starting['step'], starting['percent']), ('Getting setup ready', 0))
-        self.assertEqual(needs_you['heading'], 'Steam on your TV is added, and still needs you')
+        self.assertEqual(needs_you['heading'], 'Steam on your TV still needs you')
         self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
         self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
-        self.assertIn('Press Add again', stopped['lines'][0])
+        self.assertIn('Press Try again', stopped['lines'][0])
         self.assertEqual(failed['heading'], 'Adding Nextcloud did not finish')
         self.assertIsNone(none)
         source = (ROOT / 'dashboard/app.js').read_text()
@@ -1215,6 +1225,31 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('Channel: beta', beta)
         self.assertIn('Channel: stable', unread)
+
+    def test_a_release_whose_upgrade_was_put_back_is_not_said_to_install_by_itself(self):
+        def reading(put_back):
+            available = {'tag': 'v9.0.0', 'first_seen': time.time()}
+            release = {'available': available, 'auto_upgrade': True, 'settle_days': 7, 'put_back': put_back}
+            return status(nekoserver_release=release, backups=[])
+
+        due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
+        self.assertIn('Installs by itself', due)
+        self.assertNotIn('Installs by itself', skipped)
+        self.assertIn('failed and was put back, so it is not installed by itself', skipped)
+        self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
+
+    def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
+        def reading(phase):
+            progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0'}
+            release = {'upgrading': True, 'upgrade_progress': progress}
+            return status(nekoserver_release=release, backups=[])
+
+        going_back, back_failed = page(
+            ('nekoserverWords', reading('going_back')), ('nekoserverWords', reading('back_failed'))
+        )
+        self.assertIn('An upgrade is at work', going_back)
+        self.assertNotIn('An upgrade is at work', back_failed)
+        self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(

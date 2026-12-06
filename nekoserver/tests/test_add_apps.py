@@ -119,6 +119,14 @@ class SwitchTests(unittest.TestCase):
         self.assertIn('lidarr', media_services(config))
         self.assertIs(add_apps.switch_on(shipped(), 'tv', True)['tv']['big_picture'], True)
         self.assertIs(add_apps.switch_on(shipped(), 'tv', False)['tv']['big_picture'], False)
+        # Immich switched off the older way (photos.deploy_immich alone): Photos is off,
+        # so the page offers Add, and the add switches Immich back on.
+        config = shipped()
+        config['photos']['deploy_immich'] = False
+        config['media_apps'] = {'photos': True}
+        photos = explanations.EXTRA_BY_ID['media_photos']
+        self.assertFalse(add_apps.switched_on(config, photos))
+        self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_photos'), photos))
         # Finding and downloading switches its card on too.
         config = shipped()
         config['media_apps'] = {'music': False}
@@ -200,6 +208,9 @@ class StepsTests(unittest.TestCase):
         status, said, links = add_apps.outcome('family_nest', plan, signed_out, config, True)
         self.assertEqual(status, 'needs_you')
         self.assertTrue(any('sudo tailscale up' in line for line in said))
+        # An added part has no Add button, so the way to finish it is setup in a terminal.
+        self.assertFalse(any('add it again' in line for line in said))
+        self.assertTrue(any('sudo bash install.sh' in line for line in said))
         self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
         # Family Nest's own step never ran (blocked behind Tailscale): it was not added.
         blocked = {
@@ -389,6 +400,21 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(row['status'], 'refused')
         self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
         self.assertIn('Another app is being added', said[0])
+
+    def test_setup_stopped_after_six_hours_says_the_step_it_was_on(self):
+        def setup(project, settings, account, log_file, profile):
+            state = self.data / 'installer/state'
+            state.mkdir(parents=True)
+            (state / 'state.json').write_text(
+                json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'running'}})
+            )
+            raise subprocess.TimeoutExpired('install.sh', add_apps.LONGEST)
+
+        row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(row['status'], 'fail')
+        self.assertIn('more than six hours', row['said'][0])
+        self.assertIn('Steam on your TV: it did not finish', row['said'])
+        self.assertFalse(any('did not get to the steps' in line for line in row['said']))
 
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
         def setup(project, settings, account, log_file, profile):

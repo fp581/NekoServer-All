@@ -37,16 +37,23 @@ class RealStatesTests(unittest.TestCase):
         for words in ('migrate.py list', 'Replace the OS and reattach the existing store', 'Backups'):
             self.assertIn(words, guide)
 
-    def test_an_app_stopped_by_the_update_night_says_an_update_is_running(self):
-        # During the weekly update night the app being updated says an update is at work, not
+    def test_an_app_stopped_by_a_job_says_this_may_be_expected(self):
+        # While a job that stops or restarts the apps runs (the update night, the backups, the
+        # monthly check, an upgrade), an app's alert says this may be expected, not only
         # "Jellyfin needs attention: restart it".
         alert = {'id': 'app:jellyfin', 'level': 'warning', 'title': 'Jellyfin needs attention', 'detail': 'Restart it.'}
-        for job, said in (('updates', True), ('applications', True), ('maintenance', True), ('music', False)):
+        for job, said in (
+            ('updates', True),
+            ('applications', True),
+            ('maintenance', True),
+            ('upgrade', True),
+            ('music', False),
+        ):
             with self.subTest(job=job):
                 backups = [{'id': job, 'name': job, 'status': 'running'}]
                 issues = page(('issueDetails', status(alerts=[alert], backups=backups)))[0]
                 detail = next(i['detail'] for i in issues if i['id'] == 'app:jellyfin')
-                self.assertEqual('an app update is running' in detail, said, detail)
+                self.assertEqual('this may be expected' in detail, said, detail)
 
 
 if __name__ == '__main__':

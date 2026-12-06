@@ -45,6 +45,7 @@ from neko_common import (
     checked_settings,
     ensure_directory,
     hold_operation,
+    immich_wanted,
     read_settings,
     safe_path,
 )
@@ -101,11 +102,14 @@ def item_apps(extra):
 def switched_on(config, extra):
     """Whether the settings have this part switched on, as setup's first page reads them
     on a server set up already. The download VPN: setup's answer (the collector reads the
-    dashboard's own switch live)."""
+    dashboard's own switch live). Photos: Immich set up, as the photos step reads it (an
+    older release switched Immich off with photos.deploy_immich alone)."""
     if extra['id'] == 'download_vpn':
         import download_vpn
 
         return download_vpn.setting(config)
+    if extra['id'] == 'media_photos':
+        return immich_wanted(config)
     return explanations.extra_state(config, extra, server=True) is True
 
 
@@ -220,6 +224,8 @@ def switch_on(config, item, choice=None):
         explanations.set_extra(config, explanations.FINDING_SWITCH[extra['key']], bool(choice))
     elif which == 'big_picture':
         config.setdefault('tv', {})['big_picture'] = bool(choice)
+    if item == 'media_photos':
+        config.setdefault('photos', {})['deploy_immich'] = True
     with_its_apps(config, item, downloads=bool(choice) if which == 'downloads' else bool(extra.get('under')))
     return config
 
@@ -420,7 +426,7 @@ def outcome(item, plan, states, config, ran, before=None):
         if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
             lines.append(
                 'Tailscale: this server is not signed in. Sign it in (on the server run  sudo tailscale up  and open '
-                'the link it prints), then add it again here or run setup again.'
+                'the link it prints), then run setup again in a terminal on the server (sudo bash install.sh).'
             )
             links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
     if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':
@@ -540,15 +546,18 @@ def added(item, choice, files, config, row, out, setup):
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
     before = step_states(config)
+    stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
         ran = setup_reached_steps(log_file, 0)
     except subprocess.TimeoutExpired:
-        ran = 'it ran for more than six hours and was stopped'
+        # Stopped in the middle of its steps: their records say how far it got.
+        ran = True
+        stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
     status, said, links = outcome(item, plan, step_states(config), read_settings(settings), ran, before)
-    row.update(status=status, said=said, links=links)
+    row.update(status=status, said=stopped + said, links=links)
 
 
 def instance_of(item, choice):
