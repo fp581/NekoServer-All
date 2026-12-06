@@ -84,8 +84,12 @@ class UnselectedAppTests(unittest.TestCase):
                 mock.patch.object(media, 'network_exists', return_value=True),
                 mock.patch.object(media, 'run_cmd', side_effect=lambda argv, timeout=120: ran.append(argv) or ''),
                 mock.patch.object(media, 'compose_up', side_effect=lambda base, *a, **k: up.append(base)),
+                mock.patch.object(media.sys.stdin, 'isatty', return_value=False),
+                mock.patch('existing_page.copy') as copy,
             ):
                 media._run(ctx)
+            # Unattended (an upgrade): no copy into the library, which can take hours.
+            copy.assert_not_called()
             self.assertEqual([b[b.index('-p') + 1] for b in up], ['neko-jellyfin'])
             downs = [argv for argv in ran if argv[-1] == 'down']
             self.assertEqual(

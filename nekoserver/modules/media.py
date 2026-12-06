@@ -9,6 +9,7 @@ import time
 import shutil
 from stat import S_IMODE, S_IRWXG, S_ISDIR, S_ISGID
 import subprocess
+import sys
 from pathlib import Path
 from neko_common import (
     APP_PORTS,
@@ -467,9 +468,14 @@ def _run(context):
     context.log('Prepared all media Compose manifests without touching existing projects')
     library_folders(context, (films, music), uid, gid)
     # Folders the person chose to copy into the library: now that its folders are there.
+    # Only at a terminal: a big copy can take hours, and an unattended run (an upgrade, the
+    # update night) has a time limit and holds the lock the backups wait for.
     import existing_page
 
-    existing_page.copy(context)
+    if sys.stdin.isatty():
+        existing_page.copy(context)
+    elif context.config.get(existing_page.COPIES):
+        context.log('The folders waiting to be copied into the library are copied at the next setup run in a terminal')
     app_folders(selected, configs, uid, gid, context.log)
     # The download sources NekoServer adds to Prowlarr's catalogue (Torrentio), in its
     # custom definitions folder before it starts; Prowlarr reads that folder only then.
