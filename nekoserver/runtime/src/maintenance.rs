@@ -5170,6 +5170,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             println!("{name}: {version} found; it is installed on an update night once it has waited {}, or at the next one if you choose \"Install at the next update night\" on the dashboard", common::plural(settle, "day", "days"));
         }
     }
+    crate::updates::forget_all_but(data, &mut pending, &names)?;
     crate::updates::save_pending(data, &pending)?;
     let _ = fs::remove_dir_all(common::safe(&work)?);
     // The images of versions no longer waiting (a newer one replaced them, the app runs

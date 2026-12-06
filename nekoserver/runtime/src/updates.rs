@@ -175,6 +175,26 @@ pub(crate) fn forget(data: &Path, pending: &mut Value, app: &str) -> Result<()> 
     }
     Ok(())
 }
+/// Apps switched off since (not in `names`): their versions waiting, with their images,
+/// and their rows on the Updates page go.
+pub(crate) fn forget_all_but(data: &Path, pending: &mut Value, names: &[String]) -> Result<()> {
+    for list in ["apps", "installed"] {
+        let gone: Vec<String> = pending[list]
+            .as_object()
+            .into_iter()
+            .flat_map(|apps| apps.keys())
+            .filter(|app| !names.contains(app))
+            .cloned()
+            .collect();
+        for app in gone {
+            forget(data, pending, &app)?;
+            if let Some(installed) = pending["installed"].as_object_mut() {
+                installed.remove(&app);
+            }
+        }
+    }
+    Ok(())
+}
 /// After `sig` was installed: it and every version found before it are done with.
 pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let _held = hold(data)?;
@@ -741,6 +761,17 @@ mod tests {
         approve(&data, "sonarr", "0000").ok();
         forget(&data, &mut found, "sonarr").unwrap();
         assert!(found["apps"]["sonarr"].is_null());
+        // An app switched off: its version waiting and its row go; the others stay.
+        let mut found = json!({"apps": {"lidarr": [{"sig": "ab"}], "radarr": [{"sig": "cd"}]},
+            "installed": {"lidarr": {"version": "1"}, "radarr": {"version": "2"}, "bazarr": {}}});
+        let folder = candidate_folder(&data, "lidarr", "ab");
+        fs::create_dir_all(&folder).unwrap();
+        forget_all_but(&data, &mut found, &["radarr".to_string()]).unwrap();
+        assert_eq!(
+            found,
+            json!({"apps": {"radarr": [{"sig": "cd"}]}, "installed": {"radarr": {"version": "2"}}})
+        );
+        assert!(!folder.exists());
         let _ = fs::remove_dir_all(data);
     }
     #[test]
