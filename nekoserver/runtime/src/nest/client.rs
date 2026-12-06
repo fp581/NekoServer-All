@@ -8,8 +8,9 @@
 //!   `completed`, `completed_unreadable` (a backup was saved but some files could not be
 //!   read: `unreadable` names them) or `failed` (`error_kind` says why: `credentials`,
 //!   `storage_full`, `no_repository`, `folders`, `gave_up`);
-//! - `last_success`: the last backup restic saved with every file in it, and only after
-//!   the nest was asked again and listed it. A backup that was cut off is never one;
+//! - `last_success`: the last backup restic saved, files it could not read left out, and
+//!   only after the nest was asked again and listed it. A backup that was cut off is
+//!   never one;
 //! - `progress`, `attempt`, `unreadable`, `usage` (the slot, nearly full at 95%).
 //!
 //! Only one backup runs at a time (a lock file); a backup that was running when the
@@ -453,8 +454,10 @@ impl<'a> Backup<'a> {
     }
 
     fn saved(mut self, ended: &Ended) -> Result<()> {
-        let point = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
-        self.status["last_restore_point"] = point.clone();
+        // A backup with a few files skipped is still a restore point, so it counts as a
+        // backup: a folder in use skips a file most nights, and the page and the phone
+        // would otherwise say "No backup for N days" while one arrives every night.
+        self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
@@ -465,7 +468,6 @@ impl<'a> Backup<'a> {
             self.status["usage"] = usage;
         }
         if ended.kind == Kind::Done {
-            self.status["last_success"] = point;
             self.status["unreadable"] = Value::Null;
             let words = format!("Backed up. {} new.", super::size_words(ended.data_added));
             self.say("completed", &words)?;
@@ -1035,11 +1037,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn back_up_now_waits_for_a_restore() {
-        let root = std::env::temp_dir().join(format!("neko-nest-busy-{}", std::process::id()));
-        let place =
-            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+    /// A place under a new folder of the temporary folder, paired with a nest, with no
+    /// restic to run.
+    fn paired_place(name: &str) -> (PathBuf, Place, Invite) {
+        let root = std::env::temp_dir().join(format!("neko-nest-{name}-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "restic": root.join("no-restic").display().to_string()}))
+        .unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
         let invite = Invite {
             address: "100.101.102.103".into(),
@@ -1052,6 +1056,32 @@ mod tests {
             from: "Grandma's house".into(),
         };
         common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
+        (root, place, invite)
+    }
+
+    #[test]
+    fn a_backup_with_files_skipped_still_counts_as_a_backup() {
+        let (root, place, invite) = paired_place("skipped");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let ended = Ended {
+            kind: Kind::DoneWithUnreadable,
+            snapshot: "abc123".into(),
+            reason: String::new(),
+            unreadable: vec!["/srv/Downloads/part.tmp".into()],
+            unreadable_count: 1,
+            data_added: 10,
+            files_new: 1,
+        };
+        Backup::new(&place, invite, json!({}), json!({}), lock).saved(&ended).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "completed_unreadable");
+        assert_eq!(status["last_success"]["snapshot"], "abc123");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn back_up_now_waits_for_a_restore() {
+        let (root, place, _) = paired_place("busy");
         write(
             &place.client_file("restore.json"),
             &json!({"state": "running", "at": super::super::now()}),
