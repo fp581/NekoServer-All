@@ -2,7 +2,7 @@
 
 import native_runtime
 import subprocess
-from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, VERSION, SYSTEMD_UNITS
+from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, SYSTEMD_UNITS
 from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
 
@@ -152,10 +152,9 @@ def run(ctx):
     if not immich_wanted(cfg):
         return switch_off(ctx)
     require_mounts(data, media)
-    runtime = data / 'installer' / 'runtime' / ('v' + VERSION)
     interval, age = archive_timing(opts)
     archive = relative_path(opts.get('archive_dir', 'photos/archive'))
-    binary = native_runtime.deploy(Path(__file__).resolve().parents[1], cfg, runtime)
+    binary = native_runtime.deploy_on_ssd(cfg)
     keep = opts.get('database_keep', 4)
     if type(keep) is not int or not 0 <= keep <= 520:
         raise RuntimeError('photos.database_keep must be a whole number from 0 to 520')

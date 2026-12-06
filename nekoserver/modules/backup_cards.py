@@ -4,14 +4,12 @@ Switched on on setup's first page (explanations.EXTRAS "backup_cards"); off, thi
 writes nothing, and retires a schedule it wrote before. The cards themselves are chosen
 on the dashboard's Backup cards page."""
 
-from pathlib import Path
 import subprocess
 
 import native_runtime
 from neko_common import (
     SHARED,
     SYSTEMD_UNITS,
-    VERSION,
     cards_enabled,
     check_units,
     host_timezone,
@@ -62,11 +60,7 @@ def run(ctx):
         )
         return
     verify_storage(ctx.config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     units = definitions(ctx.config, binary, '/etc/nekoserver-backups/storage.json')
     check_units(units, 'backup cards')
     native_runtime.backup_guard(ctx.config)

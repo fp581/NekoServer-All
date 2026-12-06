@@ -16,7 +16,6 @@ from neko_common import (
     MANAGED_UNIT,
     RESUME_TIMEOUT,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     atomic_write,
     forget_last_run,
@@ -463,11 +462,7 @@ def run(ctx):
         }
     dest = destination(ctx.config)
     day, when = schedule(ctx.config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer' / 'runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     cmd = command_line(ctx.config, binary, native_runtime.backup_guard(ctx.config), uuid, fstype, source, dest)
     install_units(ctx.config, cmd, photos, day, when)
     seal_passwords(binary, native_runtime.backup_guard(ctx.config), ctx.log)

@@ -24,7 +24,6 @@ import questions
 from neko_common import (
     SHARED,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     atomic_write,
     check_units,
@@ -341,11 +340,7 @@ def run(ctx):
 
     host_os.current().install(['restic', 'openssl'])
     restic = restic_program(ctx.log)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     address, name = tailscale_address() if host else (None, None)
     kept = None if address or not host else address_kept(SETTINGS)
     project, auth = folders(ctx.config)
