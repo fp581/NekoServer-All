@@ -4124,6 +4124,32 @@ class SeerrLoginTests(unittest.TestCase):
         self.assertTrue(state['has_password'] and state['initialized'])
         self.assertIn(('GET', '/api/v1/auth/me'), client.calls)
 
+    def test_a_seerr_finished_by_hand_gets_the_saved_password(self):
+        # The person finished Seerr's own first-run page (Jellyfin sign-in): Seerr is
+        # initialized and user 1, with the saved email, has no password yet.
+        import account_setup
+
+        entry = {'username': 'neko_s@server.invalid', 'password': 'pw', 'allow_create': True}
+        jellyfin = {'username': 'neko_j', 'password': 'jpw', 'state': 'verified'}
+        state = {'has_password': False}
+        client = FakeClient(
+            {
+                ('POST', '/api/v1/auth/local'): lambda _: (
+                    {'id': 1} if state['has_password'] else account_setup.HTTPFailure(401)
+                ),
+                ('GET', '/api/v1/settings/public'): {'initialized': True},
+                ('POST', '/api/v1/auth/jellyfin'): lambda body: (
+                    account_setup.HTTPFailure(500) if 'hostname' in body else {'id': 1}
+                ),
+                ('GET', '/api/v1/auth/me'): {'id': 1, 'email': 'neko_s@server.invalid'},
+                ('GET', '/api/v1/user/1/settings/password'): lambda _: {'hasPassword': state['has_password']},
+                ('POST', '/api/v1/user/1/settings/password'): lambda _: state.update(has_password=True) or {},
+                ('POST', '/api/v1/auth/logout'): {},
+            }
+        )
+        account_setup.seerr(client, entry, jellyfin)
+        self.assertTrue(state['has_password'])
+
     def test_a_session_for_another_user_is_not_verified(self):
         import account_setup
 

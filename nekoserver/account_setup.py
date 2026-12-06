@@ -462,7 +462,9 @@ def seerr(client, entry, jellyfin_entry):
         return SEERR_PASSWORD_OFF
     if not result:
         allowed(entry)
-        check(client.call(SEERR_PUBLIC).get('initialized') is False)
+        # Seerr may be initialized already: its own first-run page, finished by hand, signs
+        # in with Jellyfin and leaves user 1 without a password. The checks below still
+        # prove user 1 has the saved email and no password before one is set.
         check(jellyfin_entry and jellyfin_entry['state'] == 'verified')
         sign_in = {
             'username': jellyfin_entry['username'],
