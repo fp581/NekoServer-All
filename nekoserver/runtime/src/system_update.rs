@@ -231,9 +231,24 @@ fn take_snapshot() -> Result<String> {
     Ok(said.trim().to_string())
 }
 
-/// The containers running now, by name.
-fn running_containers() -> Vec<String> {
-    let (_, said) = common::probe(&["docker", "ps", "--format", "{{.Names}}"], 60);
+/// The containers running now, by name; or why Docker did not say (never "none").
+fn running_containers() -> std::result::Result<Vec<String>, String> {
+    containers(common::command(
+        &["docker", "ps", "--format", "{{.Names}}"],
+        60,
+    ))
+}
+
+/// The names in `docker ps`'s answer. One that failed or did not end in time is not known,
+/// which is not the same as no app running.
+fn containers(answer: Result<(i32, String)>) -> std::result::Result<Vec<String>, String> {
+    let said = match answer {
+        Ok((0, said)) => said,
+        Ok((code, said)) => {
+            return Err(format!("docker ps exit code {code}: {}", last_line(&said)))
+        }
+        Err(e) => return Err(format!("docker ps: {e}")),
+    };
     let mut names: Vec<String> = said
         .lines()
         .map(str::trim)
@@ -241,7 +256,13 @@ fn running_containers() -> Vec<String> {
         .map(str::to_string)
         .collect();
     names.sort();
-    names
+    Ok(names)
+}
+
+/// Why the update is not started when the apps running before it are not known: without
+/// them nothing could tell an app that did not come back.
+fn no_baseline(why: &str) -> Error {
+    Error::new(&format!("Docker did not say which apps are running ({why}), so the system updates were not installed: afterwards nothing could check that every app runs again. The next night tries again"))
 }
 
 /// Those of `before` not running in `after`.
@@ -308,11 +329,13 @@ pub fn run(a: &Args) -> Result<()> {
             }
             Plan::Run(commands) => commands,
         };
+        // The apps running now, to check each one runs again after: not known, nothing is
+        // installed (a check against no list would pass whatever stayed down).
+        let before = running_containers().map_err(|why| no_baseline(&why))?;
         if snapshot_ok {
             common::stage("taking a snapshot of the system disk");
             println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
         }
-        let before = running_containers();
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
@@ -330,7 +353,7 @@ pub fn run(a: &Args) -> Result<()> {
         let restart = crate::system_check::restart_required(&os);
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
-        let missing = not_back(&before, &running_containers());
+        let missing = running_containers().map(|after| not_back(&before, &after));
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(restart, crate::maintenance::night(&cfg));
@@ -393,12 +416,13 @@ fn restart_scheduled(code: i32, said: &str) -> std::result::Result<(), String> {
 }
 
 /// What the job's report says is left (its partial lines, shown on Backups and in Needs
-/// attention): a restart left for later or not scheduled, and the apps not running again.
-/// Only a restart that was scheduled leaves those out: they start again with the computer.
+/// attention): a restart left for later or not scheduled, and the apps not running again,
+/// or that it is not known whether they do (`missing`: Docker did not say). Only a restart
+/// that was scheduled leaves those out: they start again with the computer.
 fn left_over(
     after: &After,
     scheduled: &std::result::Result<(), String>,
-    missing: &[String],
+    missing: &std::result::Result<Vec<String>, String>,
 ) -> Vec<String> {
     let mut left = Vec::new();
     if *after == After::Later {
@@ -407,12 +431,18 @@ fn left_over(
     if let Err(why) = scheduled {
         left.push(why.clone());
     }
-    let restarting = *after == After::Restart && scheduled.is_ok();
-    if !missing.is_empty() && !restarting {
-        left.push(format!(
+    if *after == After::Restart && scheduled.is_ok() {
+        return left;
+    }
+    match missing {
+        Ok(down) if !down.is_empty() => left.push(format!(
             "Not running again after the system updates: {}",
-            missing.join(", ")
-        ));
+            down.join(", ")
+        )),
+        Ok(_) => {}
+        Err(why) => left.push(format!(
+            "Whether every app runs again after the system updates is not known: {why}"
+        )),
     }
     left
 }
@@ -630,7 +660,7 @@ mod tests {
 
     #[test]
     fn a_restart_that_could_not_be_scheduled_is_said_with_the_apps_still_down() {
-        let down = words(&["jellyfin"]);
+        let down = Ok(words(&["jellyfin"]));
         // Scheduled: the apps start again with the computer, nothing is left to say.
         assert_eq!(restart_scheduled(0, ""), Ok(()));
         assert!(left_over(&After::Restart, &Ok(()), &down).is_empty());
@@ -654,6 +684,39 @@ mod tests {
         // No restart needed, or left for later: the apps down are named as before.
         assert_eq!(left_over(&After::Nothing, &Ok(()), &down).len(), 1);
         assert_eq!(left_over(&After::Later, &Ok(()), &down).len(), 2);
+    }
+
+    #[test]
+    fn apps_docker_did_not_list_are_not_known_never_none_running() {
+        assert_eq!(
+            containers(Ok((0, "jellyfin\nimmich_server\n\n".into()))),
+            Ok(words(&["immich_server", "jellyfin"]))
+        );
+        let timed_out = containers(Err(Error::new("Command timeout or oversized output")));
+        assert!(timed_out.unwrap_err().contains("timeout"));
+        let refused = containers(Ok((1, "Cannot connect to the Docker daemon".into())));
+        assert!(refused.clone().unwrap_err().contains("Cannot connect"));
+        // Before the update: nothing is installed without the list.
+        let why = no_baseline(&refused.unwrap_err()).to_string();
+        assert!(
+            why.contains("the system updates were not installed"),
+            "{why}"
+        );
+        // After it: not known is said, never a pass.
+        let left = left_over(&After::Nothing, &Ok(()), &Err("docker ps: timeout".into()));
+        assert_eq!(
+            left,
+            ["Whether every app runs again after the system updates is not known: docker ps: timeout"]
+        );
+        // The list is taken before anything is installed.
+        let source = include_str!("system_update.rs");
+        let run = &source
+            [source.find("pub fn run(").unwrap()..source.find("fn restart_scheduled").unwrap()];
+        let baseline = run
+            .find("running_containers().map_err(|why| no_baseline(&why))?")
+            .unwrap();
+        assert!(baseline < run.find("take_snapshot()").unwrap());
+        assert!(baseline < run.find("installing the system updates").unwrap());
     }
 
     #[test]
