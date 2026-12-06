@@ -10589,7 +10589,7 @@ function addProgressBox(job) {
     box.append(
       el('p', '', p.step),
       bar,
-      el('p', 'section-note', 'It goes on if you close this page. This page updates about every 15 seconds.')
+      el('p', 'section-note', 'It goes on if you close this page. The server checks how far it is about once a minute.')
     );
   }
   for (const line of p.lines) box.append(el('p', '', line));

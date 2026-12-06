@@ -356,6 +356,8 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(kwargs['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
         self.assertEqual(kwargs['env']['SUDO_USER'], 'me')
         self.assertEqual(kwargs['timeout'], add_apps.LONGEST)
+        # Setup's own lines reach the log as they are written, not in blocks at the end.
+        self.assertEqual(kwargs['env']['PYTHONUNBUFFERED'], '1')
 
 
 class WithoutAKeyboardTests(unittest.TestCase):

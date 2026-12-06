@@ -324,8 +324,10 @@ def fresh_log(config):
 
 def run_setup(project, settings, account, log_file, profile, run=subprocess.run):
     """This release's setup for `profile`, with the saved settings, without questions (its
-    input is empty) and without updating the system, as an upgrade runs it. Its exit code."""
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(LOCK_SECONDS)}
+    input is empty) and without updating the system, as an upgrade runs it. Its exit code.
+    Setup writes each line to the log at once (PYTHONUNBUFFERED), so the page shows where
+    it is, and the last lines reach the log even when the add is cut off."""
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(LOCK_SECONDS), 'PYTHONUNBUFFERED': '1'}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:
