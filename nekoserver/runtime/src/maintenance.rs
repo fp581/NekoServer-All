@@ -184,18 +184,20 @@ fn image_bytes(names: &[String]) -> Result<u64> {
         .values()
         .fold(0u64, |sum, size| sum.saturating_add(*size)))
 }
-/// (SSD, HDD) bytes a monthly run needs, before the reserve. The HDD holds the snapshot
-/// (app data, media paths and the saved images), the unpacked restore test and, for a
-/// rollback, an unpacked copy of the media paths. The SSD holds the rollback copy of the
-/// app data and the new images the update downloads. 1 GiB to spare on each.
-fn space_needed(app: u64, media: u64, images: u64) -> (u64, u64) {
+/// (SSD, HDD) bytes a run needs, before the reserve. The HDD holds the snapshot (app
+/// data, media paths and the saved images), the unpacked restore test and, for an
+/// update's rollback, an unpacked copy of the media paths. The SSD holds an update's
+/// rollback copy of the app data and the new images it downloads; the monthly check
+/// (`audit`) writes neither. 1 GiB to spare on each.
+fn space_needed(app: u64, media: u64, images: u64, audit: bool) -> (u64, u64) {
     let spare = 1u64 << 30;
-    let ssd = app.saturating_add(images).saturating_add(spare);
+    let update = |bytes: u64| if audit { 0 } else { bytes };
+    let ssd = update(app.saturating_add(images)).saturating_add(spare);
     let hdd = app
         .saturating_add(media)
         .saturating_add(images)
         .saturating_add(app.saturating_add(media))
-        .saturating_add(media)
+        .saturating_add(update(media))
         .saturating_add(spare);
     (ssd, hdd)
 }
@@ -4401,7 +4403,7 @@ fn room(
     } else {
         prune_updates(data, media, &names[0], None)?
     };
-    let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?);
+    let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?, audit);
     // The USB drive is not used by monthly maintenance.
     let one = common::same_filesystem(data, media);
     for (root, needed, what) in space_checks(one, (data, ssd), (media, hdd)) {
@@ -7817,10 +7819,12 @@ pub(crate) mod tests {
         let gib = 1u64 << 30;
         // 10 GiB of app data, no media paths, 1 GiB of images (shared by 20 containers:
         // image_bytes counts it once).
-        let (ssd, hdd) = space_needed(10 * gib, 0, gib);
+        let (ssd, hdd) = space_needed(10 * gib, gib, gib, false);
         assert_eq!(ssd, 12 * gib); // rollback copy + new images + spare
-        assert_eq!(hdd, 22 * gib); // snapshot (11) + restore test (10) + spare
-        assert_eq!(space_needed(u64::MAX, 1, 1).0, u64::MAX);
+        assert_eq!(hdd, 25 * gib); // snapshot (12) + restore test (11) + media copy + spare
+        assert_eq!(space_needed(u64::MAX, 1, 1, false).0, u64::MAX);
+        // The monthly check downloads nothing and rolls nothing back.
+        assert_eq!(space_needed(10 * gib, gib, gib, true), (gib, 24 * gib));
     }
     #[test]
     fn the_reserve_is_at_most_a_fifth_of_the_drive() {
