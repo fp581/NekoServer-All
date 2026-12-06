@@ -706,12 +706,15 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
     required = sum(stat.st_size for _, _, stat in entries)
     if not linkable:
         required += sum(stat.st_size for _, _, stat, _ in links)
-    free = shutil.disk_usage(media).free
+    room = shutil.disk_usage(media)
+    # What the library drive keeps free for downloads, imports and streaming, never filled.
+    free = max(0, room.free - neko_common.room_to_keep(room))
     if required > free:
         raise Said(
             # Says how much is missing: rounded, both sizes could read "1.5 GB".
             f'Nothing was copied: it needs {size_words(required)} and the library drive has {size_words(free)} free '
-            f'({size_words(required - free)} too little). Free some room or take this folder out of the source list'
+            f'besides the 5 GB or 5% it keeps free ({size_words(required - free)} too little). Free some room or take '
+            'this folder out of the source list'
         )
     copied_again = []
     skipped = copy_entries(entries, folder, uid, gid, guard, links, progress, copied_again) if apply else []
@@ -990,7 +993,14 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
             'reason': f'Nothing was copied: {len(exc.paths)} folders or files could not be read: '
             + ', '.join(exc.paths[:10]),
         }
-    except (RuntimeError, OSError, KeyError, ValueError):
+    except (RuntimeError, OSError, KeyError, ValueError) as exc:
+        if getattr(exc, 'errno', None) == errno.ENOSPC:
+            # The library drive filled up while it copied (downloads write there too).
+            return {
+                'status': 'needs_setup',
+                'reason': 'The library drive is full, so copying stopped part-way; the files before it were '
+                'copied. Free some room on it, then copy again',
+            }
         return {
             'status': 'needs_setup',
             'reason': 'Source inaccessible, unmounted, overlapping, changed, unsafe or conflicting; inspect source before retry',

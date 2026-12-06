@@ -2486,18 +2486,24 @@ class ImportLayoutTests(unittest.TestCase):
         def reason(source):
             return source_import.import_one(source, self.media, False, (None, None), None, {})['reason']
 
-        tiny = mock.Mock(free=4)
+        tiny = mock.Mock(free=4, total=0)
         with mock.patch.object(source_import.shutil, 'disk_usage', return_value=tiny):
             full = reason(self.entry)
-        self.assertIn('the library drive has 4 bytes free', full)
+        self.assertIn('the library drive has 0 bytes free besides the 5 GB or 5% it keeps free', full)
         # Sizes that round alike still say how much is missing.
-        alike = mock.Mock(free=1_499_000_000)
+        alike = mock.Mock(free=1_499_000_000 + 5 * 1024**3, total=0)
         with mock.patch.object(source_import.shutil, 'disk_usage', return_value=alike):
             with mock.patch.object(
                 source_import, 'planned_copies', return_value=[(None, None, mock.Mock(st_size=1_503_000_000))]
             ):
                 said = reason(self.entry)
-        self.assertIn('it needs 1.5 GB and the library drive has 1.5 GB free (4.0 MB too little)', said)
+        self.assertIn('it needs 1.5 GB and the library drive has 1.5 GB free besides', said)
+        self.assertIn('(4.0 MB too little)', said)
+        # The drive filling up part-way (downloads write there too) is said as that, not as
+        # a problem with the person's folder.
+        full_now = OSError(28, 'No space left on device')
+        with mock.patch.object(source_import, 'copy_source', side_effect=full_now):
+            self.assertIn('The library drive is full, so copying stopped part-way', reason(self.entry))
         noted = reason({'type': 'remote', 'uri': 'nfs://nas/films', 'category': 'movies'})
         self.assertIn('has no folder on this PC yet', noted)
         for said in (full, noted):

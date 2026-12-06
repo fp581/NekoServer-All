@@ -29,7 +29,7 @@ def load(name, file):
 
 
 def roomy(path):
-    return SimpleNamespace(free=1 << 40)
+    return SimpleNamespace(free=1 << 40, total=1 << 41)
 
 
 class SymlinkSafeImportTests(unittest.TestCase):
