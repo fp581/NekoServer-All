@@ -147,6 +147,20 @@ pub fn cut_off(mut status: Value, now: u64) -> Value {
     status
 }
 
+/// The backup's status, with a backup cut off (see cut_off) written as such at once: one
+/// that ran out of tries is due no more, so nothing else would write it, and the page
+/// would show "Sending the backup" with nothing at work until the next scheduled one.
+/// Called with the backup's lock held.
+fn status_now(place: &Place, now: u64) -> Result<Value> {
+    let file = place.client_file("status.json");
+    let saved = read(&file);
+    let status = cut_off(saved.clone(), now);
+    if status != saved {
+        write(&file, &status)?;
+    }
+    Ok(status)
+}
+
 /// The wait before try number `attempt` (counted from 1 after the first failure), or
 /// None when there are no tries left.
 pub fn retry_wait(attempt: usize) -> Option<Duration> {
@@ -169,7 +183,7 @@ pub fn tick(place: &Place) -> Result<()> {
     if restore_at_work(place) {
         return Ok(());
     }
-    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     let asked = place.client_file("run-now").exists();
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
@@ -215,7 +229,7 @@ pub fn backup_now(place: &Place) -> Result<()> {
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     Backup::new(place, invite, settings, status, lock).run(Why::Asked)
 }
@@ -1095,6 +1109,24 @@ mod tests {
         }
         assert_eq!(status["state"], "failed");
         assert_eq!(status["error_kind"], "gave_up");
+    }
+
+    #[test]
+    fn a_backup_out_of_tries_is_said_as_failed_at_once() {
+        let root = std::env::temp_dir().join(format!("neko-nest-gave-up-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let file = place.client_file("status.json");
+        let last = RETRY_MINUTES.len() as u64;
+        write(&file, &json!({"state": "uploading", "attempt": last})).unwrap();
+        assert_eq!(status_now(&place, 1).unwrap()["state"], "failed");
+        assert_eq!(read(&file)["state"], "failed");
+        assert_eq!(read(&file)["error_kind"], "gave_up");
+        // A status that was not cut off is left as it is.
+        write(&file, &json!({"state": "completed"})).unwrap();
+        assert_eq!(status_now(&place, 1).unwrap()["state"], "completed");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
