@@ -1117,13 +1117,18 @@ class UpgradeTests(unittest.TestCase):
 
         with mock.patch.dict(upgrade.os.environ, {}, clear=False):
             upgrade.os.environ.pop('SUDO_USER', None)
+            upgrade.os.environ.pop('PYTHONUNBUFFERED', None)
             code = upgrade.launch_setup(project, ['--finish'], None, self.dir / 'log', run)
         self.assertEqual(code, 3)
         self.assertEqual(seen['argv'], ['bash', str(project / 'install.sh'), '--finish'])
         self.assertEqual(seen['cwd'], project)
         self.assertEqual(seen['timeout'], upgrade.SETUP_LONGEST)
         self.assertNotIn('SUDO_USER', seen['env'])
-        self.assertEqual(seen['env']['PYTHONUNBUFFERED'], '1')
+        # The environment an upgrade's setup had before the launch was shared: Add apps'
+        # unbuffered output is its own (add_apps.run_setup).
+        self.assertNotIn('PYTHONUNBUFFERED', seen['env'])
+        self.assertEqual(upgrade.launch_setup(project, [], 'me', self.dir / 'log', run, {'X': '1'}), 3)
+        self.assertEqual((seen['env']['X'], seen['env']['SUDO_USER']), ('1', 'me'))
         for failure in (subprocess.TimeoutExpired('install.sh', 1), OSError('no bash')):
             with self.assertRaises(type(failure)):
                 upgrade.launch_setup(project, [], 'neko', self.dir / 'log', mock.Mock(side_effect=failure))

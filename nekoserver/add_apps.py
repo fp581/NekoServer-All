@@ -340,11 +340,13 @@ def fresh_log(config):
 
 def run_setup(project, settings, account, log_file, profile, run=subprocess.run):
     """This release's setup for `profile`, with the saved settings, without questions and
-    without updating the system, as an upgrade runs it (upgrade.launch_setup). Its exit code."""
+    without updating the system, as an upgrade runs it (upgrade.launch_setup). Its exit code.
+    Setup writes each line to the log at once (PYTHONUNBUFFERED), so the page shows where
+    it is, and the last lines reach the log even when the add is cut off."""
     import upgrade
 
     arguments = ['--profile', profile, '--apply', '--config', str(settings)]
-    return upgrade.launch_setup(project, arguments, account, log_file, run)
+    return upgrade.launch_setup(project, arguments, account, log_file, run, {'PYTHONUNBUFFERED': '1'})
 
 
 def connecting(item):

@@ -335,17 +335,17 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
     return launch_setup(project, [*chosen, '--apply'], account, log_file, run)
 
 
-def launch_setup(project, arguments, account, log_file, run=subprocess.run):
+def launch_setup(project, arguments, account, log_file, run=subprocess.run, env=None):
     """Runs <project>/install.sh with `arguments` as `account` (SUDO_USER), with empty
     input and without updating the system, appending what it says to `log_file`. Its
-    exit code; a run past SETUP_LONGEST, or one that cannot start, raises.
+    exit code; a run past SETUP_LONGEST, or one that cannot start, raises. `env` holds
+    the caller's own extra variables for setup.
 
     It waits for the backups' lock as a Drives job does (SETUP_LOCK_WAIT). Without a
     terminal, setup would not wait at all: a nightly job holding the lock for a moment
     would fail a step and the release would be put back (or, on the way back, the server
-    left needing you). Setup writes each line to the log at once (PYTHONUNBUFFERED), so
-    the page shows where it is, and the last lines reach the log even when it is cut off."""
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT), 'PYTHONUNBUFFERED': '1'}
+    left needing you)."""
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT), **(env or {})}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:
