@@ -1839,21 +1839,18 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
         );
     }
     // The release check needs every drive (drive_missing): with one unplugged it would
-    // never start, so the answer says the newest beta comes with a later daily check.
-    let checking = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none()
-        && common::probe(
-            &[
-                "systemctl",
-                "start",
-                "--no-block",
-                "nekoserver-update-check.service",
-            ],
-            30,
-        )
-        .0 == 0;
-    let message = match (channel, checking) {
-        ("beta", true) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
-        ("beta", false) => "You joined the beta. The newest beta is offered here after the next daily check.",
+    // never start, so the answer says the newest beta comes with a later daily check. A
+    // check already at work looked on the old channel as it began, and starting it again
+    // only joins it, so the answer says to look again once it has finished.
+    let drives = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none();
+    let unit = "nekoserver-update-check.service";
+    let running = common::probe(&["systemctl", "is-active", "--quiet", unit], 30).0 == 0;
+    let checking =
+        drives && !running && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    let message = match (channel, checking, running) {
+        ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
+        ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
+        ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
         _ => "You left the beta. Only stable releases are offered from now on; this server stays on the release it runs until a newer stable one comes out.",
     };
     json!({"ok": true, "message": message})
@@ -2558,6 +2555,9 @@ mod tests {
                 assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
             }
         }
+        // Joining the beta asks whether a check is at work already before starting one.
+        let joining = &source[source.find("fn choose_channel(").unwrap()..];
+        assert!(joining.find("\"is-active\"").unwrap() < joining.find("\"start\"").unwrap());
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
