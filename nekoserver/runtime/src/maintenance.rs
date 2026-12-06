@@ -5630,9 +5630,8 @@ fn install_due(
             Err(failure) => {
                 println!("App update: {app}: {failure}");
                 let installed = committed();
-                let phase = load(Path::new(*JOURNAL))
-                    .ok()
-                    .and_then(|j| j["phase"].as_str().map(str::to_string));
+                let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
+                let phase = journal["phase"].as_str();
                 if let Err(e) = resume(cfgpath, cfg) {
                     return Err(left_broken(&app, &failure, &e, undone));
                 }
@@ -5640,12 +5639,17 @@ fn install_due(
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                } else if failure.to_string() == NIGHT_BEFORE_STOP {
+                } else if failure.to_string().starts_with("Night window ended") {
+                    // Nothing was installed: its snapshot goes, so the Updates page never
+                    // lists it as an update that was undone.
+                    if let Some(snapshot) = journal["snapshot"].as_str() {
+                        let _ = fs::remove_dir_all(snapshot);
+                    }
                     failed.push(format!(
                         "{app}: the night ended first; it is updated on the next update night"
                     ));
                 } else {
-                    if rolled_back(phase.as_deref()) {
+                    if rolled_back(phase) {
                         undone.set(true);
                     }
                     failed.push(format!("{app} {version}: {failure}; undone, {app} runs its previous version and the update is tried again next week"));
@@ -6681,6 +6685,19 @@ pub(crate) mod tests {
         assert!(body[..late]
             .trim_end()
             .ends_with("if !audit && !in_window() {\n        return Err(Error::new("));
+        // An update the night ended for after its snapshot is deferred, not undone, and
+        // its snapshot is not left to be listed as an undone update.
+        let due = &source[source.find("fn install_due(").unwrap()..];
+        let deferred = due
+            .find("} else if failure.to_string().starts_with(\"Night window ended\") {")
+            .unwrap();
+        assert!(
+            deferred
+                < due
+                    .find("; undone, {app} runs its previous version")
+                    .unwrap()
+        );
+        assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
