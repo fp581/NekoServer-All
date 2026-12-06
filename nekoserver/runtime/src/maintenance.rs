@@ -5652,7 +5652,13 @@ fn install_due(
                     if rolled_back(phase) {
                         undone.set(true);
                     }
-                    failed.push(format!("{app} {version}: {failure}; undone, {app} runs its previous version and the update is tried again next week"));
+                    // Without a journal the run stopped before anything was changed, and the
+                    // app is as it was (perhaps not running: the reason says so).
+                    let after = match phase {
+                        None => "nothing was changed".to_string(),
+                        Some(_) => format!("undone, {app} runs its previous version"),
+                    };
+                    failed.push(format!("{app} {version}: {failure}; {after} and the update is tried again next week"));
                 }
             }
         }
@@ -6691,13 +6697,10 @@ pub(crate) mod tests {
         let deferred = due
             .find("} else if failure.to_string().starts_with(\"Night window ended\") {")
             .unwrap();
-        assert!(
-            deferred
-                < due
-                    .find("; undone, {app} runs its previous version")
-                    .unwrap()
-        );
+        assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
+        // One that stopped before its journal was written changed nothing, and says so.
+        assert!(due.contains("None => \"nothing was changed\".to_string(),"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
