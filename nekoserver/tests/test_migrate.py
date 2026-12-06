@@ -156,6 +156,16 @@ class TargetTests(unittest.TestCase):
         found, _ = migrate.targets(config, 'media_hdd', rows, used=500 * GB)
         self.assertIn('lun-0001', [t[0] for t in found])
 
+    def test_a_role_kept_as_a_folder_of_the_system_disk_needs_room_for_that_folder_only(self):
+        config = {**CONFIG, 'storage': {'data_ssd': {'uuid': 'os-0001', 'folder': '/var/lib/nekoserver/apps'}}}
+        rows = [*ROWS, row('/dev/sdg1', 'new100-0001', 'ext4', 100 * GB, '/dev/sdg')]
+        with (
+            mock.patch.object(migrate, 'used_bytes', return_value=450 * GB),  # the whole system disk
+            mock.patch('storage_jobs.du', return_value=40 * GB),
+        ):
+            found, _ = migrate.targets(config, 'data_ssd', rows)
+        self.assertIn('new100-0001', [t[0] for t in found])
+
     def test_only_an_empty_big_enough_filesystem_on_a_disk_of_its_own_is_offered(self):
         found, left_out = migrate.targets(CONFIG, 'media_hdd', ROWS, used=3000 * GB)
         self.assertEqual([t[0] for t in found], ['newbig-0001'])

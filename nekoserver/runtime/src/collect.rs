@@ -3243,16 +3243,33 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             && nest["paired_at"]
                 .as_f64()
                 .is_some_and(|at| now as f64 - at > 86_400.0);
-        if !failed && !stale && !none_yet {
-            continue;
-        }
-        let title = match (failed, last) {
-            (true, _) => format!("Backups to {who} failed"),
-            (false, Some(at)) => format!(
-                "No backup to {who} for {} days",
-                now.saturating_sub(at) / 86_400
+        // A folder whose drive is not connected is left out of every backup, which still
+        // ends "Backed up": said here, or the folder could go unbacked for months.
+        let missing: Vec<&str> = nest["missing_folders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let message = text(&nest["message"]).to_string();
+        let (title, detail) = match (failed, stale, last) {
+            (true, _, _) => (format!("Backups to {who} failed"), message),
+            (false, true, Some(at)) => (
+                format!(
+                    "No backup to {who} for {} days",
+                    now.saturating_sub(at) / 86_400
+                ),
+                message,
             ),
-            (false, None) => format!("Nothing is backed up to {who} yet"),
+            (false, _, None) if none_yet => (format!("Nothing is backed up to {who} yet"), message),
+            _ if !missing.is_empty() => (
+                format!("Backups to {who} leave folders out"),
+                format!(
+                    "Not found or empty (a drive not connected?), left out: {}.",
+                    missing.join(", ")
+                ),
+            ),
+            _ => continue,
         };
         out.add(
             format!(
@@ -3264,8 +3281,8 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             ),
             "warning",
             title,
-            &match text(&nest["message"]) {
-                _ if nest["no_folders"] == true => {
+            &match detail.as_str() {
+                _ if none_yet && nest["no_folders"] == true => {
                     "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
@@ -4243,7 +4260,8 @@ pub fn run(a: &Args) -> Result<()> {
                         Some(json!({"id": id, "from": invite.from, "state": status["state"],
                             "message": status["message"], "last_success": status["last_success"]["at"],
                             "paired_at": modified_at(&one.pairing_file()),
-                            "no_folders": crate::nest::client::folders(&settings).is_empty()}))
+                            "no_folders": crate::nest::client::folders(&settings).is_empty(),
+                            "missing_folders": status["missing_folders"]}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -8494,6 +8512,8 @@ mod split_tests {
             {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
             {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
             {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
+            {"id": "n7", "from": "Ana", "state": "completed", "last_success": 9 * day,
+                "missing_folders": ["/srv/usb/Photos"]},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -8503,13 +8523,18 @@ mod split_tests {
             [
                 "Backups to Dana failed",
                 "No backup to the family nest for 5 days",
-                "Nothing is backed up to Ari yet"
+                "Nothing is backed up to Ari yet",
+                "Backups to Ana leave folders out"
             ]
         );
         assert!(out.0[2]["detail"]
             .as_str()
             .unwrap()
             .starts_with("No folders are chosen"));
+        assert!(out.0[3]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("/srv/usb/Photos"));
         assert_eq!(out.0[0]["id"], "nest:backup:n2");
         assert!(out.0[0]["detail"]
             .as_str()

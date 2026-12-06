@@ -1361,8 +1361,8 @@ def mount_folder_gone(folder):
 
 
 def release(job):
-    """Job A "release": an extra drive that holds nothing of NekoServer's is given up: its
-    line taken out of /etc/fstab, unmounted, and taken out of the settings."""
+    """Job A "release": an extra drive that holds nothing of NekoServer's is given up:
+    unmounted, taken out of the settings, and its line taken out of /etc/fstab."""
     from neko_common import extra_drives
 
     name = job.request['drive']
@@ -1371,12 +1371,13 @@ def release(job):
     problem = release_problem(job.config, name, old_copies(job.config))
     if problem:
         raise Stop(problem + ' Nothing was changed.')
-    job.commit('release', [['storage', name, None]], drive=name)
     folder = extra_mount_root() / name
-    drop_fstab_line(folder)
     connected = os.path.ismount(folder)
     if connected:
+        # Before the commit point: a drive something still has open is refused as it is.
         run(['umount', str(folder)])
+    job.commit('release', [['storage', name, None]], drive=name)
+    drop_fstab_line(folder)
     mount_folder_gone(folder)
     # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
     done = f'{place_words(name)} is no longer used. ' + (
@@ -1385,14 +1386,14 @@ def release(job):
     # The dashboard, the backups and the checks each keep their own copy of the drives, and
     # setup writes them (as it does when a drive is added). Without it they keep the drive
     # until setup next runs, and the Drives page goes on showing a drive given up as in use.
-    # The drive is given up by now whatever setup says, so its trouble is said, not failed.
     try:
         setup_again(job)
     except RuntimeError as problem:
-        return (
+        raise Stop(
             f'{done} Setup could not be run again to tell every service ({problem}); until it has, the Drives '
-            'page may still show the drive as in use. Run  sudo bash install.sh  on the server.'
-        )
+            'page may still show the drive as in use.',
+            'Run  sudo bash install.sh  on the server.',
+        ) from problem
     return done
 
 
@@ -2036,29 +2037,31 @@ def unswitch(job, kind, here, stopped, why):
     job.journal('unswitch', True, change=back_change, why=str(why))
     job.progress('unswitch')
     earlier = job.undo().get('stopped_again') or []
-    again = migrate.stop_writers(
-        out=job.out,
-        note=lambda units: job.journal('unswitch', True, stopped_again=[*earlier, *units]),
-        own=left_alone(),
-    )
-    stopped = list(dict.fromkeys([*(stopped or []), *earlier, *again]))
-    if not job.undo().get('files_back'):
-        unswitch_files(job, kind, here)
-    else:
-        # Undone at the start already, before Docker (resume): only what an app wrote in a
-        # new folder since (one its record still named) is added, nothing deleted.
-        for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
-            if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip):
-                old.mkdir(parents=True, exist_ok=True)
-                migrate.copy(new, old, out=job.out, **copy_skip(skip))
     also = ''
     try:
-        setup_again(job)
-    except Exception as error:  # noqa: BLE001
-        # Said; the files and the settings are as before.
-        also = f' Setup run again for {place_words(here)} stopped too: {error}'
+        migrate.stop_writers(
+            out=job.out,
+            note=lambda units: job.journal('unswitch', True, stopped_again=[*earlier, *units]),
+            own=left_alone(),
+        )
+        if not job.undo().get('files_back'):
+            unswitch_files(job, kind, here)
+        else:
+            # Undone at the start already, before Docker (resume): only what an app wrote in a
+            # new folder since (one its record still named) is added, nothing deleted.
+            for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
+                if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip):
+                    old.mkdir(parents=True, exist_ok=True)
+                    migrate.copy(new, old, out=job.out, **copy_skip(skip))
+        try:
+            setup_again(job)
+        except Exception as error:  # noqa: BLE001
+            # Said; the files and the settings are as before.
+            also = f' Setup run again for {place_words(here)} stopped too: {error}'
     finally:
-        migrate.start_again(stopped, job.out)
+        # Whatever stopped the undo, the apps run again: the journal still says "unswitch",
+        # so the next start goes on with it before Docker.
+        migrate.start_again(list(dict.fromkeys([*(stopped or []), *job.undo().get('stopped_again', [])])), job.out)
         paused(job)
     raise Stop(
         f'Your {KIND_WORDS[kind]} {verb(kind, "stay")} on {place_words(here)}: setup could not use '
@@ -2328,7 +2331,12 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
         job.result('failed', FACTS.get('busy', ANOTHER_JOB), TRY_LATER)
         return 1
     with held:
-        busy = nightly_at_work(job.config)
+        import migrate
+
+        # An unfinished app update, upgrade or terminal move first: setup, run again by the
+        # job after hours of copying, refuses while one waits.
+        waits = migrate.nothing_at_work()
+        busy = nightly_at_work(job.config) or (waits and f'{waits}. Nothing was changed.')
         if busy:
             job.result('failed', busy)
             return 1
@@ -2490,13 +2498,14 @@ def give_up_drive(job, drive):
 
 
 def stopped_state(saved):
-    """A job that ended with Stop: done after its commit point; failed before it changed
+    """A job that ended with Stop: problem after its commit point (the change is made, but
+    setup or the server check after it says something is wrong); failed before it changed
     anything (no journal yet, or still copying) or when setup refused the new place and
     the move was undone (unswitch); undone when it put things back."""
     if saved.get('phase') in ('unswitch', 'lost'):
         return 'failed'
     if saved.get('committed'):
-        return 'done'
+        return 'problem'
     if saved.get('phase') in (None, 'copy'):
         return 'failed'
     return 'undone'
@@ -2513,7 +2522,7 @@ def worked(job):
         state = stopped_state(saved)
         job.result(state, str(stop), stop.advice)
         job.done()
-        return 0 if state == 'done' else 1
+        return 1
     except Refused as refused:
         looked_again(job)  # refused for what the disks are now: the page shows that
         job.result('failed', f'{refused} Nothing was changed.')
@@ -2535,7 +2544,11 @@ def worked(job):
             stopped_by(job, saved, str(error))
             job.result('failed', f'The job stopped after the switch: {error}', 'It is finished at the next start.')
             return 1
-        job.result('failed', f'The job stopped: {error}. Nothing was changed.')
+        # A disk erase that stopped part-way has wiped the disk already.
+        if (saved or {}).get('phase') in ('erase', 'partition', 'format', 'add'):
+            job.result('failed', f'The job stopped: {error}. The disk was erased already: erase it again to use it.')
+        else:
+            job.result('failed', f'The job stopped: {error}. Nothing was changed.')
         job.done()
         return 1
     looked_again(job)
@@ -2550,6 +2563,10 @@ def mirror_result(job, fields, power_cut=False):
     return 0 if fields['state'] in ('done', 'resumed') else 1
 
 
+# How long the start waits for a drive of a cut-off job (setup's x-systemd.device-timeout).
+DRIVE_WAIT_SECONDS = 90
+
+
 def resume(config, settings_files, state=None, folder=None, out=print, hand_off=True):
     """At the start of the computer, before Docker: a job a power cut stopped is undone
     (before its commit point) or finished (after it). A finish that needs Docker (setup run
@@ -2560,7 +2577,11 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         return 0
     job = Job(saved['request'], config, settings_files, state, folder, out)
     job.started = saved.get('started_at', job.started)
-    gone = [p for p in cut_places(config, saved) if away(config, p)]
+    places, deadline = cut_places(config, saved), time.monotonic() + DRIVE_WAIT_SECONDS
+    # A drive mounted with nofail may come up after this unit starts (a USB disk spinning
+    # up): it is given setup's device timeout before it counts as away.
+    while (gone := [p for p in places if away(config, p)]) and time.monotonic() < deadline:
+        time.sleep(5)
     if gone:
         saved = without_drive(job, saved, gone)
         if saved is None:
@@ -2673,7 +2694,9 @@ def without_drive(job, saved, gone):
     here, to = undo.get('here'), undo.get('to')
     if not saved.get('committed'):
         undo_cut_off(job, saved)
-        job.result('undone', f'The power went off during the job. {words} Nothing was changed.', power_cut=True)
+        kept = undo.get('staging') if job.action == 'move' and to in gone else None
+        also = f' What was copied so far stays in {kept}: delete it once the drive is back.' if kept else ''
+        job.result('undone', f'The power went off during the job. {words} Nothing was changed.{also}', power_cut=True)
         job.done()
         return None
     if job.action == 'delete_old':
@@ -2835,7 +2858,7 @@ def finish_held(job, saved):
         looked_again(job)
         job.result(state, str(stop), stop.advice, power_cut=not saved.get('stopped'))
         job.done()
-        return 0 if state == 'done' else 1
+        return 1
     except Exception as error:  # noqa: BLE001
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1

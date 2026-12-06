@@ -250,9 +250,9 @@ class StoppedTests(Marked):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.problem = 'Immich does not answer'
         with mock.patch.object(storage_jobs, 'steps_working', lambda config: [UNIT]):
-            self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
+            self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(self.checks, [[UNIT]])
-        self.assertEqual(last_result(self.root)['state'], 'done')
+        self.assertEqual(last_result(self.root)['state'], 'problem')
         self.assertEqual(
             last_result(self.root)['message'],
             'Your photos were moved, but the server check after it says: Immich does not answer',
@@ -276,6 +276,24 @@ class StoppedTests(Marked):
         )
         self.assertIsNone(saved_journal(self.root))
         self.assertFalse(self.settings[0].exists())
+
+    def test_an_erase_that_stops_part_way_says_the_disk_is_wiped(self):
+        self.disk = disk('sdc', serial='S-AAAA')
+
+        def wiped_then_stopped(*_args, journal, **_kw):
+            journal({'phase': 'partition', 'partuuid': 'p', 'uuid': 'u'})
+            raise RuntimeError('The new partition 1 did not appear')
+
+        with (
+            mock.patch.object(storage_jobs, 'world_now', self.world_now),
+            mock.patch.object(storage_jobs, 'erase', wiped_then_stopped),
+        ):
+            shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
+            asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
+        said = last_result(self.root)['message']
+        self.assertIn('The disk was erased already', said)
+        self.assertNotIn('Nothing was changed', said)
 
 
 class CutMoveTests(Marked):

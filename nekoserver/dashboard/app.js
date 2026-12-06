@@ -3085,15 +3085,17 @@ function nestOn(s = state.status) {
 }
 /* A job of the page is at work: the page looks again soon. */
 function nestBusy(a = NEST.answer) {
-  const c = object(a?.client),
-    h = object(a?.host);
-  return (
-    Date.now() < NEST.followUntil ||
+  const h = object(a?.host);
+  // Each nest this home backs up to, the first and those added after it.
+  const working = c =>
     ['scanning', 'uploading'].includes(object(c.status).state) ||
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
     object(c.kit_result).state === 'running' ||
-    nestAskingForPoints(object(c.snapshots)) ||
+    nestAskingForPoints(object(c.snapshots));
+  return (
+    Date.now() < NEST.followUntil ||
+    [a?.client, ...list(a?.more_nests)].some(c => working(object(c))) ||
     object(h.slot_result).state === 'running' ||
     // A dry run asked for and not there yet: for a quarter of an hour at most. Saving the
     // keep numbers or a tidy-up removes the dry run, and the page then looked every 3
@@ -3245,24 +3247,44 @@ function when(at) {
 }
 
 /* ---- this home's backups ---- */
-function nestPairCard() {
+/* The card that pairs this home with its first nest, or, once paired (`c`), with a new
+   invite from that nest: its owner replaced the slot, and every message says to paste it. */
+function nestPairCard(c = {}) {
   const card = el('article', 'card');
-  card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
-  card.append(
-    el(
-      'p',
-      '',
-      'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
-        'On a new server, paste your Recovery Kit instead: it is the same line.'
-    )
-  );
+  if (c.paired) {
+    const who = text(object(c.nest).from, 'the nest');
+    card.append(
+      el('h3', '', 'Pair with a new invite'),
+      el(
+        'p',
+        '',
+        'When ' +
+          who +
+          ' made your slot again and sent a new invite, paste it here: backups to this nest go to the new slot.'
+      )
+    );
+  } else {
+    card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
+    card.append(
+      el(
+        'p',
+        '',
+        'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
+          'On a new server, paste your Recovery Kit instead: it is the same line.'
+      )
+    );
+  }
   const box = el('textarea', 'copy-text');
   box.rows = 3;
   box.placeholder = 'NEST1-…';
   box.setAttribute('aria-label', 'Invite or Recovery Kit');
   card.append(
     box,
-    button('Pair with this nest', () => void nestAsk('nest-pair', { invite: box.value }), 'button')
+    button(
+      c.paired ? 'Pair with the new invite' : 'Pair with this nest',
+      () => void askFor(c, 'nest-pair', { invite: box.value }),
+      'button'
+    )
   );
   return card;
 }
@@ -4650,7 +4672,7 @@ function nestTypingIn() {
 function nestClientNodes(c) {
   const nodes = [el('h3', '', 'This home’s backups')];
   if (c.paired) {
-    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
+    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c), nestPairCard(c));
   } else {
     nodes.push(nestPairCard());
   }
@@ -9698,6 +9720,7 @@ function driveOutcome(job) {
     [
       [!j.result, null],
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
+      [r.state === 'problem', ['warning', 'Done, with a problem', text(r.message)]],
       [r.state === 'resumed', ['pass', 'Finished after a restart', text(r.message) + cut]],
       [r.state === 'undone', ['warning', 'Put back as it was', text(r.message) + cut]],
       [r.state === 'failed', ['fail', 'Not done', text(r.message)]],

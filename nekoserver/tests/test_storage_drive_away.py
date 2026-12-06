@@ -235,9 +235,9 @@ class LostDriveBackTests(Jobs):
     def test_setup_failing_after_it_never_undoes_onto_the_lost_drive(self):
         self.moved_to_d3()
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('d3 is not connected')):
-            self.assertEqual(self.run_job('back', kind='movies', copy=ID), 0)  # done, with what setup said
+            self.assertEqual(self.run_job('back', kind='movies', copy=ID), 1)  # done, with what setup said
         result = last_result(self.root)
-        self.assertEqual(result['state'], 'done')
+        self.assertEqual(result['state'], 'problem')
         self.assertIn('are on Media and backups drive now', result['message'])
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertIsNone(saved_journal(self.root))
@@ -307,6 +307,42 @@ class AtTheStartTests(Jobs):
         self.assertIn('Extra drive d3 is not connected', result['message'])
         self.assertIn('stay on Apps drive', result['message'])
         self.assertIsNone(saved_journal(self.root))
+
+    def test_a_copy_cut_off_on_a_drive_that_is_away_is_named(self):
+        staging = self.root / f'drives/d3/nekoserver-new-photos-{ID}'
+        journal(self.root, 'move', 'copy', {'kind': 'photos', 'to': 'd3'}, staging=str(staging), here='ssd', to='d3')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        storage_jobs.write_state('journal.json', dict(saved, committed=False), self.root / 'state')
+        self.unplug('d3')
+        with mock.patch.object(storage_jobs, 'run'):
+            storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'undone')
+        self.assertIn(f'What was copied so far stays in {staging}', result['message'])
+
+    def test_a_drive_that_comes_up_late_at_the_start_keeps_the_move(self):
+        self.files(self.root / 'drives/d3/photos/immich-library', **{'x.jpg': 'one'})
+        self.config['locations'] = {'photos': 'd3'}
+        self.write_settings()
+        journal(
+            self.root,
+            'move',
+            'start',
+            {'kind': 'photos', 'to': 'd3'},
+            staging=str(self.root / f'drives/d3/nekoserver-new-photos-{ID}'),
+            here='ssd',
+            to='d3',
+            change=[['locations', 'photos', 'd3']],
+            was=None,
+        )
+        self.unplug('d3')
+        with (
+            mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 60),
+            mock.patch.object(storage_jobs.time, 'sleep', lambda seconds: self.plug_in('d3')),
+        ):
+            self.resume_and_finish()
+        self.assertEqual(self.saved()['locations'], {'photos': 'd3'})
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
 
     def test_a_delete_whose_drive_is_away_waits_for_it_and_holds_up_nothing(self):
         gone = self.root / f'drives/d3/nekoserver-deleting-photos-{ID}'

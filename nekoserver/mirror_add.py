@@ -26,7 +26,6 @@ from neko_common import SHARED
 
 FACTS = SHARED['storage_jobs']
 ARRAY = re.compile(r'(md)-([A-Za-z0-9_-]{1,64})|(btrfs)-([0-9a-fA-F-]{8,64})')
-BALANCE = ['-dconvert=raid1,soft', '-mconvert=raid1,soft']
 # md's sync_action: only an idle (or frozen) array takes a new member; recover, resync,
 # repair, reshape, check, or a word not known yet, counts as at work (nothing offered).
 MD_QUIET = ('idle', 'frozen')
@@ -473,18 +472,31 @@ def finish_btrfs(array, member, ctx):
     return balanced(array, read_errors(said), ctx)
 
 
+def converted(mount, ctx):
+    """The balance filters that bring what was written while a drive was missing back to
+    the pool's own layout (RAID1C3, RAID6...), as `btrfs filesystem df` names it. ',soft'
+    rewrites only the chunks that are not in it yet. RAID1 when the layout can not be read."""
+    _rc, said = ctx.run(['btrfs', 'filesystem', 'df', mount])
+
+    def kept(kind):
+        found = re.findall(rf'^{kind}, (\w+):', said, re.MULTILINE)
+        return next((p.lower() for p in found if p.lower() not in ('single', 'dup')), 'raid1')
+
+    return [f'-dconvert={kept("Data")},soft', f'-mconvert={kept("Metadata")},soft']
+
+
 def balanced(array, errors, ctx):
     """The balance after a replace, and the result it ends with."""
-    rc, said = ctx.run(['btrfs', 'balance', 'start', *BALANCE, array['mount']])
+    rc, said = ctx.run(['btrfs', 'balance', 'start', *converted(array['mount'], ctx), array['mount']])
     if errors:
         return {
-            'state': 'done',
+            'state': 'problem',
             'message': f'The new drive is in the pool, but {errors} pieces could not be read from the drive left, so some files may be damaged. Check the pool as RECOVERY.md says.',
             'advice': f'Run `sudo btrfs scrub start -B {array["mount"]}` to find which files.',
         }
     if rc != 0:
         return {
-            'state': 'done',
+            'state': 'problem',
             'message': 'The new drive is in the pool. Mirroring what was written while the drive was missing did not finish; restart the server, then run the balance RECOVERY.md names.',
             'advice': last_words(said),
         }

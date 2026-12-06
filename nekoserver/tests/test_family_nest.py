@@ -59,6 +59,9 @@ class KitTests(unittest.TestCase):
     def test_the_label_says_the_size(self):
         self.assertEqual(family_nest.kit_label(KIT), 'GRAN (16 GB)')
         self.assertEqual(family_nest.kit_label({'kit': 'x'}), 'USB key')
+        # One key can hold the kits of several nests: each names its nest.
+        both = {'kit': 'x', 'label': 'GRAN', 'saved': "2026-11-30 (nest: Grandma's house)"}
+        self.assertEqual(family_nest.kit_label(both), "GRAN, kit saved 2026-11-30 (nest: Grandma's house)")
 
 
 class RestorePointTests(unittest.TestCase):

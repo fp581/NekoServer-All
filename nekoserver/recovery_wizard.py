@@ -3326,6 +3326,10 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
     if busy:
         output(f'{busy}: choose this again once it has finished. Nothing was changed.')
         return
+    elsewhere = also_connected(uuid, folder, run)
+    if elsewhere:
+        output(elsewhere + ' Nothing was changed: the apps keep running.')
+        return
     timers = stopped_timers(run)
     run(['systemctl', 'stop', *WRITERS], capture_output=True, text=True, timeout=600, check=False)
     unmounted(folder, run)
@@ -3434,6 +3438,30 @@ def drive_approved(action, device, fstype, prompt, output):
         '"Check a drive" first if you have not: it shows the damage and changes nothing.',
     )
     return questions.ask('repair_drive', prompt, name=name).strip() == name
+
+
+def also_connected(uuid, folder, run):
+    """Why the drive can not be disconnected at `folder` alone, or None: it is also connected
+    elsewhere (a second folder of a drive that holds both the apps and the media, or the
+    disk Linux runs from), or another drive is mounted inside it (a media folder of the
+    person's, backups on an extra drive, apps on another drive), which Linux will not
+    unmount it under. Asked before anything is stopped, so a check that could never go on
+    leaves the apps running. Docker's own mounts in its folder on the drive (overlay,
+    tmpfs) are left out: they go when the apps stop."""
+    found = []
+    for where in (['-S', f'UUID={uuid}'], ['-R', str(folder)]):
+        said = run(
+            ['findmnt', '-rno', 'TARGET,FSTYPE', *where], capture_output=True, text=True, timeout=30, check=False
+        ).stdout
+        found += [row[0] for row in map(str.split, (said or '').splitlines()) if row[-1] not in ('overlay', 'tmpfs')]
+    others = [t for t in dict.fromkeys(found) if t != str(folder)]
+    if not others:
+        return None
+    return (
+        f'{folder} can not be disconnected on its own: it is also connected, or holds another drive, at '
+        f'{", ".join(others)}. '
+        'Start the PC from a Linux USB stick and check the drive there with e2fsck instead.'
+    )
 
 
 def not_mounted(uuid, device, run):

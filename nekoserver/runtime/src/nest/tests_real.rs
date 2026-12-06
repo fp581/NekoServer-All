@@ -592,9 +592,9 @@ fn the_kit_is_saved_on_fat_and_exfat_usb_keys() {
             eprintln!("skipped {kind}: this kernel can't mount it");
             continue;
         }
-        let saved = super::kit::save(&invite, "a long passphrase", &mount, &base);
+        let saved = super::kit::save(&invite, "", "a long passphrase", &mount, &base);
         let _ = Command::new("umount").arg(&mount).status();
         let path = saved.unwrap_or_else(|e| panic!("{kind}: {e}"));
-        assert!(path.ends_with(super::kit::FILE_NAME), "{kind}");
+        assert!(path.ends_with(super::kit::file_name("")), "{kind}");
     }
 }

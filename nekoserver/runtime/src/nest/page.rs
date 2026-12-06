@@ -94,7 +94,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_library_sign_in" => library::sign_in(&place, &cfg["library"]),
         "nest_library_add" => library::add(&place, &cfg["library"], request),
         "nest_library_change" => library::change(&place, &cfg["library"], request),
-        "nest_library_remove" => library::remove(&place, &cfg["library"], request),
+        "nest_library_remove" => library::remove(&place, &cfg["library"], cfg, request),
         "nest_library_find" => library::find(&place, &cfg["library"], request),
         "nest_library_mark" => library::mark(&place, &cfg["library"], request),
         _ => return refuse("Request not supported"),
@@ -261,7 +261,8 @@ pub fn state(place: &Place) -> Value {
         let room_gb = host::room(images)
             .or_else(|_| host::room(images.parent().unwrap_or(images)))
             .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
-            .ok();
+            .ok()
+            .filter(|_| !host::images_drive_away(place));
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
             "late_after": host::LATE_AFTER,
             // The nest's own Tailscale machine: shared with a family member, it lets them
@@ -580,9 +581,19 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             "Choose at most {MOST_FOLDERS} folders"
         )));
     }
+    // A folder chosen before stays chosen while its drive is not connected, so changing
+    // the time or the limit never needs it taken off the list.
+    let saved = client::folders(&read(&place.client_file("settings.json")));
     let mut chosen = vec![];
     for folder in &folders {
-        let path = valid_folder(place, folder.as_str().unwrap_or(""))?;
+        let word = folder.as_str().unwrap_or("");
+        let path = match saved
+            .iter()
+            .find(|p| *p == Path::new(word.trim_end_matches('/')))
+        {
+            Some(kept) => kept.clone(),
+            None => valid_folder(place, word)?,
+        };
         if !chosen.contains(&path) {
             chosen.push(path);
         }
@@ -597,12 +608,6 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             "Choose an upload limit from 0 (no limit) to 10000 Mbps",
         ));
     }
-    let settings = json!({
-        "folders": chosen.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "time": time,
-        "limit_mbps": limit,
-    });
-    write(&place.client_file("settings.json"), &settings)?;
     // The slot's size, when its host made it bigger: only the host can make it so, and
     // nothing at the nest tells this home, so the page says it (the usage and the "full"
     // messages are measured against it).
@@ -617,6 +622,12 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             common::atomic_json(&place.pairing_file(), &invite.to_value())?;
         }
     }
+    let settings = json!({
+        "folders": chosen.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "time": time,
+        "limit_mbps": limit,
+    });
+    write(&place.client_file("settings.json"), &settings)?;
     Ok(ok("Saved."))
 }
 
@@ -626,6 +637,9 @@ fn backup_now(place: &Place) -> Result<Value> {
     }
     if client::folders(&read(&place.client_file("settings.json"))).is_empty() {
         return Err(Error::new("Choose the folders to back up first"));
+    }
+    if client::restore_at_work(place) {
+        return Err(Error::new(client::RESTORE_AT_WORK));
     }
     // Also ends the wait of a backup waiting to try again (client.rs try_again).
     common::atomic(&place.client_file("run-now"), b"", 0o600)?;
@@ -682,7 +696,7 @@ fn kit_drives(cfg: &Value) -> Result<Value> {
             let has_kit = d
                 .mount
                 .as_ref()
-                .is_some_and(|m| m.join(kit::FILE_NAME).exists());
+                .is_some_and(|m| !kit::kits_on(m).is_empty());
             json!({"path": d.path, "label": d.label, "size": d.size, "has_kit": has_kit})
         })
         .collect();
@@ -765,6 +779,7 @@ fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
     };
     let saved = kit::save(
         &invite,
+        &place.nest,
         asked["passphrase"].as_str().unwrap_or(""),
         &mount,
         &place.private(),
@@ -864,6 +879,37 @@ mod tests {
         assert!(valid_folder(&p, "/").is_err());
         assert!(valid_folder(&p, &root.join("missing").display().to_string()).is_err());
         assert!(valid_folder(&p, &root.join("nest/private").display().to_string()).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_on_a_drive_that_is_away_never_blocks_the_other_settings() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-settings-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let away = root.join("usb/Photos").display().to_string();
+        write(
+            &p.client_file("settings.json"),
+            &json!({"folders": [away], "time": "02:00"}),
+        )
+        .unwrap();
+        client_settings(&p, &json!({"folders": [away], "time": "03:00"})).unwrap();
+        let saved = read(&p.client_file("settings.json"));
+        assert_eq!(
+            (saved["folders"][0].as_str(), saved["time"].as_str()),
+            (Some(&*away), Some("03:00"))
+        );
+        // A new folder that is not there is still refused.
+        let new = root.join("usb/Films").display().to_string();
+        assert!(client_settings(&p, &json!({"folders": [away, new], "time": "03:00"})).is_err());
+        // A slot size that is refused keeps the whole change out.
+        assert!(client_settings(
+            &p,
+            &json!({"folders": [away], "time": "04:00", "quota_gb": 0})
+        )
+        .is_err());
+        assert_eq!(read(&p.client_file("settings.json"))["time"], "03:00");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

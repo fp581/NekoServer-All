@@ -1776,6 +1776,12 @@ class ExclusionTests(unittest.TestCase):
             self.remove()
         self.assert_nothing_deleted()
 
+    def test_a_drives_change_left_unfinished_stops_it(self):
+        self.system.write('/etc/nekoserver-backups/storage/journal.json', '{}')
+        with self.assertRaisesRegex(uninstaller.Stopped, 'A change of drives is not finished yet'):
+            self.remove()
+        self.assert_nothing_deleted()
+
     def test_a_job_cut_off_by_the_stop_itself_is_found_with_the_lock_held(self):
         # A backup stopped part-way whose restart of the apps did not finish keeps its record.
         def call(argv, timeout=0):

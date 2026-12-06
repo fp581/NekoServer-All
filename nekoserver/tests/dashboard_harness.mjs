@@ -118,6 +118,8 @@ const DETAILED = new Set([
   'nestVisible',
   'nestMachine',
   'nestBrowse',
+  'nestBusy',
+  'nestPair',
   'libraryMachine',
   'libraryMember',
   'libraryAdd',
@@ -145,10 +147,12 @@ const ASK_PAGE = [
   'MEDIA',
   'renderMedia',
   'mediaState',
-  // Family Nest's Tailscale help (nestReach, nestShare below).
+  // Family Nest's Tailscale help (nestReach, nestShare below), and each nest's cards.
   'nestReachHelp',
   'nestShareHelp',
   'nestLastBackup',
+  'nestBusy',
+  'nestPairCard',
   'nestVisibleHelp',
   'nestMachineCard',
   'nestBrowseBox',
@@ -762,6 +766,18 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
     await settle();
   }
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
+};
+
+// The pairing card for `c` (a nest of this home, or none): its words, and what pressing
+// its button with `invite` typed sends.
+SPECIAL.nestPair = async ({ c, invite }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true }));
+  const card = app.nestPairCard(c);
+  find(card, n => n.tag === 'textarea').value = invite;
+  await find(card, n => n.tag === 'button').clicked();
+  await settle();
+  return { words: shown(card), sent: sent.filter(([path]) => path !== '/api/control/nest-state') };
 };
 
 /* The family library's cards (docs/family-sharing-design.md idea 6). */

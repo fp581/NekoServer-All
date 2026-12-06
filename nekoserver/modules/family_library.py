@@ -115,6 +115,11 @@ def run(ctx):
         stop(ctx)
         ctx.log(f'{TITLE}: not set up (it needs Family Nest keeping family backups, and Jellyfin or Navidrome)')
         return
+    if family_nest.address_kept(family_nest.SETTINGS) is None:
+        # Family Nest keeps family backups only once Tailscale gives this server an address.
+        stop(ctx)
+        ctx.log(f'{TITLE}: waits for Tailscale. Connect this server to Tailscale, then run setup again.')
+        return
     start(ctx, found)
     ctx.log(
         f'{TITLE}: ready. Sign the library in to Tailscale and add family members on the dashboard\'s '

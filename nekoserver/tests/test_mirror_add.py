@@ -551,6 +551,20 @@ class Btrfs(unittest.TestCase):
             self.assertIn('still misses a drive', result['message'])
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked))
 
+    def test_the_balance_keeps_the_pools_own_layout(self):
+        """A RAID1C3 pool with RAID1C4 metadata is never turned into plain RAID1."""
+        df = 'Data, single: total=1.00GiB\nData, RAID1C3: total=9.00GiB\nMetadata, RAID1C4: total=1.00GiB\n'
+        stand = Stand(
+            '/nonexistent',
+            self.dev,
+            answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), FINISHED]}),
+        )
+        stand.answers['btrfs filesystem df'] = (0, df)
+        self.assertEqual(mirror_add.run_job(POOL, stand.ctx)['state'], 'done')
+        self.assertIn(
+            'btrfs balance start -dconvert=raid1c3,soft -mconvert=raid1c4,soft /mnt/nekoserver-media', stand.asked
+        )
+
     def test_a_replace_with_read_errors_does_not_say_all_is_copied(self):
         """A finished replace still reports what it could not read."""
         errs = (0, 'Started on 1.Dec, finished on 1.Dec, 0 write errs, 3 uncorr. read errs\n')
@@ -560,7 +574,7 @@ class Btrfs(unittest.TestCase):
             answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), errs]}),
         )
         result = mirror_add.run_job(POOL, stand.ctx)
-        self.assertEqual(result['state'], 'done', result)
+        self.assertEqual(result['state'], 'problem', result)
         self.assertNotIn('both drives again', result['message'])
         self.assertIn('3 pieces could not be read', result['message'])
         self.assertIn('btrfs scrub start -B /mnt/nekoserver-media', result['advice'])

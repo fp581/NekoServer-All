@@ -678,6 +678,63 @@ class CheckStopsTheTimersTests(unittest.TestCase):
         self.assertNotIn(['systemctl', 'start', 'nekoserver-app-backup.timer'], ran)
 
 
+class CheckOfAConnectedDriveTests(unittest.TestCase):
+    """A drive also connected elsewhere (one drive for the apps and the media, the system
+    disk) is refused before anything is stopped."""
+
+    def test_it_is_refused_and_the_apps_keep_running(self):
+        ran, said = [], []
+
+        def run(argv, **_):
+            ran.append(argv)
+            shown = '/mnt/nekoserver-drives/one ext4\n/srv/nekoserver ext4\n/mnt/nekoserver-media ext4\n'
+            return mock.Mock(returncode=0, stdout=shown if argv[0] == 'findmnt' else '')
+
+        self.check(run, said)
+        self.assertEqual([argv[0] for argv in ran], ['findmnt', 'findmnt'])
+        self.assertIn('at /mnt/nekoserver-drives/one, /srv/nekoserver', said[-1])
+        self.assertIn('the apps keep running', said[-1])
+
+    def test_a_drive_mounted_inside_it_is_refused_before_anything_stops(self):
+        ran, said = [], []
+
+        def run(argv, **_):
+            ran.append(argv)
+            inside = '/mnt/nekoserver-media ext4\n/mnt/nekoserver-media/library/existing/a ext4\n'
+            return mock.Mock(returncode=0, stdout=inside if '-R' in argv else '/mnt/nekoserver-media ext4\n')
+
+        self.check(run, said)
+        self.assertNotIn('systemctl', [argv[0] for argv in ran])
+        self.assertIn('/mnt/nekoserver-media/library/existing/a', said[-1])
+
+    def test_dockers_own_mounts_on_the_drive_do_not_refuse_it(self):
+        ran = []
+
+        def run(argv, **_):
+            ran.append(argv)
+            docker = (
+                '/mnt/nekoserver-media/docker/overlay2/x/merged overlay\n/mnt/nekoserver-media/docker/c/shm tmpfs\n'
+            )
+            return mock.Mock(returncode=0, stdout='/mnt/nekoserver-media ext4\n' + docker * ('-R' in argv))
+
+        with mock.patch.object(recovery_wizard, 'unmounted', side_effect=RuntimeError('stop here')):
+            with self.assertRaises(RuntimeError):
+                self.check(run, [])
+        self.assertIn('systemctl', [argv[0] for argv in ran])
+
+    def check(self, run, said):
+        rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
+        with (
+            mock.patch.object(recovery_wizard, 'drive_rows', return_value=rows),
+            mock.patch.object(recovery_wizard, 'is_mount_point', return_value=True),
+            mock.patch.object(recovery_wizard, 'mounted_drive', return_value=('/dev/sdb1', 'ext4', 'abcd-1234-ef')),
+            mock.patch.object(recovery_wizard, 'drive_facts', return_value=[]),
+            mock.patch.object(recovery_wizard, 'drive_approved', return_value=True),
+            mock.patch.object(recovery_wizard, 'repair_blocked', return_value=None),
+        ):
+            recovery_wizard.checked_drive({}, None, said.append, run, lambda f: False, lambda f: 0)
+
+
 class InstallPathTests(unittest.TestCase):
     """Recovery and repair never appear on the normal install path. They are reached by `install.sh
     --recover` alone."""

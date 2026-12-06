@@ -88,6 +88,8 @@ class Jobs(unittest.TestCase):
             mock.patch.object(migrate, 'stop_writers', self.stop_writers),
             mock.patch.object(migrate, 'start_again', lambda stopped, out=print: self.started.append(stopped)),
             mock.patch.object(migrate, 'server_check', return_value=None),
+            mock.patch.object(migrate, 'nothing_at_work', return_value=None),
+            mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 0),
             # The look written after a job reads the computer's disks: never in these tests.
             mock.patch.object(storage_jobs, 'look', lambda config: {'disks': []}),
         ):
@@ -411,13 +413,14 @@ class DriveTests(Jobs):
                 raise RuntimeError('setup did not finish')
 
             with mock.patch.object(storage_jobs, 'setup_again', no_setup):
-                self.assertEqual(self.run_job('release', drive='d3'), 0)
+                self.assertEqual(self.run_job('release', drive='d3'), 1)
+            self.assertEqual(last_result(self.root)['state'], 'problem')
             said = last_result(self.root)['message']
             self.assertIn(
                 'is no longer used. NekoServer has forgotten it; nothing on the drive was changed. Setup could not be run again',
                 said,
             )  # not connected here
-            self.assertIn('sudo bash install.sh', said)
+            self.assertIn('sudo bash install.sh', last_result(self.root)['advice'])
             self.assertNotIn('d3', self.saved()['storage'])
 
     def test_only_the_newest_setup_logs_are_kept(self):
@@ -434,6 +437,23 @@ class DriveTests(Jobs):
         self.assertIn('result.json', left)
         self.assertIn('setup-24.log', left)
         self.assertNotIn('setup-04.log', left)
+
+    def test_a_drive_still_in_use_is_refused_before_anything_changes(self):
+        with (
+            mock.patch.object(storage_jobs, 'run', mock.Mock(side_effect=RuntimeError('umount: target is busy'))),
+            mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: True),
+        ):
+            self.assertEqual(self.run_job('release', drive='d3'), 1)
+        self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertIsNone(saved_journal(self.root))
+        self.assertIn('d3', self.config['storage'])
+
+    def test_no_job_starts_while_an_app_update_is_not_finished(self):
+        waits = 'An app update or the monthly check is not finished yet'
+        with mock.patch.object(migrate, 'nothing_at_work', return_value=waits):
+            self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
+        self.assertEqual(last_result(self.root)['message'], f'{waits}. Nothing was changed.')
+        self.assertEqual(self.setups, [])
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'

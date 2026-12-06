@@ -1911,6 +1911,18 @@ def _no_cut_off_job(plan, call):
                 + (DOCKER_DOWN.format(record=record, state=state) if down else '')
                 + NOTHING_DELETED
             )
+    import migrate
+    import storage_jobs
+
+    for record, finish in (
+        (storage_jobs.STATE / storage_jobs.JOURNAL, 'restart the computer, or press "Try again" on the Drives page'),
+        (migrate.JOURNAL, 'run  sudo python3 migrate.py resume'),
+    ):
+        if plan.at(str(record)).exists():
+            raise Stopped(
+                f'A change of drives is not finished yet: its record {record} is still there, and removing '
+                f'NekoServer now would delete what finishes it. To finish it, {finish}.' + NOTHING_DELETED
+            )
 
 
 def _before_the_questions(plan, call):
