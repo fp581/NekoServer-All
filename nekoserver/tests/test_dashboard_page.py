@@ -1234,6 +1234,18 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('Channel: beta', beta)
         self.assertIn('Channel: stable', unread)
 
+    def test_a_release_whose_upgrade_was_put_back_is_not_said_to_install_by_itself(self):
+        def reading(put_back):
+            available = {'tag': 'v9.0.0', 'first_seen': time.time()}
+            release = {'available': available, 'auto_upgrade': True, 'settle_days': 7, 'put_back': put_back}
+            return status(nekoserver_release=release, backups=[])
+
+        due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
+        self.assertIn('Installs by itself', due)
+        self.assertNotIn('Installs by itself', skipped)
+        self.assertIn('failed and was put back, so it is not installed by itself', skipped)
+        self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
+
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
             ('nekoserverWords', status(nekoserver_release={}, backups=[])),

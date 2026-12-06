@@ -4142,6 +4142,8 @@ pub fn run(a: &Args) -> Result<()> {
         // The update night upgrades to it by itself once it has waited this long.
         shown["auto_upgrade"] = json!(crate::updates::auto_upgrade(&cfg));
         shown["settle_days"] = json!(crate::updates::settle_days(&cfg));
+        let offered = shown["available"]["tag"].as_str().map(str::to_string);
+        shown["put_back"] = json!(offered.is_some_and(|tag| crate::updates::put_back(data, &tag)));
         shown
     } else {
         json!({})

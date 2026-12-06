@@ -7569,7 +7569,15 @@ function nekoserverTab(s) {
           (next.published_at ? ' · published ' + text(next.published_at).slice(0, 10) : '')
       )
     );
-    if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
+    if (r.put_back) {
+      card.append(
+        el(
+          'p',
+          'section-note',
+          'The last try at this release failed and was put back, so it is not installed by itself. Press Upgrade NekoServer to try again.'
+        )
+      );
+    } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
       // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
