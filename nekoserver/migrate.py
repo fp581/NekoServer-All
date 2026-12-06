@@ -683,13 +683,15 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
-def setup_again(config, settings, log_file, out=print):
+def setup_again(config, settings, log_file, out=print, said=None):
     """This release's setup, without questions and without a system update, so every
-    service and backup learns the new drive (upgrade.py runs it the same way)."""
+    service and backup learns the new drive (upgrade.py runs it the same way). `said` is
+    what it tells first (home_address.py says why it runs). RuntimeError with why when it
+    did not work."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    out('Running setup again so every service knows the new drive (this takes a while)...')
+    out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
     problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
     if problem:
         raise RuntimeError(problem.replace('its setup', 'setup', 1))

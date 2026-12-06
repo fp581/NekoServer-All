@@ -1431,17 +1431,11 @@ def setup_again(job):
     import migrate
 
     log = job.state / f'setup-{job.id}.log'
-    # The job's unit keeps its own files private (UMask=0077); setup makes folders others
-    # use (the drives' mount folders, the apps' folders), so it runs with the system's
-    # umask, the one it has when started by hand, not this one.
-    wanted = system_umask()
-    before = None if wanted is None else os.umask(wanted)
     try:
-        migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
+        with system_umask_held():
+            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
     finally:
         old_setup_logs_gone(job.state)
-        if before is not None:
-            os.umask(before)
 
 
 SETUP_LOGS_KEPT = 20
@@ -1464,6 +1458,21 @@ def old_setup_logs_gone(folder, kept=SETUP_LOGS_KEPT):
 # started by hand (022 on Debian, Ubuntu, Fedora, openSUSE and Arch). Not PID 1's: that is
 # 0000 (systemd's own; its services get DefaultUMask). openSUSE keeps only the vendor copy.
 LOGIN_DEFS = (Path('/etc/login.defs'), Path('/usr/etc/login.defs'))
+
+
+@contextlib.contextmanager
+def system_umask_held():
+    """Inside it, the system's umask (system_umask) instead of this job's own. The job's
+    unit keeps its own files private (UMask=0077); setup makes folders others use (the
+    drives' mount folders, the apps' folders; made 0700 they lock the apps out), so it runs
+    with the umask it has when started by hand."""
+    wanted = system_umask()
+    before = None if wanted is None else os.umask(wanted)
+    try:
+        yield
+    finally:
+        if before is not None:
+            os.umask(before)
 
 
 def system_umask():

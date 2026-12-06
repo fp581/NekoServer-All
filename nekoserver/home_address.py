@@ -23,27 +23,15 @@ BUSY = 2  # an upgrade or a drive move holds the operation lock (migrate.with_op
 
 def setup_again(config, settings, log_file, out=print):
     """This release's setup, without questions and without a system update, as an upgrade
-    and a drive change run it. RuntimeError with why when it did not work."""
-    import upgrade
-    from neko_common import VERSION, mount_path
-
-    bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    out('Home address: setup is running (a few minutes); the apps keep running meanwhile')
+    and a drive change run it (migrate.setup_again), with the system's umask as a drive
+    change from the dashboard has it (storage_jobs.system_umask_held). RuntimeError with
+    why when it did not work."""
+    import migrate
     import storage_jobs
 
-    # As a drive change from the dashboard runs it (storage_jobs.setup_again): with the
-    # system's umask, not this job's private one (setup makes folders the apps use; made
-    # 0700 they lock the apps out), and waiting for a backup at work instead of failing
-    # (upgrade.launch_setup).
-    wanted = storage_jobs.system_umask()
-    before = None if wanted is None else os.umask(wanted)
-    try:
-        problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
-    finally:
-        if before is not None:
-            os.umask(before)
-    if problem:
-        raise RuntimeError(problem.replace('its setup', 'setup', 1))
+    with storage_jobs.system_umask_held():
+        said = 'Home address: setup is running (a few minutes); the apps keep running meanwhile'
+        migrate.setup_again(config, settings, log_file, out, said)
 
 
 def follow_the_move(config, settings_file, new, out=print, setup=None):
