@@ -466,7 +466,10 @@ def services_behind(version, units=UNITS):
     return behind
 
 
-UNIT_KINDS = ('.service', '.timer', '.socket')  # as the uninstaller (uninstaller.UNIT_KINDS)
+UNIT_KINDS = ('.service', '.timer', '.socket', '.path')  # as the uninstaller (uninstaller.UNIT_KINDS)
+# What starts a service by itself (a folder watch: the streaming sync's .path unit): switched
+# off before the services, so none starts one again once it is stopped.
+STARTERS = ('.timer', '.socket', '.path')
 
 
 def restart_pending(root='/'):
@@ -486,10 +489,11 @@ def restart_pending(root='/'):
 
 
 def installed_units(units=None):
-    """NekoServer's unit files (`nekoserver-*` services, timers and sockets): never the
-    copies kept beside them (`.before-<time>`), which name an old release and would fail
-    every upgrade's check."""
-    return sorted(p for p in Path(units or UNITS).glob('nekoserver-*') if p.suffix in UNIT_KINDS and p.is_file())
+    """NekoServer's unit files (`nekoserver-*` services, timers, sockets and folder watches),
+    the ones that start a service first: never the copies kept beside them
+    (`.before-<time>`), which name an old release and would fail every upgrade's check."""
+    found = (p for p in Path(units or UNITS).glob('nekoserver-*') if p.suffix in UNIT_KINDS and p.is_file())
+    return sorted(found, key=lambda p: (p.suffix not in STARTERS, p.name))
 
 
 def stopped_for_good(name, run):

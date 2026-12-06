@@ -169,6 +169,35 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue((self.units / 'nekoserver-dashboard.service').exists())
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-foo.timer'], ran)
 
+    def test_going_back_removes_a_folder_watch_and_timer_the_newer_release_added(self):
+        """The newer release's streaming watch and its timer are switched off before their
+        service and removed, so the older release keeps no watcher for a removed service."""
+        (self.units / 'nekoserver-dashboard.service').write_text('old\n')
+        added = [self.units / f'nekoserver-streaming-sync.{kind}' for kind in ('service', 'path', 'timer')]
+
+        def setup_adding(project, settings, account, log_file):
+            if 'nekoserver' in str(project):
+                for unit in added:
+                    unit.write_text('[Unit]\nDescription=NekoServer x\n')
+            return 2
+
+        ran = []
+
+        def systemctl(argv, **k):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')
+
+        with mock.patch.object(upgrade.subprocess, 'run', side_effect=systemctl):
+            self.upgrade(setup_adding)
+        for unit in added:
+            self.assertFalse(unit.exists(), unit.name)
+        off = [argv[3] for argv in ran if argv[:3] == ['systemctl', 'disable', '--now']]
+        self.assertEqual(
+            off,
+            ['nekoserver-streaming-sync.path', 'nekoserver-streaming-sync.timer', 'nekoserver-streaming-sync.service'],
+        )
+        self.assertTrue((self.units / 'nekoserver-dashboard.service').exists())
+
     def test_a_newer_service_that_does_not_stop_keeps_the_way_back_from_passing(self):
         """A newer service that does not stop keeps its unit file and fails the way back, so
         the way back never claims success while that service still runs."""
