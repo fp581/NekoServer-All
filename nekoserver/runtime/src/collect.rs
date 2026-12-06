@@ -4174,20 +4174,22 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
     })
 }
 /// The Add apps page: the list setup wrote into the collector's settings (add_apps.py
-/// catalogue), each part with its state now, read the way Your apps reads the apps (an
-/// app is here once setup wrote its Compose file) and, for an extra, from its setup step's
-/// record; and the add at work or the last one. Not said while the SSD is missing.
+/// catalogue), each part with its state now, from its setup step's record (an app is here
+/// once setup wrote its Compose file and its step did not fail since) and from how the last
+/// add of it ended; and the add at work or the last one. Not said while the SSD is missing.
 fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> Value {
     let Some(data) = data else {
         return Value::Null;
     };
-    let states = common::json(&data.join("installer/state/state.json"), 2_000_000);
+    let state_file = data.join("installer/state/state.json");
+    let states = common::json(&state_file, 2_000_000);
+    let last = last_add(data, modified_at(&state_file));
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|item| {
-            let (state, reason) = add_state(item, &states, data);
+            let (state, reason) = add_state(item, &states, data, last.as_ref());
             let mut shown = item.clone();
             shown["state"] = json!(state);
             shown["reason"] = json!(reason);
@@ -4200,10 +4202,19 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
 /// added: "addable", "terminal" (setup asks something at the server) or "card" (another
-/// card of the dashboard takes what it needs).
-fn add_state(item: &Value, states: &Value, data: &Path) -> (&'static str, Option<String>) {
+/// card of the dashboard takes what it needs). `last`: how the last add ended, when that
+/// was not well (last_add); for its item, that is the state.
+fn add_state(
+    item: &Value,
+    states: &Value,
+    data: &Path,
+    last: Option<&LastAdd>,
+) -> (&'static str, Option<String>) {
     if let Some(why) = item["not_here"].as_str() {
         return ("not_here", Some(chars(why, 400)));
+    }
+    if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
+        return (state, reason.clone());
     }
     let record = &states[text(&item["step"])];
     let status = text(&record["status"]);
@@ -4213,10 +4224,13 @@ fn add_state(item: &Value, states: &Value, data: &Path) -> (&'static str, Option
     }
     if item["on"] == true {
         let apps = item["apps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        // An app's Compose file is written before Docker starts it, so a step that failed
+        // after that (or never ran, waiting on one that failed) leaves the app not finished.
         let here = if apps.is_empty() {
             matches!(status, "success" | "needs_setup")
         } else {
-            apps.iter().all(|app| set_up(data, text(app)))
+            !matches!(status, "failed" | "blocked")
+                && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
             (true, "needs_setup") => ("needs_you", reason),
@@ -4232,6 +4246,37 @@ fn add_state(item: &Value, states: &Value, data: &Path) -> (&'static str, Option
         "card" => ("card", None),
         _ => ("terminal", None),
     }
+}
+type LastAdd = (String, &'static str, Option<String>);
+/// How the last add ended, when it did not end well: (its item, the state its card shows,
+/// the first thing it said). A failed add shows "unfinished" and one that waits for you
+/// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
+/// it). It holds until a later add replaces the report, or setup runs again: its state file
+/// (`setup_ran`, when it last changed) is newer than the add's end.
+fn last_add(data: &Path, setup_ran: Option<f64>) -> Option<LastAdd> {
+    let facts = &common::SHARED["add_apps"];
+    let report = common::json(&data.join(text(&facts["report"])), 200_000);
+    if report["format"] != facts["format"] {
+        return None;
+    }
+    let state = match text(&report["status"]) {
+        "fail" => "unfinished",
+        "needs_you" => "needs_you",
+        _ => return None,
+    };
+    let ended = report["finished_at"].as_f64()?;
+    if setup_ran.is_some_and(|ran| ran > ended) {
+        return None;
+    }
+    let said = report["said"]
+        .as_array()
+        .and_then(|s| s.first())
+        .and_then(Value::as_str);
+    Some((
+        text(&report["item"]).to_string(),
+        state,
+        said.map(|s| chars(s, 400)),
+    ))
 }
 /// The add at work, or the last one, from its report (add_apps.py): what is added and how
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
@@ -4343,7 +4388,7 @@ mod add_apps_tests {
             "reason": "Sign in to Steam on the TV"}, "family_nest": {"status": "failed",
             "reason": "restic did not install"}, "backup_cards": {"status": "unavailable",
             "reason": "Not on this Linux"}});
-        let state = |i: &Value| add_state(i, &states, &data);
+        let state = |i: &Value| add_state(i, &states, &data, None);
         // An app is here once setup wrote its Compose file, as on Your apps.
         assert_eq!(
             state(&item("media_music", "media", &["navidrome"], true, "add")).0,
@@ -4400,6 +4445,56 @@ mod add_apps_tests {
         assert_eq!(shown["remove"], "To remove an app, run setup again");
         assert_eq!(shown["job"], Value::Null);
         assert_eq!(add_apps(&cfg, None, &|_| false), Value::Null);
+        fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn an_add_that_failed_shows_not_finished_until_an_add_or_setup_ends_well() {
+        let data = std::env::temp_dir().join(format!("neko-add-failed-{}", std::process::id()));
+        fs::create_dir_all(data.join("compose/navidrome")).unwrap();
+        fs::create_dir_all(data.join("installer/state")).unwrap();
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        fs::write(
+            data.join("compose/navidrome/compose.yaml"),
+            "services: {}\n",
+        )
+        .unwrap();
+        let state_file = data.join("installer/state/state.json");
+        fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
+        let setup_ran = modified_at(&state_file).unwrap();
+        let cfg = json!({"add_apps": {"items": [item("media_music", "media", &["navidrome"], true, "add"),
+            item("nextcloud", "nextcloud", &[], false, "add")]}});
+        let report = |item: &str, status: &str, ended: f64| {
+            let row = json!({"format": "neko-add-v1", "item": item, "status": status,
+                "unit": "nekoserver-add@x.service", "finished_at": ended, "plan": [],
+                "said": ["Movie, TV and music apps: Docker could not start navidrome"]});
+            fs::write(data.join("reports/jobs/add.json"), row.to_string()).unwrap();
+        };
+        let shown = |n: usize| add_apps(&cfg, Some(&data), &|_| false)["items"][n].clone();
+        // The Compose file is there, but the add failed when Docker started the app.
+        report("media_music", "fail", setup_ran + 5.0);
+        assert_eq!(shown(0)["state"], "unfinished");
+        assert_eq!(
+            shown(0)["reason"],
+            "Movie, TV and music apps: Docker could not start navidrome"
+        );
+        assert_eq!(shown(1)["state"], "addable", "another item is not touched");
+        report("media_music", "needs_you", setup_ran + 5.0);
+        assert_eq!(shown(0)["state"], "needs_you");
+        // A later add that ended well, or setup run again since, clears it.
+        report("media_music", "pass", setup_ran + 9.0);
+        assert_eq!(shown(0)["state"], "installed");
+        report("media_music", "fail", setup_ran - 60.0);
+        assert_eq!(shown(0)["state"], "installed");
+        // Without an add: an app whose step failed after its Compose file was written.
+        fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "failed", "reason": "Docker did not start it"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        assert_eq!(shown(0)["reason"], "Docker did not start it");
         fs::remove_dir_all(&data).unwrap();
     }
 
