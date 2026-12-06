@@ -1015,6 +1015,7 @@ class CatCompanionTests(unittest.TestCase):
                 'explanation': 'Stream your music collection.',
                 'requires': 'Room on the apps drive for your music.',
                 'state': state,
+                'way': 'add',
                 **more,
             }
 
@@ -1024,9 +1025,16 @@ class CatCompanionTests(unittest.TestCase):
             ('addCard', [item('addable', choice=choice), {}, False]),
             ('addCard', [item('addable'), {}, True]),
             ('addCard', [item('not_here', reason='No desktop on this PC'), {}, False]),
-            ('addCard', [item('terminal', why='Setup asks for the address of your alerts topic.'), {}, False]),
-            ('addCard', [item('card', id='download_vpn', why='Use the card on Your apps.'), {}, False]),
-            ('addCard', [item('card', id='download_vpn'), {'download_vpn': {'on': True}}, False]),
+            (
+                'addCard',
+                [
+                    item('terminal', id='notifications', way='terminal', why='Setup asks for your alerts topic.'),
+                    {},
+                    False,
+                ],
+            ),
+            ('addCard', [item('card', id='download_vpn', way='card', why='Use the card on Your apps.'), {}, False]),
+            ('addCard', [item('card', id='download_vpn', way='card'), {'download_vpn': {'on': True}}, False]),
             ('addCard', [item('needs_you', reason='Sign in to Steam on the TV'), {}, False]),
             ('addCard', [item('unfinished', reason='restic did not install'), {}, False]),
             ('addCard', [item('addable', id='family_nest'), {'tailscale': {'state': 'NeedsLogin'}}, False]),
@@ -1052,6 +1060,51 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(unfinished['action']['label'], 'Try again')
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
+
+    def test_a_part_the_page_does_not_add_shows_its_own_way_when_not_finished(self):
+        terminal, vpn = page(
+            (
+                'addCard',
+                [{'id': 'notifications', 'title': 'Phone alerts', 'state': 'unfinished', 'way': 'terminal'}, {}, False],
+            ),
+            (
+                'addCard',
+                [
+                    {'id': 'download_vpn', 'title': 'Downloads through a VPN', 'state': 'unfinished', 'way': 'card'},
+                    {},
+                    False,
+                ],
+            ),
+        )
+        self.assertIsNone(terminal['action'])
+        self.assertIn('Run  sudo bash install.sh  in a terminal on the server.', terminal['lines'])
+        self.assertIn('Use the Downloads through a VPN card on Your apps.', vpn['lines'])
+        self.assertEqual(vpn['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False})
+
+    def test_no_part_outside_the_add_list_can_show_an_add_or_try_again_button(self):
+        sys.path.insert(0, str(ROOT))
+        import explanations
+
+        listed = json.loads((ROOT / 'runtime/src/shared.json').read_text())['add_apps']['items']
+        # The page's own list is the shared one.
+        source = (ROOT / 'dashboard/app.js').read_text()
+        mirrored = re.search(r'const ADD_ITEMS = new Set\(\[(.*?)\]\);', source, re.S).group(1)
+        self.assertEqual(re.findall(r"'([a-z_]+)'", mirrored), listed)
+        others = [e for e in explanations.EXTRAS if e['id'] not in listed]
+        self.assertTrue(others)
+        states = ['installed', 'needs_you', 'unfinished', 'addable', 'card', 'terminal', 'needs_first', 'not_here', 'x']
+        calls = [
+            (
+                'addCard',
+                [{'id': e['id'], 'title': e['title'], 'state': st, 'way': way, 'choice': {'label': 't'}}, {}, False],
+            )
+            for e in others
+            for st in states
+            for way in ('add', 'terminal', 'card', None)
+        ]
+        for call, card in zip(calls, page(*calls)):
+            self.assertNotEqual((card['action'] or {}).get('kind'), 'add', call)
+            self.assertIsNone(card['choice'], call)
 
     def test_add_apps_shows_the_step_setup_is_on_and_how_the_add_ended(self):
         running, starting, needs_you, stopped, failed, none = page(

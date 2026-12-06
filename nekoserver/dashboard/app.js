@@ -10473,6 +10473,20 @@ function renderDrives() {
  * chosen before Add are kept here until the page is reloaded; `asked` is the reading an
  * add was started on, so its buttons stay off until a reading shows it at work. */
 const ADD = { choices: {}, asked: null };
+/* The only parts an Add or Try again button is ever offered for: the ones the control
+ * service starts an add for (shared.json add_apps.items). Every other part has its own
+ * way: a terminal at the server, or a card on Your apps. */
+const ADD_ITEMS = new Set([
+  'media_photos',
+  'media_movies',
+  'movies_downloads',
+  'media_music',
+  'music_downloads',
+  'nextcloud',
+  'tv',
+  'family_nest',
+  'backup_cards'
+]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Installed, needs you'],
@@ -10499,14 +10513,25 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
   let action = null;
-  const add = (words, again = false) => ({ kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words });
+  const added = ADD_ITEMS.has(text(item.id)) && text(item.way) === 'add';
+  const add = (words, again = false) =>
+    added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
+  const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
   } else if (state === 'unfinished') {
     lines.push(
       'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
     );
-    action = add('', true);
+    // Its own way when this page does not add it.
+    if (added) {
+      action = add('', true);
+    } else if (text(item.way) === 'card') {
+      lines.push('Use the ' + text(item.title, 'its') + ' card on Your apps.');
+      action = yourApps;
+    } else {
+      lines.push('Run  sudo bash install.sh  in a terminal on the server.');
+    }
   } else if (state === 'not_here') {
     lines.push('It can’t be added on this server: ' + text(item.reason, 'this PC can’t have it') + '.');
   } else if (state === 'terminal') {
@@ -10514,7 +10539,7 @@ function addCard(item, s = {}, busy = false) {
     lines.push('Run  sudo bash install.sh  on the server and switch it on on the first page.');
   } else if (state === 'card') {
     lines.push(text(item.why));
-    action = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
+    action = yourApps;
   } else if (state === 'needs_first') {
     lines.push('Comes once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {

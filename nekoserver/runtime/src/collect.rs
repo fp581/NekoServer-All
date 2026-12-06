@@ -4189,8 +4189,16 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         .into_iter()
         .flatten()
         .map(|item| {
-            let (state, reason) = add_state(item, &states, data, last.as_ref());
             let mut shown = item.clone();
+            // Only what the control service adds is "add" (shared.json add_apps.items):
+            // anything else shows its own way, never an Add or Try again button.
+            let listed = common::SHARED["add_apps"]["items"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(&item["id"]));
+            if item["way"] == "add" && !listed {
+                shown["way"] = json!("terminal");
+            }
+            let (state, reason) = add_state(&shown, &states, data, last.as_ref());
             shown["state"] = json!(state);
             shown["reason"] = json!(reason);
             shown
@@ -4445,6 +4453,18 @@ mod add_apps_tests {
         assert_eq!(shown["remove"], "To remove an app, run setup again");
         assert_eq!(shown["job"], Value::Null);
         assert_eq!(add_apps(&cfg, None, &|_| false), Value::Null);
+        // A part the control service does not add is never "add", even when the list says so.
+        let cfg = json!({"add_apps": {"items": [item("assistant", "assistant", &[], false, "add"),
+            item("notifications", "notifications", &[], true, "terminal")]}});
+        let shown = add_apps(&cfg, Some(&data), &|_| false);
+        assert_eq!(
+            (&shown["items"][0]["way"], &shown["items"][0]["state"]),
+            (&json!("terminal"), &json!("terminal"))
+        );
+        assert_eq!(
+            (&shown["items"][1]["way"], &shown["items"][1]["state"]),
+            (&json!("terminal"), &json!("unfinished"))
+        );
         fs::remove_dir_all(&data).unwrap();
     }
 
