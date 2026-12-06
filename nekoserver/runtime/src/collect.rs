@@ -1750,7 +1750,14 @@ impl JobSeen {
     fn verdict(&self, now: f64) -> (&str, Option<String>) {
         let status = job_status(&self.saved, self.undone);
         let state = overdue_state(status, self.stale);
-        let unrun = never_ran(&self.unit, status, self.undone, self.start.as_f64(), now);
+        let finished = num(&self.saved["finished_at"], 0.0, now + 60.0).as_f64();
+        let unrun = never_ran(
+            &self.unit,
+            status,
+            self.undone,
+            (self.start.as_f64(), finished),
+            now,
+        );
         let state = if unrun.is_some() { "fail" } else { state };
         let stopped = if ["fail", "running"].contains(&state) {
             None
@@ -1819,12 +1826,13 @@ fn job_status(saved: &Value, undone: bool) -> &str {
     }
 }
 /// Why a job that wrote no report of it failed: a worker that systemd could not even
-/// start writes no report, and its service says so.
+/// start writes no report, and its service says so. `started` and `finished`: when the
+/// run its report shows began and ended.
 fn never_ran(
     unit: &str,
     status: &str,
     undone: bool,
-    started: Option<f64>,
+    (started, finished): (Option<f64>, Option<f64>),
     now: f64,
 ) -> Option<String> {
     let (_, service) = probe(
@@ -1859,8 +1867,44 @@ fn never_ran(
     {
         Some("Stopped part-way: the PC restarted or the job was stopped. The next run starts it again.".to_string())
     } else {
-        service_failure(unit, &service)
+        service_failure(unit, &service).or_else(|| failed_elsewhere(unit, finished, now))
     }
+}
+/// Why another service the job runs as (runs_also_as) failed since its report was
+/// written (`finished`), when one did: "Update now" that fails before it can write the
+/// report leaves only its own service saying so.
+fn failed_elsewhere(unit: &str, finished: Option<f64>, now: f64) -> Option<String> {
+    let patterns = runs_also_as(unit);
+    if patterns.is_empty() {
+        return None;
+    }
+    let mut argv = vec![
+        "systemctl",
+        "list-units",
+        "--plain",
+        "--no-legend",
+        "--all",
+        "--state=failed",
+    ];
+    argv.extend_from_slice(patterns);
+    let (_, failed) = probe(&argv, 8);
+    let uptime = uptime();
+    failed
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .find_map(|service| {
+            let (_, show) = probe(
+                &[
+                    "systemctl",
+                    "show",
+                    service,
+                    "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
+                ],
+                8,
+            );
+            let name = service.strip_suffix(".service").unwrap_or(service);
+            failed_since(name, &show, finished.map(|t| now - t), uptime)
+        })
 }
 /// What the job's own report says is wrong, if anything.
 fn job_reason(
@@ -2358,7 +2402,22 @@ fn check_failed_since(show: &str, report_age: Option<f64>, uptime: Option<f64>) 
     if ["2", "3"].contains(fields.get("ExecMainStatus").unwrap_or(&"")) {
         return None;
     }
-    let why = service_failure("nekoserver-media-health", show)?;
+    failed_since("nekoserver-media-health", show, report_age, uptime)
+}
+/// The failure of service `unit` (`show`: what systemd says of it), when its last run
+/// ended after the report (`report_age`: seconds since the report; None: no report).
+/// `uptime`: seconds since boot, to read the exit time systemd gives in those.
+fn failed_since(
+    unit: &str,
+    show: &str,
+    report_age: Option<f64>,
+    uptime: Option<f64>,
+) -> Option<String> {
+    let fields = show
+        .lines()
+        .filter_map(|s| s.split_once('='))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let why = service_failure(unit, show)?;
     let ended = fields
         .get("ExecMainExitTimestampMonotonic")?
         .parse::<f64>()
@@ -5414,6 +5473,25 @@ mod os_tests {
         assert!(system.contains("nekoserver-system-update@"));
         let control = include_str!("control.rs");
         assert!(control.contains("nekoserver-update-now@"));
+    }
+    #[test]
+    fn update_now_that_failed_before_its_report_is_seen() {
+        // Update now ended 100 s ago (1000 s after boot, uptime 1100 s) and wrote no
+        // report: the weekly updates' report is an hour old.
+        let failed = "LoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainStatus=1\nExecMainExitTimestampMonotonic=1000000000\n";
+        let unit = "nekoserver-update-now@jellyfin:0123abcd";
+        let why = failed_since(unit, failed, Some(3600.0), Some(1100.0)).unwrap();
+        assert!(
+            why.contains("systemctl status nekoserver-update-now@jellyfin:0123abcd.service"),
+            "{why}"
+        );
+        // A report written since (a later run): that report counts.
+        assert!(failed_since(unit, failed, Some(50.0), Some(1100.0)).is_none());
+        // The weekly updates' row asks those services when its own did not fail.
+        let source = include_str!("collect.rs");
+        assert!(source.contains(
+            "service_failure(unit, &service).or_else(|| failed_elsewhere(unit, finished, now))"
+        ));
     }
     #[test]
     fn a_drive_full_for_the_apps_reads_full() {

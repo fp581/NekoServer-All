@@ -5427,23 +5427,42 @@ pub fn update_apps(a: &Args) -> Result<()> {
     private(&cfgpath)?;
     let cfg = load(&cfgpath)?;
     let data = common::mount_path(string(&cfg, "data_mount")?)?;
-    mounts(&cfgpath, &cfg, false)?;
-    // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
-    // exactly the version you chose there, whatever the time, through the same steps.
-    let only = update_now_target(&a.value("app", ""), &names(&cfg)?)?;
-    // Both the USB drive's lock and the backups' one, never one held while waiting for
-    // the other (see both_locks): a weekly copy takes them in one order, the monthly run
-    // in the other.
-    common::stage("waiting for a weekly USB copy or another job at work to finish");
-    let (_usb, _lock) = both_locks(
-        &data,
-        backup::hold_usb,
-        || common::lock(&data.join("installer/recovery.lock")),
-        || job_lock(&data),
-    )?;
-    common::stage("");
-    // Anything a cut-off run left is finished first (or undone).
-    resume(&cfgpath, &cfg)?;
+    // "Update now" that fails before its run opens the report is still reported: the
+    // Updates page would otherwise keep showing the last result. (The update night's
+    // own service says so.)
+    let update_now = !a.value("app", "").is_empty();
+    let reported = |why: Error| -> Result<()> {
+        if !update_now {
+            return Err(why);
+        }
+        backup::execute_with(Some(&data), "updates", &cfgpath, || {
+            Err::<backup::Outcome, _>(why)
+        })
+    };
+    let ready = (|| {
+        mounts(&cfgpath, &cfg, false)?;
+        // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
+        // exactly the version you chose there, whatever the time, through the same steps.
+        let only = update_now_target(&a.value("app", ""), &names(&cfg)?)?;
+        // Both the USB drive's lock and the backups' one, never one held while waiting
+        // for the other (see both_locks): a weekly copy takes them in one order, the
+        // monthly run in the other.
+        common::stage("waiting for a weekly USB copy or another job at work to finish");
+        let locks = both_locks(
+            &data,
+            backup::hold_usb,
+            || common::lock(&data.join("installer/recovery.lock")),
+            || job_lock(&data),
+        )?;
+        common::stage("");
+        // Anything a cut-off run left is finished first (or undone).
+        resume(&cfgpath, &cfg)?;
+        Ok((only, locks))
+    })();
+    let (only, (_usb, _lock)) = match ready {
+        Ok(ready) => ready,
+        Err(e) => return reported(e),
+    };
     if only.is_none() && !night(&cfg) {
         return Err(Error::new(
             "App updates run only within the configured night window",
@@ -6664,6 +6683,20 @@ pub(crate) mod tests {
             .ends_with("if !audit && !in_window() {\n        return Err(Error::new("));
     }
     #[test]
+    fn update_now_that_cannot_start_writes_its_report() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("pub fn update_apps(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        // Every step before the run's own report goes through `reported`, which writes a
+        // failed report for Update now.
+        let early = &body[body.find("let ready = (|| {").unwrap()..body.find("})();").unwrap()];
+        for step in ["mounts(", "update_now_target(", "both_locks(", "resume("] {
+            assert!(early.contains(step), "{step}");
+        }
+        assert!(body.contains("Err(e) => return reported(e),"));
+        assert!(body.contains("backup::execute_with(Some(&data), \"updates\", &cfgpath, || {\n            Err::<backup::Outcome, _>(why)"));
+    }
+    #[test]
     fn an_update_takes_the_usb_lock_before_the_backups_lock() {
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("pub fn update_apps(").unwrap()..];
@@ -6956,7 +6989,7 @@ pub(crate) mod tests {
         // Once the wait is over its stage is cleared, in both runs that wait.
         let source = include_str!("maintenance.rs");
         assert!(source.contains("backup::no_weekly_copy()?;\n        // Waited: a later failure is not said to be \"while waiting\" (deep check 314).\n        common::stage(\"\");"));
-        assert!(source.contains("|| job_lock(&data),\n    )?;\n    common::stage(\"\");"));
+        assert!(source.contains("|| job_lock(&data),\n        )?;\n        common::stage(\"\");"));
     }
     use std::os::unix::fs::DirBuilderExt;
     fn scratch(name: &str) -> PathBuf {
