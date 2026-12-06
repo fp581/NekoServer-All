@@ -1848,7 +1848,8 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     // only joins it, so the answer says to look again once it has finished.
     let drives = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none();
     let unit = "nekoserver-update-check.service";
-    let running = common::probe(&["systemctl", "is-active", "--quiet", unit], 30).0 == 0;
+    // The check is a oneshot: while it works, systemd calls it "activating".
+    let running = crate::assist::unit_active(unit);
     let checking =
         drives && !running && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
@@ -2561,7 +2562,7 @@ mod tests {
         }
         // Joining the beta asks whether a check is at work already before starting one.
         let joining = &source[source.find("fn choose_channel(").unwrap()..];
-        assert!(joining.find("\"is-active\"").unwrap() < joining.find("\"start\"").unwrap());
+        assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
