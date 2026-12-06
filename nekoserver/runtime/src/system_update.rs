@@ -128,11 +128,15 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
             install.extend(security.iter().cloned());
             vec![words(&["dpkg", "--configure", "-a"]), install]
         }
-        // Never removes a package; new ones an update needs come in. Packages an install
-        // that was cut off left half set up are set up first: apt refuses to run until then.
+        // Never removes a package a person or another package needs; new ones an update
+        // needs come in. Packages an install that was cut off left half set up are set up
+        // first: apt refuses to run until then. Each kernel update is a new package, so
+        // the ones nothing needs any more are removed after (apt keeps the running kernel
+        // and the newest), or /boot fills up and later kernel updates fail.
         ("debian", Kind::All) => vec![
             words(&["dpkg", "--configure", "-a"]),
             apt(&["upgrade", "--with-new-pkgs"]),
+            apt(&["autoremove", "--purge"]),
         ],
         ("fedora" | "rhel", Kind::Security) => {
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
@@ -729,7 +733,9 @@ mod tests {
         match plan("debian", false, Kind::All, &[], false) {
             // upgrade (with new packages), never dist-upgrade or full-upgrade: nothing removed.
             Plan::Run(c) => {
-                assert!(c[1].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]))
+                assert!(c[1].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]));
+                // Old kernels are removed after, so /boot never fills up.
+                assert!(c[2].ends_with(&["autoremove".to_string(), "--purge".to_string()]));
             }
             other => panic!("{other:?}"),
         }
