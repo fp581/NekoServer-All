@@ -27,10 +27,12 @@ The old drive is left exactly as it was. A move holds the same lock as a NekoSer
 upgrade from start to end, so the two never overlap."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -796,6 +798,8 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         copy_to_new(journal, drive, old, new, (mountpoint, staging, name), out)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         return stopped_safely(exc, label, journal, staging, out)
+    except KeyboardInterrupt:
+        return stopped_safely(CTRL_C, label, journal, staging, out)
     switching(journal)
     return switch(path, config, drive, journal, staging, fstab, out)
 
@@ -996,9 +1000,38 @@ def unmounted_and_switched(mountpoint, drive, old, new, fstab, out):
     return inside
 
 
+# Why a move stopped by Ctrl+C before its switch stopped.
+CTRL_C = 'it was stopped with Ctrl+C'
+
+
+@contextlib.contextmanager
+def ctrl_c_ignored():
+    """Ctrl+C does nothing meanwhile, nor in the commands started meanwhile: a switch
+    stopped half-way would leave every app stopped until the next restart."""
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+def said(line):
+    """print, going on quietly once the terminal is gone (its SSH connection dropped), so a
+    move is never left half-way for want of a terminal to write to."""
+    try:
+        print(line, flush=True)
+    except OSError:
+        pass
+
+
 def switch(settings, config, drive, journal=JOURNAL, staging=STAGING, fstab=FSTAB, out=print):
-    """The new drive takes the old one's place; idempotent, so a restart in the middle
-    is finished by `resume`."""
+    """The new drive takes the old one's place, with Ctrl+C ignored until it is done."""
+    with ctrl_c_ignored():
+        return switched(settings, config, drive, journal, staging, fstab, out)
+
+
+def switched(settings, config, drive, journal, staging, fstab, out):
+    """switch's work; idempotent, so a restart in the middle is finished by `resume`."""
     mountpoint, old, new = checked_move(read(journal), config, drive)
     # Whatever is mounted at the folder must be one of the two drives (after a restart
     # in the middle, fstab may already name the new one).
@@ -1175,6 +1208,8 @@ def back_held(settings, out, journal, staging, fstab, wanted=None):
         stop_writers(journal)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         return stopped_safely(exc, label, journal, staging, out)
+    except KeyboardInterrupt:
+        return stopped_safely(CTRL_C, label, journal, staging, out)
     switching(journal)
     return switch(path, config, drive, journal, staging, fstab, out)
 
@@ -1305,16 +1340,21 @@ def main():
         return 2
     if not shutil.which('rsync'):
         parser.error('rsync is needed: run  sudo bash install.sh  (it installs it), then try again')
+    if args.action == 'move' and not (args.drive and args.to):
+        parser.error('move needs --drive and --to (the UUID list shows)')
+    if args.action == 'move' and not UUID.fullmatch(args.to):
+        # Said apart, so a mistyped UUID is named as such rather than "needs --drive and --to".
+        parser.error(f'--to {args.to} is not a filesystem UUID: copy one from  sudo python3 migrate.py list')
+    if args.action == 'list':
+        return list_targets(args.config)
+    # A dropped SSH connection hangs the terminal up: the move goes on to its end without it
+    # (and the commands it starts, which inherit this), never leaving the server stopped.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     if args.action == 'move':
-        if not (args.drive and args.to):
-            parser.error('move needs --drive and --to (the UUID list shows)')
-        if not UUID.fullmatch(args.to):
-            # Said apart, so a mistyped UUID is named as such rather than "needs --drive and --to".
-            parser.error(f'--to {args.to} is not a filesystem UUID: copy one from  sudo python3 migrate.py list')
-        return move(args.config, args.drive, args.to)
+        return move(args.config, args.drive, args.to, said)
     if args.action == 'back':
-        return back(args.config, drive=args.drive)
-    return {'list': list_targets, 'resume': resume}[args.action](args.config)
+        return back(args.config, said, drive=args.drive)
+    return resume(args.config, said)
 
 
 if __name__ == '__main__':

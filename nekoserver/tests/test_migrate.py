@@ -74,6 +74,29 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn('--to ../../etc is not a filesystem UUID', said)
         self.assertIn('migrate.py list', said)
 
+    def test_a_dropped_terminal_never_stops_a_move(self):
+        """SIGHUP (an SSH connection dropped) is ignored for the move, and what it says goes
+        on quietly once there is no terminal to write to."""
+        import signal
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        settings = Path(tmp.name) / 'my-config.json'
+        settings.write_text('{}')
+        argv = ['migrate.py', 'move', '--drive', 'media_hdd', '--to', '1234abcd-0000', '--config', str(settings)]
+        with (
+            mock.patch.object(migrate.sys, 'argv', argv),
+            mock.patch.object(migrate.os, 'geteuid', return_value=0),
+            mock.patch.object(migrate.shutil, 'which', return_value='/usr/bin/rsync'),
+            mock.patch.object(migrate.signal, 'signal') as handled,
+            mock.patch.object(migrate, 'move', return_value=0) as moved,
+        ):
+            self.assertEqual(migrate.main(), 0)
+        handled.assert_called_once_with(signal.SIGHUP, signal.SIG_IGN)
+        self.assertIs(moved.call_args.args[3], migrate.said)
+        with mock.patch('builtins.print', side_effect=OSError(5, 'Input/output error')):
+            migrate.said('Copying...')
+
     def test_a_missing_option_is_still_said_as_missing(self):
         self.assertIn('move needs --drive and --to', self.said('move', '--to', '1234abcd-0000'))
 
@@ -841,6 +864,43 @@ class MoveTests(unittest.TestCase):
             # Slot images on another drive: the slots stay mounted.
             (drive / 'nekoserver-nest').rmdir()
             self.assertEqual(migrate.mounted_inside(drive), [str(drive / 'own')])
+
+    def test_ctrl_c_during_the_copy_starts_the_apps_again(self):
+        """Ctrl+C once the writers are stopped: the move stops as safely as on an error, and
+        everything it stopped starts again on the drive in place."""
+
+        def copied(source, target, final=False, out=print, again=False):
+            if final:
+                raise KeyboardInterrupt
+            self.calls.append(('copy', final))
+
+        with mock.patch.object(migrate, 'copy', copied):
+            self.assertEqual(self.move(), 1)
+        self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
+        self.assertIn('The move stopped: it was stopped with Ctrl+C', self.said[-1])
+        self.assertIn('the apps run as before', self.said[-1])
+        self.assertFalse(self.journal.exists())
+
+    def test_ctrl_c_is_ignored_while_the_drive_is_switched(self):
+        import signal
+
+        seen = []
+        plain = self.command
+
+        def command(argv, *args, **kwargs):
+            seen.append(signal.getsignal(signal.SIGINT))
+            return plain(argv, *args, **kwargs)
+
+        before = signal.getsignal(signal.SIGINT)
+        with (
+            mock.patch.object(migrate, 'run', command),
+            mock.patch.object(migrate, 'differences', return_value=[]),
+            mock.patch.object(migrate, 'switching', side_effect=lambda journal: seen.clear()),
+        ):
+            self.assertEqual(self.move(), 0)
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {signal.SIG_IGN})
+        self.assertEqual(signal.getsignal(signal.SIGINT), before)
 
     def test_a_drive_that_cannot_be_unmounted_starts_the_apps_again(self):
         """Something still uses the drive at the switch: nothing is switched, and what the move
