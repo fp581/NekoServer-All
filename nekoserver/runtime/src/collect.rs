@@ -3236,9 +3236,15 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             .filter_map(Value::as_str)
             .collect();
         let (title, detail) = match (failed, stale, last) {
-            (true, _, _) => (format!("Backups to {who} failed"), text(&nest["message"]).to_string()),
+            (true, _, _) => (
+                format!("Backups to {who} failed"),
+                text(&nest["message"]).to_string(),
+            ),
             (false, true, Some(at)) => (
-                format!("No backup to {who} for {} days", now.saturating_sub(at) / 86_400),
+                format!(
+                    "No backup to {who} for {} days",
+                    now.saturating_sub(at) / 86_400
+                ),
                 text(&nest["message"]).to_string(),
             ),
             _ if !missing.is_empty() => (
@@ -8444,7 +8450,10 @@ mod split_tests {
                 "Backups to Ana leave folders out"
             ]
         );
-        assert!(out.0[2]["detail"].as_str().unwrap().contains("/srv/usb/Photos"));
+        assert!(out.0[2]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("/srv/usb/Photos"));
         assert_eq!(out.0[0]["id"], "nest:backup:n2");
         assert!(out.0[0]["detail"]
             .as_str()

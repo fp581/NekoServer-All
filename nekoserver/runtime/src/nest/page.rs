@@ -589,7 +589,10 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
     let mut chosen = vec![];
     for folder in &folders {
         let word = folder.as_str().unwrap_or("");
-        let path = match saved.iter().find(|p| *p == Path::new(word.trim_end_matches('/'))) {
+        let path = match saved
+            .iter()
+            .find(|p| *p == Path::new(word.trim_end_matches('/')))
+        {
             Some(kept) => kept.clone(),
             None => valid_folder(place, word)?,
         };
@@ -888,15 +891,26 @@ mod tests {
         let p = place(&root);
         std::fs::create_dir_all(p.client()).unwrap();
         let away = root.join("usb/Photos").display().to_string();
-        write(&p.client_file("settings.json"), &json!({"folders": [away], "time": "02:00"})).unwrap();
+        write(
+            &p.client_file("settings.json"),
+            &json!({"folders": [away], "time": "02:00"}),
+        )
+        .unwrap();
         client_settings(&p, &json!({"folders": [away], "time": "03:00"})).unwrap();
         let saved = read(&p.client_file("settings.json"));
-        assert_eq!((saved["folders"][0].as_str(), saved["time"].as_str()), (Some(&*away), Some("03:00")));
+        assert_eq!(
+            (saved["folders"][0].as_str(), saved["time"].as_str()),
+            (Some(&*away), Some("03:00"))
+        );
         // A new folder that is not there is still refused.
         let new = root.join("usb/Films").display().to_string();
         assert!(client_settings(&p, &json!({"folders": [away, new], "time": "03:00"})).is_err());
         // A slot size that is refused keeps the whole change out.
-        assert!(client_settings(&p, &json!({"folders": [away], "time": "04:00", "quota_gb": 0})).is_err());
+        assert!(client_settings(
+            &p,
+            &json!({"folders": [away], "time": "04:00", "quota_gb": 0})
+        )
+        .is_err());
         assert_eq!(read(&p.client_file("settings.json"))["time"], "03:00");
         std::fs::remove_dir_all(&root).unwrap();
     }

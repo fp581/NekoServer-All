@@ -237,7 +237,10 @@ fn find_command(folder: &Path) -> Result<()> {
         for kit in &kits {
             let text = String::from_utf8(common::bytes(kit, 65536).unwrap_or_default())
                 .unwrap_or_default();
-            let saved = text.lines().find_map(|l| l.strip_prefix("Saved: ")).unwrap_or("");
+            let saved = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Saved: "))
+                .unwrap_or("");
             let found = serde_json::json!({"kit": kit, "label": drive.label, "size": drive.size, "saved": saved});
             println!("{found}");
         }

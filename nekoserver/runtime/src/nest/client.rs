@@ -934,8 +934,9 @@ pub fn restore(place: &Place) -> Result<()> {
         };
         let restic = restic_for(place, &invite);
         let last = restore_into(&restic, &invite, &snapshot, &target, &paths)?;
-        Ok(json!({"files": last["files_restored"].as_u64().unwrap_or(0),
-            "bytes": last["bytes_restored"].as_u64().unwrap_or(0), "target": place_words}))
+        let files = last["files_restored"].as_u64().unwrap_or(0);
+        let bytes = last["bytes_restored"].as_u64().unwrap_or(0);
+        Ok(json!({"files": files, "bytes": bytes, "target": place_words}))
     })();
     state["finished_at"] = json!(super::now());
     match outcome {
@@ -1041,7 +1042,9 @@ mod tests {
             data_added: 10,
             files_new: 1,
         };
-        Backup::new(&place, invite, json!({}), json!({}), lock).saved(&ended).unwrap();
+        Backup::new(&place, invite, json!({}), json!({}), lock)
+            .saved(&ended)
+            .unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "completed_unreadable");
         assert_eq!(status["last_success"]["snapshot"], "abc123");
