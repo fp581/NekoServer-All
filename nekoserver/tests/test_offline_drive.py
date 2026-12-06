@@ -116,7 +116,6 @@ class AskedAgainTests(unittest.TestCase):
             only=only,
         )
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(photo_backup.sys.stdin, 'isatty', return_value=True),
             mock.patch.object(photo_backup, 'switch_off'),
             mock.patch.object(photo_backup, 'chosen_drive', return_value=picked) as chosen,

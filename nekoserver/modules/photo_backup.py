@@ -2,7 +2,6 @@
 or both, whichever is set up), run as root, failing closed if the USB drive is missing."""
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -436,8 +435,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Weekly photo backup available; --apply installs timer with external UUID.')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     photos, cloud = copies(ctx.config)
     if not (photos or cloud):
         switch_off(ctx.log)

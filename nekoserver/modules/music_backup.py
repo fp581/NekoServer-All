@@ -1,6 +1,5 @@
 """Install nightly, versioned SSD music backups on the verified HDD."""
 
-import os
 from pathlib import Path
 import subprocess
 
@@ -53,8 +52,6 @@ def run(ctx):
 
     if not music_backed_up(ctx.config):
         if ctx.apply:
-            if os.geteuid() != 0:
-                raise RuntimeError('Root required')
             from modules._schedules import retire
 
             retire(
@@ -71,8 +68,6 @@ def run(ctx):
             + ' backup to HDD; older versions retained, no automatic deletions'
         )
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     verify_storage(ctx.config)
     binary = native_runtime.deploy(
         Path(__file__).resolve().parents[1],

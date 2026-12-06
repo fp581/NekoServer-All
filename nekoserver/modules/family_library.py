@@ -12,7 +12,6 @@ the library is on) and has Jellyfin or Navidrome; otherwise it stops the machine
 removes the list (the machine's Tailscale state is kept, so it comes back as the same
 machine). It runs after the apps: the machine joins their Docker network."""
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -109,8 +108,6 @@ def run(ctx):
             )
         )
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     if not found:
         stop(ctx)
         ctx.log(f'{TITLE}: not set up (it needs Family Nest keeping family backups, and Jellyfin or Navidrome)')

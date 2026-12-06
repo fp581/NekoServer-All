@@ -1,6 +1,5 @@
 """Finish Navidrome listener setup (its desktop shortcut comes from modules/desktop.py)."""
 
-import os
 from pathlib import Path
 import sys
 
@@ -34,8 +33,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Music: Navidrome browser player, Amperfy on iPhone and optional Feishin desktop client')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     from neko_common import verify_storage
 
     verify_storage(ctx.config)

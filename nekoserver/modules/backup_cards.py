@@ -4,7 +4,6 @@ Switched on on setup's first page (explanations.EXTRAS "backup_cards"); off, thi
 writes nothing, and retires a schedule it wrote before. The cards themselves are chosen
 on the dashboard's Backup cards page."""
 
-import os
 from pathlib import Path
 import subprocess
 
@@ -49,8 +48,6 @@ def definitions(config, binary, guard):
 def run(ctx):
     if not cards_enabled(ctx.config):
         if ctx.apply:
-            if os.geteuid() != 0:
-                raise RuntimeError('Root required')
             from modules._schedules import retire
 
             retire([SYSTEMD_UNITS / TIMER, SYSTEMD_UNITS / SERVICE], subprocess.run)
@@ -64,8 +61,6 @@ def run(ctx):
             + ', a copy of what is new onto the card plugged in; choose the cards on the dashboard'
         )
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     verify_storage(ctx.config)
     binary = native_runtime.deploy(
         Path(__file__).resolve().parents[1],

@@ -404,8 +404,6 @@ def _run(ctx):
             'Photo service not changed; use --module photos --apply; configure UUID for weekly external backup separately'
         )
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     if not immich_wanted(cfg):
         return switch_off(ctx, Path(cfg['data_mount']) / 'compose' / 'immich')
     data = Path(cfg['data_mount'])

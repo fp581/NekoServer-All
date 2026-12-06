@@ -1649,7 +1649,6 @@ class UsbPickerTests(unittest.TestCase):
                 self.config = config
 
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(storage, 'inventory_now', return_value=self.INVENTORY),
             mock.patch.object(photo_backup, 'atomic_write') as written,
         ):
@@ -1699,7 +1698,6 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
 
         written = {}
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(storage, 'inventory_now', return_value={'blockdevices': []}),
             mock.patch.object(photo_backup.native_runtime, 'deploy', return_value=Path('/rt')),
             mock.patch.object(photo_backup.native_runtime, 'backup_guard', return_value=Path('/guard.json')),
@@ -1732,7 +1730,6 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
             },
         )
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(storage, 'inventory_now', return_value={'blockdevices': []}),
             mock.patch.object(photo_backup, 'nas_identity', return_value='0x6001'),
             mock.patch.object(photo_backup.native_runtime, 'deploy', return_value=Path('/rt')),
@@ -1783,8 +1780,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         units.mkdir()
         ctx = mock.Mock(apply=True, config=self.config, log=lambda message: None)
         run = mock.Mock()
-        with mock.patch.object(photo_preservation.os, 'geteuid', return_value=0):
-            photo_preservation.switch_off(ctx, units, run)
+        photo_preservation.switch_off(ctx, units, run)
         run.assert_not_called()  # never installed: nothing to do
         # Installed by an earlier setup, then Immich switched off: stopped and removed.
         for name in ('nekoserver-immich-db-backup', 'nekoserver-photo-preservation'):

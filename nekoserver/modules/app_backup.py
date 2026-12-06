@@ -1,6 +1,5 @@
 """Install Rust snapshots of media application state on the separate HDD."""
 
-import os
 from pathlib import Path
 import subprocess
 
@@ -144,8 +143,6 @@ def run(context):
     if not context.apply:
         context.log('Application snapshots available with --apply; scheduled worker requires Rust')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     config = context.config
     if not media_services(config) and not nextcloud_enabled(config):
         # None of its apps on this server (the media apps, and Nextcloud): its

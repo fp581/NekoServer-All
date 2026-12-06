@@ -309,8 +309,6 @@ def stop_service(ctx, manifest):
 def switched_off(ctx):
     """Family Nest is off: its schedule and backup service are retired (their data kept)."""
     if ctx.apply:
-        if os.geteuid() != 0:
-            raise RuntimeError('Root required')
         retire_all(ctx)
     ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
 
@@ -338,8 +336,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log(f'{TITLE}: ' + planned(host, client) + '; set it up on the dashboard\'s Family Nest page')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     verify_storage(ctx.config)
     import host as host_os
 

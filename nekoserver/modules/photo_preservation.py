@@ -1,7 +1,7 @@
 """Install combined weekly photo preservation, retiring old frequent archive timers."""
 
 import native_runtime
-import os, subprocess
+import subprocess
 from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, VERSION, SYSTEMD_UNITS
 from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
@@ -145,8 +145,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Photo preservation: apply installs the configured weekly originals/database timer')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     cfg = ctx.config
     data = Path(cfg['data_mount'])
     media = Path(cfg['media_mount'])
