@@ -152,10 +152,11 @@ def run(ctx):
         extras_said(ctx, extras_reported(ctx.config))
     else:
         result = subprocess.run([*cmd, '--report-only'], check=False).returncode
-        if not result and not connected_before(ctx):
-            # The check without a terminal sees the apps answer, not the connections
-            # between them: an unfinished step is never passed on it alone (Lidarr's music
-            # folder can still be missing). The connections are made here instead.
+        if not connected_before(ctx):
+            # Apps not all connected before (one added on the dashboard, say) are
+            # connected here, whatever the check said: the check fails on exactly what
+            # connecting fixes (a new Sonarr not yet in Seerr), and passing it alone
+            # can still leave a connection out (Lidarr's music folder).
             result = connected_without_you(ctx, settings, cmd)
         sources_without_a_terminal(ctx, settings, release / 'media-connect.py', config)
         # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:

@@ -535,6 +535,20 @@ class OnboardingReasonTests(unittest.TestCase):
                     sorted(onboarding_services()),
                 )
 
+    def test_without_a_terminal_an_added_app_is_connected_although_the_check_fails(self):
+        """Sonarr added on the dashboard is not in Seerr yet, so the check alone says
+        'needs setup': the connections are made anyway, and the step then passes."""
+        checks = [{'check': 'seerr:provider:sonarr', 'status': 'needs_setup', 'reason': 'No provider'}]
+        finished = {'onboarding': {'status': 'success'}}
+        with tempfile.TemporaryDirectory() as d:
+            self.remember(d, ['qbittorrent'])
+            self.assertIsNone(self.run_onboarding(d, 1, checks, finished, connecting=0))
+            self.assertEqual(
+                json.loads((Path(d) / 'reports/connected-apps.json').read_text())['apps'],
+                sorted(onboarding_services()),
+            )
+        self.assertTrue(any('--configure' in cmd for cmd in self.commands))
+
     @staticmethod
     def remember(folder, apps):
         """A record of the apps an earlier connecting run connected."""
