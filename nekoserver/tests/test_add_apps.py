@@ -97,6 +97,16 @@ class CatalogueTests(unittest.TestCase):
         units = dashboard.control_units(Path('/usr/local/lib/x'), False, data='/srv/nekoserver', proxyd='/p')
         self.assertIn('nekoserver-add@.service', units)
 
+    def test_the_settings_word_the_dashboards_units_share(self):
+        """The add, Media folders and Drives units name the file setup was run from the same
+        way (dashboard.settings_word): one quoted word, or nothing."""
+        bundle = Path('/srv/n/installer/releases/v1')
+        word = dashboard.settings_word
+        self.assertEqual(word(bundle, '/home/me/100%/my.json'), ' --also "/home/me/100%%/my.json"')
+        self.assertEqual(word(bundle, Path('/a.json'), dashboard.CONFIG_FLAG), dashboard.CONFIG_FLAG + '"/a.json"')
+        for nothing in (None, '', 7, bundle / 'config.json', '/a\\b.json', '/a"b.json', '/a\nb.json'):
+            self.assertEqual(word(bundle, nothing), '', nothing)
+
     def test_a_setup_run_from_an_upgrade_download_keeps_your_own_settings_file(self):
         """An upgrade's setup runs from its download, which goes once it has passed: the add
         service keeps naming the file setup was run from before."""

@@ -358,9 +358,7 @@ def add_unit(data, settings=None):
     run from too, which it switches the item on in and runs setup with. Never cut off by a
     time limit: it ends when setup ends."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    also = ' --also ' + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
+    also = settings_word(bundle, settings)
     return (
         '[Unit]\nDescription=NekoServer add %i (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
@@ -393,6 +391,15 @@ def unit_word(value):
     return '"' + str(value).replace('%', '%%') + '"'
 
 
+def settings_word(bundle, settings, flag=' --also '):
+    """`flag` and the settings file setup was run from, as one word of a unit's ExecStart;
+    '' when it is the release's own config.json, or when its name can't be one word of a
+    unit (a quote, a backslash or a control character in it)."""
+    settings = settings if isinstance(settings, (str, Path)) else None
+    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
+    return flag + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
+
+
 def media_folders_command(data, settings=None):
     """(the program, its --config, its --also) for media_locations.py, as both of its units
     run it: this release's copy, kept on the SSD with the settings, the code setup uses for
@@ -400,11 +407,7 @@ def media_folders_command(data, settings=None):
     next setup run has the same folders (left out when its name can't be one word of a
     unit: a quote, a backslash or a control character in it)."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    also = ''
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    if plain and Path(settings) != bundle / 'config.json':
-        also = ' --also ' + unit_word(settings)
+    also = settings_word(bundle, settings)
     return f'/usr/bin/python3 -Es {bundle}/media_locations.py', f'--config {bundle}/config.json', also
 
 
@@ -454,11 +457,7 @@ def storage_units(data, settings=None):
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
     facts = SHARED['storage_jobs']
     request = Path(facts['folder']) / facts['request']
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    configs = f'--config {bundle}/config.json' + (
-        CONFIG_FLAG + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
-    )
+    configs = f'--config {bundle}/config.json' + settings_word(bundle, settings, CONFIG_FLAG)
     run = f'ExecStart=/usr/bin/python3 -Es {bundle}/storage_jobs.py'
     return {
         facts['unit']: '[Unit]\nDescription=NekoServer change your drives (from the dashboard)\n'
