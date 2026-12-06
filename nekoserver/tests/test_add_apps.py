@@ -201,6 +201,21 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(status, 'needs_you')
         self.assertTrue(any('sudo tailscale up' in line for line in said))
         self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
+        # Family Nest's own step never ran (blocked behind Tailscale): it was not added.
+        blocked = {
+            **signed_out,
+            'family_nest': {'status': 'blocked', 'reason': 'Waits for Tailscale to finish first'},
+        }
+        status, said, links = add_apps.outcome('family_nest', plan, blocked, config, True)
+        self.assertEqual(status, 'fail')
+        self.assertIn('Family Nest: Waits for Tailscale to finish first', said)
+        self.assertTrue(any('sudo tailscale up' in line for line in said))
+        # Steam on your TV skipped because the recovery step it needs failed: not added either.
+        skipped = {**done, 'tv': {'status': 'blocked', 'reason': 'Waits for Recovery to finish first'}}
+        self.assertEqual(add_apps.outcome('tv', plan, skipped, config, True)[0], 'fail')
+        # A connecting step that waits behind another one still only waits.
+        tile = {**done, 'dashboard': {'status': 'blocked', 'reason': 'Waits for the gateway'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, tile, config, True)[0], 'needs_you')
         # The phone's setup waited before the add as it waits now: not the add's doing.
         phone = {**done, 'gateway_tailnet': {'status': 'needs_setup', 'reason': 'phone'}}
         self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, phone)[0], 'pass')

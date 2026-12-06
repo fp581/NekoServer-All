@@ -385,7 +385,10 @@ def outcome(item, plan, states, config, ran, before=None):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
-        failed = failed or status in ('failed', 'running', None)
+        # A blocked step was skipped because a step it needs did not finish: nothing of
+        # the item's own was set up. Only a connecting step may wait without failing.
+        blocked = status == 'blocked' and step not in CONNECTING
+        failed = failed or blocked or status in ('failed', 'running', None)
         waiting = waiting or status in ('needs_setup', 'blocked')
     if 'tailscale' in plan and states.get('tailscale', {}).get('status') != 'success':
         if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
