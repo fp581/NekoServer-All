@@ -788,6 +788,10 @@ class ReadOnlyCheckTests(unittest.TestCase):
             # No timer is on here, and the question changes nothing, so it is left out of
             # the order (test_recovery_sections has the timers).
             return mock.Mock(returncode=0, stdout='', stderr='')
+        if argv[0] == 'findmnt' and 'TARGET,FSTYPE' in argv:
+            # The drive is connected only here and holds no other drive (test_recovery_sections
+            # has the drives connected twice); left out of the order like the timers.
+            return mock.Mock(returncode=0, stdout='', stderr='')
         self.calls.append(argv)
         if argv[0] == 'systemctl' and argv[1] == 'start' and argv[2].endswith('.mount'):
             self.writable['/mnt/nekoserver-media'] = True  # mounted again, repaired
