@@ -3905,7 +3905,13 @@ pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> R
     make_room_with(
         root,
         needed,
-        &|| common::free_bytes(root),
+        &|| {
+            // Btrfs gives freed space back only once its transaction is written.
+            if let Ok(dir) = fs::File::open(root) {
+                unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&dir)) };
+            }
+            common::free_bytes(root)
+        },
         &|name| tree_bytes(&root.join(name)),
         short,
     )
@@ -3952,11 +3958,8 @@ fn make_room_with(
         )));
     }
     let mut removed = vec![];
+    let mut have = have;
     loop {
-        let have = free()?;
-        if have >= needed {
-            return Ok(removed);
-        }
         let found = common::complete_snapshots(root)?;
         let [(_, oldest), _, ..] = found.as_slice() else {
             // Less came free than the snapshots took (something else is filling the drive).
@@ -3965,6 +3968,16 @@ fn make_room_with(
         common::remove_snapshot(root, oldest)?;
         println!("Backup: the drive was short of space, so the oldest snapshot ({oldest}) was removed early; the newest ones are kept");
         removed.push(oldest.clone());
+        let after = free()?;
+        if after >= needed {
+            return Ok(removed);
+        }
+        if after <= have {
+            // Removing it gave nothing back (a Btrfs snapshot tool such as snapper keeps
+            // its blocks): removing more would cost backups for nothing.
+            return Err(failed_after_room(root, &removed, Error::new(&short(after))));
+        }
+        have = after;
     }
 }
 /// The error of a backup that failed after `make_room` had removed snapshots (`removed`)
@@ -9509,7 +9522,8 @@ mod tests {
             "{error}"
         );
         assert_eq!(names(&root), ["snapshot-300-1"]);
-        // Less came free than the snapshots took: the run says what went for it.
+        // A removal that gives nothing back (Btrfs under snapper) stops the removing: one
+        // backup goes, not all but the newest, and the run says what went for it.
         for name in ["snapshot-100-1", "snapshot-200-1"] {
             finished(&root, name);
         }
@@ -9517,7 +9531,7 @@ mod tests {
         let error = make_room_with(&root, 50, &stuck, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "short: 10 free. Before it failed, 2 older snapshots were removed to make room on the HDD, so 1 backup is left: free space on the HDD"
+            "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
         );
         // What a snapshot takes on the drive is measured from its files.
         fs::write(root.join("snapshot-300-1/big.db"), vec![7u8; 1 << 20]).unwrap();
