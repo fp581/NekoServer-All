@@ -90,19 +90,42 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('Run  sudo bash install.sh  again then: it starts the apps.', said[-1])
 
     def test_setup_run_again_waits_for_a_restore_still_at_work(self):
+        """Ctrl+C stopped setup while the restore ran; the server is paired by then, and
+        setup run again waits for the restore before the apps start."""
         import json
 
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / 'client').mkdir()
-            (Path(folder) / 'client' / 'restore.json').write_text(json.dumps({'state': 'running'}))
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'running'}))
+            (folder / 'private').mkdir()
+            (folder / 'private' / 'client.json').write_text('{}')
             said = []
-            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': True}})
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            ctx = SimpleNamespace(log=said.append, config=config, apply=True)
             with (
-                mock.patch.object(family_nest, 'nest_folder', return_value=Path(folder)),
+                mock.patch.object(family_nest, 'nest_enabled', return_value=True),
+                mock.patch.object(family_nest, 'wanted_sides', return_value=(False, True)),
+                mock.patch.object(family_nest, 'definitions', return_value=[]),
+                mock.patch.object(family_nest.os, 'geteuid', return_value=0),
+                mock.patch.object(family_nest, 'verify_storage'),
+                mock.patch.dict(sys.modules, {'host': mock.Mock()}),
+                mock.patch.object(family_nest, 'restic_program'),
+                mock.patch.object(family_nest.native_runtime, 'deploy', return_value=Path('/bin/runtime')),
+                mock.patch.object(family_nest, 'folders', return_value=(folder / 'p', folder)),
+                mock.patch.object(family_nest, 'ensure_directory'),
+                mock.patch.object(family_nest, 'backup_service'),
+                mock.patch.object(family_nest, 'atomic_json'),
+                mock.patch.object(family_nest, 'settings'),
+                mock.patch.object(family_nest, 'check_units'),
+                mock.patch.object(family_nest, 'write_units'),
+                mock.patch.object(family_nest.subprocess, 'run'),
+                mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
                 mock.patch.object(family_nest, 'restore_running', return_value=True),
                 mock.patch.object(family_nest, 'wait_for_restore', return_value={'state': 'completed'}) as waited,
             ):
-                family_nest.offer_restore(ctx, Path('/nonexistent'))
+                family_nest.run(ctx)
             waited.assert_called_once()
             self.assertTrue(any('restored.' in line for line in said))
 
