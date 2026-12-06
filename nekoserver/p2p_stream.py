@@ -249,6 +249,8 @@ def connect(
     given here."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     if not wanted:
+        if apply:
+            key_needed(root, False)  # the dashboard stops asking for a key it does not need
         return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
     plugin = jellyfin_requests.installed(client, GUID)
     if plugin is None:
@@ -331,9 +333,10 @@ def refresh_sources(config, log=print, factory=None):
     else, so this is where it gets done there; the TMDB key is asked at a terminal only,
     and otherwise on the dashboard. Never fails the step that calls it: what could not be
     done is said, and done by the next run."""
-    if not config.get('onboarding', {}).get('streaming', True):
-        return
     root = config['data_mount']
+    if not wanted(config):
+        key_needed(root, False)
+        return
     client = None
     try:
         client = signed_in(config, factory) if prowlarr_key(root) else None
@@ -407,6 +410,12 @@ def give_key(config, log=print, factory=None, sleep=None):
     setup or upgrade to give, and the dashboard says why. Returns 0 when streaming has its
     key."""
     root = config['data_mount']
+    if not wanted(config):
+        # Switched off (or Jellyfin taken out): nothing is installed, and nothing is asked.
+        forget_key(root)
+        key_needed(root, False)
+        log('Streaming in Jellyfin is switched off, so the key was not given')
+        return 1
     key = waiting_key(root)
     if not key:
         log('No TMDB key is waiting: paste it on the dashboard again')
