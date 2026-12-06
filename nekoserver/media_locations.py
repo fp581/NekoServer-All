@@ -391,6 +391,10 @@ WHEN_FULL = 'when_full'
 FULL_BELOW = int(FACTS.get('full_below_gb', 10)) * 1024**3
 EXTRA_ROOM = ' It takes new {words} by itself once the drive they are saved on now is full; until then they go on being saved in {now}.'
 NOW_FULL = 'The drive your new {words} were saved on is full (less than {gb} GB free), so they go to the next one. '
+DOWNLOADS_ON_FULL = (
+    'qBittorrent still downloads into {downloads}, on the drive that is full, before each file is copied over. '
+    'Free some room there too: downloads stop when it has none left.'
+)
 
 
 def kept_flags(entry, old):
@@ -616,6 +620,7 @@ def target(config, asked, out):
         folder_drive_there(config, entries[wanted]['path'])
     staying = existing_media.download_only(config, kind)
     before = existing_media.new_files_folder(config, kind)
+    full = new_files_place(config, kind)
     if wanted == LIBRARY:
         config.update(existing_media.without_new_files(config, kind))
         out['message'] = (
@@ -637,6 +642,10 @@ def target(config, asked, out):
         out['message'] = f'New {words} {are(kind)} saved in {entry["path"]} now.'
         if asked.get('full'):
             out['message'] = NOW_FULL.format(words=words, gb=FULL_BELOW // 1024**3) + out['message']
+            downloads = existing_media.downloads_folder(config, kind)
+            with contextlib.suppress(OSError):
+                if os.stat(downloads).st_dev == os.stat(full).st_dev:
+                    out['notes'].append(DOWNLOADS_ON_FULL.format(downloads=downloads))
     if staying:
         out['notes'].append(existing_media.stays_words(staying))
     kept_by_the_app(config, kind, before, out)

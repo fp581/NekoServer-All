@@ -1194,8 +1194,12 @@ class DriveFolderTests(unittest.TestCase):
             room[str(made)] = left
             self.assertEqual(media_locations.overflow_due(config, free), [])
         # The switch is the page's own "Send new downloads here", said as what it is.
+        downloads = self.pc.media / 'library' / 'downloads'
+        downloads.mkdir(parents=True, exist_ok=True)
         switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
         self.assertEqual(switched['state'], 'done', switched)
+        # qBittorrent's downloads stay on the full drive (one drive here): said, not hidden.
+        self.assertIn(media_locations.DOWNLOADS_ON_FULL.format(downloads=downloads), switched['notes'])
         self.assertIn('The drive your new films were saved on is full (less than 10 GB free)', switched['message'])
         self.assertIn(f'New films are saved in {made} now', switched['message'])
         entry = self.pc.settings()['placement']['movies']['extra'][0]
