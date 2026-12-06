@@ -2661,6 +2661,19 @@ fn system_updates(path: &Path) -> Value {
         "restart_reasons": saved["restart_reasons"].as_array().into_iter().flatten().take(5).map(&word).collect::<Vec<_>>(),
     })
 }
+/// Which of the system's own updates NekoServer installs by itself, for the System tab:
+/// the security ones on the weekly update night and all of them on the monthly night,
+/// each unless switched off in setup; and whether this Linux updates only as a whole
+/// (Arch, openSUSE Tumbleweed), where security updates alone do not exist and the monthly
+/// night installs only after a snapshot of the system disk the boot menu can start.
+fn system_installs(cfg: &Value, os_release: &str) -> Value {
+    use crate::system_update::{family, wanted, Kind};
+    json!({
+        "security_weekly": wanted(cfg, Kind::Security),
+        "all_monthly": wanted(cfg, Kind::All),
+        "rolling": family(os_release).is_some_and(|(_, rolling)| rolling),
+    })
+}
 /// Major app updates the daily update check found but leaves for you to approve (its
 /// notes on the SSD, written again at every check).
 fn updates(cfg: &Value, data_ok: bool) -> Value {
@@ -4016,13 +4029,11 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!({})
     };
-    // Which of the system's own updates NekoServer installs by itself: the security ones on
-    // the weekly update night, all of them on the monthly night (the System tab says so).
-    for (key, kind) in [
-        ("security_weekly", crate::system_update::Kind::Security),
-        ("all_monthly", crate::system_update::Kind::All),
-    ] {
-        result["system_updates"][key] = json!(crate::system_update::wanted(&cfg, kind));
+    let os_release = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    if let Value::Object(installs) = system_installs(&cfg, &os_release) {
+        for (key, value) in installs {
+            result["system_updates"][key.as_str()] = value;
+        }
     }
     // NekoServer's own release: this one, the newest offered, an upgrade at work.
     result["nekoserver_release"] = if ok {
@@ -4556,6 +4567,29 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(add_job(&data, &states, &|_| true), Value::Null);
         fs::remove_dir_all(&data).unwrap();
+    }
+}
+#[cfg(test)]
+mod system_installs_tests {
+    use super::*;
+
+    /// The System tab is told what the nights install, and whether this Linux updates
+    /// only as a whole, where the weekly night installs no security updates alone.
+    #[test]
+    fn the_system_tab_knows_what_the_nights_install_on_this_linux() {
+        let debian = "ID=debian\nVERSION_ID=\"12\"\n";
+        let cachyos = "NAME=\"CachyOS Linux\"\nID=cachyos\nID_LIKE=arch\n";
+        assert_eq!(
+            system_installs(&json!({}), debian),
+            json!({"security_weekly": true, "all_monthly": true, "rolling": false})
+        );
+        assert_eq!(system_installs(&json!({}), cachyos)["rolling"], true);
+        let off =
+            json!({"maintenance": {"security_updates": false, "system_updates_monthly": false}});
+        assert_eq!(
+            system_installs(&off, debian),
+            json!({"security_weekly": false, "all_monthly": false, "rolling": false})
+        );
     }
 }
 #[cfg(test)]

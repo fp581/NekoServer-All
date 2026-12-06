@@ -7597,23 +7597,26 @@ function systemUpdateRow(u) {
   return row;
 }
 /* What NekoServer installs of the system's own updates by itself (setup's
- * "security_updates" and "system_updates_monthly", both on unless switched off). */
+ * "security_updates" and "system_updates_monthly", both on unless switched off). A Linux
+ * that updates only as a whole (Arch, openSUSE Tumbleweed: "rolling") has no security
+ * updates alone, and its monthly night installs only after a startable snapshot. */
 function systemUpdatesNote(sys) {
   const weekly = sys?.security_weekly !== false,
     monthly = sys?.all_monthly !== false;
-  const after = ', each once that night’s own work went well.';
-  const installs =
-    weekly && monthly
-      ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st)' +
-        after
+  const rolling =
+    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
+  const installs = sys?.rolling
+    ? monthly
+      ? rolling +
+        ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs or limine-snapper-sync, or openSUSE’s own). Without one, it leaves them for you.'
+      : rolling +
+        ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
+    : weekly && monthly
+      ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.'
       : weekly
-        ? 'NekoServer installs the security updates on the weekly update night' +
-          after +
-          ' The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
+        ? 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
         : monthly
-          ? 'NekoServer installs all system updates on the monthly night (the 1st)' +
-            after +
-            ' The weekly security updates are switched off in setup ("security_updates": false).'
+          ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
           : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
   return (
     installs +
