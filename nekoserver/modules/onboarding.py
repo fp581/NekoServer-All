@@ -165,11 +165,7 @@ def run(ctx):
         # update gives them to a server set up before they existed.
         extras_said(ctx, extras_without_a_terminal(ctx, settings))
     remove_stale(ctx, release, config)
-    # Prowlarr's searches through the download VPN while it is on, and back to the home
-    # connection once it is off (download_vpn.py; the media step set qBittorrent up).
-    import download_vpn
-
-    download_vpn.prowlarr_proxy(ctx.config, download_vpn.deployed(ctx.config['data_mount']), ctx.log)
+    prowlarr_through_vpn(ctx)
     if not result and not sources_left:
         remember_connected(ctx.config)
     if result or sources_left:
@@ -187,6 +183,19 @@ def run(ctx):
         }
     ctx.log('Onboarding configuration checks complete')
     witness_playback(ctx)
+
+
+def prowlarr_through_vpn(ctx):
+    """Prowlarr's searches through the download VPN while it is on, and back to the home
+    connection once it is off (download_vpn.py; the media step set qBittorrent up). What
+    it finds (a proxy of the person's own that keeps Prowlarr's searches outside the VPN,
+    say) is said here and on the dashboard's card."""
+    import download_vpn
+
+    said = download_vpn.prowlarr_proxy(ctx.config, download_vpn.deployed(ctx.config['data_mount']), ctx.log)
+    if said:
+        ctx.log('Downloads through a VPN: ' + said)
+    download_vpn.say_on_card(ctx.config, said)
 
 
 # Favourite shows keep coming (favourite_shows.py): every hour, a show someone favourited in

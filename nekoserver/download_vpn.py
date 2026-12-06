@@ -334,6 +334,18 @@ def report(config, on, message=''):
     )
 
 
+def say_on_card(config, message):
+    """What setup found about Prowlarr's proxy put on the dashboard's card, in the report
+    the media step wrote (nothing when there is none)."""
+    path = safe_path(Path(config['data_mount']) / FACTS['report'])
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, RuntimeError):
+        return
+    if isinstance(value, dict) and value.get('message') != message:
+        atomic_json(path, {**value, 'message': message})
+
+
 class Step:
     """What modules/media.py's deploy needs of setup's step context."""
 

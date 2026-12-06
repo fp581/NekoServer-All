@@ -407,6 +407,34 @@ class ProwlarrTests(unittest.TestCase):
         self.assertEqual(json.loads(sent[1][2])['proxyHostname'], 'gluetun')
 
 
+class SetupSaysTests(unittest.TestCase):
+    """Setup with the VPN on and a Prowlarr proxy of the person's own: Prowlarr's searches
+    stay outside the VPN, and that is said in setup and on the dashboard's card."""
+
+    def test_a_proxy_of_your_own_is_said_in_setup_and_on_the_card(self):
+        from modules import onboarding
+
+        own = {**ProwlarrTests.CURRENT, 'proxyEnabled': True, 'proxyHostname': 'proxy.home', 'proxyPort': 3128}
+        with tempfile.TemporaryDirectory() as folder:
+            config = {
+                'data_mount': folder,
+                'media': {'services': ['prowlarr', 'qbittorrent'], 'download_vpn': True},
+                'media_apps': {'downloads': True},
+            }
+            Path(folder, 'reports').mkdir()
+            download_vpn.report(config, True)
+            logs = []
+            ctx = mock.Mock(log=logs.append, config=config)
+            with (
+                mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
+                mock.patch.object(download_vpn, 'host_settings', return_value=own),
+            ):
+                onboarding.prowlarr_through_vpn(ctx)
+            written = json.loads(Path(folder, 'reports/download-vpn.json').read_text())
+        self.assertIn('proxy of your own', written['message'])
+        self.assertTrue(any('proxy of your own' in line for line in logs), logs)
+
+
 class ReportTests(unittest.TestCase):
     def test_what_was_set_up_is_written_for_the_dashboard(self):
         with tempfile.TemporaryDirectory() as folder:
