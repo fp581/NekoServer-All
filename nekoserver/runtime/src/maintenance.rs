@@ -4736,13 +4736,25 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Err(e) => return if recover { Err(e) } else { reported(e) },
     };
     if recover {
-        for job in ["maintenance", "updates"] {
-            finish_report(
-                &data.join(format!("reports/jobs/{job}.json")),
-                installed,
-                cut_in.as_deref(),
-                unwell.as_deref(),
-            )?;
+        let report = data.join("reports/jobs/maintenance.json");
+        // The running report carries the count of the nights tried so far (running_row).
+        let tried = load(&report).map_or(0, |r| r["retries"].as_u64().unwrap_or(0));
+        let cut_off = finish_report(&report, installed, cut_in.as_deref(), unwell.as_deref())?;
+        finish_report(
+            &data.join("reports/jobs/updates.json"),
+            installed,
+            cut_in.as_deref(),
+            unwell.as_deref(),
+        )?;
+        if cut_off {
+            // Stopped by its time limit before the snapshot: checking every copy took
+            // too long, so the next run puts the snapshot first.
+            if cut_in.is_none() && std::env::var("SERVICE_RESULT").is_ok_and(|r| r == "timeout") {
+                mark_night_ran_out(&data);
+            }
+            if tried < RETRY_NIGHTS {
+                retry_next_night(&cfg, &cfgpath, &data, tried);
+            }
         }
         return Ok(());
     }
@@ -4814,24 +4826,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // A failed run comes back the next night (a few nights), not next month: a month
         // without a verified snapshot and the updates is too long for a passing trouble.
         Err(failure) if !common::postponed(&failure) && tried < RETRY_NIGHTS => {
-            let again = again_next_night(&cfg);
-            // On a line of its own too: a long failure text leaves no room for it in the
-            // report's reason (300 characters, in the log's last line as well).
-            println!(
-                "Monthly update: {again} (night {} of {RETRY_NIGHTS})",
-                tried + 1
-            );
-            let note = |key: &str, value: Value| {
-                backup::note_failed_report(&cfgpath, &data, "maintenance", key, value)
-            };
-            let _ = note("retries", json!(tried + 1));
-            let _ = note("retry_at", json!(again));
-            // The time itself too, for programs (the dashboard), when it was arranged.
-            let next = again.strip_prefix(TRIES_AGAIN_ON);
-            let _ = note("next_attempt", json!(next));
             Err(Error::new(&format!(
-                "{failure}; {again} (night {} of {RETRY_NIGHTS})",
-                tried + 1
+                "{failure}; {}",
+                retry_next_night(&cfg, &cfgpath, &data, tried)
             )))
         }
         Err(failure) if !common::postponed(&failure) => Err(Error::new(&format!(
@@ -5681,19 +5678,20 @@ fn install_due(
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
 /// installed (it stands), else a failure saying when it was cut off.
-/// `unwell`: what an app that did not come back healthy said.
+/// `unwell`: what an app that did not come back healthy said. Whether it closed the run
+/// as a failure.
 fn finish_report(
     report: &Path,
     installed: bool,
     cut_in: Option<&str>,
     unwell: Option<&str>,
-) -> Result<()> {
+) -> Result<bool> {
     if !report.exists() {
-        return Ok(());
+        return Ok(false);
     }
     let mut value = load(report)?;
     if value["status"] != "running" {
-        return Ok(());
+        return Ok(false);
     }
     let now = common::now();
     value["status"] = json!(if installed { "pass" } else { "fail" });
@@ -5711,7 +5709,25 @@ fn finish_report(
             value["rolled_back"] = json!(true);
         }
     }
-    common::atomic_json(report, &value)
+    common::atomic_json(report, &value).map(|_| !installed)
+}
+/// Arrange the failed monthly run's next night (after `tried` nights) and note it in its
+/// report: what is said about it.
+fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> String {
+    let again = again_next_night(cfg);
+    let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
+    // On a line of its own too: a long failure text leaves no room for it in the
+    // report's reason (300 characters, in the log's last line as well).
+    println!("Monthly update: {said}");
+    let note = |key: &str, value: Value| {
+        backup::note_failed_report(cfgpath, data, "maintenance", key, value)
+    };
+    let _ = note("retries", json!(tried + 1));
+    let _ = note("retry_at", json!(again));
+    // The time itself too, for programs (the dashboard), when it was arranged.
+    let next = again.strip_prefix(TRIES_AGAIN_ON);
+    let _ = note("next_attempt", json!(next));
+    said
 }
 /// How many nights running a failed monthly run is tried again before it is left to the
 /// next month.
@@ -6018,7 +6034,7 @@ fn cut_off_reason(phase: Option<&str>) -> String {
         None => "before it took the snapshot",
     };
     format!(
-        "The run was cut off (a power cut or a restart) {when}. The apps it had stopped were started again as they were before it stopped them (apps it had already updated keep their new versions); it is tried again at its next time"
+        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them (apps it had already updated keep their new versions); it is tried again at its next time"
     )
 }
 /// The update was installed (the journal says so): finishing it never rolls back.
@@ -6964,6 +6980,11 @@ pub(crate) mod tests {
         assert!(!body[..body.find("\n}\n").unwrap()].contains("systemd-run"));
         // The report has the time for programs too.
         assert!(source.contains("note(\"next_attempt\", json!(next))"));
+        // A monthly check cut off (a power cut, its time limit) gets its next night too.
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let recover = &run[run.find("if recover {\n        let report").unwrap()..];
+        assert!(recover[..recover.find("return Ok(());").unwrap()]
+            .contains("retry_next_night(&cfg, &cfgpath, &data, tried);"));
         let _ = fs::remove_dir_all(units);
     }
     #[test]
@@ -8523,7 +8544,7 @@ pub(crate) mod tests {
         );
         assert!(cut_off_reason(Some("backed_up")).contains("testing the snapshot"));
         assert!(cut_off_reason(None).contains("before it took the snapshot"));
-        assert!(cut_off_reason(Some("odd")).contains("restart) part-way"));
+        assert!(cut_off_reason(Some("odd")).contains("time limit) part-way"));
         assert!(cut_off_reason(Some("updating")).contains("it is tried again at its next time"));
         // Never that every app runs its old version: those updated earlier that night keep
         // the new one.
@@ -9500,7 +9521,9 @@ pub(crate) mod tests {
         let report = std::env::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
         for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
-            finish_report(&report, false, Some("updating"), unwell).unwrap();
+            // Closed as a failure once; a report no longer running is left as it is.
+            assert!(finish_report(&report, false, Some("updating"), unwell).unwrap());
+            assert!(!finish_report(&report, false, Some("updating"), unwell).unwrap());
             let saved = load(&report).unwrap();
             assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
             assert_eq!(
