@@ -83,7 +83,8 @@ def command(argv, timeout=60, stdin=None, stdout=None):
     if not all(isinstance(part, str) and '\0' not in part for part in argv):
         raise RuntimeError(command_problem(str(argv[0]) if argv else 'command', 'error'))
     try:
-        result = subprocess.run(  # NOSONAR: root-only settings, an argument list, no shell (see above)
+        # Safe as said above: root-only settings, an argument list, no shell.
+        result = subprocess.run(  # NOSONAR
             argv,
             stdin=stdin,
             stdout=stdout if stdout is not None else subprocess.PIPE,
