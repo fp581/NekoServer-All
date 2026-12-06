@@ -83,11 +83,14 @@ fn words(list: &[&str]) -> Vec<String> {
 }
 
 /// apt, without a question (the service sets DEBIAN_FRONTEND=noninteractive), keeping a
-/// settings file a person changed.
+/// settings file a person changed, and waiting up to 10 minutes for dpkg's lock (Ubuntu's
+/// own automatic updates may hold it at night) instead of failing at once.
 fn apt(rest: &[&str]) -> Vec<String> {
     let mut all = words(&[
         "apt-get",
         "-y",
+        "-o",
+        "DPkg::Lock::Timeout=600",
         "-o",
         "Dpkg::Options::=--force-confdef",
         "-o",
@@ -123,10 +126,14 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         ("debian", Kind::Security) => {
             let mut install = apt(&["install", "--only-upgrade"]);
             install.extend(security.iter().cloned());
-            vec![install]
+            vec![words(&["dpkg", "--configure", "-a"]), install]
         }
-        // Never removes a package; new ones an update needs come in.
-        ("debian", Kind::All) => vec![apt(&["upgrade", "--with-new-pkgs"])],
+        // Never removes a package; new ones an update needs come in. Packages an install
+        // that was cut off left half set up are set up first: apt refuses to run until then.
+        ("debian", Kind::All) => vec![
+            words(&["dpkg", "--configure", "-a"]),
+            apt(&["upgrade", "--with-new-pkgs"]),
+        ],
         ("fedora" | "rhel", Kind::Security) => {
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
         }
@@ -317,7 +324,7 @@ pub fn run(a: &Args) -> Result<()> {
             return Ok(backup::Outcome { partial: None });
         };
         let refresh: &[&str] = match family {
-            "debian" => &["apt-get", "update"],
+            "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
             "fedora" | "rhel" => &["dnf", "-q", "makecache"],
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
@@ -355,6 +362,9 @@ pub fn run(a: &Args) -> Result<()> {
         if snapshot_ok {
             common::stage("taking a snapshot of the system disk");
             println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
+        }
+        if family == "arch" {
+            clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
         }
         let mut tool_asks_restart = false;
         for command in &commands {
@@ -471,6 +481,26 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
             "The package lists could not be refreshed, so the updates waiting are not known: {failed}"
         ))),
         None => Ok(why),
+    }
+}
+
+/// pacman's lock, removed when a pacman that was cut off left it behind (no program has
+/// it open, as setup checks it: host.py PACMAN_LOCK); otherwise every later run would fail
+/// with "unable to lock database". One in use is left alone.
+fn clear_stale_lock(lock: &Path) {
+    let open = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|process| {
+            std::fs::read_dir(process.path().join("fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == lock))
+        });
+    if !open && std::fs::remove_file(lock).is_ok() {
+        println!("System updates: pacman's lock ({}) was left by a pacman that was cut off (no program had it open): removed", lock.display());
     }
 }
 
@@ -638,11 +668,11 @@ mod tests {
         assert_eq!(security, ["libssl3", "openssl"]);
         match plan("debian", false, Kind::Security, &security, false) {
             Plan::Run(commands) => {
-                assert_eq!(commands.len(), 1);
-                assert!(commands[0].contains(&"--only-upgrade".to_string()));
-                assert!(commands[0].ends_with(&["libssl3".to_string(), "openssl".to_string()]));
+                assert_eq!(commands.len(), 2);
+                assert!(commands[1].contains(&"--only-upgrade".to_string()));
+                assert!(commands[1].ends_with(&["libssl3".to_string(), "openssl".to_string()]));
                 // A settings file a person changed is kept.
-                assert!(commands[0].contains(&"Dpkg::Options::=--force-confold".to_string()));
+                assert!(commands[1].contains(&"Dpkg::Options::=--force-confold".to_string()));
             }
             other => panic!("{other:?}"),
         }
@@ -670,7 +700,7 @@ mod tests {
         // The fix is counted; the new package it needs comes with it.
         assert_eq!(security, ["libssl3", "openssl"]);
         match plan("debian", false, Kind::Security, &security, false) {
-            Plan::Run(commands) => assert!(commands[0]
+            Plan::Run(commands) => assert!(commands[1]
                 .windows(2)
                 .any(|w| w == ["install", "--only-upgrade"])),
             other => panic!("{other:?}"),
@@ -699,7 +729,7 @@ mod tests {
         match plan("debian", false, Kind::All, &[], false) {
             // upgrade (with new packages), never dist-upgrade or full-upgrade: nothing removed.
             Plan::Run(c) => {
-                assert!(c[0].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]))
+                assert!(c[1].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]))
             }
             other => panic!("{other:?}"),
         }
@@ -866,6 +896,28 @@ mod tests {
         );
         assert_eq!(reason("", ""), "no reason given");
         assert_eq!(reason("Error: nothing to do\n", ""), "Error: nothing to do");
+    }
+    #[test]
+    fn a_busy_or_cut_off_package_tool_does_not_fail_the_night() {
+        // apt waits for dpkg's lock, and an install that was cut off is finished first.
+        for kind in [Kind::Security, Kind::All] {
+            let Plan::Run(c) = plan("debian", false, kind, &words(&["openssl"]), false) else {
+                panic!()
+            };
+            assert_eq!(c[0], words(&["dpkg", "--configure", "-a"]));
+            assert!(c[1].contains(&"DPkg::Lock::Timeout=600".to_string()), "{c:?}");
+        }
+        // pacman's lock left behind is removed; one a program has open is kept.
+        let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("db.lck");
+        let held = std::fs::File::create(&lock).unwrap();
+        clear_stale_lock(&lock);
+        assert!(lock.exists());
+        drop(held);
+        clear_stale_lock(&lock);
+        assert!(!lock.exists());
+        std::fs::remove_dir(&dir).unwrap();
     }
     #[test]
     fn apps_not_running_again_are_named() {
