@@ -551,7 +551,7 @@ def review_page(path, chosen, asking):
     install = explanations.APPLY if neko_common.server_exists(config) else explanations.INSTALL
     question = (
         f'\n{install}? Type yes to go on, back to change your choices, or no to stop'
-        + (' (or use the setup window)' if window is not None else '')
+        + (' (or use the setup window)' if window is not None and setup_progress.has_window() else '')
         + ': '
     )
     answer = None
