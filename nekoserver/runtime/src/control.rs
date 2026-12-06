@@ -1674,8 +1674,6 @@ fn update_night(cfg: &Value) -> &'static str {
         _ => "Wednesday",
     }
 }
-/// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
-/// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
@@ -1859,6 +1857,8 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     };
     json!({"ok": true, "message": message})
 }
+/// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
+/// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
 fn start_upgrade(config: &Path, tag: &str) -> Value {
     let cfg = common::json(config, 64000);
     let offered = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
