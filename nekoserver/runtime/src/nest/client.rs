@@ -783,13 +783,10 @@ pub fn restore_target(target: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Where each folder of a backup goes back to on a new server (setup's "restore from a
-/// Family Nest"): its own place when that is not there yet or empty, else a new folder
-/// beside it, `Restored from Family Nest <day>`, so a file already there is never
-/// overwritten. As (restore folder, the backup's folders restored into it).
-pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<String>)>> {
-    let mut free = vec![];
-    let mut beside = vec![];
+/// Whether each folder of a backup may go back to its own place on a new server (setup's
+/// "restore from a Family Nest"). A file already there is kept (restore_into), so a
+/// folder still on a drive that survived is not restored a second time.
+pub fn original_places(paths: &[String]) -> Result<()> {
     for path in paths {
         let folder = Path::new(path);
         if !folder.is_absolute() {
@@ -812,29 +809,8 @@ pub fn original_places(paths: &[String], day: &str) -> Result<Vec<(PathBuf, Vec<
                 "{path} was on a drive (or in an account) this server does not have. Connect that drive and try again, or restore it from the dashboard's Family Nest page into a folder you choose"
             )));
         }
-        let taken =
-            (folder.is_dir() && std::fs::read_dir(folder)?.next().is_some()) || folder.is_file();
-        if taken {
-            let parent = folder.parent().unwrap_or(Path::new("/"));
-            beside.push((
-                restore_target(
-                    &parent
-                        .join(format!("Restored from Family Nest {day}"))
-                        .display()
-                        .to_string(),
-                )?,
-                vec![path.clone()],
-            ));
-        } else {
-            free.push(path.clone());
-        }
     }
-    let mut runs = vec![];
-    if !free.is_empty() {
-        runs.push((PathBuf::from("/"), free));
-    }
-    runs.extend(beside);
-    Ok(runs)
+    Ok(())
 }
 
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
@@ -852,7 +828,8 @@ fn restore_into(
     // The SELinux label belongs to this computer, not the backup, so restores leave it
     // alone: otherwise restic removes the label from files a backup from a system without
     // SELinux brings back, SELinux refuses, and the restore fails though every byte is in
-    // place. --exclude-xattr needs restic 0.17 (minimum_restic).
+    // place. A file already there is kept, never overwritten. --exclude-xattr and
+    // --overwrite need restic 0.17 (minimum_restic).
     let mut args = restic::args(&[
         "restore",
         snapshot,
@@ -860,6 +837,8 @@ fn restore_into(
         "--verify",
         "--exclude-xattr",
         "security.selinux",
+        "--overwrite",
+        "never",
         "--target",
     ]);
     args.push(target.display().to_string());
@@ -945,28 +924,18 @@ pub fn restore(place: &Place) -> Result<()> {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
-        let runs = if request["original"] == true {
-            original_places(&paths, &chrono::Local::now().format("%Y-%m-%d").to_string())?
+        let (target, place_words) = if request["original"] == true {
+            original_places(&paths)?;
+            (PathBuf::from("/"), paths.join(", "))
         } else {
-            vec![(
-                restore_target(request["target"].as_str().unwrap_or(""))?,
-                paths,
-            )]
+            let target = restore_target(request["target"].as_str().unwrap_or(""))?;
+            let words = target.display().to_string();
+            (target, words)
         };
         let restic = restic_for(place, &invite);
-        let (mut files, mut bytes) = (0u64, 0u64);
-        let mut places = vec![];
-        for (target, includes) in runs {
-            let last = restore_into(&restic, &invite, &snapshot, &target, &includes)?;
-            files += last["files_restored"].as_u64().unwrap_or(0);
-            bytes += last["bytes_restored"].as_u64().unwrap_or(0);
-            places.push(if target == Path::new("/") {
-                includes.join(", ")
-            } else {
-                target.display().to_string()
-            });
-        }
-        Ok(json!({"files": files, "bytes": bytes, "target": places.join("; ")}))
+        let last = restore_into(&restic, &invite, &snapshot, &target, &paths)?;
+        Ok(json!({"files": last["files_restored"].as_u64().unwrap_or(0),
+            "bytes": last["bytes_restored"].as_u64().unwrap_or(0), "target": place_words}))
     })();
     state["finished_at"] = json!(super::now());
     match outcome {
@@ -1246,43 +1215,24 @@ mod tests {
     fn a_new_server_gets_its_folders_back_in_their_places() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("target/nest-original-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let (empty, gone, full) = (
-            root.join("Photos"),
-            root.join("Documents"),
-            root.join("Music"),
-        );
-        std::fs::create_dir_all(&empty).unwrap();
+        let full = root.join("Music");
         std::fs::create_dir_all(&full).unwrap();
-        std::fs::write(full.join("new.mp3"), "already here").unwrap();
-        let paths: Vec<String> = [&empty, &gone, &full]
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
-        let runs = original_places(&paths, "2026-11-30").unwrap();
-        assert_eq!(
-            runs[0],
-            (PathBuf::from("/"), vec![paths[0].clone(), paths[1].clone()])
-        );
-        assert_eq!(
-            runs[1],
-            (
-                root.join("Restored from Family Nest 2026-11-30"),
-                vec![paths[2].clone()]
-            )
-        );
+        std::fs::write(full.join("kept.mp3"), "already here").unwrap();
+        // A folder that is still there (its drive survived) goes back in its place too,
+        // never beside it a second time: restic keeps every file already there.
+        let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
+        assert!(original_places(&paths).is_ok());
+        let source = include_str!("client.rs");
+        assert!(source.contains("\"--overwrite\",\n        \"never\","));
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
         for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
-            assert!(
-                original_places(&[system.to_string()], "2026-11-30").is_err(),
-                "{system}"
-            );
+            assert!(original_places(&[system.to_string()]).is_err(), "{system}");
         }
         // A folder of a drive this server does not have (its parent missing): not restored
         // onto the system disk.
         let elsewhere = "/srv/an-old-drive-not-here/Photos".to_string();
-        assert!(original_places(&[elsewhere], "2026-11-30").is_err());
+        assert!(original_places(&[elsewhere]).is_err());
     }
 
     #[test]

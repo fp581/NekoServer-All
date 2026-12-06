@@ -315,16 +315,17 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
 2. Right after Tailscale and the drives, before the apps, setup asks **Restore your
    folders from a Family Nest?** Choose **Restore from a Family Nest**. Sign in to
    Tailscale when setup asks: the restore needs it. Left for later, the apps are set up
-   first, and the question comes when you run setup again; a folder an app has filled by
-   then gets its copy beside it, so sign in first on a server that replaces a lost one.
+   first, and the question comes when you run setup again; a file an app has made by
+   then is kept and not replaced from the backup, so sign in first on a server that
+   replaces a lost one.
 3. **Where is your Recovery Kit?** Plug in the USB key and choose it from the list (press
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
 4. Setup pairs with your slot on the nest, tests the connection, and lists the restore points,
    newest first. Choose one.
-5. The restore starts. Folders that are missing or empty on the new server are restored
-   in their places; a folder that already has files gets its copy beside it, in a folder
-   named `Restored from Family Nest <date>`, so nothing is overwritten. Setup waits for the restore and says how long it has run, so
+5. The restore starts. Every folder is restored in its place. A file already there is
+   kept, never overwritten, so a folder on a drive that survived only gets back what it
+   is missing, not a second copy. Setup waits for the restore and says how long it has run, so
    the apps start with their files in place. Ctrl+C stops setup there and lets the restore
    go on in the background: the dashboard's Family Nest page says when it has finished,
    and running `sudo bash install.sh` again then starts the apps (run before that, it
