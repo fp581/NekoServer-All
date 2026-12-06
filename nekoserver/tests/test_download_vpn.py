@@ -541,6 +541,18 @@ class ApplyTests(unittest.TestCase):
         chosen = json.loads((download_vpn.folder(self.folder) / download_vpn.FACTS['choice']).read_text())
         self.assertGreater(chosen['chosen_at'], self.written()['applied_at'])
 
+    def test_switching_off_takes_prowlarrs_proxy_away_even_when_qbittorrent_fails(self):
+        # The VPN is stopped before qBittorrent's start fails: Prowlarr must not go on
+        # sending every search to a proxy that is gone.
+        with (
+            mock.patch.object(media, 'redeploy', side_effect=RuntimeError('the downloads drive is away')),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value='') as proxy,
+        ):
+            self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
+        proxy.assert_called_once_with(self.config, False, mock.ANY)
+        self.assertIn('qBittorrent could not be set up', self.written()['message'])
+
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY
 

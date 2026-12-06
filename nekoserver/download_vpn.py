@@ -299,7 +299,9 @@ def prowlarr_proxy(config, on, log=print, opener=None):
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
-        return 'Prowlarr could not be changed now; setup tries again when it next runs'
+        return 'Prowlarr could not be changed now; setup tries again when it next runs' + (
+            '' if on else '. Until then its searches fail: they still go to the VPN, which is off'
+        )
     log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
     return ''
 
@@ -417,7 +419,12 @@ def apply_once(config, log):
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 # Docker taking longer than its time limit, or a file that could not be
                 # written, is said on the card too, never left as a crash with no report.
-                report(config, False, f'qBittorrent could not be set up: {exc}', asked_at)
+                # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
+                # stops sending its searches to it all the same.
+                said = '' if vpn else prowlarr_proxy(config, False, log)
+                report(
+                    config, False, f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''), asked_at
+                )
                 log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
                 return 1
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
