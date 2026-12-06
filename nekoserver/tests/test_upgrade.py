@@ -159,7 +159,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-            return 2
+            return self.installer_wrote(log_file, 'START storage') or 2  # a step began
 
         ran = []
 
@@ -183,7 +183,7 @@ class UpgradeTests(unittest.TestCase):
             if 'nekoserver' in str(project):
                 for unit in added:
                     unit.write_text('[Unit]\nDescription=NekoServer x\n')
-            return 2
+            return self.installer_wrote(log_file, 'START storage') or 2  # a step began
 
         ran = []
 
@@ -211,7 +211,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0  # the older release's setup works
 
         def systemctl(argv, **k):
@@ -235,7 +235,7 @@ class UpgradeTests(unittest.TestCase):
             ran.append(Path(project).name)
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0
 
         def systemctl(argv, **k):
@@ -328,7 +328,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y %i\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0
 
         ran = []
@@ -481,9 +481,26 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(refused, found)
         self.assertTrue(found.startswith('its setup stopped before any step ran'), found)
         restart = 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
-        self.assertIn('exit code 3', problem(3, restart))
+        self.assertTrue(problem(3, restart).startswith(upgrade.REFUSED + ' (' + restart))
+        # The installer itself stopped after a step began: not a refusal.
+        self.assertIn('exit code 1', problem(1, stamped + 'START photos', 'Traceback'))
         # Only what this run wrote counts: the failed step above belongs to an earlier run.
         self.assertIsNone(problem(installer.WAITING, stamped + FINISHED))
+
+    def test_a_setup_refused_before_any_step_ran_changes_nothing_and_runs_no_older_setup(self):
+        """The new release's install.sh refused (a restart waiting): nothing was changed, so
+        the older setup is not run, and the record goes."""
+        restart = 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
+
+        def refused(project, settings, account, log_file):
+            self.ran.append(Path(project).name)
+            Path(log_file).write_text(restart + '\n')
+            return 3
+
+        self.assertEqual(self.upgrade(refused), 2)
+        self.assertEqual(self.ran, ['nekoserver'])
+        self.assertFalse(self.journal.exists())
+        self.assertIn('Nothing was changed; this server stays on ' + VERSION, self.said[-1])
 
     def test_a_new_step_that_failed_puts_the_release_you_had_back(self):
         """A failed step that is new in the release puts the previous release back, although
@@ -530,6 +547,7 @@ class UpgradeTests(unittest.TestCase):
                 code = capabilities.preflight([], out, root=project, units=self.units, journal=self.journal)
                 guard.append(out.getvalue())
             self.ran.append((Path(project).name, account, self.journal_phase()))
+            self.installer_wrote(log_file, 'START storage')
             return code
 
         self.assertEqual(self.upgrade(setup), 1)
@@ -764,6 +782,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('photos', found)
         self.state({'storage': 'success', 'photos': 'success'})
         self.assertIsNone(upgrade.works_on(config, NEWER, before, answers, lambda v: []))
+        # A step that now only waits for you (Tailscale signed out, a step waiting on it) is not lost.
+        self.state({'storage': 'needs_setup', 'photos': 'blocked'})
+        self.assertIsNone(upgrade.works_on(config, NEWER, before, answers, lambda v: []))
         self.assertIn('dashboard', upgrade.works_on(config, NEWER, before, lambda v: VERSION, lambda v: []))
         behind = upgrade.works_on(config, NEWER, before, answers, lambda v: ['nekoserver-app-backup.service'])
         self.assertIn('nekoserver-app-backup.service', behind)
@@ -828,7 +849,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_cut_off_upgrade_is_put_right_at_the_next_start(self):
         upgrade.record('downloading', self.journal, to=NEWER, previous=str(self.previous))
-        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 1)
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 2)
         self.assertFalse(self.journal.exists())
         upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
@@ -917,6 +938,24 @@ class UpgradeTests(unittest.TestCase):
         self.back_problem = 'the dashboard does not answer'
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
         self.assertEqual(self.ran[-1][0], 'v0.1.0')
+
+    def test_a_failed_way_back_that_removed_the_newer_services_is_finished_not_closed(self):
+        """A way back removed the newer release's services, then the older setup was refused.
+        At the next start the newer release passes its check without them, so the way back
+        is finished instead of the upgrade closed as passed."""
+        older = self.data / 'installer/releases/v0.1.0'
+        older.mkdir()
+        (older / 'install.sh').write_text('#!/bin/bash\n')
+        upgrade.record('installing', self.journal, to='v' + VERSION, previous=str(older), units=[], before=['storage'])
+        (self.units / 'nekoserver-foo.timer').write_text('new\n')
+        self.back_problem = 'its setup stopped before any step ran'
+        stopped = lambda argv, **k: subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')
+        with mock.patch.object(upgrade.subprocess, 'run', side_effect=stopped):
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
+        self.assertEqual(upgrade.read(self.journal)['removed'], ['nekoserver-foo.timer'])
+        self.back_problem = None
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
+        self.assertEqual([run[0] for run in self.ran], ['v0.1.0', 'v0.1.0'])
 
     def test_a_failed_upgrade_whose_way_back_was_cut_off_is_put_back_at_the_next_start(self):
         """The upgrade's setup failed on a step new in its release, and the way back was cut
@@ -1015,6 +1054,7 @@ class UpgradeTests(unittest.TestCase):
         # The report ends too, or the dashboard goes on saying the upgrade needs you.
         path, row = kept.call_args.args
         self.assertEqual((path, row['status']), (self.data / 'reports/jobs/upgrade.json', 'partial'))
+        self.assertEqual(row['tag'], NEWER)  # the update night does not try it again
         self.assertEqual(row['missing'], [self.said[-1]])
         self.assertFalse(upgrade.settle_after_setup(config, self.said.append, self.journal))  # none left
         # Some other release than the two the record names: left for the resume service.
@@ -1170,14 +1210,30 @@ class UpgradeReportTests(unittest.TestCase):
             now=self.now,
             out=lambda line: None,
         )
-        self.assertEqual(row, 1)
+        self.assertEqual(row, 2)
         report = json.loads(self.path.read_text())
         self.assertEqual(report['status'], 'partial')
+        # Nothing changed: the update night tries that release again.
+        self.assertEqual((report['tag'], report['nothing_changed']), (NEWER, True))
         self.assertEqual(report['last_success'], earlier['last_success'])
         self.assertIn(f'The upgrade to {NEWER} was cut off while it downloaded', report['missing'][0])
         self.assertIn(f'still runs {VERSION}', report['missing'][0])
         # Its service still ends well: nothing needs you.
         self.assertEqual(upgrade.service_code(row, self.journal), 0)
+
+    def test_a_release_put_back_at_a_restart_keeps_its_tag(self):
+        """The resume service (no tag in its name) puts the release back: the report still
+        names it, so the update night does not try it again (updates.rs release_due)."""
+        self.journal.write_text(json.dumps({'format': upgrade.FORMAT, 'to': NEWER, 'phase': 'back_failed'}))
+
+        def put_back(out):
+            self.journal.unlink()
+            out('This server runs 0.45.7 again')
+            return 1
+
+        upgrade.reported(self.config, upgrade.RESUME_UNIT, put_back, journal=self.journal, now=self.now, out=print)
+        report = json.loads(self.path.read_text())
+        self.assertEqual((report['status'], report['tag'], report['nothing_changed']), ('partial', NEWER, False))
 
     def test_an_error_still_ends_the_report(self):
         self.journal.write_text('{}')

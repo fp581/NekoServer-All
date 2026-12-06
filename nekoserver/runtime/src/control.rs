@@ -1873,7 +1873,11 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
             "That release is not the one offered any more; Check for updates looks again",
         );
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    // An interrupted monthly update is left out: upgrade.py has the newer release finish it
+    // first, which is the way on when this release can't finish it.
+    let mut journals = apps::journals();
+    journals[0] = Path::new("");
+    if let Some(job) = apps::unfinished_job(&journals) {
         return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {

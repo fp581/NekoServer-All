@@ -80,9 +80,11 @@ ARCHIVE = 'https://codeload.github.com/fp581/NekoServer-All/tar.gz/refs/tags/{ta
 # pre-releases such as v2.0.0-beta.1 or v2.0.0-rc.1): the same rule as the runtime's.
 TAG = re.compile(SHARED['release_tag'])
 # The status the installer records for a step that worked (installer.py
-# complete_status); a step waiting for you (Tailscale's sign-in, say) was waiting
-# before too and is not the upgrade's doing.
+# complete_status), and those of a step waiting for you (Tailscale signed out after its
+# 180 days, say, and the steps that wait on it): never the upgrade's doing, also when the
+# step worked before.
 DONE = 'success'
+WAITING_STATES = ('needs_setup', 'blocked')
 UNITS = Path('/etc/systemd/system')
 # Where each release's files are kept on the SSD (modules/recovery.py).
 RELEASES = 'installer/releases'
@@ -130,7 +132,9 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
     import storage_jobs
 
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
-        return 'A change on the Drives page is not finished yet: finish it on the Drives page first'
+        return (
+            'A change on the Drives page is not finished yet (Try again or Give it up there, or restart the computer)'
+        )
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
@@ -352,8 +356,8 @@ def setup_problem(setup, project, settings, account, log_file):
     and install.sh ends with it for its own refusals before the installer starts (the
     setup lock held by another run, its preflight, a missing prerequisite). So what the
     run wrote to the log decides: a FAILED line is a failed step (even one new in the
-    release, which the check never looks at), and without the installer's Finished line
-    the steps never ran (a refusal, not a fault of the services)."""
+    release, which the check never looks at), and without any START or Finished line of
+    the installer the steps never ran (a refusal with any exit code, which changed nothing)."""
     import installer
 
     log_file = Path(log_file)
@@ -372,18 +376,22 @@ def setup_problem(setup, project, settings, account, log_file):
     failed = FAILED_LINE.findall(said)
     if code == installer.STEP_FAILED or failed:
         return f'its setup ended with a failed step ({"; ".join(failed) or f"exit code {code}"}; the log: {log_file})'
-    if code != installer.WAITING:
-        return f'its setup stopped (exit code {code}; the log says why: {log_file})'
-    if FINISHED_LINE.search(said):
+    if code == installer.WAITING and FINISHED_LINE.search(said):
         return None
-    last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
-    return f'its setup stopped before any step ran ({last}; the log: {log_file})'
+    if not STARTED_LINE.search(said):
+        last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
+        return f'{REFUSED} ({last}; the log: {log_file})'
+    return f'its setup stopped (exit code {code}; the log says why: {log_file})'
 
 
 # The installer's own lines in setup's log (installer.MARKERS), each after a time stamp:
-# a step that failed, and the end of a run, which install.sh's own refusals never reach.
+# a step that failed, the end of a run, and any line of a run that began (a step started
+# or the end), which install.sh's own refusals never reach.
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
+STARTED_LINE = re.compile(r'^\[[^\]\n]*\] (START |Finished: )', re.MULTILINE)
+# A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
+REFUSED = 'its setup stopped before any step ran'
 
 
 def log_since(log_file, written):
@@ -417,12 +425,13 @@ def is_inside(folder, path):
 
 def works_on(config, tag, before, version_now, running_now):
     """Why the server does not pass its check for release `tag` (after the upgrade, or
-    after the previous release was put back), or None: a step that worked before does not
-    now, the dashboard does not answer with that release, or an installed service still
+    after the previous release was put back), or None: a step that worked before has failed
+    now (one only waiting for you does not count), the dashboard does not answer with that release, or an installed service still
     runs another one. The optional AI assistant does not count: whatever happens to it
     (its download cut off, too little memory now) must never put the previous release
     back for everything else."""
-    lost = sorted(set(before) - steps_done(config) - {ASSISTANT})
+    now = step_states(config)
+    lost = sorted(step for step in set(before) - {ASSISTANT} if now.get(step) not in (DONE, *WAITING_STATES))
     if lost:
         return 'these steps worked before and do not now: ' + ', '.join(lost)
     wanted = release_name(numbers(tag))
@@ -716,6 +725,11 @@ def upgrade_held(
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file)
+    if problem and problem.startswith(REFUSED):
+        # Nothing was changed, so the older setup is not run (it would be refused the same way).
+        journal.unlink(missing_ok=True)
+        out(f'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {VERSION}')
+        return 2
     if problem is None:
         record('verifying', journal)
         problem = checked(check or (lambda: verify(config, tag, before)))
@@ -773,6 +787,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     saved = record('going_back', journal)
     config = json.loads(settings_path(settings).read_text())
     removed, stuck = added_units(units_before(saved))
+    record('going_back', journal, removed=sorted({*saved.get('removed', ()), *removed}))
     for name in removed:
         out(f'Removed {name}: the newer release added it')
     if stuck:
@@ -856,9 +871,10 @@ def resume_held(settings, out, setup, journal):
             f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
-        # 1, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
-        # dashboard never shows a cut-off upgrade as a success.
-        return 1
+        # 2, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
+        # dashboard never shows a cut-off upgrade as a success. Nothing changed either, so
+        # the update night tries that release again.
+        return 2
     config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
         return 0
@@ -897,11 +913,12 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     back = by_hand and here == numbers(Path(str(saved.get('previous') or '')).name)
     if not wanted or not (here >= wanted or back):
         return False
-    if not by_hand and saved.get('phase') == 'going_back':
-        # The way back had begun: it may have removed the newer release's services already
-        # (added_units), so the newer release could pass its check with those services
-        # gone. A way back that began is finished. (One that ended without passing is
-        # "back_failed".)
+    gone = [name for name in saved.get('removed') or () if not (Path(UNITS) / str(name)).is_file()]
+    if not by_hand and (saved.get('phase') == 'going_back' or gone):
+        # The way back had begun, or ended without passing after it removed the newer
+        # release's services (added_units): the newer release could pass its check with
+        # those services gone, so the way back is finished instead. Set up again by hand,
+        # the newer release has them back.
         return False
     if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
         # At a start, the release running this may be the failed one itself: the way back
@@ -942,7 +959,13 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
         if not settled(config, said.append, journal, saved, check, by_hand=True):
             return False
     out(said[-1])
-    row = {'job': 'upgrade', 'unit': RESUME_UNIT, 'started_at': time.time(), 'finished_at': time.time()}
+    row = {
+        'job': 'upgrade',
+        'unit': RESUME_UNIT,
+        'tag': saved['to'],
+        'started_at': time.time(),
+        'finished_at': time.time(),
+    }
     if numbers(VERSION) >= numbers(str(saved['to'])):
         row.update(status='pass', last_success=row['finished_at'])
     else:
@@ -975,7 +998,9 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     # by the lock, and must not write its report over the running upgrade's, or the
     # dashboard would call the running one failed.
     at_work = read(journal) if journal.exists() else None
-    tag = unit.split('@', 1)[1] if '@' in unit else None
+    # The release it tried: the update night does not try one that was put back again
+    # (updates.rs release_due), only the Upgrade button does. A resume names it in the record.
+    tag = unit.split('@', 1)[1] if '@' in unit else (at_work or {}).get('to')
     if at_work and tag and str(at_work.get('to') or '') != tag:
         return work(out)
     said = []
@@ -987,9 +1012,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     row = {
         'job': 'upgrade',
         'unit': unit,
-        # The release it tried: the update night does not try one that was put back again
-        # (updates.rs release_due), only the Upgrade button does.
-        'tag': unit.split('@', 1)[1] if '@' in unit else None,
+        'tag': tag,
         'status': 'running',
         'started_at': now(),
         'finished_at': None,

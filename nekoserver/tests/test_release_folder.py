@@ -100,8 +100,10 @@ class CheckTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        (self.root / '.git').mkdir()
+        # As a clone is: .git at the top of NekoServer-All, beside the nekoserver folder.
+        self.root = Path(tmp.name) / 'nekoserver'
+        self.root.mkdir()
+        (self.root.parent / '.git').mkdir()
         self.asked, self.ran = [], []
 
     def check(self, listed, answer='', pulled_to=None, code=0):
@@ -145,7 +147,7 @@ class CheckTests(unittest.TestCase):
         self.assertIn('git pull', said)
 
     def test_a_folder_without_git_is_told_where_to_download(self):
-        (self.root / '.git').rmdir()
+        (self.root.parent / '.git').rmdir()
         result, said = self.check([release(bumped())])
         self.assertEqual((result, self.asked), (0, []))
         self.assertIn(release_folder.PAGE, said)

@@ -155,7 +155,7 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     if tag is None:
         return 0
     print(f'\nNekoServer {tag} is out; this folder holds {VERSION}.')
-    if not (root / '.git').exists():
+    if not (root.parent / '.git').exists():  # a clone keeps .git beside the nekoserver folder
         print(
             f'This folder was not made with git clone, so it cannot be updated from here. Download {tag} '
             f'from {PAGE}, then run  sudo bash install.sh  in its folder. Setup goes on with {VERSION} now.'
