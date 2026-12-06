@@ -2538,7 +2538,11 @@ def worked(job):
             stopped_by(job, saved, str(error))
             job.result('failed', f'The job stopped after the switch: {error}', 'It is finished at the next start.')
             return 1
-        job.result('failed', f'The job stopped: {error}. Nothing was changed.')
+        # A disk erase that stopped part-way has wiped the disk already.
+        if (saved or {}).get('phase') in ('erase', 'partition', 'format', 'add'):
+            job.result('failed', f'The job stopped: {error}. The disk was erased already: erase it again to use it.')
+        else:
+            job.result('failed', f'The job stopped: {error}. Nothing was changed.')
         job.done()
         return 1
     looked_again(job)
