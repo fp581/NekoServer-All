@@ -77,8 +77,13 @@ def command_problem(name, why, timeout=60):
 
 def command(argv, timeout=60, stdin=None, stdout=None):
     # Never print command output: Compose can render passwords, SQL can contain personal data.
+    # Every argument is plain text without a hidden NUL character. The values come from the
+    # settings file, which only root can write, and the list goes to the program directly,
+    # never through a shell, so no value can add a command or an option of its own.
+    if not all(isinstance(part, str) and '\0' not in part for part in argv):
+        raise RuntimeError(command_problem(str(argv[0]) if argv else 'command', 'error'))
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # NOSONAR: root-only settings, an argument list, no shell (see above)
             argv,
             stdin=stdin,
             stdout=stdout if stdout is not None else subprocess.PIPE,
