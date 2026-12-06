@@ -204,7 +204,7 @@ def definitions(config, binary, guard):
         # The download VPN switched on or off, or given a new file, on the dashboard
         # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
         # and Prowlarr set up for it (download_vpn.py). It may wait for a backup that holds
-        # the shared lock, so it has longer.
+        # the shared lock, and set up again a change made meanwhile, so it has longer.
         SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'

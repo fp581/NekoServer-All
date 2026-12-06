@@ -1782,6 +1782,22 @@ function vpnState(v) {
       [v.state === 'unknown', ['unknown', 'Not known', 'Not known while the apps drive is away.']],
       [v.changing, ['running', 'Changing', 'qBittorrent is being set up again. This takes a minute.']],
       [
+        v.not_applied && v.wanted,
+        [
+          'warning',
+          'Not switched on yet',
+          'Switched on, but qBittorrent is not behind the VPN: it still downloads from your home address. The message below says why. Press Try again once that is fixed.'
+        ]
+      ],
+      [
+        v.not_applied,
+        [
+          'warning',
+          'Not switched off yet',
+          'Switched off, but qBittorrent still runs behind the VPN. The message below says why. Press Try again once that is fixed.'
+        ]
+      ],
+      [
         v.state === 'up',
         [
           'healthy',
@@ -1833,6 +1849,14 @@ function vpnCard(s) {
             on ? 'Switching the download VPN off…' : 'Switching the download VPN on…'
           )
         )
+      )
+    );
+  }
+  // A change that did not take effect is set up again as it is switched.
+  if (v.not_applied) {
+    actions.append(
+      button('Try again', () =>
+        withPin(() => appAction('download-vpn', { switch: on ? 'on' : 'off' }, 'Setting the download VPN up again…'))
       )
     );
   }

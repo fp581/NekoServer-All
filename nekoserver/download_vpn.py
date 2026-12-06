@@ -353,17 +353,47 @@ class Step:
         self.config, self.log, self.apply = config, log, True
 
 
-# How long a change waits for a backup or monthly update that holds the shared lock:
-# within the service's time limit (modules/maintenance.py).
+# How long a change waits for a backup or monthly update that holds the shared lock, and
+# how many times it is set up again for a change made while it was being set up: within
+# the service's time limit (90 minutes, modules/maintenance.py).
 LOCK_WAIT_SECONDS = 15 * 60
+ROUNDS = 3
+
+
+def asked(data):
+    """What the dashboard asked for, as its files stand: the switch and the VPN file with
+    its login, each by its time and size. A change made while one is set up shows here."""
+    seen = []
+    for name in (FACTS['choice'], *KINDS.values(), FACTS['user'], FACTS['password']):
+        try:
+            facts = (folder(data) / name).stat()
+        except OSError:
+            seen.append((name, None))
+            continue
+        seen.append((name, facts.st_mtime_ns, facts.st_size))
+    return seen
 
 
 def apply(config, log=print):
-    """The dashboard's change set up: qBittorrent's project again, with the VPN when it is
-    switched on and a file is kept (or without it), then Prowlarr's proxy. A backup or
-    monthly update holding the shared lock is waited for; when it takes too long, nothing
-    is changed and the card says so. Returns 0, or 1 when qBittorrent could not be set up
-    (said in the report)."""
+    """The dashboard's change set up (apply_once), and once more for each change made on
+    the dashboard while it was being set up: the service is already running then, so the
+    second press starts nothing of its own. Returns 0, or 1 when the last could not be
+    set up (said in the report)."""
+    data = config['data_mount']
+    for _ in range(ROUNDS):
+        seen = asked(data)
+        code = apply_once(config, log)
+        if asked(data) == seen:
+            return code
+        log('Downloads through a VPN: changed again on the dashboard while it was being set up; setting it up again')
+    return code
+
+
+def apply_once(config, log):
+    """qBittorrent's project set up again, with the VPN when it is switched on and a file
+    is kept (or without it), then Prowlarr's proxy. A backup or monthly update holding the
+    shared lock is waited for; when it takes too long, nothing is changed and the card says
+    so. Returns 0, or 1 when qBittorrent could not be set up (said in the report)."""
     from modules import media
     from recovery_tools import BUSY, lock
 

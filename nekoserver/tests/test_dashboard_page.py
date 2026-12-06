@@ -1801,6 +1801,20 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertEqual(said['sent'], [])
         self.assertIn('too big for a VPN file', said['said'])
 
+    def test_a_change_that_did_not_take_effect_is_said_with_a_way_to_try_again(self):
+        vpn = {'state': 'off', 'on': False, 'wanted': True, 'file': 'wireguard', 'not_applied': True}
+        said = self.card({**vpn, 'message': 'Nothing was changed yet: a backup was still running.'})
+        self.assertIn('Not switched on yet', said['words'])
+        self.assertIn('it still downloads from your home address', said['words'])
+        self.assertIn('a backup was still running', said['words'])
+        said = self.card(vpn, press='Try again')
+        self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
+        off = self.card({'state': 'up', 'on': True, 'wanted': False, 'file': 'wireguard', 'not_applied': True})
+        self.assertIn('Not switched off yet', off['words'])
+        self.assertNotIn('Connected', off['words'])
+        applied = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'not_applied': False})
+        self.assertNotIn('Try again', applied['words'])
+
     def test_its_alert_opens_the_vpns_own_guide(self):
         alert = {'id': 'download-vpn:down', 'level': 'warning', 'title': 'Downloads stopped', 'detail': 'x'}
         issues = page(['issueDetails', status(alerts=[alert])])[0]

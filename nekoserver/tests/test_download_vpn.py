@@ -495,6 +495,27 @@ class ApplyTests(unittest.TestCase):
     def written(self):
         return json.loads(Path(self.folder, 'reports/download-vpn.json').read_text())
 
+    def test_a_second_press_while_the_first_is_set_up_is_set_up_too(self):
+        # Switched on; while qBittorrent restarts, the switch is pressed again (off). The
+        # service was already running, so that press started nothing: it is seen here.
+        download_vpn.choose(self.folder, True)
+        asked = []
+
+        def redeploy(step, app, vpn):
+            asked.append(vpn)
+            if len(asked) == 1:
+                time.sleep(0.01)
+                download_vpn.choose(self.folder, False)
+
+        with (
+            mock.patch.object(media, 'redeploy', side_effect=redeploy),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
+        ):
+            self.assertEqual(download_vpn.apply(self.config, lambda line: None), 0)
+        self.assertEqual(asked, ['wireguard', None])
+        self.assertEqual((self.written()['on'], self.written()['wanted']), (False, False))
+
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY
 
