@@ -794,6 +794,68 @@ class MoveTests(unittest.TestCase):
             self.assertEqual(migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab), 0)
         self.assertIn('UUID=newbig-0001', self.fstab.read_text())
 
+    def test_what_is_mounted_inside_the_drive_is_unmounted_first_and_mounted_again(self):
+        """The person's own media folder bound inside the drive (and a folder inside it) keeps
+        the drive busy: it is unmounted before the drive, deepest first, and mounted again
+        on the new drive from /etc/fstab."""
+        found = {
+            'filesystems': [
+                {
+                    'target': '/mnt/nekoserver-media',
+                    'children': [
+                        {'target': '/mnt/nekoserver-media/own', 'children': [{'target': '/mnt/nekoserver-media/own/a'}]}
+                    ],
+                }
+            ]
+        }
+        plain = self.command
+
+        def command(argv, *args, **kwargs):
+            if argv[0] == 'findmnt' and '-R' in argv:
+                self.calls.append(tuple(argv[:1]))
+                return mock.Mock(returncode=0, stdout=json.dumps(found))
+            return plain(argv, *args, **kwargs)
+
+        with (
+            mock.patch.object(migrate, 'run', command),
+            mock.patch.object(migrate, 'differences', return_value=[]),
+        ):
+            self.assertEqual(self.move(), 0)
+        umounts = [c[1] for c in self.calls if c[0] == 'umount' and c[1] != str(self.staging)]
+        self.assertEqual(umounts, ['/mnt/nekoserver-media/own/a', '/mnt/nekoserver-media/own', '/mnt/nekoserver-media'])
+        mounts = [c[1] for c in self.calls if c[0] == 'mount' and len(c) == 2]
+        self.assertEqual(mounts, ['/mnt/nekoserver-media', '/mnt/nekoserver-media/own', '/mnt/nekoserver-media/own/a'])
+
+    def test_family_nest_slots_on_the_drive_are_unmounted_after_what_is_inside(self):
+        drive, slots = self.dir / 'drive', self.dir / 'slots'
+        (drive / 'nekoserver-nest').mkdir(parents=True)
+        for name in ('a1', 'b2'):
+            (slots / name).mkdir(parents=True)
+        found = {'filesystems': [{'target': str(drive), 'children': [{'target': str(drive / 'own')}]}]}
+        with (
+            mock.patch.object(migrate, 'run', return_value=mock.Mock(stdout=json.dumps(found))),
+            mock.patch.dict(migrate.NEST, {'mounts': str(slots)}),
+            mock.patch.object(migrate.os.path, 'ismount', lambda path: Path(path).name == 'a1'),
+        ):
+            self.assertEqual(migrate.mounted_inside(drive), [str(drive / 'own'), str(slots / 'a1')])
+            # Slot images on another drive: the slots stay mounted.
+            (drive / 'nekoserver-nest').rmdir()
+            self.assertEqual(migrate.mounted_inside(drive), [str(drive / 'own')])
+
+    def test_a_drive_that_cannot_be_unmounted_starts_the_apps_again(self):
+        """Something still uses the drive at the switch: nothing is switched, and what the move
+        stopped starts again on the drive in place, with the reason said."""
+        with (
+            mock.patch.object(migrate, 'differences', return_value=[]),
+            mock.patch.object(migrate.os.path, 'ismount', lambda path: str(path) == '/mnt/nekoserver-media'),
+        ):
+            self.assertEqual(self.move(), 1)
+        self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
+        self.assertIn('/mnt/nekoserver-media could not be unmounted, so nothing was switched', self.said[-1])
+        self.assertIn('the apps run as before', self.said[-1])
+        self.assertNotIn('newbig-0001', self.fstab.read_text())
+        self.assertFalse(self.journal.exists())
+
     def test_a_move_cut_off_just_after_unmounting_the_old_drive_mounts_it_before_the_apps_start(self):
         """A move killed in its switch, with the old drive unmounted and something run again
         since: resume mounts the old drive before starting the apps, never leaving them on
