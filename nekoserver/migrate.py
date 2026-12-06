@@ -979,7 +979,7 @@ def mount_inside_again(mountpoint, inside):
             run(['mount', target], 120, check=False)
 
 
-def unmounted_and_switched(mountpoint, drive, old, new, fstab, out):
+def unmounted_and_switched(mountpoint, drive, old, new, fstab):
     """The old drive unmounted (what is mounted inside it first, see mounted_inside) and
     /etc/fstab naming the new one. Returns what was mounted inside, or raises when the
     folder can't be unmounted, with everything mounted again as it was."""
@@ -1050,7 +1050,7 @@ def switched(settings, config, drive, journal, staging, fstab, out):
     inside = []
     if not in_place:
         try:
-            inside = unmounted_and_switched(mountpoint, drive, old, new, fstab, out)
+            inside = unmounted_and_switched(mountpoint, drive, old, new, fstab)
         except RuntimeError as exc:
             # Nothing was switched: the apps start again on the drive in place.
             return stopped_safely(exc, DRIVES[drive][1], journal, staging, out)
