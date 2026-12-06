@@ -236,9 +236,13 @@ def holds_titles(root, folder):
 # ---- Setting it up (the step that connects the apps) ----------------------------------------
 
 
-def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=print, clock=None, sleep=None):
+def connect(
+    client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=print, clock=None, sleep=None, given=None
+):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
-    `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one)."""
+    `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one).
+    `given`: a TMDB key the person just gave on the dashboard, which replaces any key
+    the plugin has."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     if not wanted:
         return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
@@ -259,7 +263,7 @@ def connect(client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=
     key = prowlarr_key(root) if with_prowlarr else None
     sources = prowlarr_sources(key) if key else []
     # Asked only when no key is known: P2P Stream's own, then one the person gave Jellyfin.
-    tmdb = None if current.get('TmdbApiKey') else own_tmdb_key(client) or ask_tmdb_key(ask)
+    tmdb = given or (None if current.get('TmdbApiKey') else own_tmdb_key(client) or ask_tmdb_key(ask))
     wanted_now = wanted_settings(current, sources, key, tmdb)
     if wanted_now != current:
         client.call(settings_endpoint(), 'POST', wanted_now)
@@ -333,6 +337,19 @@ def refresh_sources(config, log=print, factory=None):
             client.close()
 
 
+# One read-only TMDB request that answers 401 for a key TMDB does not know.
+TMDB_CHECK = 'https://api.themoviedb.org/3/configuration?api_key='
+
+
+def tmdb_refuses(key, send=None):
+    """TMDB answers that it does not know the key. A key that could not be checked (no
+    internet, TMDB busy) is not refused: it is given, and streaming says later if it fails."""
+    import outside_request
+
+    happened, status = (send or outside_request.send)(TMDB_CHECK + urllib.parse.quote(key, safe=''))
+    return happened == outside_request.REFUSED and status == 401
+
+
 def give_key(config, log=print, factory=None):
     """The TMDB key pasted on the dashboard (KEY_WAITING, else one left at KEY_OLD) given
     to P2P Stream, which is installed first when it is not; the key's files are removed
@@ -353,7 +370,13 @@ def give_key(config, log=print, factory=None):
         client = signed_in(config, factory)
         if client is None:
             raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
-        rows = connect(client, root, True, ask=lambda *_: key, log=log)
+        if tmdb_refuses(key):
+            log(
+                'TMDB did not accept that key, so it was not saved: copy it again from themoviedb.org '
+                '(Settings, API, "API Key") and paste it on the dashboard'
+            )
+            return 1
+        rows = connect(client, root, True, log=log, given=key)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
         log(f'Streaming in Jellyfin could not take the key yet ({exc})')
         return 1

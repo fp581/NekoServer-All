@@ -274,6 +274,18 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
+// The time limits of the job's parts. Together they stay well within the 6 hours its
+// service may run (modules/maintenance.py), so systemd never stops a package tool
+// part-way through an install, which would leave half-installed packages behind.
+/// The longest wait for another job's lock; after it the updates wait for the next night.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// Seconds the package lists may take to refresh.
+const REFRESH_LIMIT: u64 = 30 * 60;
+/// Seconds one install command may take.
+const INSTALL_LIMIT: u64 = 4 * 3600;
+/// Seconds the job waits, holding its lock, for the restart it started to stop it.
+const RESTART_WAIT: u64 = 10 * 60;
+
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
@@ -288,9 +300,15 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
-    let _lock = crate::maintenance::job_lock(&data)?;
+    let _lock = crate::maintenance::job_lock_within(&data, LOCK_WAIT)?;
     common::stage("");
-    backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+    // The night that started this may have ended while another job held the lock.
+    if !crate::maintenance::night(&cfg) {
+        println!("System updates: the night ended while another job was at work, so they wait for the next night");
+        return Ok(());
+    }
+    let restarting = std::cell::Cell::new(false);
+    let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
         crate::maintenance::no_upgrade()?;
         let Some((family, rolling)) = family(&os) else {
             println!(
@@ -304,15 +322,17 @@ pub fn run(a: &Args) -> Result<()> {
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
         };
+        let mut not_fetched = None;
         if !refresh.is_empty() {
             common::stage("refreshing the package lists");
-            let (code, said) = common::command(refresh, 1800)?;
+            let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
             if code != 0 {
                 return Err(Error::new(&format!(
                     "The package lists could not be refreshed: {}",
                     last_line(&said)
                 )));
             }
+            not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
         }
         let security = if family == "debian" && kind == Kind::Security {
             let simulation = security_simulation();
@@ -324,7 +344,7 @@ pub fn run(a: &Args) -> Result<()> {
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
-                println!("System updates: {why}");
+                println!("System updates: {}", known_skip(why, not_fetched)?);
                 return Ok(backup::Outcome { partial: None });
             }
             Plan::Run(commands) => commands,
@@ -336,21 +356,39 @@ pub fn run(a: &Args) -> Result<()> {
             common::stage("taking a snapshot of the system disk");
             println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
         }
+        let mut tool_asks_restart = false;
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            let (code, said) = common::command(&argv, 4 * 3600)?;
-            if code != 0 {
-                return Err(Error::new(&format!(
-                    "{} stopped: {}",
-                    argv[0],
-                    last_line(&said)
-                )));
+            let started = std::time::Instant::now();
+            let mut again = true;
+            loop {
+                // A second run shares the first one's time limit.
+                let left = INSTALL_LIMIT
+                    .saturating_sub(started.elapsed().as_secs())
+                    .max(60);
+                let (code, said) = common::command(&argv, left)?;
+                match ended(argv[0], code) {
+                    Ended::Done => break,
+                    Ended::NeedsRestart => {
+                        tool_asks_restart = true;
+                        break;
+                    }
+                    Ended::RunAgain if again => again = false,
+                    Ended::RunAgain | Ended::Failed => {
+                        return Err(Error::new(&format!(
+                            "{} stopped: {}",
+                            argv[0],
+                            last_line(&said)
+                        )))
+                    }
+                }
             }
         }
-        // The System tab's own rules: on Fedora and RHEL dnf keeps the running kernel
-        // installed beside the new one, so its check (or a newer kernel) says it.
-        let restart = crate::system_check::restart_required(&os);
+        // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
+        // write no flag file, so a new kernel there is found by comparing kernels or by
+        // asking dnf or zypper.
+        let restart = tool_asks_restart || crate::system_check::restart_required(family);
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
@@ -371,7 +409,10 @@ pub fn run(a: &Args) -> Result<()> {
                 );
                 let scheduled = restart_scheduled(code, &said);
                 match &scheduled {
-                    Ok(()) => println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)"),
+                    Ok(()) => {
+                        restarting.set(true);
+                        println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)");
+                    }
                     Err(why) => println!("System updates: installed; {why}"),
                 }
                 scheduled
@@ -399,7 +440,57 @@ pub fn run(a: &Args) -> Result<()> {
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
-    })
+    });
+    if restarting.get() {
+        // The restart is a minute away. This job keeps the backups' lock until the restart
+        // stops it, so a backup waiting behind the updates starts after the restart, never
+        // in the minute before it.
+        std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT));
+    }
+    result
+}
+
+/// The first package list `apt-get update` could not download, from what it said: it
+/// still ends with 0 then ("W: Failed to fetch ...", and an "Err:" line for the list),
+/// keeping the old list.
+pub(crate) fn fetch_failure(said: &str) -> Option<String> {
+    let lines = || said.lines().map(str::trim);
+    lines()
+        .find(|line| {
+            line.starts_with("W: Failed to fetch") || line.starts_with("E: Failed to fetch")
+        })
+        .or_else(|| lines().find(|line| line.starts_with("Err:")))
+        .map(str::to_string)
+}
+
+/// Why nothing is installed, said only when it is known: "No security updates are
+/// waiting" read from package lists that could not be downloaded (`not_fetched`) is not.
+fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
+    match not_fetched {
+        Some(failed) => Err(Error::new(&format!(
+            "The package lists could not be refreshed, so the updates waiting are not known: {failed}"
+        ))),
+        None => Ok(why),
+    }
+}
+
+/// How a package tool's run ended, by its exit code.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Done,
+    /// Installed, and the computer needs a restart (zypper's 102).
+    NeedsRestart,
+    /// zypper updated itself first and asks for the same command once more (103).
+    RunAgain,
+    Failed,
+}
+fn ended(tool: &str, code: i32) -> Ended {
+    match (tool, code) {
+        (_, 0) => Ended::Done,
+        ("zypper", 102) => Ended::NeedsRestart,
+        ("zypper", 103) => Ended::RunAgain,
+        _ => Ended::Failed,
+    }
 }
 
 /// Whether `shutdown -r +1` scheduled the restart: Ok, or why not, in words.
@@ -637,6 +728,112 @@ mod tests {
     }
 
     #[test]
+    fn the_night_is_checked_again_after_the_wait_and_before_the_restart() {
+        // The night that started the job was checked hours before: the wait for another
+        // job's lock and the install can run into the morning.
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn run(").unwrap()..];
+        let lock = body.find("job_lock_within(&data, LOCK_WAIT)?").unwrap();
+        let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
+        let install = body.find("installing the system updates").unwrap();
+        assert!(lock < first && first < install);
+        let restart = body.find("\"shutdown\",").unwrap();
+        let guard = body
+            .find("let after = after_updates(restart, crate::maintenance::night(&cfg));")
+            .unwrap();
+        assert!(install < guard && guard < restart);
+        assert!(body[guard..restart].contains("After::Restart => {"));
+    }
+    #[test]
+    fn the_restart_comes_while_the_backups_lock_is_still_held() {
+        // A backup waiting behind the updates must not start in the minute before the
+        // restart: after the report, the job keeps the lock until the restart stops it.
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn run(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let lock = body.find("let _lock = ").unwrap();
+        let report = body.find("let result = backup::execute_with(").unwrap();
+        let scheduled = body.find("restarting.set(true);").unwrap();
+        let reported = body.find("\n    });\n").unwrap();
+        let wait = body
+            .find("std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT))")
+            .unwrap();
+        assert!(lock < report && report < scheduled && scheduled < reported && reported < wait);
+        assert!(body[reported..wait].contains("if restarting.get() {"));
+        // The wait outlasts the minute before the restart.
+        assert!(body.contains("\"+1\"") && RESTART_WAIT > 60);
+        assert!(body.trim_end().ends_with("result"));
+    }
+    #[test]
+    fn the_job_fits_within_its_service_time_limit() {
+        // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
+        // (10 minutes), one install, the minute of checks and the wait for the restart,
+        // against the unit's limit.
+        let unit = include_str!("../../modules/maintenance.py");
+        let at = unit.find("'nekoserver-system-update@.service'").unwrap();
+        assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
+        let longest =
+            LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60 + RESTART_WAIT;
+        assert!(longest < 6 * 3600, "{longest} seconds");
+    }
+    #[test]
+    fn a_kernel_security_update_is_found_on_the_weekly_night() {
+        assert!(security_simulation().contains(&"--with-new-pkgs".to_string()));
+        // What the simulation lists for a kernel security update with its new package.
+        let said = "Inst linux-image-6.1.0-31-amd64 (6.1.128-1 Debian-Security:12/stable-security [amd64])\n\
+            Inst linux-image-amd64 [6.1.124-1] (6.1.128-1 Debian-Security:12/stable-security [amd64])\n\
+            Conf linux-image-amd64 (6.1.128-1 Debian-Security:12/stable-security [amd64])\n";
+        let found = security_packages(said);
+        assert!(
+            found.contains(&"linux-image-amd64".to_string()),
+            "{found:?}"
+        );
+    }
+    #[test]
+    fn lists_that_could_not_be_downloaded_are_never_nothing_waiting() {
+        // apt-get update ends with 0 when a list could not be downloaded.
+        let said = "Hit:1 http://deb.debian.org/debian bookworm InRelease\n\
+            Err:2 http://security.debian.org/debian-security bookworm-security InRelease\n  \
+            Temporary failure resolving 'security.debian.org'\n\
+            Reading package lists...\n\
+            W: Failed to fetch http://security.debian.org/debian-security/dists/bookworm-security/InRelease  Temporary failure resolving 'security.debian.org'\n\
+            W: Some index files failed to download. They have been ignored, or old ones used instead.\n";
+        let failed = fetch_failure(said).unwrap();
+        assert!(
+            failed.starts_with("W: Failed to fetch http://security.debian.org"),
+            "{failed}"
+        );
+        // Only the list on standard output (the warnings are on the error output).
+        let out = said.lines().take(3).collect::<Vec<_>>().join("\n");
+        assert!(fetch_failure(&out).unwrap().starts_with("Err:2"));
+        let why = match plan("debian", false, Kind::Security, &[], false) {
+            Plan::Skip(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let said = known_skip(why.clone(), Some(failed))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("could not be refreshed"), "{said}");
+        // Every list downloaded: nothing waiting is said.
+        assert_eq!(
+            fetch_failure(
+                "Hit:1 http://deb.debian.org/debian bookworm InRelease\nReading package lists...\n"
+            ),
+            None
+        );
+        assert_eq!(known_skip(why.clone(), None).unwrap(), why);
+    }
+    #[test]
+    fn zyppers_restart_and_run_again_answers_are_not_failures() {
+        assert_eq!(ended("zypper", 102), Ended::NeedsRestart);
+        assert_eq!(ended("zypper", 103), Ended::RunAgain);
+        assert_eq!(ended("zypper", 0), Ended::Done);
+        assert_eq!(ended("zypper", 104), Ended::Failed);
+        // Other tools have no such codes.
+        assert_eq!(ended("apt-get", 102), Ended::Failed);
+        assert_eq!(ended("dnf", 0), Ended::Done);
+    }
+    #[test]
     fn apps_not_running_again_are_named() {
         let before = words(&["jellyfin", "immich_server", "neko-navidrome"]);
         let after = words(&["immich_server", "neko-navidrome"]);
@@ -653,7 +850,7 @@ mod tests {
         let source = include_str!("system_update.rs");
         let run =
             &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
-        let looked = run.find("crate::maintenance::night(&cfg)").unwrap();
+        let looked = run.rfind("crate::maintenance::night(&cfg)").unwrap();
         assert!(looked > run.find("installing the system updates").unwrap());
         assert!(looked < run.find("\"shutdown\"").unwrap());
     }
@@ -721,10 +918,14 @@ mod tests {
 
     #[test]
     fn the_restart_is_decided_by_the_system_tabs_rules() {
+        // Fedora, RHEL and openSUSE keep the running kernel's modules and write no flag
+        // file: the System tab's checks (dnf or zypper, or the kernels compared) are used.
         let source = include_str!("system_update.rs");
         let run =
             &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
-        assert!(run.contains("crate::system_check::restart_required(&os)"));
+        assert!(run.contains(
+            "let restart = tool_asks_restart || crate::system_check::restart_required(family);"
+        ));
         assert!(!run.contains("/usr/lib/modules"), "no rules of its own");
     }
 

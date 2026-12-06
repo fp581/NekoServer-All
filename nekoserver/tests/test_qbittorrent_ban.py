@@ -98,7 +98,7 @@ class BannedDownloadClientTests(unittest.TestCase):
         self.root = tmp.name
         self.stored = {'username': 'neko_new', 'password': 'new-' + 'x' * 12, 'state': 'verified'}
 
-    def connected(self, rig, apps=('sonarr', 'radarr'), pass_on=False):
+    def connected(self, rig, apps=('sonarr', 'radarr'), pass_on=False, apply=True):
         said = []
         with (
             mock.patch.object(self.connect, 'request', rig.request),
@@ -114,7 +114,7 @@ class BannedDownloadClientTests(unittest.TestCase):
                 if pass_on:
                     self.connect.pass_on_login(self.root, apps)
                 else:
-                    self.connect.configure_download_clients(self.root, True, apps)
+                    self.connect.configure_download_clients(self.root, apply, apps)
                 error = None
             except RuntimeError as exc:
                 error = str(exc)
@@ -137,6 +137,14 @@ class BannedDownloadClientTests(unittest.TestCase):
         self.assertIn('sonarr: its download client signs in to qBittorrent with the current login', said)
         self.assertIn('radarr: its download client signs in to qBittorrent with the current login', said)
         self.assertNotIn('Settings, Download Clients', said)
+
+    def test_a_preview_saves_no_login_and_restarts_nothing(self):
+        rig = Rig()
+        said, error = self.connected(rig, apply=False)
+        self.assertIsNone(error)
+        self.assertEqual(rig.puts(), [])
+        self.assertEqual(rig.restarts, [])
+        self.assertIn('sonarr: its download client does not sign in to qBittorrent; setup would save', said)
 
     def test_the_command_for_a_changed_login_does_the_same(self):
         rig = Rig()

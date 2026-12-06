@@ -166,7 +166,7 @@ pub fn tick(place: &Place) -> Result<()> {
     // Not while a restore is at work: setup's restore puts the snapshot's folders in the
     // settings before it has finished, and a backup of half-restored folders would be
     // saved as the newest restore point (and called "Backed up").
-    if read(&place.client_file("restore.json"))["state"] == "running" {
+    if restore_at_work(place) {
         return Ok(());
     }
     let status = cut_off(read(&place.client_file("status.json")), super::now());
@@ -176,6 +176,37 @@ pub fn tick(place: &Place) -> Result<()> {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
     }
+}
+
+/// What a job's "running" mark says once the job was cut off.
+pub const CUT_OFF: &str =
+    "This stopped before it finished (the server may have restarted). Try again.";
+
+/// Whether a restore is at work: its mark says "running" and its job holds the restore's
+/// lock, or the mark is younger than a minute (its job may be starting). A mark left by
+/// a restore cut off (a power cut, a restart, the job killed) is written "failed", so the
+/// scheduled backups go on.
+fn restore_at_work(place: &Place) -> bool {
+    let file = place.client_file("restore.json");
+    let mut mark = read(&file);
+    if mark["state"] != "running" {
+        return false;
+    }
+    let since = mark["at"]
+        .as_u64()
+        .or(mark["started_at"].as_u64())
+        .unwrap_or(0);
+    if super::now().saturating_sub(since) < 60 {
+        return true;
+    }
+    // Held while the mark is rewritten, so a restore cannot start meanwhile.
+    let Ok(_free) = common::lock(&place.client_file("restore.lock")) else {
+        return true;
+    };
+    mark["state"] = json!("failed");
+    mark["message"] = json!(CUT_OFF);
+    let _ = write(&file, &mark);
+    false
 }
 
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
@@ -899,6 +930,11 @@ pub fn restore(place: &Place) -> Result<()> {
                 "Restored into {}. Nothing was overwritten.",
                 done["target"].as_str().unwrap_or("")
             ));
+            if request["original"] == true {
+                if let Err(e) = back_up_restored(place, &request["paths"]) {
+                    println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
+                }
+            }
         }
         Err(e) => {
             state["state"] = json!("failed");
@@ -908,9 +944,50 @@ pub fn restore(place: &Place) -> Result<()> {
     write(&result_path, &state)
 }
 
+/// After a restore into the folders' own places worked, those folders are backed up to
+/// the nest from now on, when none are chosen yet (a new pairing has none). Done by the
+/// job itself, so it holds also when nobody waits for the restore (setup let go with
+/// Ctrl+C). Only after it worked: chosen before, a failed restore would leave the next
+/// backup to save the empty folders as the newest restore point.
+fn back_up_restored(place: &Place, paths: &Value) -> Result<()> {
+    let file = place.client_file("settings.json");
+    let mut settings = read(&file);
+    let restored: Vec<&str> = paths
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !folders(&settings).is_empty() || restored.is_empty() {
+        return Ok(());
+    }
+    settings["folders"] = json!(restored);
+    write(&file, &settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_restored_folders_are_backed_up_from_then_on() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restored-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let file = place.client_file("settings.json");
+        write(&file, &json!({"folders": [], "time": "02:00"})).unwrap();
+        back_up_restored(&place, &json!(["/srv/photos"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
+        assert_eq!(read(&file)["time"], "02:00");
+        // Folders chosen already are kept.
+        back_up_restored(&place, &json!(["/elsewhere"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
+        let source = include_str!("client.rs");
+        let body = &source[source.find("pub fn restore(").unwrap()..];
+        assert!(body.contains("back_up_restored(place, &request[\"paths\"])"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn today() -> (String, u32) {
         ("2026-11-30".to_string(), 3 * 60)
@@ -951,6 +1028,34 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_restore_cut_off_never_holds_the_backups_up() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restore-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let mark = place.client_file("restore.json");
+        let old = super::super::now() - 3600;
+        // Cut off an hour ago, its lock free: it is not at work, and is said as stopped.
+        write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        assert!(!restore_at_work(&place));
+        assert_eq!(read(&mark)["state"], "failed");
+        assert_eq!(read(&mark)["message"], CUT_OFF);
+        // Its job holds the lock: at work, however long it has run.
+        write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(restore_at_work(&place));
+        drop(held);
+        // Just written by the page: its job may be starting.
+        write(
+            &mark,
+            &json!({"state": "running", "at": super::super::now()}),
+        )
+        .unwrap();
+        assert!(restore_at_work(&place));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

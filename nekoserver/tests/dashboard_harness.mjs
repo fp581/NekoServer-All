@@ -91,7 +91,9 @@ const CALLS = new Set([
   'fanRows',
   'groupableOutputs',
   // Family Nest: the folder a file brought back goes into.
-  'withoutTrailingSlashes'
+  'withoutTrailingSlashes',
+  // The Updates page's System tab: which system updates NekoServer installs by itself.
+  'systemUpdatesNote'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */

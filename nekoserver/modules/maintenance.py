@@ -230,10 +230,12 @@ def definitions(config, binary, guard):
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=4h\n'
         + f'ExecStart={binary} update-check --config {guard}\n',
         # The System tab's daily look at the Linux updates waiting and whether a restart
-        # is needed: read-only, it never installs or refreshes a package.
+        # is needed: it refreshes the package lists only, and never installs a package.
+        # The system's usual file mode (UMask 0022), so the lists it refreshes stay
+        # readable to the package tools run by a person; its own answer is written private.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + shared
-        + ONESHOT_HALF_HOUR
+        + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         + f'ExecStart={binary} system-check --config {guard}\n',
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
         f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',

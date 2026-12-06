@@ -584,7 +584,9 @@ def units(data, code, config, port, interval, public=None, control=False):
         # AF_NETLINK: `ip` lists this PC's addresses, so a home-network address the router
         # took away is said on the page (collect.rs home_network) instead of "unknown".
         # Without CAP_NET_ADMIN that socket can only read: no link or address is changed.
-        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\n'
+        # AF_INET, to the computer's own loopback only: the VPN card's outside address is
+        # read from gluetun's control server on 127.0.0.1 (download_vpn.rs outside_address).
+        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
         + SERVICE_SANDBOX
         # Only what its readings need: the drives' SMART health (smartctl: raw commands to
         # a disk, and NVMe's admin commands), Btrfs's error counts (an admin call), and
@@ -838,6 +840,15 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
+    # The weekly update night's day: "Install at the next update night" names it
+    # (control.rs update_night). Which system updates the nights install by themselves:
+    # the Updates page's System tab says so (system_update.rs wanted).
+    maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
+    clean['maintenance'] = {
+        'update_day': maintenance.get('update_day', 'Wed'),
+        'security_updates': maintenance.get('security_updates', True),
+        'system_updates_monthly': maintenance.get('system_updates_monthly', True),
+    }
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}
@@ -1119,6 +1130,38 @@ def check_openrgb_private(log):
     return False
 
 
+def make_control_folders(data, cards=False, nest=False):
+    """The folders on the SSD the control service writes to, made before it starts: the
+    version chosen with "Install at the next update night", the backup cards' set and the
+    Family Nest page's requests and settings. systemd leaves out of ReadWritePaths a folder
+    that is not there when the service starts, and the service can't write there until it
+    starts again, so each is made first (the daily update check, the Backup cards page and
+    the Family Nest step would make them only later)."""
+    names = ['backups', UPDATES_FOLDER] + [
+        SHARED[part]['folder'] for part, on in (('cards', cards), ('nest', nest)) if on
+    ]
+    for name in names:
+        safe_path(Path(data) / name).mkdir(mode=0o700, exist_ok=True)
+
+
+def restart_control(log):
+    """The control service started again, when it runs, so that a folder made after it
+    started becomes one it may write to (ReadWritePaths). Returns whether it was; a server
+    whose dashboard is not set up yet has no control service to restart."""
+    if not (SYSTEMD_UNITS / CONTROL).exists():
+        return False
+    result = subprocess.run(
+        ['systemctl', 'try-restart', CONTROL], capture_output=True, text=True, timeout=CONTROL_WAIT, check=False
+    )
+    if result.returncode:
+        log(
+            f'The dashboard\'s control service could not be restarted ({(result.stderr or "").strip()[:200]}). '
+            f'Until it is, it can\'t write to the new folder. Run:  sudo systemctl restart {CONTROL}'
+        )
+        return False
+    return True
+
+
 def start_control(started, log):
     """Stop the control service and lighting together, then start them in order:
     OpenRGB (it creates its private network), the socket that leads to it, then the
@@ -1232,13 +1275,7 @@ def run(ctx):
 
     atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons()))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
-    # The control service may write here (the version chosen with "Install at the next
-    # update night"); systemd leaves out of ReadWritePaths a folder that is not there when
-    # the service starts, so it is made first, as the daily update check would make it.
-    for folder in ('backups', UPDATES_FOLDER):
-        safe_path(data / folder).mkdir(mode=0o700, exist_ok=True)
-    if cards:
-        safe_path(data / SHARED['cards']['folder']).mkdir(mode=0o700, exist_ok=True)  # the backup cards' set
+    make_control_folders(data, cards, nest)
     start_services(definitions, code, True, ctx.log, fans=control)
     if not answers(port):
         raise RuntimeError(

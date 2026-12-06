@@ -1704,10 +1704,11 @@ impl Probe<'_> {
                 host,
             );
         }
+        let publisher = publishing_service(&load(self.file)?, self.name, self.service);
         let binding = compose(
             self.file,
             self.project,
-            &["port", self.service, &port.to_string()],
+            &["port", publisher, &port.to_string()],
         )?;
         let published = binding
             .trim()
@@ -1823,6 +1824,15 @@ fn health(
             }
         }
         thread::sleep(Duration::from_secs(5));
+    }
+}
+/// The Compose service that publishes the app's page: the VPN container for qBittorrent
+/// in the VPN's network (it publishes nothing itself), otherwise the app's own service.
+fn publishing_service<'a>(model: &Value, name: &str, service: &'a str) -> &'a str {
+    if behind_vpn(name, service, &model["services"][service]) {
+        vpn("service")
+    } else {
+        service
     }
 }
 /// The Compose service that is app `name` itself (Immich's server, beside its database).
@@ -2354,8 +2364,13 @@ fn put_back_all(
     Ok(())
 }
 fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
+    resume_unwell(cfgpath, cfg).map(|_| ())
+}
+/// `resume`, saying which app a cut-off or failed monthly check left not healthy: its
+/// record is closed all the same (nothing was installed), but the run is no success.
+fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
     if !Path::new(*JOURNAL).exists() {
-        return Ok(());
+        return Ok(None);
     }
     private(Path::new(*JOURNAL))?;
     let mut journal = load(Path::new(*JOURNAL))?;
@@ -2367,7 +2382,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
     tidy_restore_test(&journal, &snapshot);
     let phase = string(&journal, "phase")?.to_string();
     if phase == "committed" {
-        return resume_committed(cfg, &journal, &snapshot);
+        return resume_committed(cfg, &journal, &snapshot).map(|_| None);
     }
     // The monthly check installs nothing: its apps' data is as the snapshot has it, apart
     // from what they wrote since they started again. Putting the snapshot back would lose
@@ -2383,6 +2398,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         // restart an app it was asked to stop). Each stop finishes first.
         stop_every_app(&journal, &snapshot)?;
     }
+    let mut unwell = None;
     if let Err(e) = start_old_apps(cfg, &journal, &snapshot, &phase) {
         if !audit {
             return Err(e);
@@ -2390,6 +2406,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         // Nothing was installed, so an app slow to be healthy is no reason to hold every
         // backup, update and setup back: said, and the record closed.
         println!("Monthly check: every app was started again, but {e}. Nothing was changed by the check; look at that app on the dashboard");
+        unwell = Some(e.to_string());
     }
     if phase != "snapshot" && phase != "backed_up" {
         remove_spent_stages(cfg, &journal, &snapshot)?;
@@ -2398,7 +2415,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
     fs::File::open(Path::new(*JOURNAL).parent().unwrap())?.sync_all()?;
     scrub_all(Path::new(string(cfg, "media_mount")?));
     clear_work(Path::new(string(cfg, "data_mount")?));
-    Ok(())
+    Ok(unwell)
 }
 /// An update cut off while it was `phase` ("updating" or "restoring") undone: every app
 /// stopped, its old data put back from the snapshot, its old settings written again.
@@ -4712,15 +4729,17 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         )
         .map(|_| ())
     };
-    if let Err(e) = resume(&cfgpath, &cfg) {
-        return if recover { Err(e) } else { reported(e) };
-    }
+    let unwell = match resume_unwell(&cfgpath, &cfg) {
+        Ok(unwell) => unwell,
+        Err(e) => return if recover { Err(e) } else { reported(e) },
+    };
     if recover {
         for job in ["maintenance", "updates"] {
             finish_report(
                 &data.join(format!("reports/jobs/{job}.json")),
                 installed,
                 cut_in.as_deref(),
+                unwell.as_deref(),
             )?;
         }
         return Ok(());
@@ -4755,9 +4774,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         let phase = load(Path::new(*JOURNAL))
             .ok()
             .and_then(|j| j["phase"].as_str().map(str::to_string));
-        if let Err(e) = resume(&cfgpath, &cfg) {
-            return Err(Error::new(&format!("{failure}; then: {e}")));
-        }
+        let unwell = match resume_unwell(&cfgpath, &cfg) {
+            Ok(unwell) => unwell,
+            Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
+        };
         tidy_after_failure(&cfg);
         if installed {
             // The update was installed and its apps are now open again: a success.
@@ -4779,7 +4799,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
             });
         }
-        undone.set(rolled_back(phase.as_deref()));
+        let (failure, was_undone) = failed_run(failure, phase.as_deref(), unwell);
+        undone.set(was_undone);
         Err(failure)
     });
     if result.is_err() && undone.get() {
@@ -4856,11 +4877,11 @@ fn both_locks<U, R>(
 /// The backups' shared lock, as the monthly run takes it: setup holding it for half an
 /// hour postpones the job (it is not a failure, and it runs at its next time).
 pub(crate) fn job_lock(data: &Path) -> Result<fs::File> {
-    common::nightly_lock_wait(
-        &data.join("installer/recovery.lock"),
-        Duration::from_secs(3 * 3600),
-        SETUP_WAIT,
-    )
+    job_lock_within(data, Duration::from_secs(3 * 3600))
+}
+/// `job_lock`, waited for at most `max`.
+pub(crate) fn job_lock_within(data: &Path, max: Duration) -> Result<fs::File> {
+    common::nightly_lock_wait(&data.join("installer/recovery.lock"), max, SETUP_WAIT)
 }
 const UNFINISHED_UPDATE: &str = "An update is not finished yet, so nothing else is looked at or installed; it is finished by: sudo systemctl start nekoserver-maintenance-resume.service";
 /// A NekoServer upgrade at work or cut off (upgrade.py keeps this record): no app update,
@@ -4893,9 +4914,31 @@ fn images_here(model: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// What `account-setup.py signin` answered, by its exit code.
+#[derive(Debug, PartialEq)]
+enum Signin {
+    Yes,
+    Refused,
+    /// The app is not running, gave no answer in time, or said "not ready" while it
+    /// restarts: that says nothing about its login, so it is asked again.
+    NotChecked,
+    /// No saved login to try, or the tool could not run.
+    Unknown,
+}
+fn signin_answer(code: i32) -> Signin {
+    match code {
+        0 => Signin::Yes,
+        1 => Signin::Refused,
+        4 => Signin::NotChecked,
+        _ => Signin::Unknown,
+    }
+}
+/// How many times an app that could not be checked is asked, a minute apart.
+const SIGNIN_TRIES: u32 = 3;
 /// Whether `app` takes its saved login (account-setup.py signin, of this release): Some
-/// answer, or None when there is no saved login to try (accounts off, or none for it)
-/// or the tool is not there. Read-only: nothing is made or changed in the app.
+/// answer, or None when there is no saved login to try (accounts off, or none for it),
+/// the tool is not there, or the app could not be checked on any try. Read-only:
+/// nothing is made or changed in the app.
 fn signs_in(data: &Path, app: &str) -> Option<bool> {
     let release = data.join(format!("installer/releases/v{VERSION}"));
     let tool = release.join("account-setup.py");
@@ -4903,33 +4946,40 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
     if !tool.is_file() || !settings.is_file() {
         return None;
     }
-    let (code, said) = common::probe(
-        &[
-            "python3",
-            // No environment or user packages; the tool's own folder holds its modules.
-            "-Es",
-            &tool.to_string_lossy(),
-            "signin",
-            app,
-            "--config",
-            &settings.to_string_lossy(),
-        ],
-        300,
-    );
-    match code {
-        0 => Some(true),
-        1 => {
-            println!(
-                "{app}: {}",
-                said.trim()
-                    .lines()
-                    .last()
-                    .unwrap_or("the saved login was refused")
-            );
-            Some(false)
+    for attempt in 1..=SIGNIN_TRIES {
+        let (code, said) = common::probe(
+            &[
+                "python3",
+                // No environment or user packages; the tool's own folder holds its modules.
+                "-Es",
+                &tool.to_string_lossy(),
+                "signin",
+                app,
+                "--config",
+                &settings.to_string_lossy(),
+            ],
+            300,
+        );
+        let last = said.trim().lines().last().unwrap_or("").to_string();
+        match signin_answer(code) {
+            Signin::Yes => return Some(true),
+            Signin::Refused => {
+                let why = if last.is_empty() {
+                    "the saved login was refused"
+                } else {
+                    &last
+                };
+                println!("{app}: {why}");
+                return Some(false);
+            }
+            Signin::NotChecked if attempt < SIGNIN_TRIES => {
+                println!("{app}: {last}; asking again in a minute");
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            Signin::NotChecked | Signin::Unknown => return None,
         }
-        _ => None,
     }
+    None
 }
 /// After an update: the app took its saved login before it, so it must take it now.
 fn signed_in_again(data: &Path, app: &str) -> Result<()> {
@@ -5377,23 +5427,42 @@ pub fn update_apps(a: &Args) -> Result<()> {
     private(&cfgpath)?;
     let cfg = load(&cfgpath)?;
     let data = common::mount_path(string(&cfg, "data_mount")?)?;
-    mounts(&cfgpath, &cfg, false)?;
-    // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
-    // exactly the version you chose there, whatever the time, through the same steps.
-    let only = update_now_target(&a.value("app", ""), &names(&cfg)?)?;
-    // Both the USB drive's lock and the backups' one, never one held while waiting for
-    // the other (see both_locks): a weekly copy takes them in one order, the monthly run
-    // in the other.
-    common::stage("waiting for a weekly USB copy or another job at work to finish");
-    let (_usb, _lock) = both_locks(
-        &data,
-        backup::hold_usb,
-        || common::lock(&data.join("installer/recovery.lock")),
-        || job_lock(&data),
-    )?;
-    common::stage("");
-    // Anything a cut-off run left is finished first (or undone).
-    resume(&cfgpath, &cfg)?;
+    // "Update now" that fails before its run opens the report is still reported: the
+    // Updates page would otherwise keep showing the last result. (The update night's
+    // own service says so.)
+    let update_now = !a.value("app", "").is_empty();
+    let reported = |why: Error| -> Result<()> {
+        if !update_now {
+            return Err(why);
+        }
+        backup::execute_with(Some(&data), "updates", &cfgpath, || {
+            Err::<backup::Outcome, _>(why)
+        })
+    };
+    let ready = (|| {
+        mounts(&cfgpath, &cfg, false)?;
+        // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
+        // exactly the version you chose there, whatever the time, through the same steps.
+        let only = update_now_target(&a.value("app", ""), &names(&cfg)?)?;
+        // Both the USB drive's lock and the backups' one, never one held while waiting
+        // for the other (see both_locks): a weekly copy takes them in one order, the
+        // monthly run in the other.
+        common::stage("waiting for a weekly USB copy or another job at work to finish");
+        let locks = both_locks(
+            &data,
+            backup::hold_usb,
+            || common::lock(&data.join("installer/recovery.lock")),
+            || job_lock(&data),
+        )?;
+        common::stage("");
+        // Anything a cut-off run left is finished first (or undone).
+        resume(&cfgpath, &cfg)?;
+        Ok((only, locks))
+    })();
+    let (only, (_usb, _lock)) = match ready {
+        Ok(ready) => ready,
+        Err(e) => return reported(e),
+    };
     if only.is_none() && !night(&cfg) {
         return Err(Error::new(
             "App updates run only within the configured night window",
@@ -5522,11 +5591,16 @@ fn install_due(
                 ..c
             },
             Ok(None) => {
-                println!("{app}: setup changed it since the new version was found; the next check looks again");
+                let said = format!("{app}: setup changed it since the new version was found; the next check looks again");
+                println!("{said}");
                 let _held = crate::updates::hold(data)?;
                 let mut left = crate::updates::pending(data);
                 crate::updates::forget(data, &mut left, &app)?;
                 crate::updates::save_pending(data, &left)?;
+                // Update now installed nothing: not a success.
+                if only.is_some() {
+                    failed.push(said);
+                }
                 continue;
             }
             Err(e) => {
@@ -5595,7 +5669,13 @@ fn install_due(
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
 /// installed (it stands), else a failure saying when it was cut off.
-fn finish_report(report: &Path, installed: bool, cut_in: Option<&str>) -> Result<()> {
+/// `unwell`: what an app that did not come back healthy said.
+fn finish_report(
+    report: &Path,
+    installed: bool,
+    cut_in: Option<&str>,
+    unwell: Option<&str>,
+) -> Result<()> {
     if !report.exists() {
         return Ok(());
     }
@@ -5609,8 +5689,13 @@ fn finish_report(report: &Path, installed: bool, cut_in: Option<&str>) -> Result
     if installed {
         value["last_success"] = json!(now);
     } else {
-        value["reason"] = json!(cut_off_reason(cut_in));
-        if rolled_back(cut_in) {
+        let (reason, undone) = failed_run(
+            Error::new(&cut_off_reason(cut_in)),
+            cut_in,
+            unwell.map(str::to_string),
+        );
+        value["reason"] = json!(reason.to_string());
+        if undone {
             value["rolled_back"] = json!(true);
         }
     }
@@ -5626,6 +5711,15 @@ fn retries_made(report: &Value) -> u64 {
         report["retries"].as_u64().unwrap_or(0)
     } else {
         0
+    }
+}
+/// A failed monthly run once its apps were started again (`unwell`: what an app that did
+/// not come back healthy said): the failure to report, and whether the run was undone
+/// with every app working again (the report's "rolled_back").
+fn failed_run(failure: Error, phase: Option<&str>, unwell: Option<String>) -> (Error, bool) {
+    match unwell {
+        Some(unwell) => (Error::new(&format!("{failure}; then: {unwell}")), false),
+        None => (failure, rolled_back(phase)),
     }
 }
 /// Whether a failed run undid an update: its journal had got as far as installing it
@@ -6589,6 +6683,20 @@ pub(crate) mod tests {
             .ends_with("if !audit && !in_window() {\n        return Err(Error::new("));
     }
     #[test]
+    fn update_now_that_cannot_start_writes_its_report() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("pub fn update_apps(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        // Every step before the run's own report goes through `reported`, which writes a
+        // failed report for Update now.
+        let early = &body[body.find("let ready = (|| {").unwrap()..body.find("})();").unwrap()];
+        for step in ["mounts(", "update_now_target(", "both_locks(", "resume("] {
+            assert!(early.contains(step), "{step}");
+        }
+        assert!(body.contains("Err(e) => return reported(e),"));
+        assert!(body.contains("backup::execute_with(Some(&data), \"updates\", &cfgpath, || {\n            Err::<backup::Outcome, _>(why)"));
+    }
+    #[test]
     fn an_update_takes_the_usb_lock_before_the_backups_lock() {
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("pub fn update_apps(").unwrap()..];
@@ -6787,6 +6895,16 @@ pub(crate) mod tests {
         assert!(room.contains("&& audit {\n            have = make_room("));
     }
     #[test]
+    fn an_app_that_could_not_be_checked_has_not_refused_its_login() {
+        // account-setup.py signin's exit codes: a slow or restarting app (4) is asked
+        // again, never taken for a refused login, which would undo a good update.
+        assert_eq!(signin_answer(0), Signin::Yes);
+        assert_eq!(signin_answer(1), Signin::Refused);
+        assert_eq!(signin_answer(4), Signin::NotChecked);
+        assert_eq!(signin_answer(3), Signin::Unknown);
+        assert_eq!(signin_answer(-1), Signin::Unknown);
+    }
+    #[test]
     fn the_next_night_retry_is_kept_across_a_restart() {
         // A timer file of its own, switched on (enabled): a restart before the next night
         // keeps it.
@@ -6871,7 +6989,7 @@ pub(crate) mod tests {
         // Once the wait is over its stage is cleared, in both runs that wait.
         let source = include_str!("maintenance.rs");
         assert!(source.contains("backup::no_weekly_copy()?;\n        // Waited: a later failure is not said to be \"while waiting\" (deep check 314).\n        common::stage(\"\");"));
-        assert!(source.contains("|| job_lock(&data),\n    )?;\n    common::stage(\"\");"));
+        assert!(source.contains("|| job_lock(&data),\n        )?;\n        common::stage(\"\");"));
     }
     use std::os::unix::fs::DirBuilderExt;
     fn scratch(name: &str) -> PathBuf {
@@ -8177,6 +8295,40 @@ pub(crate) mod tests {
         assert!(update_now_target("jellyfin:../../x", &apps).is_err());
     }
     #[test]
+    fn update_now_that_installs_nothing_is_not_a_success() {
+        let root =
+            std::env::temp_dir().join(format!("neko-update-now-none-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("ssd");
+        fs::create_dir_all(data.join("compose/immich")).unwrap();
+        fs::write(data.join("compose/immich/.env"), "IMMICH_VERSION=v2.5.0\n").unwrap();
+        let sig = "0123abcd";
+        let folder = crate::updates::candidate_folder(&data, "immich", sig);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("candidate.json"),
+            json!({"format": "neko-update-candidate-v1", "app": "immich", "images": {}, "immich_release": "v3.0.1"}).to_string(),
+        )
+        .unwrap();
+        let found = json!({"format": "neko-pending-updates-v1",
+            "apps": {"immich": [{"sig": sig, "version": "v3.0.1", "first_seen": 1.0}]}});
+        crate::updates::save_pending(&data, &found).unwrap();
+        // The major's approval was taken back since the check: nothing is installed.
+        let cfg = json!({"media_mount": "/mnt/m", "maintenance": {}});
+        let undone = std::cell::Cell::new(false);
+        let said = install_due(
+            &root.join("config.json"),
+            &cfg,
+            &data,
+            &undone,
+            Some(("immich", sig)),
+        )
+        .expect_err("Update now that installed nothing must not pass")
+        .to_string();
+        assert!(said.contains("setup changed it"), "{said}");
+        let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
     fn a_cached_immich_major_needs_its_approval_still_when_installed() {
         let root = std::env::temp_dir().join(format!("neko-immich-revoke-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -9298,6 +9450,41 @@ pub(crate) mod tests {
             source.contains("note_failed_report(&cfgpath, &data, \"maintenance\", \"rolled_back\"")
         );
     }
+    /// The monthly check fails while its apps are started again, and one of them does
+    /// not come back healthy: the report must not say "rolled_back" (the page would read
+    /// "the update was undone, your apps work").
+    #[test]
+    fn a_monthly_check_that_leaves_an_app_unwell_is_not_undone() {
+        let (said, undone) = failed_run(
+            Error::new("immich was not ready after 5 minutes"),
+            Some("updating"),
+            Some("jellyfin was not ready after 5 minutes".into()),
+        );
+        assert!(!undone, "the report would say rolled_back");
+        assert_eq!(
+            said.to_string(),
+            "immich was not ready after 5 minutes; then: jellyfin was not ready after 5 minutes"
+        );
+        let (said, undone) = failed_run(Error::new("refused"), Some("updating"), None);
+        assert!(undone);
+        assert_eq!(said.to_string(), "refused");
+        // The same check cut off, finished at the next start.
+        let report = std::env::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
+        for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
+            fs::write(&report, r#"{"status":"running"}"#).unwrap();
+            finish_report(&report, false, Some("updating"), unwell).unwrap();
+            let saved = load(&report).unwrap();
+            assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
+            assert_eq!(
+                saved["reason"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("jellyfin was not ready"),
+                unwell.is_some()
+            );
+        }
+        let _ = fs::remove_file(&report);
+    }
     /// On an update night app A's update is undone, then app B's fails and
     /// putting B back fails too. The night's report must not say "rolled_back" (the page
     /// would read "undone, your apps work" while B is broken).
@@ -9830,6 +10017,28 @@ mod vpn_compose {
             json!([{"host_ip": "127.0.0.1", "target": 8080, "published": "8080"}]),
         );
         assert!(checked(&plain, "qbittorrent").is_ok());
+    }
+
+    #[test]
+    fn qbittorrent_behind_the_download_vpn_is_asked_at_the_vpns_port() {
+        let model = behind_vpn_model();
+        assert_eq!(
+            publishing_service(&model, "qbittorrent", "qbittorrent"),
+            "gluetun"
+        );
+        let mut plain = model.clone();
+        plain["services"]["qbittorrent"]
+            .as_object_mut()
+            .unwrap()
+            .remove("network_mode");
+        assert_eq!(
+            publishing_service(&plain, "qbittorrent", "qbittorrent"),
+            "qbittorrent"
+        );
+        assert_eq!(
+            publishing_service(&model, "immich", "immich-server"),
+            "immich-server"
+        );
     }
 
     #[test]

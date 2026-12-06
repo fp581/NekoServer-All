@@ -26,6 +26,7 @@ without the VPN, Prowlarr's proxy set or taken away, and what was done written d
 
 import argparse
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -355,7 +356,9 @@ def apply(config, log=print):
     with lock(config):
         try:
             media.redeploy(Step(config, log), 'qbittorrent', vpn)
-        except RuntimeError as exc:
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            # Docker taking longer than its time limit, or a file that could not be
+            # written, is said on the card too, never left as a crash with no report.
             report(config, False, f'qBittorrent could not be set up: {exc}')
             log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
             return 1

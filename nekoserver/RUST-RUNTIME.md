@@ -13,7 +13,7 @@ The installer and configuration modules remain Python. The dashboard browser UI 
 | preservation | Weekly original-photo archive and Immich database dump |
 | weekly | Scheduled mounted external add-only photo copy |
 | hdd-policy | Guarded media SATA standby setup at installation/boot |
-| system-check | Daily (`nekoserver-system-check.timer`), read-only: the Linux package updates waiting and whether a restart is needed, for the Updates page's System tab (`backups/updates/system.json`) |
+| system-check | Daily (`nekoserver-system-check.timer`), installs nothing: the Linux package updates waiting (after refreshing the package lists on Debian, Ubuntu and openSUSE) and whether a restart is needed, for the Updates page's System tab (`backups/updates/system.json`) |
 | home-address | Every five minutes (`nekoserver-home-address.timer`): whether the server's home-network address changed; only when a new one is still there a minute later does it start `home_address.py move`, which runs setup again (setup is Python) |
 | notify | Background ntfy notifications and durable deduplication/retry tracking |
 | app-snapshot | Nightly private media app state snapshots on the separate HDD |

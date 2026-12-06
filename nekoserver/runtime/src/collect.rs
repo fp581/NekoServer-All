@@ -1750,7 +1750,14 @@ impl JobSeen {
     fn verdict(&self, now: f64) -> (&str, Option<String>) {
         let status = job_status(&self.saved, self.undone);
         let state = overdue_state(status, self.stale);
-        let unrun = never_ran(&self.unit, status, self.undone, self.start.as_f64(), now);
+        let finished = num(&self.saved["finished_at"], 0.0, now + 60.0).as_f64();
+        let unrun = never_ran(
+            &self.unit,
+            status,
+            self.undone,
+            (self.start.as_f64(), finished),
+            now,
+        );
         let state = if unrun.is_some() { "fail" } else { state };
         let stopped = if ["fail", "running"].contains(&state) {
             None
@@ -1819,12 +1826,13 @@ fn job_status(saved: &Value, undone: bool) -> &str {
     }
 }
 /// Why a job that wrote no report of it failed: a worker that systemd could not even
-/// start writes no report, and its service says so.
+/// start writes no report, and its service says so. `started` and `finished`: when the
+/// run its report shows began and ended.
 fn never_ran(
     unit: &str,
     status: &str,
     undone: bool,
-    started: Option<f64>,
+    (started, finished): (Option<f64>, Option<f64>),
     now: f64,
 ) -> Option<String> {
     let (_, service) = probe(
@@ -1836,13 +1844,67 @@ fn never_ran(
         ],
         8,
     );
+    let elsewhere = || {
+        let patterns = runs_also_as(unit);
+        if patterns.is_empty() {
+            return String::new();
+        }
+        let mut argv = vec![
+            "systemctl",
+            "list-units",
+            "--plain",
+            "--no-legend",
+            "--state=active,activating,deactivating,reloading",
+        ];
+        argv.extend_from_slice(patterns);
+        probe(&argv, 8).1
+    };
     if status == "fail" || undone {
         None
-    } else if status == "running" && cut_off(&service, started, now) {
+    } else if status == "running"
+        && cut_off(&service, started, now)
+        && elsewhere().trim().is_empty()
+    {
         Some("Stopped part-way: the PC restarted or the job was stopped. The next run starts it again.".to_string())
     } else {
-        service_failure(unit, &service)
+        service_failure(unit, &service).or_else(|| failed_elsewhere(unit, finished, now))
     }
+}
+/// Why another service the job runs as (runs_also_as) failed since its report was
+/// written (`finished`), when one did: "Update now" that fails before it can write the
+/// report leaves only its own service saying so.
+fn failed_elsewhere(unit: &str, finished: Option<f64>, now: f64) -> Option<String> {
+    let patterns = runs_also_as(unit);
+    if patterns.is_empty() {
+        return None;
+    }
+    let mut argv = vec![
+        "systemctl",
+        "list-units",
+        "--plain",
+        "--no-legend",
+        "--all",
+        "--state=failed",
+    ];
+    argv.extend_from_slice(patterns);
+    let (_, failed) = probe(&argv, 8);
+    let uptime = uptime();
+    failed
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .find_map(|service| {
+            let (_, show) = probe(
+                &[
+                    "systemctl",
+                    "show",
+                    service,
+                    "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
+                ],
+                8,
+            );
+            let name = service.strip_suffix(".service").unwrap_or(service);
+            failed_since(name, &show, finished.map(|t| now - t), uptime)
+        })
 }
 /// What the job's own report says is wrong, if anything.
 fn job_reason(
@@ -1963,6 +2025,17 @@ fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f6
     match success {
         Some(t) => now - t > max,
         None => installed.is_some_and(|t| now - t > max + 86400.0),
+    }
+}
+/// The other services a job's run is at work as, which write its report: the system
+/// updates run as one service per kind (nekoserver-system-update@security or @all), and
+/// "Update now" writes the weekly updates' report from its own service
+/// (nekoserver-update-now@<app>:<sig>). A run of theirs at work is not cut off.
+fn runs_also_as(unit: &str) -> &'static [&'static str] {
+    match unit {
+        "nekoserver-system-update" => &["nekoserver-system-update@*.service"],
+        "nekoserver-updates" => &["nekoserver-update-now@*.service"],
+        _ => &[],
     }
 }
 /// The report still says "running" but its service is not: the run was cut off (a power
@@ -2329,7 +2402,22 @@ fn check_failed_since(show: &str, report_age: Option<f64>, uptime: Option<f64>) 
     if ["2", "3"].contains(fields.get("ExecMainStatus").unwrap_or(&"")) {
         return None;
     }
-    let why = service_failure("nekoserver-media-health", show)?;
+    failed_since("nekoserver-media-health", show, report_age, uptime)
+}
+/// The failure of service `unit` (`show`: what systemd says of it), when its last run
+/// ended after the report (`report_age`: seconds since the report; None: no report).
+/// `uptime`: seconds since boot, to read the exit time systemd gives in those.
+fn failed_since(
+    unit: &str,
+    show: &str,
+    report_age: Option<f64>,
+    uptime: Option<f64>,
+) -> Option<String> {
+    let fields = show
+        .lines()
+        .filter_map(|s| s.split_once('='))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let why = service_failure(unit, show)?;
     let ended = fields
         .get("ExecMainExitTimestampMonotonic")?
         .parse::<f64>()
@@ -2630,6 +2718,19 @@ fn system_updates(path: &Path) -> Value {
             .filter(|state| ["required", "not_required"].contains(state))
             .unwrap_or("unknown"),
         "restart_reasons": saved["restart_reasons"].as_array().into_iter().flatten().take(5).map(&word).collect::<Vec<_>>(),
+    })
+}
+/// Which of the system's own updates NekoServer installs by itself, for the System tab:
+/// the security ones on the weekly update night and all of them on the monthly night,
+/// each unless switched off in setup; and whether this Linux updates only as a whole
+/// (Arch, openSUSE Tumbleweed), where security updates alone do not exist and the monthly
+/// night installs only after a snapshot of the system disk the boot menu can start.
+fn system_installs(cfg: &Value, os_release: &str) -> Value {
+    use crate::system_update::{family, wanted, Kind};
+    json!({
+        "security_weekly": wanted(cfg, Kind::Security),
+        "all_monthly": wanted(cfg, Kind::All),
+        "rolling": family(os_release).is_some_and(|(_, rolling)| rolling),
     })
 }
 /// Major app updates the daily update check found but leaves for you to approve (its
@@ -3981,12 +4082,19 @@ pub fn run(a: &Args) -> Result<()> {
     result["collect_interval"] = json!(interval);
     result["late_after"] = json!(late_after(interval));
     result["updates"] = updates(&cfg, ok);
-    // NekoServer's own release: this one, the newest offered, an upgrade at work.
+    // The system's own updates waiting, as the daily system check found them.
     result["system_updates"] = if ok {
         system_updates(&data.join(crate::updates::FOLDER).join("system.json"))
     } else {
         json!({})
     };
+    let os_release = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    if let Value::Object(installs) = system_installs(&cfg, &os_release) {
+        for (key, value) in installs {
+            result["system_updates"][key.as_str()] = value;
+        }
+    }
+    // NekoServer's own release: this one, the newest offered, an upgrade at work.
     result["nekoserver_release"] = if ok {
         let mut shown = crate::updates::release_for_dashboard(data);
         shown["upgrading"] = json!(Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists());
@@ -4190,6 +4298,13 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         .flatten()
         .map(|item| {
             let mut shown = item.clone();
+            // Setup's answer for the download VPN is older than the dashboard's switch,
+            // which the Apps page's card turns on and off: the switch counts.
+            if item["id"] == "download_vpn" {
+                if let Some(on) = crate::download_vpn::wanted(data) {
+                    shown["on"] = json!(on);
+                }
+            }
             // Only what the control service adds is "add" (shared.json add_apps.items):
             // anything else shows its own way, never an Add or Try again button.
             let listed = common::SHARED["add_apps"]["items"]
@@ -4373,19 +4488,21 @@ fn log_tail(path: &Path, lines: usize) -> Vec<String> {
         .map(|l| chars(l, 200))
         .collect()
 }
-/// Whether the add's service is still at work. It is a oneshot, which stays "activating"
-/// while it works (`systemctl is-active` says that is not active).
+/// Whether the add's service is still at work, by its ActiveState (`systemctl is-active`
+/// says a one-shot at work is not active).
 fn add_running(unit: &str) -> bool {
-    let (code, out) = probe(
-        &["systemctl", "show", "-p", "ActiveState", "--value", unit],
-        10,
-    );
-    code == 0 && at_work(&out)
+    unit_at_work(
+        &probe(
+            &["systemctl", "show", "-p", "ActiveState", "--value", unit],
+            10,
+        )
+        .1,
+    )
 }
-/// A unit's ActiveState that means it is at work: running, starting (a oneshot at work) or
-/// reloading.
-fn at_work(state: &str) -> bool {
-    matches!(state.trim(), "active" | "activating" | "reloading")
+/// Whether systemd's ActiveState means the service is at work. The add service is a
+/// one-shot: while setup runs, systemd says "activating", never "active".
+fn unit_at_work(state: &str) -> bool {
+    ["active", "activating", "deactivating", "reloading"].contains(&state.trim())
 }
 #[cfg(test)]
 mod add_apps_tests {
@@ -4394,6 +4511,18 @@ mod add_apps_tests {
     fn item(id: &str, step: &str, apps: &[&str], on: bool, way: &str) -> Value {
         json!({"id": id, "title": id, "step": step, "apps": apps, "on": on, "way": way,
             "needs": null, "not_here": null})
+    }
+
+    #[test]
+    fn an_add_service_still_running_setup_counts_as_at_work() {
+        // systemd says "activating" for the whole time a one-shot service runs.
+        assert!(unit_at_work("activating\n"));
+        assert!(unit_at_work("active"));
+        assert!(unit_at_work("deactivating"));
+        assert!(unit_at_work("reloading"));
+        assert!(!unit_at_work("inactive\n"));
+        assert!(!unit_at_work("failed"));
+        assert!(!unit_at_work(""));
     }
 
     #[test]
@@ -4532,13 +4661,32 @@ mod add_apps_tests {
     }
 
     #[test]
-    fn a_oneshot_add_at_work_counts_as_running() {
-        for state in ["active", "activating\n", "reloading"] {
-            assert!(at_work(state), "{state}");
-        }
-        for state in ["inactive", "failed", "deactivating", ""] {
-            assert!(!at_work(state), "{state}");
-        }
+    fn the_download_vpn_follows_the_dashboards_switch() {
+        let data = std::env::temp_dir().join(format!("neko-add-vpn-{}", std::process::id()));
+        fs::create_dir_all(crate::download_vpn::folder(&data)).unwrap();
+        fs::create_dir_all(data.join("installer/state")).unwrap();
+        fs::write(
+            data.join("installer/state/state.json"),
+            r#"{"media": {"status": "success"}}"#,
+        )
+        .unwrap();
+        let cfg =
+            json!({"add_apps": {"items": [item("download_vpn", "media", &[], true, "card")]}});
+        let shown =
+            |cfg: &Value| add_apps(cfg, Some(&data), &|_| false)["items"][0]["state"].clone();
+        // Setup's answer alone: on, and set up.
+        assert_eq!(shown(&cfg), "installed");
+        // Switched off on the dashboard: offered by its card again, not "Installed".
+        let choice = crate::download_vpn::folder(&data)
+            .join(common::SHARED["download_vpn"]["choice"].as_str().unwrap());
+        fs::write(&choice, r#"{"on": false, "chosen_at": 5}"#).unwrap();
+        assert_eq!(shown(&cfg), "card");
+        // Switched on there while setup's answer was no: on.
+        let off =
+            json!({"add_apps": {"items": [item("download_vpn", "media", &[], false, "card")]}});
+        fs::write(&choice, r#"{"on": true, "chosen_at": 6}"#).unwrap();
+        assert_eq!(shown(&off), "installed");
+        fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]
@@ -4600,6 +4748,29 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(add_job(&data, &states, &|_| true), Value::Null);
         fs::remove_dir_all(&data).unwrap();
+    }
+}
+#[cfg(test)]
+mod system_installs_tests {
+    use super::*;
+
+    /// The System tab is told what the nights install, and whether this Linux updates
+    /// only as a whole, where the weekly night installs no security updates alone.
+    #[test]
+    fn the_system_tab_knows_what_the_nights_install_on_this_linux() {
+        let debian = "ID=debian\nVERSION_ID=\"12\"\n";
+        let cachyos = "NAME=\"CachyOS Linux\"\nID=cachyos\nID_LIKE=arch\n";
+        assert_eq!(
+            system_installs(&json!({}), debian),
+            json!({"security_weekly": true, "all_monthly": true, "rolling": false})
+        );
+        assert_eq!(system_installs(&json!({}), cachyos)["rolling"], true);
+        let off =
+            json!({"maintenance": {"security_updates": false, "system_updates_monthly": false}});
+        assert_eq!(
+            system_installs(&off, debian),
+            json!({"security_weekly": false, "all_monthly": false, "rolling": false})
+        );
     }
 }
 #[cfg(test)]
@@ -5404,6 +5575,45 @@ mod os_tests {
         assert!(!cut_off("ActiveState=inactive\n", Some(now - 30.0), now));
         // systemctl could not be asked: no evidence either way.
         assert!(!cut_off("", Some(now - 600.0), now));
+    }
+    #[test]
+    fn the_system_updates_and_update_now_are_asked_about_the_services_they_run_as() {
+        // Each job in the list names a unit; these two run as other services, which are
+        // asked about before a run is said to be cut off.
+        let named = |key: &str| JOBS.iter().find(|j| j.0 == key).unwrap().2;
+        assert_eq!(
+            runs_also_as(named("system_updates")),
+            ["nekoserver-system-update@*.service"]
+        );
+        assert_eq!(
+            runs_also_as(named("updates")),
+            ["nekoserver-update-now@*.service"]
+        );
+        assert!(runs_also_as(named("applications")).is_empty());
+        // The names the jobs really start under.
+        let system = include_str!("system_update.rs");
+        assert!(system.contains("nekoserver-system-update@"));
+        let control = include_str!("control.rs");
+        assert!(control.contains("nekoserver-update-now@"));
+    }
+    #[test]
+    fn update_now_that_failed_before_its_report_is_seen() {
+        // Update now ended 100 s ago (1000 s after boot, uptime 1100 s) and wrote no
+        // report: the weekly updates' report is an hour old.
+        let failed = "LoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainStatus=1\nExecMainExitTimestampMonotonic=1000000000\n";
+        let unit = "nekoserver-update-now@jellyfin:0123abcd";
+        let why = failed_since(unit, failed, Some(3600.0), Some(1100.0)).unwrap();
+        assert!(
+            why.contains("systemctl status nekoserver-update-now@jellyfin:0123abcd.service"),
+            "{why}"
+        );
+        // A report written since (a later run): that report counts.
+        assert!(failed_since(unit, failed, Some(50.0), Some(1100.0)).is_none());
+        // The weekly updates' row asks those services when its own did not fail.
+        let source = include_str!("collect.rs");
+        assert!(source.contains(
+            "service_failure(unit, &service).or_else(|| failed_elsewhere(unit, finished, now))"
+        ));
     }
     #[test]
     fn a_drive_full_for_the_apps_reads_full() {

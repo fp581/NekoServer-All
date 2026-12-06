@@ -923,23 +923,36 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
 /// The maintenance of every slot; `asked`: from the page, not the schedule.
 pub fn maintain_all(place: &Place, asked: bool) -> Result<()> {
     let mut state = read(&place.host_file("maintenance.json"));
+    let today = super::local_now().0;
     let mut all_done = true;
     for slot in slots(place) {
         let id = slot["id"].as_str().unwrap_or("").to_string();
-        let result = maintain(place, &slot).unwrap_or_else(
+        // A slot tidied up today already is left alone when the daily run comes back for
+        // another slot's sake: it is not pruned again every 10 minutes.
+        if !asked && done_on(&state["slots"][&id], &today) {
+            continue;
+        }
+        let mut result = maintain(place, &slot).unwrap_or_else(
             |e| json!({"result": "failed", "at": super::now(), "message": e.to_string()}),
         );
         // Postponed or failed (not mounted, locked, a restic error): looked at again at the
         // next tick, not only tomorrow.
-        if result["result"] != "done" {
+        if result["result"] == "done" {
+            result["day"] = json!(today);
+        } else {
             all_done = false;
         }
         state["slots"][&id] = result;
     }
     if all_done && !asked {
-        state["last_day"] = json!(super::local_now().0);
+        state["last_day"] = json!(today);
     }
     write(&place.host_file("maintenance.json"), &state)
+}
+
+/// Whether a slot's last tidy-up (its entry in maintenance.json) was done on `day`.
+fn done_on(entry: &Value, day: &str) -> bool {
+    entry["result"] == "done" && entry["day"] == day
 }
 
 /// "Tidy up now" on the page: under the tidy-up's lock, as the daily one, so it never
@@ -1002,6 +1015,25 @@ pub fn tick(place: &Place) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_tidied_up_today_is_not_tidied_up_again() {
+        // One slot postponed brings the daily run back at every tick: the slots done
+        // today are skipped, the postponed and failed ones tried again.
+        let day = "2026-12-06";
+        assert!(done_on(&json!({"result": "done", "day": day}), day));
+        assert!(!done_on(
+            &json!({"result": "done", "day": "2026-12-05"}),
+            day
+        ));
+        assert!(!done_on(&json!({"result": "postponed", "day": day}), day));
+        assert!(!done_on(&json!({"result": "failed"}), day));
+        assert!(!done_on(&Value::Null, day));
+        let source = include_str!("host.rs");
+        let body = &source[source.find("pub fn maintain_all(").unwrap()..];
+        assert!(body.contains("if !asked && done_on(&state[\"slots\"][&id], &today) {"));
+        assert!(body.contains("result[\"day\"] = json!(today);"));
+    }
 
     #[test]
     fn removing_a_login_keeps_the_others() {

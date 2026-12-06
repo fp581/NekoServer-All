@@ -39,6 +39,34 @@ def status(**parts):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class DashboardPageTests(unittest.TestCase):
+    def test_the_system_tab_says_which_system_updates_nekoserver_installs(self):
+        both, weekly, monthly, none, unknown = page(
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True}),
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False}),
+            ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': True}),
+            ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': False}),
+            ('systemUpdatesNote', {}),
+        )
+        self.assertTrue(both.startswith('NekoServer installs the security updates on the weekly update night and all'))
+        self.assertIn('"system_updates_monthly": false', weekly)
+        self.assertIn('"security_updates": false', monthly)
+        self.assertTrue(none.startswith('NekoServer does not install system updates'))
+        self.assertEqual(unknown, both, 'on unless switched off, as the nights decide')
+        for said in (both, weekly, monthly):
+            self.assertNotIn('later release', said)
+
+    def test_the_system_tab_says_a_whole_system_linux_has_no_weekly_security_updates(self):
+        # On Arch or openSUSE Tumbleweed the weekly night installs nothing, and the monthly
+        # one only after a snapshot the boot menu can start.
+        rolling, rolling_off = page(
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'rolling': True}),
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False, 'rolling': True}),
+        )
+        self.assertTrue(rolling.startswith('This Linux updates only as a whole'))
+        self.assertNotIn('installs the security updates', rolling)
+        self.assertIn('snapshot of the system disk', rolling)
+        self.assertIn('does not install system updates', rolling_off)
+
     def test_each_waiting_version_says_when_it_really_installs(self):
         # The update night installs one version: the one you chose, else the newest that
         # has waited long enough. Only that one says it installs, and never on a past date.

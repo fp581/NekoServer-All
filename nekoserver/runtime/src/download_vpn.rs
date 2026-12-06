@@ -371,6 +371,14 @@ pub fn keep_command(a: &Args) -> Result<()> {
     Ok(())
 }
 
+/// Whether downloads through a VPN is switched on now: the dashboard's switch, else what
+/// the last set-up was asked for; None before either was ever written.
+pub(crate) fn wanted(data: &Path) -> Option<bool> {
+    let choice = common::json(&folder(data).join(fact("choice")), 4_000);
+    choice["on"]
+        .as_bool()
+        .or_else(|| common::json(&data.join(fact("report")), 64_000)["wanted"].as_bool())
+}
 /// The dashboard's card: whether the VPN is wanted and set up, whether it is up and the
 /// address it shows outside. None where qBittorrent is not one of the apps; `data` is the
 /// app SSD while it is mounted.
@@ -393,7 +401,7 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     } else {
         ("off", None)
     };
-    let wanted = choice["on"].as_bool().unwrap_or(report["wanted"] == true);
+    let wanted = wanted(data).unwrap_or(false);
     // A change asked for on the dashboard that is not set up yet.
     let changing =
         choice["chosen_at"].as_f64().unwrap_or(0.0) > report["applied_at"].as_f64().unwrap_or(0.0);
