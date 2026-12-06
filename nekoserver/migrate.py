@@ -27,10 +27,12 @@ The old drive is left exactly as it was. A move holds the same lock as a NekoSer
 upgrade from start to end, so the two never overlap."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -798,6 +800,8 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         copy_to_new(journal, drive, old, new, (mountpoint, staging, name), out)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         return stopped_safely(exc, label, journal, staging, out)
+    except KeyboardInterrupt:
+        return stopped_safely(CTRL_C, label, journal, staging, out)
     switching(journal)
     return switch(path, config, drive, journal, staging, fstab, out)
 
@@ -939,21 +943,97 @@ def mounted_in_place(mountpoint, new, there, fstab, drive):
     )
 
 
-def unmounted_and_switched(mountpoint, drive, old, new, fstab, out):
-    """The old drive unmounted and /etc/fstab naming the new one; False (said) when the
-    folder can't be unmounted."""
+# Family Nest's slots: disk images in <images> on a drive, mounted under <mounts>.
+NEST = SHARED['nest']
+
+
+def mounted_inside(mountpoint):
+    """What keeps the drive at `mountpoint` busy besides the apps, in the order it is
+    unmounted: what is mounted inside its folder (the person's own media folders, bound
+    there by /etc/fstab), deepest first, then Family Nest's slots when their disk images
+    are on this drive."""
+    shown = run(['findmnt', '-J', '-R', '-o', 'TARGET', str(mountpoint)], 30, check=False)
+    inside = []
+
+    def walk(rows):
+        for row in rows:
+            inside.append(str(row.get('target')))
+            walk(row.get('children') or [])
+
+    try:
+        tops = json.loads(shown.stdout or '{}').get('filesystems') or []
+    except ValueError:
+        tops = []
+    for top in tops:
+        walk(top.get('children') or [])
+    inside.reverse()  # deepest first
+    slots = Path(NEST['mounts'])
+    if (Path(mountpoint) / NEST['images']).is_dir() and slots.is_dir():
+        inside += [str(slot) for slot in sorted(slots.iterdir()) if os.path.ismount(slot)]
+    return inside
+
+
+def mount_inside_again(mountpoint, inside):
+    """What was mounted inside the drive's folder, mounted again from /etc/fstab. Family
+    Nest's slots are not: their service, which the move stopped, mounts them when it starts."""
+    for target in reversed(inside):
+        if target.startswith(str(mountpoint) + '/'):
+            run(['mount', target], 120, check=False)
+
+
+def unmounted_and_switched(mountpoint, drive, old, new, fstab):
+    """The old drive unmounted (what is mounted inside it first, see mounted_inside) and
+    /etc/fstab naming the new one. Returns what was mounted inside, or raises when the
+    folder can't be unmounted, with everything mounted again as it was."""
+    inside = mounted_inside(mountpoint)
+    for target in inside:
+        run(['umount', target], 600, check=False)
     run(['umount', str(mountpoint)], 600, check=False)
     if os.path.ismount(mountpoint):
-        out(f'{mountpoint} could not be unmounted (something still uses it); nothing was switched')
-        return False
+        stuck = [target for target in inside if os.path.ismount(target)]
+        mount_inside_again(mountpoint, inside)
+        raise RuntimeError(
+            f'{mountpoint} could not be unmounted, so nothing was switched ('
+            + (', '.join(stuck) + ' could not be unmounted' if stuck else 'a program still uses it')
+            + '); try the move again once nothing else uses the drive'
+        )
     if not fstab_names_new(mountpoint, new, fstab, drive):
         switch_fstab(mountpoint, drive, old, new, fstab)
-    return True
+    return inside
+
+
+# Why a move stopped by Ctrl+C before its switch stopped.
+CTRL_C = 'it was stopped with Ctrl+C'
+
+
+@contextlib.contextmanager
+def ctrl_c_ignored():
+    """Ctrl+C does nothing meanwhile, nor in the commands started meanwhile: a switch
+    stopped half-way would leave every app stopped until the next restart."""
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+def said(line):
+    """print, going on quietly once the terminal is gone (its SSH connection dropped), so a
+    move is never left half-way for want of a terminal to write to."""
+    try:
+        print(line, flush=True)
+    except OSError:
+        pass
 
 
 def switch(settings, config, drive, journal=JOURNAL, staging=STAGING, fstab=FSTAB, out=print):
-    """The new drive takes the old one's place; idempotent, so a restart in the middle
-    is finished by `resume`."""
+    """The new drive takes the old one's place, with Ctrl+C ignored until it is done."""
+    with ctrl_c_ignored():
+        return switched(settings, config, drive, journal, staging, fstab, out)
+
+
+def switched(settings, config, drive, journal, staging, fstab, out):
+    """switch's work; idempotent, so a restart in the middle is finished by `resume`."""
     mountpoint, old, new = checked_move(read(journal), config, drive)
     # Whatever is mounted at the folder must be one of the two drives (after a restart
     # in the middle, fstab may already name the new one).
@@ -969,11 +1049,17 @@ def switch(settings, config, drive, journal=JOURNAL, staging=STAGING, fstab=FSTA
         return 2
     run(['umount', str(staging)], 600, check=False)
     in_place = mounted_in_place(mountpoint, new, there, fstab, drive)
-    if not in_place and not unmounted_and_switched(mountpoint, drive, old, new, fstab, out):
-        return 2
+    inside = []
+    if not in_place:
+        try:
+            inside = unmounted_and_switched(mountpoint, drive, old, new, fstab)
+        except RuntimeError as exc:
+            # Nothing was switched: the apps start again on the drive in place.
+            return stopped_safely(exc, DRIVES[drive][1], journal, staging, out)
     set_drive(settings, config, drive, new, old)
     if not in_place:
         run(['mount', mountpoint], 120, check=False)
+        mount_inside_again(mountpoint, inside)
     there = mounted_identity(mountpoint)
     if there is None or there[0] != new['uuid']:
         out(
@@ -1124,6 +1210,8 @@ def back_held(settings, out, journal, staging, fstab, wanted=None):
         stop_writers(journal)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         return stopped_safely(exc, label, journal, staging, out)
+    except KeyboardInterrupt:
+        return stopped_safely(CTRL_C, label, journal, staging, out)
     switching(journal)
     return switch(path, config, drive, journal, staging, fstab, out)
 
@@ -1254,16 +1342,21 @@ def main():
         return 2
     if not shutil.which('rsync'):
         parser.error('rsync is needed: run  sudo bash install.sh  (it installs it), then try again')
+    if args.action == 'move' and not (args.drive and args.to):
+        parser.error('move needs --drive and --to (the UUID list shows)')
+    if args.action == 'move' and not UUID.fullmatch(args.to):
+        # Said apart, so a mistyped UUID is named as such rather than "needs --drive and --to".
+        parser.error(f'--to {args.to} is not a filesystem UUID: copy one from  sudo python3 migrate.py list')
+    if args.action == 'list':
+        return list_targets(args.config)
+    # A dropped SSH connection hangs the terminal up: the move goes on to its end without it
+    # (and the commands it starts, which inherit this), never leaving the server stopped.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     if args.action == 'move':
-        if not (args.drive and args.to):
-            parser.error('move needs --drive and --to (the UUID list shows)')
-        if not UUID.fullmatch(args.to):
-            # Said apart, so a mistyped UUID is named as such rather than "needs --drive and --to".
-            parser.error(f'--to {args.to} is not a filesystem UUID: copy one from  sudo python3 migrate.py list')
-        return move(args.config, args.drive, args.to)
+        return move(args.config, args.drive, args.to, said)
     if args.action == 'back':
-        return back(args.config, drive=args.drive)
-    return {'list': list_targets, 'resume': resume}[args.action](args.config)
+        return back(args.config, said, drive=args.drive)
+    return resume(args.config, said)
 
 
 if __name__ == '__main__':

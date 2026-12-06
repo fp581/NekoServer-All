@@ -147,6 +147,20 @@ pub fn cut_off(mut status: Value, now: u64) -> Value {
     status
 }
 
+/// The backup's status, with a backup cut off (see cut_off) written as such at once: one
+/// that ran out of tries is due no more, so nothing else would write it, and the page
+/// would show "Sending the backup" with nothing at work until the next scheduled one.
+/// Called with the backup's lock held.
+fn status_now(place: &Place, now: u64) -> Result<Value> {
+    let file = place.client_file("status.json");
+    let saved = read(&file);
+    let status = cut_off(saved.clone(), now);
+    if status != saved {
+        write(&file, &status)?;
+    }
+    Ok(status)
+}
+
 /// The wait before try number `attempt` (counted from 1 after the first failure), or
 /// None when there are no tries left.
 pub fn retry_wait(attempt: usize) -> Option<Duration> {
@@ -169,7 +183,7 @@ pub fn tick(place: &Place) -> Result<()> {
     if restore_at_work(place) {
         return Ok(());
     }
-    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     let asked = place.client_file("run-now").exists();
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
@@ -215,7 +229,7 @@ pub fn backup_now(place: &Place) -> Result<()> {
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    let status = cut_off(read(&place.client_file("status.json")), super::now());
+    let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     Backup::new(place, invite, settings, status, lock).run(Why::Asked)
 }
@@ -439,7 +453,11 @@ impl<'a> Backup<'a> {
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
         self.status["progress"] = Value::Null;
-        self.status["usage"] = self.usage();
+        // A size that could not be read keeps the last one known.
+        let usage = self.usage();
+        if !usage.is_null() {
+            self.status["usage"] = usage;
+        }
         if ended.kind == Kind::Done {
             self.status["last_success"] = point;
             self.status["unreadable"] = Value::Null;
@@ -540,9 +558,17 @@ impl<'a> Backup<'a> {
         ) else {
             return Value::Null;
         };
-        let stats: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(Value::Null);
-        let used = stats["total_size"].as_u64().unwrap_or(0);
-        usage_value(used, self.invite.quota_gb)
+        usage_from_stats(done.code, &done.stdout, self.invite.quota_gb)
+    }
+}
+
+/// The slot's use from `restic stats --json`, or Null when restic could not say (it
+/// failed, or said no size): never 0 % used, which would look like an empty slot.
+fn usage_from_stats(code: i32, stdout: &str, quota_gb: u64) -> Value {
+    let stats: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+    match stats["total_size"].as_u64() {
+        Some(used) if code == 0 => usage_value(used, quota_gb),
+        _ => Value::Null,
     }
 }
 
@@ -830,7 +856,7 @@ fn restore_into(
     ]);
     args.push(target.display().to_string());
     for path in includes {
-        args.extend(["--include".to_string(), path.clone()]);
+        args.extend(["--include".to_string(), include_pattern(path)]);
     }
     let mut last = Value::Null;
     let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
@@ -850,6 +876,20 @@ fn restore_into(
         }));
     }
     Ok(last)
+}
+
+/// restic's --include pattern that matches exactly `path`: restic reads [ ] * ? as a
+/// pattern, so a folder named "Holiday [2024]" would match nothing and the restore would
+/// end well having restored nothing. Each of them, and the backslash, is escaped.
+fn include_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '[' | ']' | '*' | '?' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
 }
 
 /// restic's per-file restore errors, said in a line: how many, and the first one in its
@@ -1084,6 +1124,24 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_out_of_tries_is_said_as_failed_at_once() {
+        let root = std::env::temp_dir().join(format!("neko-nest-gave-up-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let file = place.client_file("status.json");
+        let last = RETRY_MINUTES.len() as u64;
+        write(&file, &json!({"state": "uploading", "attempt": last})).unwrap();
+        assert_eq!(status_now(&place, 1).unwrap()["state"], "failed");
+        assert_eq!(read(&file)["state"], "failed");
+        assert_eq!(read(&file)["error_kind"], "gave_up");
+        // A status that was not cut off is left as it is.
+        write(&file, &json!({"state": "completed"})).unwrap();
+        assert_eq!(status_now(&place, 1).unwrap()["state"], "completed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn retries_are_bounded() {
         assert_eq!(retry_wait(0), None);
         assert_eq!(retry_wait(1), Some(Duration::from_secs(120)));
@@ -1101,6 +1159,14 @@ mod tests {
         assert_eq!(usage_value(95_000_000_000, 100)["nearly_full"], true);
         assert_eq!(usage_value(95_000_000_000, 100)["percent"], 95.0);
         assert_eq!(usage_value(1, 0)["nearly_full"], false);
+        // restic could not say: no size at all, never 0 % used.
+        assert_eq!(
+            usage_from_stats(0, r#"{"total_size": 5000000000}"#, 10)["percent"],
+            50.0
+        );
+        assert_eq!(usage_from_stats(1, "", 10), Value::Null);
+        assert_eq!(usage_from_stats(0, "{}", 10), Value::Null);
+        assert_eq!(usage_from_stats(1, r#"{"total_size": 0}"#, 10), Value::Null);
     }
 
     #[test]
@@ -1204,6 +1270,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_folder_name_restic_would_read_as_a_pattern_is_restored_as_it_is() {
+        assert_eq!(include_pattern("/home/a/Photos"), "/home/a/Photos");
+        assert_eq!(
+            include_pattern("/home/a/Holiday [2024]/best*?"),
+            "/home/a/Holiday \\[2024\\]/best\\*\\?"
+        );
+        assert_eq!(include_pattern("/srv/a\\b"), "/srv/a\\\\b");
+    }
     #[test]
     fn a_restore_s_errors_are_said_in_restic_s_own_words() {
         let json_errors = [

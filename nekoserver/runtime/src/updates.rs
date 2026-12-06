@@ -469,12 +469,16 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
     let tag = shown["available"]["tag"].as_str()?;
     // A release whose upgrade already failed and was put back is not tried again by the
     // update night: it was, every week, each time building it, running two setups and
-    // restarting every app twice. The Upgrade button still installs it.
+    // restarting every app twice. The Upgrade button still installs it. One that changed
+    // nothing (refused, or its download failed) is tried again.
     let last = common::json(
         &data.join("reports/jobs/upgrade.json"),
         common::REPORT_LIMIT,
     );
-    if last["tag"] == tag && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or("")) {
+    if last["tag"] == tag
+        && last["nothing_changed"] != true
+        && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
+    {
         return None;
     }
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
@@ -558,6 +562,13 @@ mod tests {
         std::fs::create_dir_all(report.parent().unwrap()).unwrap();
         std::fs::write(&report, r#"{"tag": "v1.3.0", "status": "partial"}"#).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
+        // Refused, or its download failed: nothing changed, so it is tried again.
+        let refused = r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true}"#;
+        std::fs::write(&report, refused).unwrap();
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
+            Some("v1.3.0")
+        );
         std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),

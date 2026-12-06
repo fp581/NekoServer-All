@@ -74,6 +74,29 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn('--to ../../etc is not a filesystem UUID', said)
         self.assertIn('migrate.py list', said)
 
+    def test_a_dropped_terminal_never_stops_a_move(self):
+        """SIGHUP (an SSH connection dropped) is ignored for the move, and what it says goes
+        on quietly once there is no terminal to write to."""
+        import signal
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        settings = Path(tmp.name) / 'my-config.json'
+        settings.write_text('{}')
+        argv = ['migrate.py', 'move', '--drive', 'media_hdd', '--to', '1234abcd-0000', '--config', str(settings)]
+        with (
+            mock.patch.object(migrate.sys, 'argv', argv),
+            mock.patch.object(migrate.os, 'geteuid', return_value=0),
+            mock.patch.object(migrate.shutil, 'which', return_value='/usr/bin/rsync'),
+            mock.patch.object(migrate.signal, 'signal') as handled,
+            mock.patch.object(migrate, 'move', return_value=0) as moved,
+        ):
+            self.assertEqual(migrate.main(), 0)
+        handled.assert_called_once_with(signal.SIGHUP, signal.SIG_IGN)
+        self.assertIs(moved.call_args.args[3], migrate.said)
+        with mock.patch('builtins.print', side_effect=OSError(5, 'Input/output error')):
+            migrate.said('Copying...')
+
     def test_a_missing_option_is_still_said_as_missing(self):
         self.assertIn('move needs --drive and --to', self.said('move', '--to', '1234abcd-0000'))
 
@@ -804,6 +827,105 @@ class MoveTests(unittest.TestCase):
         ):
             self.assertEqual(migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab), 0)
         self.assertIn('UUID=newbig-0001', self.fstab.read_text())
+
+    def test_what_is_mounted_inside_the_drive_is_unmounted_first_and_mounted_again(self):
+        """The person's own media folder bound inside the drive (and a folder inside it) keeps
+        the drive busy: it is unmounted before the drive, deepest first, and mounted again
+        on the new drive from /etc/fstab."""
+        found = {
+            'filesystems': [
+                {
+                    'target': '/mnt/nekoserver-media',
+                    'children': [
+                        {'target': '/mnt/nekoserver-media/own', 'children': [{'target': '/mnt/nekoserver-media/own/a'}]}
+                    ],
+                }
+            ]
+        }
+        plain = self.command
+
+        def command(argv, *args, **kwargs):
+            if argv[0] == 'findmnt' and '-R' in argv:
+                self.calls.append(tuple(argv[:1]))
+                return mock.Mock(returncode=0, stdout=json.dumps(found))
+            return plain(argv, *args, **kwargs)
+
+        with (
+            mock.patch.object(migrate, 'run', command),
+            mock.patch.object(migrate, 'differences', return_value=[]),
+        ):
+            self.assertEqual(self.move(), 0)
+        umounts = [c[1] for c in self.calls if c[0] == 'umount' and c[1] != str(self.staging)]
+        self.assertEqual(umounts, ['/mnt/nekoserver-media/own/a', '/mnt/nekoserver-media/own', '/mnt/nekoserver-media'])
+        mounts = [c[1] for c in self.calls if c[0] == 'mount' and len(c) == 2]
+        self.assertEqual(mounts, ['/mnt/nekoserver-media', '/mnt/nekoserver-media/own', '/mnt/nekoserver-media/own/a'])
+
+    def test_family_nest_slots_on_the_drive_are_unmounted_after_what_is_inside(self):
+        drive, slots = self.dir / 'drive', self.dir / 'slots'
+        (drive / 'nekoserver-nest').mkdir(parents=True)
+        for name in ('a1', 'b2'):
+            (slots / name).mkdir(parents=True)
+        found = {'filesystems': [{'target': str(drive), 'children': [{'target': str(drive / 'own')}]}]}
+        with (
+            mock.patch.object(migrate, 'run', return_value=mock.Mock(stdout=json.dumps(found))),
+            mock.patch.dict(migrate.NEST, {'mounts': str(slots)}),
+            mock.patch.object(migrate.os.path, 'ismount', lambda path: Path(path).name == 'a1'),
+        ):
+            self.assertEqual(migrate.mounted_inside(drive), [str(drive / 'own'), str(slots / 'a1')])
+            # Slot images on another drive: the slots stay mounted.
+            (drive / 'nekoserver-nest').rmdir()
+            self.assertEqual(migrate.mounted_inside(drive), [str(drive / 'own')])
+
+    def test_ctrl_c_during_the_copy_starts_the_apps_again(self):
+        """Ctrl+C once the writers are stopped: the move stops as safely as on an error, and
+        everything it stopped starts again on the drive in place."""
+
+        def copied(source, target, final=False, out=print, again=False):
+            if final:
+                raise KeyboardInterrupt
+            self.calls.append(('copy', final))
+
+        with mock.patch.object(migrate, 'copy', copied):
+            self.assertEqual(self.move(), 1)
+        self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
+        self.assertIn('The move stopped: it was stopped with Ctrl+C', self.said[-1])
+        self.assertIn('the apps run as before', self.said[-1])
+        self.assertFalse(self.journal.exists())
+
+    def test_ctrl_c_is_ignored_while_the_drive_is_switched(self):
+        import signal
+
+        seen = []
+        plain = self.command
+
+        def command(argv, *args, **kwargs):
+            seen.append(signal.getsignal(signal.SIGINT))
+            return plain(argv, *args, **kwargs)
+
+        before = signal.getsignal(signal.SIGINT)
+        with (
+            mock.patch.object(migrate, 'run', command),
+            mock.patch.object(migrate, 'differences', return_value=[]),
+            mock.patch.object(migrate, 'switching', side_effect=lambda journal: seen.clear()),
+        ):
+            self.assertEqual(self.move(), 0)
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {signal.SIG_IGN})
+        self.assertEqual(signal.getsignal(signal.SIGINT), before)
+
+    def test_a_drive_that_cannot_be_unmounted_starts_the_apps_again(self):
+        """Something still uses the drive at the switch: nothing is switched, and what the move
+        stopped starts again on the drive in place, with the reason said."""
+        with (
+            mock.patch.object(migrate, 'differences', return_value=[]),
+            mock.patch.object(migrate.os.path, 'ismount', lambda path: str(path) == '/mnt/nekoserver-media'),
+        ):
+            self.assertEqual(self.move(), 1)
+        self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
+        self.assertIn('/mnt/nekoserver-media could not be unmounted, so nothing was switched', self.said[-1])
+        self.assertIn('the apps run as before', self.said[-1])
+        self.assertNotIn('newbig-0001', self.fstab.read_text())
+        self.assertFalse(self.journal.exists())
 
     def test_a_move_cut_off_just_after_unmounting_the_old_drive_mounts_it_before_the_apps_start(self):
         """A move killed in its switch, with the old drive unmounted and something run again

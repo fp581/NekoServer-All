@@ -383,8 +383,11 @@ def run(ctx):
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
-    if client and guided_setup.interactive(ctx) and not paired(ctx.config):
-        offer_restore(ctx, binary)
+    if client and guided_setup.interactive(ctx):
+        if paired(ctx.config):
+            wait_for_running_restore(ctx)
+        else:
+            offer_restore(ctx, binary)
     ctx.log(
         f'{TITLE}: ready. '
         + ('Family members can get a slot here (Tailscale address ' + address + '). ' if host and address else '')
@@ -523,14 +526,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     """Setup's "Restore from a Family Nest": pair with the nest the Recovery Kit names,
     test the connection, choose a restore point and start restoring it in the background.
     Asked once; the dashboard's Family Nest page does all of it later too."""
-    section = ctx.config.setdefault('family_nest', {})
-    if section.get('restore_offered'):
-        # Setup stopped with Ctrl+C while the restore ran, and is run again: the apps
-        # start only once the restore has ended.
-        folder = nest_folder(ctx.config)
-        if read_json(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
-            ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
-            said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+    if ctx.config.setdefault('family_nest', {}).get('restore_offered'):
         return
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
@@ -596,6 +592,15 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         'setup here instead: the restore goes on, and setup run again starts the apps once it is done.'
     )
     said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+
+
+def wait_for_running_restore(ctx):
+    """Setup stopped with Ctrl+C while the restore ran, and is run again on the paired
+    server: the apps start only once the restore has ended."""
+    folder = nest_folder(ctx.config)
+    if read_json(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
+        ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
+        said_how_it_ended(ctx, waited_for_restore(ctx, folder))
 
 
 def waited_for_restore(ctx, folder):

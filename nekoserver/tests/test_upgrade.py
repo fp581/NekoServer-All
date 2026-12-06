@@ -618,13 +618,14 @@ class UpgradeTests(unittest.TestCase):
         # and the monthly check waiting until the next restart.
         import http.client
 
+        # Nothing was changed (2), never "put back" (1): the update night tries it again.
         for error in (
             EOFError('Compressed file ended before the end-of-stream marker was reached'),
             http.client.IncompleteRead(b'x', 10),
         ):
             with self.subTest(type(error).__name__), mock.patch.object(upgrade, 'download', side_effect=error):
                 self.said.clear()
-                self.assertEqual(self.upgrade(self.setup(0)), 1)
+                self.assertEqual(self.upgrade(self.setup(0)), 2)
                 self.assertFalse(self.journal.exists())
                 self.assertIn('this server stays on', self.said[-1])
 
@@ -642,7 +643,7 @@ class UpgradeTests(unittest.TestCase):
 
         full = OSError(errno.ENOSPC, 'No space left on device')
         with mock.patch.object(upgrade, 'download', side_effect=full):
-            self.assertEqual(self.upgrade(self.setup(0)), 1)
+            self.assertEqual(self.upgrade(self.setup(0)), 2)
         self.assertFalse(self.journal.exists())
         said = self.said[-1]
         self.assertIn('The SSD is full, so the download of', said)
@@ -653,7 +654,7 @@ class UpgradeTests(unittest.TestCase):
         for payload in (release(NEWER, version='0.0.1'), b'not an archive', release('v0.0.1Beta')):
             with self.subTest(payload=payload[:20]):
                 self.said.clear()
-                self.assertEqual(self.upgrade(self.setup(), payload=payload), 1)
+                self.assertEqual(self.upgrade(self.setup(), payload=payload), 2)
                 self.assertFalse(self.journal.exists())
                 self.assertIn('this server stays on ' + VERSION, self.said[-1])
         self.assertEqual(self.ran, [])
@@ -663,7 +664,7 @@ class UpgradeTests(unittest.TestCase):
             info = tarfile.TarInfo('NekoServer-All-x/escape')
             info.type, info.linkname = tarfile.SYMTYPE, '/etc/passwd'
             bundle.addfile(info)
-        self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
+        self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 2)
 
     def test_a_python_without_extraction_filters_unpacks_and_refuses_the_same(self):
         # Python 3.11.0 to 3.11.3 (Debian 12 has 3.11.2) has no tarfile extraction filters.
@@ -700,7 +701,7 @@ class UpgradeTests(unittest.TestCase):
                         info.type, info.linkname = kind, link
                         bundle.addfile(info)
                     self.said.clear()
-                    self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
+                    self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 2)
                     self.assertIn('not a NekoServer release', ' '.join(self.said))
                     self.assertEqual(list(self.dir.rglob('outside')), [])
 
@@ -1108,8 +1109,12 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertEqual((back['status'], back['missing']), ('partial', ['This server runs 0.45.7 again']))
         # The last success is kept from the run before.
         self.assertEqual(back['last_success'], passed['last_success'])
+        # Put back: the update night does not try that release again (updates.rs release_due).
+        self.assertFalse(back['nothing_changed'])
         refused = self.report(2, 'not newer; nothing was changed')
         self.assertEqual(refused['status'], 'partial')
+        # Refused or not downloaded: nothing changed, so the update night tries it again.
+        self.assertTrue(refused['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
 

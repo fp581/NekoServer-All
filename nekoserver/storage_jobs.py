@@ -2380,9 +2380,17 @@ def retry(job):
         if busy:
             job.result('failed', busy, STUCK_ADVICE)
             return 1
+        # What stop_writers stopped before it was refused (the timers first): started again,
+        # so "Nothing was changed" is true.
+        noted = []
+
+        def note(units):
+            noted[:] = units
+
         try:
-            stopped = migrate.stop_writers(out=job.out, note=lambda units: None, own=left_alone())
+            stopped = migrate.stop_writers(out=job.out, note=note, own=left_alone())
         except RuntimeError as error:
+            migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
             return 1
         try:
@@ -2765,14 +2773,26 @@ def finish_cut_move(job, saved):
         saved = read_state(JOURNAL, job.state)
     if saved.get('phase') == 'unswitch':
         unswitch(job, kind, here, saved['undo'].get('stopped'), saved['undo'].get('why', ''))
-    stopped = migrate.stop_writers(
-        out=job.out, note=lambda units: job.journal('start', True, stopped=units), own=left_alone()
-    )
-    if not away(job.config, here):
-        news = paths(job.config, kind, saved['undo']['to'])
-        for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
-            if old.exists() and not os.path.ismount(old) and new.exists():
-                migrate.copy(old, new, final=True, out=job.out, **copy_skip(skip))
+    # What an earlier attempt stopped is kept with what this one stops: a finish that
+    # failed after stopping the apps leaves them stopped, and "Try again" must start them.
+    earlier = job.undo().get('stopped') or []
+
+    def note(units):
+        job.journal('start', True, stopped=list(dict.fromkeys([*earlier, *units])))
+
+    try:
+        stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
+        if not away(job.config, here):
+            news = paths(job.config, kind, saved['undo']['to'])
+            for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
+                if old.exists() and not os.path.ismount(old) and new.exists():
+                    migrate.copy(old, new, final=True, out=job.out, **copy_skip(skip))
+    except Stop:
+        raise
+    except (RuntimeError, OSError) as error:
+        # The apps stay stopped: started at the new place now, what they wrote there would
+        # be deleted by the copy "Try again" makes from the old place.
+        raise RuntimeError(f'{error}. The apps it stopped stay stopped until it is finished') from error
     finish_move(job, kind, here, stopped)
 
 

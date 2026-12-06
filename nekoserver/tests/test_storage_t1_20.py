@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import migrate  # noqa: E402
 import neko_common  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
@@ -106,6 +107,19 @@ class StuckAddTests(Jobs):
         self.assertIsNone(saved_journal(self.root))
         self.assertNotIn('d5', self.saved()['storage'])
         self.assertIn('not added', last_result(self.root)['message'])
+
+    def test_try_again_refused_starts_again_what_it_had_stopped(self):
+        """A job at work stops "Try again" after the timers were stopped: they start again,
+        as "Nothing was changed" says."""
+
+        def refused(out=print, note=None, own=()):
+            note(['nekoserver-app-backup.timer'])
+            raise RuntimeError('nekoserver-app-backup.service is at work')
+
+        with mock.patch.object(migrate, 'stop_writers', refused):
+            self.assertEqual(self.run_job('retry'), 1)
+        self.assertEqual(self.started, [['nekoserver-app-backup.timer']])
+        self.assertIn('Nothing was changed', last_result(self.root)['message'])
 
     def test_trying_again_finishes_it(self):
         self.assertEqual(self.run_job('retry'), 0)

@@ -1138,6 +1138,15 @@ class FamilyNestTests(unittest.TestCase):
         self.assertFalse(self.exists('/etc/nekoserver-nest'))
         self.assertFalse(self.exists('/srv/nekoserver/nest'))
 
+    def test_the_slots_are_unmounted_with_the_default_choices_too(self):
+        slot = str(self.system.root / 'srv/nekoserver-nest/a1b2')
+        real = os.path.ismount
+        with mock.patch.object(
+            uninstaller.os.path, 'ismount', side_effect=lambda path: str(path) == slot or real(path)
+        ):
+            self.remove({key for key, default, *_ in uninstaller.CHOICES if default})
+        self.assertIn(['umount', '/srv/nekoserver-nest/a1b2'], self.system.calls)
+
 
 class ReviewFixTests(unittest.TestCase):
     """A stopped uninstall puts the services back, system

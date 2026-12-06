@@ -63,6 +63,8 @@ The **Updates** page, **NekoServer** tab, shows a new release with its release n
 
 Putting the previous release back re-runs its setup, with the settings file kept in its own folder, over the app data as the new release left them. A release that changed the format of its own settings may need you then; the tab and the log say so.
 
+The update night does not try a release again by itself once its upgrade was put back: only **Upgrade NekoServer** does. An upgrade that changed nothing (refused because something was at work or the SSD had too little room, or its download failed) is tried again at the next update night.
+
 ## System updates
 
 The **System** tab shows the Linux system's side, read once a day by `nekoserver-system-check.timer` (13:51). That job runs the runtime's `system-check`, which never installs or removes a package (installing is the update nights' job, below). The tab shows:
