@@ -55,6 +55,7 @@ from neko_common import (
     ensure_directory,
     held_lock_reason,
     hold_operation,
+    json_object,
     mount_path,
     read_journal,
     settings_path,
@@ -398,11 +399,7 @@ def copy_note(journal):
 
 
 def our_copy(journal, drive, old_uuid, new_uuid):
-    try:
-        note = json.loads(copy_note(journal).read_text())
-    except (OSError, ValueError):
-        return False
-    return isinstance(note, dict) and note == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
+    return json_object(copy_note(journal)) == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
 
 
 def switching(journal):

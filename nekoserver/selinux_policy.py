@@ -35,7 +35,7 @@ import tempfile
 from pathlib import Path
 
 import host
-from neko_common import atomic_json
+from neko_common import atomic_json, json_object
 
 ENFORCE = 'sys/fs/selinux/enforce'  # there while SELinux is on: 1 enforcing, 0 permissive
 RECORD = Path('/etc/nekoserver-os/selinux.json')
@@ -221,13 +221,8 @@ def switches(plan):
 
 def read_record(path=RECORD):
     """What setup added, as it recorded it ({} when there is no record or it can't be read)."""
-    try:
-        saved = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(saved, dict) or saved.get('format') != FORMAT:
-        return {}
-    return saved
+    saved = json_object(path)
+    return saved if saved.get('format') == FORMAT else {}
 
 
 def _said(result):

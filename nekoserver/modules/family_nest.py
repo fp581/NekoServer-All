@@ -30,6 +30,7 @@ from neko_common import (
     check_units,
     compose_up,
     ensure_directory,
+    json_object,
     mount_path,
     nest_enabled,
     safe_path,
@@ -169,11 +170,7 @@ def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, sys
 
 def address_kept(path=SETTINGS):
     """(address, name) of the nest's last settings, when it kept family backups, or None."""
-    try:
-        saved = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    host = saved.get('host') if isinstance(saved, dict) else None
+    host = json_object(path).get('host')
     if isinstance(host, dict) and host.get('enabled') and host.get('address'):
         return str(host['address']), str(host.get('host_name') or '')
     return None
@@ -414,14 +411,6 @@ def job(name, wait=True):
     return subprocess.run(command, capture_output=True, timeout=3600, check=False).returncode == 0
 
 
-def read_json(path):
-    try:
-        found = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
-
-
 def found_kits(binary, run=subprocess.run):
     """The USB keys with a Recovery Kit on them: [{"kit", "label", "size"}] (nest-kit
     --find mounts the ones not mounted, read-only, under KIT_MOUNTS to look)."""
@@ -550,13 +539,13 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return
     ctx.log(f'{TITLE}: testing the connection to the family nest...')
     job('check')
-    check = read_json(folder / 'client' / 'check.json')
+    check = json_object(folder / 'client' / 'check.json')
     if check.get('result') != 'ok':
         ctx.log(f'{TITLE}: {check.get("message") or "the family nest did not answer"}')
         ctx.log('This server is paired with it: restore from the dashboard\'s Family Nest page once it answers.')
         return
     job('snapshots')
-    listed = read_json(folder / 'client' / 'snapshots.json')
+    listed = json_object(folder / 'client' / 'snapshots.json')
     points = listed.get('snapshots') or []
     # A failed listing (a slow relay, a lock on the nest) is said as such, never as "no
     # backup of this home yet", which would make the person think their backups are gone.
@@ -599,7 +588,7 @@ def wait_for_running_restore(ctx):
     """Setup stopped with Ctrl+C while the restore ran, and is run again on the paired
     server: the apps start only once the restore has ended."""
     folder = nest_folder(ctx.config)
-    if read_json(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
+    if json_object(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
         ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
         said_how_it_ended(ctx, waited_for_restore(ctx, folder))
 
@@ -664,11 +653,11 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
     said = started
     sleep(5)  # the job writes "running" first
     while True:
-        found = read_json(result)
+        found = json_object(result)
         if found.get('state') in ('completed', 'failed'):
             return found
         if not running():
-            found = read_json(result)  # it may have ended just now
+            found = json_object(result)  # it may have ended just now
             if found.get('state') in ('completed', 'failed'):
                 return found
             return {'state': 'failed', 'message': 'the restore job stopped before it finished'}

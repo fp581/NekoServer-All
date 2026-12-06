@@ -77,10 +77,10 @@ class RestorePointTests(unittest.TestCase):
             folder = Path(folder)
             (folder / 'client').mkdir()
             family_nest.start_restore(folder, {'id': 'ab12', 'paths': ['/srv/photos']})
-            request = family_nest.read_json(folder / 'client' / 'restore-request.json')
+            request = family_nest.json_object(folder / 'client' / 'restore-request.json')
             self.assertEqual(request, {'snapshot': 'ab12', 'paths': ['/srv/photos'], 'original': True})
             job.assert_called_once_with('restore', wait=False)
-            self.assertEqual(family_nest.read_json(folder / 'client' / 'settings.json'), {})
+            self.assertEqual(family_nest.json_object(folder / 'client' / 'settings.json'), {})
 
     def test_ctrl_c_during_the_restore_stops_setup_before_the_apps_start(self):
         said = []

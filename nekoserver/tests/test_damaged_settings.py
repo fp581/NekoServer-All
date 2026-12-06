@@ -90,3 +90,21 @@ class CutSettingsTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class JsonObjectTests(unittest.TestCase):
+    """neko_common.json_object, the reader of the files whose loss only means "nothing kept
+    yet" (reports, records, notes): a missing, cut, odd or unreadable file is {}."""
+
+    def test_a_damaged_or_odd_file_is_an_empty_record(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'record.json'
+            self.assertEqual(neko_common.json_object(path), {})
+            for text in (b'', b'{"cut": ', b'["a list"]', b'"text"', b'\xff\xfe not text'):
+                path.write_bytes(text)
+                self.assertEqual(neko_common.json_object(path), {}, text)
+            path.write_text(json.dumps({'format': 'x', 'n': 1}))
+            self.assertEqual(neko_common.json_object(str(path)), {'format': 'x', 'n': 1})
+            self.assertEqual(neko_common.json_object(folder), {})  # a folder, not a file
+            self.assertIsNone(neko_common.read_journal(path, 'y'))
+            self.assertEqual(neko_common.read_journal(path, 'x'), {'format': 'x', 'n': 1})
