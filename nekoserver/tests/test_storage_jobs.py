@@ -436,6 +436,16 @@ class DriveTests(Jobs):
         self.assertIn('setup-24.log', left)
         self.assertNotIn('setup-04.log', left)
 
+    def test_a_drive_still_in_use_is_refused_before_anything_changes(self):
+        with (
+            mock.patch.object(storage_jobs, 'run', mock.Mock(side_effect=RuntimeError('umount: target is busy'))),
+            mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: True),
+        ):
+            self.assertEqual(self.run_job('release', drive='d3'), 1)
+        self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertIsNone(saved_journal(self.root))
+        self.assertIn('d3', self.config['storage'])
+
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
         self.assertEqual(self.run_job('release', drive='d3'), 1)

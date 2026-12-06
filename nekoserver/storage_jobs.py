@@ -1361,8 +1361,8 @@ def mount_folder_gone(folder):
 
 
 def release(job):
-    """Job A "release": an extra drive that holds nothing of NekoServer's is given up: its
-    line taken out of /etc/fstab, unmounted, and taken out of the settings."""
+    """Job A "release": an extra drive that holds nothing of NekoServer's is given up:
+    unmounted, taken out of the settings, and its line taken out of /etc/fstab."""
     from neko_common import extra_drives
 
     name = job.request['drive']
@@ -1371,12 +1371,13 @@ def release(job):
     problem = release_problem(job.config, name, old_copies(job.config))
     if problem:
         raise Stop(problem + ' Nothing was changed.')
-    job.commit('release', [['storage', name, None]], drive=name)
     folder = extra_mount_root() / name
-    drop_fstab_line(folder)
     connected = os.path.ismount(folder)
     if connected:
+        # Before the commit point: a drive something still has open is refused as it is.
         run(['umount', str(folder)])
+    job.commit('release', [['storage', name, None]], drive=name)
+    drop_fstab_line(folder)
     mount_folder_gone(folder)
     # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
     done = f'{place_words(name)} is no longer used. ' + (
