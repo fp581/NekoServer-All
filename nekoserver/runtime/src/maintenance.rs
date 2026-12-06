@@ -4261,7 +4261,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
         Plan::Audit => Value::Null,
     };
     save_journal(
-        &json!({"format":"neko-maintenance-resume-v1","version":VERSION,"run":run,"kind":if audit {"audit"} else {"update"},"phase":"snapshot","snapshot":snapshot,"storage":cfg["storage"],"data_mount":cfg["data_mount"],"media_mount":cfg["media_mount"],"models":models,"containers":rows,"rehearsals":[],"candidate":candidate}),
+        &json!({"format":"neko-maintenance-resume-v1","version":VERSION,"run":run,"kind":if audit {"audit"} else {"update"},"phase":"snapshot","snapshot":snapshot,"storage":cfg["storage"],"data_mount":cfg["data_mount"],"media_mount":cfg["media_mount"],"models":models,"containers":rows,"rehearsals":[],"candidate":candidate,"notes":notes}),
     )?;
     common::stage("stopping the apps for a consistent snapshot");
     stop(&rows)?;
@@ -4785,18 +4785,24 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // Said first, so the reason survives whatever happens while putting things right.
         println!("Monthly update: {failure}");
         let installed = committed();
-        let phase = load(Path::new(*JOURNAL))
-            .ok()
-            .and_then(|j| j["phase"].as_str().map(str::to_string));
+        let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
+        let phase = journal["phase"].as_str().map(str::to_string);
         let unwell = match resume_unwell(&cfgpath, &cfg) {
             Ok(unwell) => unwell,
             Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
         };
         tidy_after_failure(&cfg);
         if installed {
-            // The update was installed and its apps are now open again: a success.
+            // The check passed and its apps are now open again: a success, with what it
+            // left out (the journal keeps its notes).
             println!("Monthly update: installed; reopening the apps needed a second try");
-            return Ok(backup::Outcome::default());
+            let notes = &journal["notes"];
+            return Ok(backup::Outcome {
+                partial: notes
+                    .as_array()
+                    .is_some_and(|n| !n.is_empty())
+                    .then(|| notes.clone()),
+            });
         }
         if failure.to_string().starts_with("Night window ended") {
             // The night ran out: after the snapshot and its restore test (only the update
@@ -6981,8 +6987,11 @@ pub(crate) mod tests {
         assert!(!body[..body.find("\n}\n").unwrap()].contains("systemd-run"));
         // The report has the time for programs too.
         assert!(source.contains("note(\"next_attempt\", json!(next))"));
+        // A check reopened at the second try keeps what it left out: its journal has it.
+        assert!(source.contains("\"candidate\":candidate,\"notes\":notes}"));
         // A monthly check cut off (a power cut, its time limit) gets its next night too.
         let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.contains("let notes = &journal[\"notes\"];"));
         let recover = &run[run.find("if recover {\n        let report").unwrap()..];
         assert!(recover[..recover.find("return Ok(());").unwrap()]
             .contains("retry_next_night(&cfg, &cfgpath, &data, tried);"));
