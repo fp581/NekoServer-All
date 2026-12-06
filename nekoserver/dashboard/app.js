@@ -2733,7 +2733,7 @@ function cardsInside(inside, total) {
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
-function cardsSummary(set, now = Date.now() / 1000) {
+function cardsSummary(set) {
   const cards = list(set.cards);
   if (!cards.length) {
     return ['No card is set up yet. Plug in an empty SD card or USB stick and choose it on the Backup cards page.'];
