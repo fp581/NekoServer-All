@@ -34,7 +34,7 @@ const BACKUP_LIMIT: Duration = Duration::from_secs(20 * 3600);
 /// How often the page's progress is written while restic runs.
 const PROGRESS_EVERY: Duration = Duration::from_secs(3);
 /// The states a backup is at work in.
-const RUNNING: [&str; 2] = ["scanning", "uploading"];
+pub(crate) const RUNNING: [&str; 2] = ["scanning", "uploading"];
 /// The tag on every Family Nest snapshot.
 const TAG: &str = "nekoserver-nest";
 

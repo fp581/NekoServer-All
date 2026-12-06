@@ -3230,7 +3230,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
         // Paired a day ago and nothing backed up since: no folders chosen, or none worked.
+        // A first backup still uploading can take longer than a day, and is no fault.
         let none_yet = last.is_none()
+            && !crate::nest::client::RUNNING.contains(&text(&nest["state"]))
             && nest["paired_at"]
                 .as_f64()
                 .is_some_and(|at| now as f64 - at > 86_400.0);
@@ -8461,6 +8463,7 @@ mod split_tests {
             {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
             {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
             {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
+            {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
