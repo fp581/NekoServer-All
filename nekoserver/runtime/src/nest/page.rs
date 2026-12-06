@@ -627,6 +627,9 @@ fn backup_now(place: &Place) -> Result<Value> {
     if client::folders(&read(&place.client_file("settings.json"))).is_empty() {
         return Err(Error::new("Choose the folders to back up first"));
     }
+    if client::restore_at_work(place) {
+        return Err(Error::new(client::RESTORE_AT_WORK));
+    }
     // Also ends the wait of a backup waiting to try again (client.rs try_again).
     common::atomic(&place.client_file("run-now"), b"", 0o600)?;
     start(

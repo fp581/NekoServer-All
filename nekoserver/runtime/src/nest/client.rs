@@ -196,11 +196,14 @@ pub fn tick(place: &Place) -> Result<()> {
 pub const CUT_OFF: &str =
     "This stopped before it finished (the server may have restarted). Try again.";
 
+/// Why "Back up now" is refused while a restore is at work (see tick).
+pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished";
+
 /// Whether a restore is at work: its mark says "running" and its job holds the restore's
 /// lock, or the mark is younger than a minute (its job may be starting). A mark left by
 /// a restore cut off (a power cut, a restart, the job killed) is written "failed", so the
 /// scheduled backups go on.
-fn restore_at_work(place: &Place) -> bool {
+pub fn restore_at_work(place: &Place) -> bool {
     let file = place.client_file("restore.json");
     let mut mark = read(&file);
     if mark["state"] != "running" {
@@ -229,6 +232,9 @@ pub fn backup_now(place: &Place) -> Result<()> {
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
+    if restore_at_work(place) {
+        return Err(Error::new(RESTORE_AT_WORK));
+    }
     let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
     Backup::new(place, invite, settings, status, lock).run(Why::Asked)
@@ -1026,6 +1032,33 @@ mod tests {
         let source = include_str!("client.rs");
         let body = &source[source.find("pub fn restore(").unwrap()..];
         assert!(body.contains("back_up_restored(place, &request[\"paths\"])"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn back_up_now_waits_for_a_restore() {
+        let root = std::env::temp_dir().join(format!("neko-nest-busy-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let invite = Invite {
+            address: "100.101.102.103".into(),
+            host_name: String::new(),
+            port: 8765,
+            user: "nest-k3x9q2".into(),
+            password: "a".repeat(32),
+            key: "b".repeat(40),
+            quota_gb: 500,
+            from: "Grandma's house".into(),
+        };
+        common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
+        write(
+            &place.client_file("restore.json"),
+            &json!({"state": "running", "at": super::super::now()}),
+        )
+        .unwrap();
+        let refused = backup_now(&place).unwrap_err().to_string();
+        assert!(refused.starts_with("A restore is running"), "{refused}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
