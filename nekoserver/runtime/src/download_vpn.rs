@@ -649,9 +649,10 @@ mod tests {
         assert_eq!(card["changing"], true);
         assert_eq!(card["streaming"], true);
         assert_eq!(card["file"], Value::Null);
-        assert_eq!(card["not_applied"], false); // still changing
-                                                // Set up after the switch, and still off: not applied. With no file kept that is
-                                                // the card's "No file" instead.
+        // Still changing, so not said as not applied.
+        assert_eq!(card["not_applied"], false);
+        // Set up after the switch, and still off: not applied. With no file kept that is
+        // the card's "No file" instead.
         let report = json!({"on": false, "wanted": true, "applied_at": 150.0, "message": "busy"});
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
