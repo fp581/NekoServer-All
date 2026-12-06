@@ -261,7 +261,8 @@ pub fn state(place: &Place) -> Value {
         let room_gb = host::room(images)
             .or_else(|_| host::room(images.parent().unwrap_or(images)))
             .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
-            .ok();
+            .ok()
+            .filter(|_| !host::images_drive_away(place));
         json!({"address": address, "host_name": place.settings["host"]["host_name"], "port": port,
             "late_after": host::LATE_AFTER,
             // The nest's own Tailscale machine: shared with a family member, it lets them

@@ -394,9 +394,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     // The slot's image lives on the media drive: removing the slot while that drive is
     // away would drop it from the list and leave its image (perhaps hundreds of GB) on the
     // drive for good.
-    if !common::mounted(place.images.parent().unwrap_or(&place.images))
-        && !image_of(place, id).exists()
-    {
+    if images_drive_away(place) && !image_of(place, id).exists() {
         return Err(Error::new(
             "The media drive that holds this slot is not connected. Connect it, then remove the slot",
         ));
@@ -453,11 +451,22 @@ pub fn without_login(text: &str, id: &str) -> String {
         .collect()
 }
 
+/// Whether the drive that holds the slot images is not mounted: its mount point is then
+/// a folder of the system disk, which the drive hides again once it is back.
+pub fn images_drive_away(place: &Place) -> bool {
+    !common::mounted(place.images.parent().unwrap_or(&place.images))
+}
+
 /// Make a slot; its ID on success.
 pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
             "This server does not keep family backups: switch Family Nest on in setup",
+        ));
+    }
+    if images_drive_away(place) {
+        return Err(Error::new(
+            "The media drive is not connected. Connect it (or restart the server), then make the slot",
         ));
     }
     restic::new_enough(&place.restic)?;
@@ -1062,6 +1071,23 @@ mod tests {
         .unwrap();
         assert_eq!(r.name, "Grandma");
         assert_eq!(r.login, "amy@gmail.com");
+    }
+
+    #[test]
+    fn no_slot_is_made_on_the_system_disk_while_the_media_drive_is_away() {
+        // A media drive folder that is not a mount point: the drive is away.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-away-{}", std::process::id()));
+        let media = root.join("media");
+        fs::create_dir_all(&media).unwrap();
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "media_mount": media.display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
+        let refused = create(&place, &request).unwrap_err().to_string();
+        assert!(refused.starts_with("The media drive is not connected"), "{refused}");
+        assert!(!place.images.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
