@@ -44,6 +44,9 @@
     "smart_interval_seconds": 1800,
     "interval_seconds": 60
   },
+  "maintenance": {
+    "update_day": "Wed"
+  },
   "heartbeat": {
     "interval_seconds": 300
   },

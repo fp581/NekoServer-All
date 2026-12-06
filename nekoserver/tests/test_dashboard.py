@@ -190,6 +190,12 @@ class CollectorPlacesTests(unittest.TestCase):
         plain = dict(self.settings(), locations={})
         self.assertNotIn('locations', dashboard.collector_settings(plain, 1800), 'no places of its own: as before')
 
+    def test_the_control_service_is_told_the_update_nights_day(self):
+        # "Install at the next update night" names the day the update timer runs on.
+        self.assertEqual(dashboard.collector_settings(self.settings(), 1800)['maintenance']['update_day'], 'Wed')
+        saturday = dict(self.settings(), maintenance={'update_day': 'Sat'})
+        self.assertEqual(dashboard.collector_settings(saturday, 1800)['maintenance']['update_day'], 'Sat')
+
     def test_an_upgrade_writes_the_places_into_a_file_from_before(self):
         cfg = self.settings()
         with tempfile.TemporaryDirectory() as tmp:

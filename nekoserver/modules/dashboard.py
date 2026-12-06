@@ -838,6 +838,10 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
+    # The weekly update night's day: "Install at the next update night" names it
+    # (control.rs update_night).
+    maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
+    clean['maintenance'] = {'update_day': maintenance.get('update_day', 'Wed')}
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}

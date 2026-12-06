@@ -1656,9 +1656,22 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         .and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night (Wednesday night), with a snapshot first.")})
+            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({} night), with a snapshot first.", update_night(&cfg))})
         }
         Err(e) => refuse("E42", &e.to_string()),
+    }
+}
+/// The day of the weekly update night, as people say it: setup's "update_day" (Mon to Sun,
+/// Wednesday when it is not set), which the update timer runs on.
+fn update_night(cfg: &Value) -> &'static str {
+    match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
+        "Mon" => "Monday",
+        "Tue" => "Tuesday",
+        "Thu" => "Thursday",
+        "Fri" => "Friday",
+        "Sat" => "Saturday",
+        "Sun" => "Sunday",
+        _ => "Wednesday",
     }
 }
 /// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
@@ -2483,6 +2496,24 @@ mod tests {
         assert!(said("app_update_check", true).starts_with("Looking for new versions now"));
     }
 
+    #[test]
+    fn install_at_the_next_update_night_names_the_day_it_is_set_to() {
+        assert_eq!(update_night(&json!({})), "Wednesday");
+        assert_eq!(
+            update_night(&json!({"maintenance": {"update_day": "Sat"}})),
+            "Saturday"
+        );
+        assert_eq!(
+            update_night(&json!({"maintenance": {"update_day": "Mon"}})),
+            "Monday"
+        );
+        // The answer uses it, not a fixed day.
+        let source = include_str!("control.rs");
+        let answer = &source[source.find("fn update_now(").unwrap()..];
+        let answer = &answer[..answer.find("\n}\n").unwrap()];
+        assert!(answer.contains("update_night(&cfg)"));
+        assert!(!answer.contains(concat!("(Wednes", "day night)")));
+    }
     #[test]
     fn an_upgrade_is_refused_while_a_drive_is_unplugged() {
         // Without this, the page would say "Upgrading" and the service would never start.
