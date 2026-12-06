@@ -88,6 +88,7 @@ class Jobs(unittest.TestCase):
             mock.patch.object(migrate, 'stop_writers', self.stop_writers),
             mock.patch.object(migrate, 'start_again', lambda stopped, out=print: self.started.append(stopped)),
             mock.patch.object(migrate, 'server_check', return_value=None),
+            mock.patch.object(migrate, 'nothing_at_work', return_value=None),
             # The look written after a job reads the computer's disks: never in these tests.
             mock.patch.object(storage_jobs, 'look', lambda config: {'disks': []}),
         ):
@@ -445,6 +446,13 @@ class DriveTests(Jobs):
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertIn('d3', self.config['storage'])
+
+    def test_no_job_starts_while_an_app_update_is_not_finished(self):
+        waits = 'An app update or the monthly check is not finished yet'
+        with mock.patch.object(migrate, 'nothing_at_work', return_value=waits):
+            self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
+        self.assertEqual(last_result(self.root)['message'], f'{waits}. Nothing was changed.')
+        self.assertEqual(self.setups, [])
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'

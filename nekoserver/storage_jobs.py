@@ -2331,7 +2331,12 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
         job.result('failed', FACTS.get('busy', ANOTHER_JOB), TRY_LATER)
         return 1
     with held:
-        busy = nightly_at_work(job.config)
+        import migrate
+
+        # An unfinished app update, upgrade or terminal move first: setup, run again by the
+        # job after hours of copying, refuses while one waits.
+        waits = migrate.nothing_at_work()
+        busy = nightly_at_work(job.config) or (waits and f'{waits}. Nothing was changed.')
         if busy:
             job.result('failed', busy)
             return 1
