@@ -2364,8 +2364,13 @@ fn put_back_all(
     Ok(())
 }
 fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
+    resume_unwell(cfgpath, cfg).map(|_| ())
+}
+/// `resume`, saying which app a cut-off or failed monthly check left not healthy: its
+/// record is closed all the same (nothing was installed), but the run is no success.
+fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
     if !Path::new(*JOURNAL).exists() {
-        return Ok(());
+        return Ok(None);
     }
     private(Path::new(*JOURNAL))?;
     let mut journal = load(Path::new(*JOURNAL))?;
@@ -2377,7 +2382,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
     tidy_restore_test(&journal, &snapshot);
     let phase = string(&journal, "phase")?.to_string();
     if phase == "committed" {
-        return resume_committed(cfg, &journal, &snapshot);
+        return resume_committed(cfg, &journal, &snapshot).map(|_| None);
     }
     // The monthly check installs nothing: its apps' data is as the snapshot has it, apart
     // from what they wrote since they started again. Putting the snapshot back would lose
@@ -2393,6 +2398,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         // restart an app it was asked to stop). Each stop finishes first.
         stop_every_app(&journal, &snapshot)?;
     }
+    let mut unwell = None;
     if let Err(e) = start_old_apps(cfg, &journal, &snapshot, &phase) {
         if !audit {
             return Err(e);
@@ -2400,6 +2406,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
         // Nothing was installed, so an app slow to be healthy is no reason to hold every
         // backup, update and setup back: said, and the record closed.
         println!("Monthly check: every app was started again, but {e}. Nothing was changed by the check; look at that app on the dashboard");
+        unwell = Some(e.to_string());
     }
     if phase != "snapshot" && phase != "backed_up" {
         remove_spent_stages(cfg, &journal, &snapshot)?;
@@ -2408,7 +2415,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
     fs::File::open(Path::new(*JOURNAL).parent().unwrap())?.sync_all()?;
     scrub_all(Path::new(string(cfg, "media_mount")?));
     clear_work(Path::new(string(cfg, "data_mount")?));
-    Ok(())
+    Ok(unwell)
 }
 /// An update cut off while it was `phase` ("updating" or "restoring") undone: every app
 /// stopped, its old data put back from the snapshot, its old settings written again.
@@ -4722,15 +4729,17 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         )
         .map(|_| ())
     };
-    if let Err(e) = resume(&cfgpath, &cfg) {
-        return if recover { Err(e) } else { reported(e) };
-    }
+    let unwell = match resume_unwell(&cfgpath, &cfg) {
+        Ok(unwell) => unwell,
+        Err(e) => return if recover { Err(e) } else { reported(e) },
+    };
     if recover {
         for job in ["maintenance", "updates"] {
             finish_report(
                 &data.join(format!("reports/jobs/{job}.json")),
                 installed,
                 cut_in.as_deref(),
+                unwell.as_deref(),
             )?;
         }
         return Ok(());
@@ -4765,9 +4774,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         let phase = load(Path::new(*JOURNAL))
             .ok()
             .and_then(|j| j["phase"].as_str().map(str::to_string));
-        if let Err(e) = resume(&cfgpath, &cfg) {
-            return Err(Error::new(&format!("{failure}; then: {e}")));
-        }
+        let unwell = match resume_unwell(&cfgpath, &cfg) {
+            Ok(unwell) => unwell,
+            Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
+        };
         tidy_after_failure(&cfg);
         if installed {
             // The update was installed and its apps are now open again: a success.
@@ -4789,7 +4799,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
             });
         }
-        undone.set(rolled_back(phase.as_deref()));
+        let (failure, was_undone) = failed_run(failure, phase.as_deref(), unwell);
+        undone.set(was_undone);
         Err(failure)
     });
     if result.is_err() && undone.get() {
@@ -5634,7 +5645,13 @@ fn install_due(
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
 /// installed (it stands), else a failure saying when it was cut off.
-fn finish_report(report: &Path, installed: bool, cut_in: Option<&str>) -> Result<()> {
+/// `unwell`: what an app that did not come back healthy said.
+fn finish_report(
+    report: &Path,
+    installed: bool,
+    cut_in: Option<&str>,
+    unwell: Option<&str>,
+) -> Result<()> {
     if !report.exists() {
         return Ok(());
     }
@@ -5648,8 +5665,13 @@ fn finish_report(report: &Path, installed: bool, cut_in: Option<&str>) -> Result
     if installed {
         value["last_success"] = json!(now);
     } else {
-        value["reason"] = json!(cut_off_reason(cut_in));
-        if rolled_back(cut_in) {
+        let (reason, undone) = failed_run(
+            Error::new(&cut_off_reason(cut_in)),
+            cut_in,
+            unwell.map(str::to_string),
+        );
+        value["reason"] = json!(reason.to_string());
+        if undone {
             value["rolled_back"] = json!(true);
         }
     }
@@ -5665,6 +5687,15 @@ fn retries_made(report: &Value) -> u64 {
         report["retries"].as_u64().unwrap_or(0)
     } else {
         0
+    }
+}
+/// A failed monthly run once its apps were started again (`unwell`: what an app that did
+/// not come back healthy said): the failure to report, and whether the run was undone
+/// with every app working again (the report's "rolled_back").
+fn failed_run(failure: Error, phase: Option<&str>, unwell: Option<String>) -> (Error, bool) {
+    match unwell {
+        Some(unwell) => (Error::new(&format!("{failure}; then: {unwell}")), false),
+        None => (failure, rolled_back(phase)),
     }
 }
 /// Whether a failed run undid an update: its journal had got as far as installing it
@@ -9346,6 +9377,41 @@ pub(crate) mod tests {
         assert!(
             source.contains("note_failed_report(&cfgpath, &data, \"maintenance\", \"rolled_back\"")
         );
+    }
+    /// The monthly check fails while its apps are started again, and one of them does
+    /// not come back healthy: the report must not say "rolled_back" (the page would read
+    /// "the update was undone, your apps work").
+    #[test]
+    fn a_monthly_check_that_leaves_an_app_unwell_is_not_undone() {
+        let (said, undone) = failed_run(
+            Error::new("immich was not ready after 5 minutes"),
+            Some("updating"),
+            Some("jellyfin was not ready after 5 minutes".into()),
+        );
+        assert!(!undone, "the report would say rolled_back");
+        assert_eq!(
+            said.to_string(),
+            "immich was not ready after 5 minutes; then: jellyfin was not ready after 5 minutes"
+        );
+        let (said, undone) = failed_run(Error::new("refused"), Some("updating"), None);
+        assert!(undone);
+        assert_eq!(said.to_string(), "refused");
+        // The same check cut off, finished at the next start.
+        let report = std::env::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
+        for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
+            fs::write(&report, r#"{"status":"running"}"#).unwrap();
+            finish_report(&report, false, Some("updating"), unwell).unwrap();
+            let saved = load(&report).unwrap();
+            assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
+            assert_eq!(
+                saved["reason"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("jellyfin was not ready"),
+                unwell.is_some()
+            );
+        }
+        let _ = fs::remove_file(&report);
     }
     /// On an update night app A's update is undone, then app B's fails and
     /// putting B back fails too. The night's report must not say "rolled_back" (the page
