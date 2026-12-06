@@ -3326,6 +3326,7 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
     if busy:
         output(f'{busy}: choose this again once it has finished. Nothing was changed.')
         return
+    timers = stopped_timers(run)
     run(['systemctl', 'stop', *WRITERS], capture_output=True, text=True, timeout=600, check=False)
     unmounted(folder, run)
     device = f'/dev/disk/by-uuid/{uuid}'
@@ -3352,7 +3353,28 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
         if action == CHECK
         else f'{folder} is repaired, connected again and takes new files.'
     )
+    if timers:
+        run(['systemctl', 'start', *timers], capture_output=True, text=True, timeout=300, check=False)
     start_apps(run, output, config)
+
+
+def stopped_timers(run):
+    """NekoServer's timers that are on, stopped, and returned to be started again after a
+    check that found nothing: a job one of them starts meanwhile needs the drive, and systemd
+    would mount it again in the middle of the check (which then reads a drive in use and
+    reports damage that is not there). Stopped they stay after damage or an error, until
+    sudo bash install.sh starts everything again."""
+    listed = run(
+        ['systemctl', 'list-units', '--plain', '--no-legend', '--type=timer', '--state=active', 'nekoserver-*'],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    timers = [line.split()[0] for line in (listed.stdout or '').splitlines() if line.split()]
+    if timers:
+        run(['systemctl', 'stop', *timers], capture_output=True, text=True, timeout=600, check=False)
+    return timers
 
 
 def named_drive(name, folder, record, found):
