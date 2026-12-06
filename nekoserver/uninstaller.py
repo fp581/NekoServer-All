@@ -1560,6 +1560,10 @@ def remove(plan, chosen, run=run, out=print, rmtree=shutil.rmtree, root='/', cal
     if 'server' in chosen:
         _remove_idle_run_folders(plan, out)
     _tidy_system(plan, units, shares and not plan.samba_off, own, run, out)
+    if 'server' in chosen:
+        # Family Nest goes with NekoServer's services, and its slots with it, whether or not
+        # the drive mounts are chosen too: nothing would unmount them before the next restart.
+        _unmount_nest_slots(plan, call, out, left)
     if 'mounts' in chosen:
         left += _remove_mounts(plan, system_file(root, FSTAB), call, out)
     if units:
@@ -2588,7 +2592,6 @@ def _remove_mounts(plan, path, call, out):
             + backup.name
             + ')'
         )
-    _unmount_nest_slots(plan, call, out, left)
     _unmount_inside(plan, inside, call, out, left)
     for folder in (plan.external, plan.media, plan.data):
         if plan.mounted(folder) and unmounted(folder, call, out, left):
