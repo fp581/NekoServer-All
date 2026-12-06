@@ -626,11 +626,20 @@ def back_up_restored(folder, paths):
         atomic_json(settings_file, chosen)
 
 
-def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60):
+def restore_running():
+    """The restore job's service is starting or at work."""
+    unit = f'{NEST["unit"]}restore.service'
+    done = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=30, check=False)
+    return done.stdout.strip() in ('active', 'activating', 'deactivating', 'reloading')
+
+
+def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60, running=restore_running):
     """The restore job's result once it has ended (restore.json "completed" or "failed"),
     with a line now and then while it works. Setup waits for it: apps started while the
     restore runs in their folders would begin with empty data beside half-restored files,
-    and restic would then overwrite what they had written."""
+    and restic would then overwrite what they had written. A job that is no longer at
+    work without saying how it ended (it never started, or it was killed) ends the wait
+    as failed."""
     result = folder / 'client' / 'restore.json'
     started = clock()
     said = started
@@ -639,6 +648,11 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
         found = read_json(result)
         if found.get('state') in ('completed', 'failed'):
             return found
+        if not running():
+            found = read_json(result)  # it may have ended just now
+            if found.get('state') in ('completed', 'failed'):
+                return found
+            return {'state': 'failed', 'message': 'the restore job stopped before it finished'}
         if clock() - said >= every:
             said = clock()
             log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')

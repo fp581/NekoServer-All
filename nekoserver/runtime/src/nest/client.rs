@@ -166,7 +166,7 @@ pub fn tick(place: &Place) -> Result<()> {
     // Not while a restore is at work: setup's restore puts the snapshot's folders in the
     // settings before it has finished, and a backup of half-restored folders would be
     // saved as the newest restore point (and called "Backed up").
-    if read(&place.client_file("restore.json"))["state"] == "running" {
+    if restore_at_work(place) {
         return Ok(());
     }
     let status = cut_off(read(&place.client_file("status.json")), super::now());
@@ -176,6 +176,37 @@ pub fn tick(place: &Place) -> Result<()> {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
     }
+}
+
+/// What a job's "running" mark says once the job was cut off.
+pub const CUT_OFF: &str =
+    "This stopped before it finished (the server may have restarted). Try again.";
+
+/// Whether a restore is at work: its mark says "running" and its job holds the restore's
+/// lock, or the mark is younger than a minute (its job may be starting). A mark left by
+/// a restore cut off (a power cut, a restart, the job killed) is written "failed", so the
+/// scheduled backups go on.
+fn restore_at_work(place: &Place) -> bool {
+    let file = place.client_file("restore.json");
+    let mut mark = read(&file);
+    if mark["state"] != "running" {
+        return false;
+    }
+    let since = mark["at"]
+        .as_u64()
+        .or(mark["started_at"].as_u64())
+        .unwrap_or(0);
+    if super::now().saturating_sub(since) < 60 {
+        return true;
+    }
+    // Held while the mark is rewritten, so a restore cannot start meanwhile.
+    let Ok(_free) = common::lock(&place.client_file("restore.lock")) else {
+        return true;
+    };
+    mark["state"] = json!("failed");
+    mark["message"] = json!(CUT_OFF);
+    let _ = write(&file, &mark);
+    false
 }
 
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
@@ -951,6 +982,34 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_restore_cut_off_never_holds_the_backups_up() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restore-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let mark = place.client_file("restore.json");
+        let old = super::super::now() - 3600;
+        // Cut off an hour ago, its lock free: it is not at work, and is said as stopped.
+        write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        assert!(!restore_at_work(&place));
+        assert_eq!(read(&mark)["state"], "failed");
+        assert_eq!(read(&mark)["message"], CUT_OFF);
+        // Its job holds the lock: at work, however long it has run.
+        write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(restore_at_work(&place));
+        drop(held);
+        // Just written by the page: its job may be starting.
+        write(
+            &mark,
+            &json!({"state": "running", "at": super::super::now()}),
+        )
+        .unwrap();
+        assert!(restore_at_work(&place));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

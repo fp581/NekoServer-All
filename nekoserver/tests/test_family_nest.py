@@ -99,9 +99,28 @@ class RestorePointTests(unittest.TestCase):
                 if now[0] > 200:
                     result.write_text(json.dumps({'state': 'completed', 'message': 'Restored into /.'}))
 
-            ended = family_nest.wait_for_restore(folder, said.append, sleep=sleep, clock=lambda: now[0])
+            ended = family_nest.wait_for_restore(
+                folder, said.append, sleep=sleep, clock=lambda: now[0], running=lambda: True
+            )
             self.assertEqual(ended['state'], 'completed')
             self.assertTrue(any('still restoring' in line for line in said))
+
+    def test_a_restore_job_that_is_gone_ends_the_wait(self):
+        """The restore job was killed (or never started), leaving restore.json 'running':
+        setup stops waiting instead of waiting for ever."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'running'}))
+            sleeps = []
+            ended = family_nest.wait_for_restore(
+                folder, lambda line: None, sleep=sleeps.append, clock=lambda: 0.0, running=lambda: False
+            )
+            self.assertEqual(ended['state'], 'failed')
+            self.assertIn('stopped before it finished', ended['message'])
+            self.assertLess(len(sleeps), 3)
 
 
 class HostSwitchedOffTests(unittest.TestCase):

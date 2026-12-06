@@ -157,8 +157,7 @@ fn settle_cut_off_jobs(place: &Place) {
         }
         mark["state"] = json!("failed");
         mark["running"] = json!(false);
-        mark["message"] =
-            json!("This stopped before it finished (the server may have restarted). Try again.");
+        mark["message"] = json!(client::CUT_OFF);
         let _ = write(&file, &mark);
     }
     // A passphrase a kit job never picked up is not kept on the disk.
