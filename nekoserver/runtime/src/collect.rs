@@ -4224,8 +4224,15 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         .into_iter()
         .flatten()
         .map(|item| {
-            let (state, reason) = add_state(item, &states, data);
             let mut shown = item.clone();
+            // Setup's answer for the download VPN is older than the dashboard's switch,
+            // which the Apps page's card turns on and off: the switch counts.
+            if item["id"] == "download_vpn" {
+                if let Some(on) = crate::download_vpn::wanted(data) {
+                    shown["on"] = json!(on);
+                }
+            }
+            let (state, reason) = add_state(&shown, &states, data);
             shown["state"] = json!(state);
             shown["reason"] = json!(reason);
             shown
@@ -4459,6 +4466,35 @@ mod add_apps_tests {
         assert_eq!(shown["remove"], "To remove an app, run setup again");
         assert_eq!(shown["job"], Value::Null);
         assert_eq!(add_apps(&cfg, None, &|_| false), Value::Null);
+        fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn the_download_vpn_follows_the_dashboards_switch() {
+        let data = std::env::temp_dir().join(format!("neko-add-vpn-{}", std::process::id()));
+        fs::create_dir_all(crate::download_vpn::folder(&data)).unwrap();
+        fs::create_dir_all(data.join("installer/state")).unwrap();
+        fs::write(
+            data.join("installer/state/state.json"),
+            r#"{"media": {"status": "success"}}"#,
+        )
+        .unwrap();
+        let cfg =
+            json!({"add_apps": {"items": [item("download_vpn", "media", &[], true, "card")]}});
+        let shown =
+            |cfg: &Value| add_apps(cfg, Some(&data), &|_| false)["items"][0]["state"].clone();
+        // Setup's answer alone: on, and set up.
+        assert_eq!(shown(&cfg), "installed");
+        // Switched off on the dashboard: offered by its card again, not "Installed".
+        let choice = crate::download_vpn::folder(&data)
+            .join(common::SHARED["download_vpn"]["choice"].as_str().unwrap());
+        fs::write(&choice, r#"{"on": false, "chosen_at": 5}"#).unwrap();
+        assert_eq!(shown(&cfg), "card");
+        // Switched on there while setup's answer was no: on.
+        let off =
+            json!({"add_apps": {"items": [item("download_vpn", "media", &[], false, "card")]}});
+        fs::write(&choice, r#"{"on": true, "chosen_at": 6}"#).unwrap();
+        assert_eq!(shown(&off), "installed");
         fs::remove_dir_all(&data).unwrap();
     }
 
