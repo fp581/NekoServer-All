@@ -390,6 +390,9 @@ def setup(config, plan=(), log=print, run=subprocess.run, family=None, root='/',
         done['file_labels'] += [list(x) for x in file_wanted]
         done['port_labels'] += [list(x) for x in ports_wanted]
         done['switches'] += switches_wanted
+        # Recorded at once: a later step that fails (restorecon, say) must not leave them
+        # added without a record, which uninstall reads to take them away.
+        atomic_json(record, done)
         log('SELinux: added ' + ', '.join(added(file_wanted, ports_wanted, switches_wanted)))
     for kind, proto, ports in proxy:
         try:
@@ -398,6 +401,7 @@ def setup(config, plan=(), log=print, run=subprocess.run, family=None, root='/',
             log(f'{exc}. The lighting (OpenRGB) may be refused; everything else is set up')
             continue
         done['port_labels'].append([kind, proto, ports])
+        atomic_json(record, done)
         log(f'SELinux: added the label {kind} for port {ports}')
     places = relabelled_places(config, root)
     if places:
