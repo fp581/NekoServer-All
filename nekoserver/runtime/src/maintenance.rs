@@ -5696,6 +5696,21 @@ fn finish_report(
         return Ok(false);
     }
     let mut value = load(report)?;
+    // Putting the earlier version back failed during the run ("; then: ") and is done
+    // now, with every app well: the report says the update was undone after all.
+    let reason = value["reason"].as_str().unwrap_or("").to_string();
+    if value["status"] == "fail"
+        && value["rolled_back"] != true
+        && reason.contains("; then: ")
+        && !installed
+        && unwell.is_none()
+    {
+        value["rolled_back"] = json!(true);
+        value["reason"] = json!(format!(
+            "{reason}; the earlier version was put back at a later try"
+        ));
+        return common::atomic_json(report, &value).map(|_| false);
+    }
     if value["status"] != "running" {
         return Ok(false);
     }
@@ -9543,6 +9558,16 @@ pub(crate) mod tests {
             // Closed as a failure once; a report no longer running is left as it is.
             assert!(finish_report(&report, false, Some("updating"), unwell).unwrap());
             assert!(!finish_report(&report, false, Some("updating"), unwell).unwrap());
+            // A way back that failed in the run and was finished at a later try.
+            let broken = r#"{"status":"fail","reason":"immich: refused; then: not ready"}"#;
+            fs::write(&report, broken).unwrap();
+            finish_report(&report, false, Some("restoring"), unwell).unwrap();
+            assert_eq!(
+                load(&report).unwrap()["rolled_back"] == true,
+                unwell.is_none()
+            );
+            fs::write(&report, r#"{"status":"running"}"#).unwrap();
+            finish_report(&report, false, Some("updating"), unwell).unwrap();
             let saved = load(&report).unwrap();
             assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
             assert_eq!(
