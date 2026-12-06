@@ -464,20 +464,22 @@ pub fn run(a: &Args) -> Result<()> {
         } else {
             snapshot(&job.cfgpath, &job.data, &job.media, &names)
         };
-        let missed = cloud
-            .then(|| nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media).err())
-            .flatten()
-            .map(|e| nextcloud_nightly::not_saved(&e));
-        with_cloud(apps, missed)
+        let note = cloud
+            .then(|| {
+                nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
+                    .unwrap_or_else(|e| Some(nextcloud_nightly::not_saved(&e)))
+            })
+            .flatten();
+        with_cloud(apps, note)
     });
     if result.is_ok() {
         record_docker_version(&job.data);
     }
     result
 }
-/// The night's result with what became of Nextcloud's backup: one that was not made
-/// (`missed`, said in plain words) makes the night "done in part", or is added to the
-/// media apps' own failure.
+/// The night's result with what became of Nextcloud's backup: one that was not made, or
+/// that removed older ones for room (`missed`, said in plain words), makes the night
+/// "done in part", or is added to the media apps' own failure.
 fn with_cloud(apps: Result<backup::Outcome>, missed: Option<String>) -> Result<backup::Outcome> {
     let Some(missed) = missed else {
         return apps;

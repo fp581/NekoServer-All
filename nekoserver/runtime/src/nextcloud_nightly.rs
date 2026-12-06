@@ -58,9 +58,10 @@ pub(crate) fn not_saved(e: &Error) -> String {
     format!("Nextcloud was not backed up tonight: {e}. The other apps' backup is not affected; the next night tries again")
 }
 
-/// The nightly run's Nextcloud part, with the real drives and Docker. Ok(None): Nextcloud
-/// is not installed (yet), so there is nothing to save.
-pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<Made>> {
+/// The nightly run's Nextcloud part, with the real drives and Docker. Ok(Some(words))
+/// when older Nextcloud backups were removed early for room, which makes the night done
+/// in part; Ok(None) also when Nextcloud is not installed (yet).
+pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<String>> {
     let compose = data.join("compose/nextcloud/compose.yaml");
     if !compose.is_file() {
         println!("Nextcloud: not installed yet, so there is nothing of it to back up");
@@ -106,7 +107,14 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<Ma
         made.bytes as f64 / 1e6,
         common::plural(made.paused_seconds.round(), "second", "seconds")
     );
-    Ok(Some(made))
+    short_note(&root, &removed, keep)
+}
+
+/// The night's note when the backups removed for room leave fewer Nextcloud backups than
+/// the settings keep (see `backup::short_history`).
+fn short_note(root: &Path, removed: &[String], keep: u64) -> Result<Option<String>> {
+    Ok(backup::short_history(root, removed, keep)?
+        .and_then(|notes| notes[0].as_str().map(|n| format!("Nextcloud backups: {n}"))))
 }
 
 /// The backup folder, made private, and refused when it is not (never chmod'ed quietly).
@@ -575,6 +583,11 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, names[2..].to_vec());
+        // Two removed early for room leave fewer than the three the settings keep.
+        let removed = names[..2].to_vec();
+        let note = short_note(&hdd, &removed, 3).unwrap().unwrap();
+        assert!(note.starts_with("Nextcloud backups: the HDD was short of space"));
+        assert_eq!(short_note(&hdd, &removed, 2).unwrap(), None);
         let _ = fs::remove_dir_all(&root);
     }
 
