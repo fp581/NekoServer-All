@@ -726,17 +726,19 @@ def what_to_do(config, app, entry, answered=True):
     name = store.APPS[app][0]
     if not answered:
         return f'Run  sudo bash install.sh  again once {name} answers: setup then tries its saved login again.'
-    try:
-        own_account = not entry.get('allow_create') or not store.fresh(config, app)
-    except (RuntimeError, OSError):
-        own_account = True
-    if own_account:
+    if not entry.get('allow_create'):
         return (
             f'{name} has an account of its own: run  sudo bash install.sh  again, choose c when it asks about '
             f'{name}, and type the login {name} has now (the list of app passwords in a backup has it: '
             'sudo bash install.sh --recover, "The list of app passwords").'
         )
-    return f'Run  sudo bash install.sh  again: setup tries {name} again once it answers.'
+    # Setup was to make the account. Files in the app's folder do not show it has one:
+    # every app writes its own files as soon as it starts once.
+    return (
+        f'Run  sudo bash install.sh  again and press Enter when it asks about {name}: setup tries to make its '
+        f'account again. Choose c instead only if {name} already had an account (its settings were kept from '
+        'before) or you made one yourself in its page, and type that login.'
+    )
 
 
 ODD_ANSWER = 'the app answered in a form setup does not know'

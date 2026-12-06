@@ -196,23 +196,35 @@ class KeptSettingsTests(unittest.TestCase):
             account_setup.not_verified(
                 self.config, 'navidrome', entry, account_setup.HTTPFailure(401), lines.append, []
             )
-        self.assertIn('has an account of its own', lines[0])
+        self.assertIn('Choose c instead only if Navidrome administrator already had an account', lines[0])
+
+    def test_an_app_that_only_started_once_is_not_said_to_have_an_account(self):
+        """Seerr's first account step failed (Jellyfin not verified yet), after Seerr had
+        started and written its own files: it has no account, so the advice is to try
+        again, never to type a login it has."""
+        (self.ssd / 'appdata/seerr').mkdir()
+        (self.ssd / 'appdata/seerr/settings.json').write_text('{}')
+        made = {'username': 'neko-admin', 'allow_create': True}
+        said = account_setup.what_to_do(self.config, 'seerr', made)
+        self.assertNotIn('has an account of its own', said)
+        self.assertIn('press Enter when it asks about Seerr administrator', said)
 
     def test_not_verified_says_what_to_do(self):
         self.keep('navidrome')
-        made = {'username': 'neko-admin', 'allow_create': True}
-        said = account_setup.what_to_do(self.config, 'navidrome', made)
+        typed = {'username': 'dana', 'allow_create': False}
+        said = account_setup.what_to_do(self.config, 'navidrome', typed)
         self.assertIn('Navidrome administrator has an account of its own', said)
         self.assertIn('choose c when it asks', said)
         self.assertIn('The list of app passwords', said)
-        fresh = account_setup.what_to_do(self.config, 'jellyfin', {'allow_create': True})
-        self.assertIn('setup tries Jellyfin administrator again', fresh)
+        made = {'username': 'neko-admin', 'allow_create': True}
+        fresh = account_setup.what_to_do(self.config, 'jellyfin', made)
+        self.assertIn('setup tries to make its account again', fresh)
         # The retry question says why the made login cannot work.
         saved = self.store({'navidrome': {**made, 'password': 'made-' + secrets.token_hex(8),
                                           'state': 'needs_setup', 'source': 'generate'}})  # fmt: skip
         lines = []
         account_store.collect(self.config, ['navidrome'], prompt=lambda q='': '', output=lines.append)
-        self.assertIn('has its own account from before (its settings were kept)', ' '.join(lines))
+        self.assertIn('Choose c only if it already had an account', ' '.join(lines))
         self.assertEqual(saved['apps']['navidrome']['state'], 'needs_setup')  # kept, never replaced unasked
 
 

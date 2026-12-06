@@ -591,17 +591,14 @@ def correct_unverified(config, app, entry, value, asking):
     the app really has (c), which is then saved."""
     prompt, password_prompt, output = asking
     output(APPS[app][0] + ': saved login was not verified.')
-    if entry['allow_create'] and not fresh(config, app):
+    if entry['allow_create']:
+        # Making the account did not finish. Files in the app's folder do not show that it
+        # has an account (every app writes its own as soon as it starts), so c is only
+        # for an account the person knows the app has.
         output(
-            f'  {APPS[app][0]} has its own account from before (its settings were kept), so the login setup '
-            'made for it is not one it knows. Choose c and type the login it has now.'
-        )
-    elif entry['allow_create']:
-        # Account creation did not finish. If you completed the app's first-run
-        # setup yourself with another login, switch to that existing account.
-        output(
-            '  If you finished this app\'s setup yourself with a different login, choose c to enter it '
-            '(the account in the app is not changed or reset).'
+            '  Press Enter to let setup try to make its account again. Choose c only if it already had an '
+            'account (its settings were kept from before), or you finished its setup yourself with a different '
+            'login, and enter that login (the account in the app is not changed or reset).'
         )
     while True:
         answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()
