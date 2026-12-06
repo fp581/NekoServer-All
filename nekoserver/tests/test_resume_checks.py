@@ -321,7 +321,7 @@ class ContinueLooksAgain(unittest.TestCase):
         self.assertEqual(ran, ['onboarding'])
 
     def test_a_full_run_looks_at_nothing(self):
-        # Every step runs anyway (the wizard's Continue runs the full profile).
+        # Every step runs anyway (the wizard's usual run runs the full profile).
         args = argparse.Namespace(profile='full', module=None, retry_failed=True, retry_step=None)
         with mock.patch.object(resume_checks, 'looked') as looked:
             self.assertEqual(installer.looked_again(args, {}, self.DONE, {}), {})

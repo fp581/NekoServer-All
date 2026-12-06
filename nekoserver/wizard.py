@@ -1657,7 +1657,7 @@ def run_steps(execute, path, default_state, straight, asking):
     default_state = checked_path(default_state)
     args = argparse.Namespace(
         all=False,
-        profile='full',
+        profile=None if straight else 'full',
         module=None,
         retry_failed=straight,
         apply=True,

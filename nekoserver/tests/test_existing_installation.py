@@ -169,6 +169,8 @@ class ContinueTests(unittest.TestCase):
         execute, pages, said = self.go(here)
         pages.assert_not_called()
         self.assertIs(execute.call_args.args[0].retry_failed, True)
+        # Only the steps left: a profile would run every step again.
+        self.assertIsNone(execute.call_args.args[0].profile)
         self.assertTrue(any(line.startswith('Going on with what was left: ') for line in said))
 
     def test_a_run_that_was_cut_off_goes_the_usual_way(self):
