@@ -4,6 +4,22 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Fixed
+- **Add apps no longer says "Installed" when the add failed.** An app counts as installed only when its setup step did not fail, and a card shows **Not finished** with **Try again** (or **needs you**) after an add that ended that way, until a later add or setup run ends well.
+- **Add apps never offers Try again for a part it cannot add.** Phone alerts, outage warnings and Ask Neko say to run `sudo bash install.sh` in a terminal on the server; the download VPN points to its card on Your apps.
+- **New episodes of a show already in Jellyfin appear.** The folder watch does not see inside a show's season folders, so the streaming sync now also runs every 10 minutes.
+- **The login check waits for an app whose container restarts.** On a retry, Docker can say for a moment that Jellyfin is not running; setup now waits for it to run again instead of giving up.
+- **Add apps can add the first app of a server set up without any.** It gets a strong password made for it, as later apps do, instead of "run setup in a terminal".
+- **Try again keeps the tick you chose.** After a reload, an add that was cut off is tried again with the same "Also find and download new ones" or Big Picture choice it was started with.
+- **Add apps shows an add at work as running.** The page took the add's service for stopped while it worked, showed "stopped part-way" and could offer Add again.
+- **Going back after a failed upgrade removes the streaming watch the newer release added**, so the older release keeps no watcher for a removed service.
+- **A second Add while one runs no longer replaces the running add's report** on the page.
+- **Fedora and RHEL restart after a system update that needs it.** The update now decides by the same rules as the System tab, so a new kernel is started.
+- **A system update never restarts the computer after the night has ended.** When installing took it past the night, the restart is left to you, and the dashboard says it is needed.
+- **Debian and Ubuntu: security updates that need a new package are installed, and a failed check is said.** The weekly update lists them with the same rule it installs with, and an APT check that fails is a failure, never "No security updates are waiting".
+- **A restart after system updates that could not be scheduled is said.** The job no longer promises a restart in a minute when the request failed, and it still names the apps that stayed down.
+- **System updates wait when Docker does not say which apps run.** Without that list nothing could check that every app came back, so nothing is installed that night.
+
 ## v2.0.0-rc.6
 
 A fix for upgrading to rc.5, found by the soak on the Fedora test server.
