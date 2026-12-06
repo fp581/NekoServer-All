@@ -119,9 +119,11 @@ def docker(args, input_text=None):
         check=False,
     )
     if result.returncode:
-        # Docker did not show what was asked (slow, or a container being recreated): no app
-        # was asked anything, so it is said as an app that could not be reached.
-        raise NotRunning('Local account setup command failed; private output was suppressed')
+        # Docker did not show a container (slow, or one being recreated): no app was asked
+        # anything, so it is said as an app that could not be reached. A command run in an
+        # app (Nextcloud's occ, an unknown user, say) that fails is the app's own answer.
+        failed = RuntimeError if checked[0] == 'compose' else NotRunning
+        raise failed('Local account setup command failed; private output was suppressed')
     return result.stdout + (result.stderr if args and args[0] == 'logs' else '')
 
 

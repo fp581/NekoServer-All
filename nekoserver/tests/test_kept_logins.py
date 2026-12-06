@@ -218,6 +218,17 @@ class KeptSettingsTests(unittest.TestCase):
             )
         update.assert_called_once_with(self.config, 'jellyfin', state='needs_setup')
 
+    def test_only_a_container_docker_could_not_show_counts_as_not_running(self):
+        """A failed `docker inspect` asked no app; a failed occ in Nextcloud (an unknown
+        user, say) is Nextcloud's answer, so it is not taken for an app not running."""
+        failed = mock.Mock(returncode=1, stdout='', stderr='')
+        with mock.patch.object(account_setup.subprocess, 'run', return_value=failed):
+            with self.assertRaises(account_setup.NotRunning):
+                account_setup.docker(['inspect', 'abc'])
+            with self.assertRaises(RuntimeError) as raised:
+                account_setup.docker(['compose', 'exec', 'nextcloud', 'php', 'occ', 'user:info'])
+        self.assertNotIsInstance(raised.exception, account_setup.NotRunning)
+
     def test_an_app_that_only_started_once_is_not_said_to_have_an_account(self):
         """Seerr's first account step failed (Jellyfin not verified yet), after Seerr had
         started and written its own files: it has no account, so the advice is to try
