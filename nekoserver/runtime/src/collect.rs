@@ -2525,18 +2525,12 @@ fn rehearsal_reports(folder: &Path) -> Vec<(f64, PathBuf)> {
         .filter_map(|p| modified_at(&p).map(|at| (at, p)))
         .collect()
 }
+/// The last restore test (only its time is shown, on the Backups page).
 fn recovery(cfg: &Value, data_ok: bool, media_ok: bool) -> Value {
-    let mut r = json!({"status":"needs_setup","reason":"Full restore acceptance still required","latest_rehearsal":null,"checkpoint":false});
-    let data = Path::new(text(&cfg["data_mount"]));
-    if data_ok {
-        r["checkpoint"] = json!(
-            common::json(&data.join("installer/host-checkpoint.json"), 2_000_000)["format"]
-                == "neko-host-checkpoint-v1"
-        );
-    }
+    let mut r = json!({"latest_rehearsal":null});
     let mut candidates = vec![];
     for (root, ok) in [
-        (data, data_ok),
+        (Path::new(text(&cfg["data_mount"])), data_ok),
         (Path::new(text(&cfg["media_mount"])), media_ok),
     ] {
         if ok {
@@ -2544,9 +2538,8 @@ fn recovery(cfg: &Value, data_ok: bool, media_ok: bool) -> Value {
         }
     }
     if let Some((at, p)) = candidates.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
-        let v = common::json(&p, 64000);
-        if v["status"] == "needs_setup" {
-            r["latest_rehearsal"] = json!({"at":at,"database_tables":num(&v["database_tables"],0.0,100000.0),"http_ready":v["http_ready"]==true});
+        if common::json(&p, 64000)["status"] == "needs_setup" {
+            r["latest_rehearsal"] = json!({"at":at});
         }
     }
     r
