@@ -44,14 +44,32 @@ pub(crate) const ENC_ARGS: [&str; 5] = ["-aes-256-ctr", "-pbkdf2", "-iter", "100
 /// Copy the newest finished nightly app backup on `media` onto the mounted USB drive
 /// `usb`, sealed for the backup key in `key_dir`; `scratch` is a private folder on the
 /// SSD for the archive's password while it is used. Some(words) when the copy is
-/// incomplete for it: no backup password yet, no room, or a damaged nightly backup.
+/// incomplete for it: no backup password yet, no room, a damaged nightly backup, or a
+/// newest one so old that the nightly app backup has stopped working.
 pub(crate) fn copy_newest(
     media: &Path,
     usb: &Path,
     key_dir: &Path,
     scratch: &Path,
 ) -> Result<Option<String>> {
-    copy_newest_with(media, usb, key_dir, scratch, &common::free_bytes)
+    let problem = copy_newest_with(media, usb, key_dir, scratch, &common::free_bytes)?;
+    Ok(problem.or(stale(&media.join(NIGHTLY), common::now())?))
+}
+
+/// Some(words) when the newest nightly app backup in `nightly` is older than
+/// `backup::DUMP_STALE_DAYS`, so the drive holds app settings that old.
+fn stale(nightly: &Path, now: f64) -> Result<Option<String>> {
+    let Some(name) = newest(nightly)? else {
+        return Ok(None);
+    };
+    let days = (now - micros(&name).unwrap_or(0) as f64 / 1e6) / 86400.0;
+    Ok((days > crate::backup::DUMP_STALE_DAYS).then(|| {
+        format!(
+            "the newest nightly app backup ({}) is {} days old, so the USB drive holds app settings that old; the nightly app backup has not succeeded since",
+            day(&name),
+            days as u64
+        )
+    }))
 }
 
 /// `copy_newest`, with `free` giving the bytes free on the drive that holds a folder.
@@ -140,12 +158,15 @@ fn newest(nightly: &Path) -> Result<Option<String>> {
 
 /// The day a snapshot `snapshot-<microseconds>-<pid>` was made, for the report.
 fn day(name: &str) -> String {
-    name.split('-')
-        .nth(1)
-        .and_then(|us| us.parse::<i64>().ok())
+    micros(name)
         .and_then(chrono::DateTime::from_timestamp_micros)
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| name.to_string())
+}
+
+/// When a snapshot `snapshot-<microseconds>-<pid>` was made, in microseconds since 1970.
+fn micros(name: &str) -> Option<i64> {
+    name.split('-').nth(1)?.parse().ok()
 }
 
 /// `copy` is a finished copy of snapshot `name` whose files match their checksums.
@@ -296,7 +317,9 @@ fn encrypt(snapshot: &Path, output: &Path, pass_file: &Path) -> Result<String> {
             to.write_all(&buffer[..n])?;
         }
     })();
-    drop(to);
+    // Both pipe ends close first: when openssl stopped early, tar then ends instead of
+    // blocking for ever on a pipe that nothing reads.
+    drop((from, to));
     let (archived, encrypted) = (tar.wait()?, enc.wait()?);
     streamed?;
     if !archived.success() || !encrypted.success() {
@@ -346,6 +369,22 @@ mod tests {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     const PASSWORD: &str = "the backup password";
+
+    #[test]
+    fn encrypt_ends_when_the_drive_fails_mid_copy() {
+        let root = scratch("enc-fails");
+        let snap = root.join("snap");
+        write(&snap.join("manifest.json"), b"{}");
+        write(&snap.join("payload/big"), &vec![7u8; 8 << 20]);
+        write(&root.join("pass"), PASSWORD.as_bytes());
+        // openssl cannot open its output, so it stops while tar still has data.
+        let output = root.join("missing/settings.tar.enc");
+        let (done, ended) = std::sync::mpsc::channel();
+        let (s, p) = (snap.clone(), root.join("pass"));
+        std::thread::spawn(move || done.send(encrypt(&s, &output, &p).is_err()));
+        let failed = ended.recv_timeout(std::time::Duration::from_secs(30));
+        assert_eq!(failed, Ok(true));
+    }
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let root =
@@ -565,6 +604,23 @@ mod tests {
             copy_newest_with(&empty, &usb, &keys, &work, &plenty).unwrap(),
             None
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A newest nightly backup more than eight days old is said: the nightly app backup
+    /// has stopped working, and the drive holds settings that old.
+    #[test]
+    fn an_old_newest_app_backup_is_said() {
+        let root = scratch("stale");
+        let media = root.join("hdd");
+        nightly(&media, "snapshot-1700000000000000-1", "secret");
+        let made = 1_700_000_000.0;
+        assert_eq!(stale(&media.join(NIGHTLY), made + 86400.0).unwrap(), None);
+        let said = stale(&media.join(NIGHTLY), made + 9.5 * 86400.0)
+            .unwrap()
+            .unwrap();
+        assert!(said.contains("(2023-11-14) is 9 days old"), "{said}");
+        assert_eq!(stale(&root.join("empty"), made).unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 }

@@ -1,7 +1,7 @@
 [Unit]
 Description=NekoServer host and user snapshot
 RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
-After=nekoserver-host-resume.service nekoserver-maintenance-resume.service
+After=nekoserver-host-resume.service nekoserver-maintenance-resume.service smb.service smbd.service nmb.service nmbd.service
 [Service]
 Type=oneshot
 UMask=0077

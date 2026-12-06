@@ -78,7 +78,7 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(self.refresh())
         text = self.unit.read_text()
         self.assertNotIn('--source', text)
-        self.assertNotIn('After=nekoserver-immich-db-backup.service', text)
+        self.assertNotIn('nekoserver-immich-db-backup.service', text)
 
     def test_nextcloud_is_started_again_however_the_weekly_copy_ends(self):
         # The weekly copy pauses Nextcloud for its last files and its database copy: the

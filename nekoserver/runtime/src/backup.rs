@@ -2807,8 +2807,9 @@ const NEXTCLOUD_DUMPS: DumpKind = DumpKind {
     no_note: "has no note with its checksum",
     guide: "To bring back Nextcloud's database, see RECOVERY.md, \"Nextcloud's database\".",
 };
-/// A database copy older than this is reported as stale (copies are made daily or weekly).
-const DUMP_STALE_DAYS: f64 = 8.0;
+/// A database copy or nightly app backup older than this is reported as stale (they are
+/// made daily or weekly).
+pub(crate) const DUMP_STALE_DAYS: f64 = 8.0;
 /// `immich-<stamp>.sql.json` beside each database copy: the Immich version that made it,
 /// when, and its checksum. Written when the copy is made; travels with it.
 fn dump_note(dump: &Path) -> PathBuf {
@@ -3532,8 +3533,8 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let Some(data) = data else {
         return operation().map(|_| ());
     };
-    drives_take_writes(cfg)?;
     common::safe(data)?;
+    ssd_takes_writes(data)?;
     guard_data(cfg, data)?;
     if !common::mounted(data) {
         return Err(Error::new("Application SSD missing"));
@@ -3543,7 +3544,8 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let now = common::now();
     let mut row = running_row(name, now, &old);
     common::atomic_json(&path, &row)?;
-    let result = operation();
+    // After the report says "running", so a HDD that takes no writes is the job's reason.
+    let result = hdd_takes_writes(cfg).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
     let row = report_that_fits(settled_report(row, &old, &result, keeps));
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
@@ -3770,25 +3772,13 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
         crate::collect::check_drive_choice()
     ))
 }
-/// Before a job writes anything: every drive it may write takes new files (the SSD, the
-/// HDD and each drive something is placed on). Otherwise a drive Linux turned read-only
-/// makes the job fail part-way with only "Read-only file system (os error 30)".
-fn drives_take_writes(cfgpath: &Path) -> Result<()> {
-    let cfg = common::json(cfgpath, 64000);
-    let mut drives = vec![];
-    for (key, mount_key) in [("data_ssd", "data_mount"), ("media_hdd", "media_mount")] {
-        drives.push((key.to_string(), drive_mount(&cfg, key, mount_key)?));
-    }
-    for name in common::drives_in_use(&cfg) {
-        drives.push((name.clone(), placed_folder(&cfg, &name)?));
-    }
-    match drives
-        .iter()
-        .find_map(|(key, path)| no_writes(key, path, false))
-    {
-        Some(why) => Err(Error::new(&why)),
-        None => Ok(()),
-    }
+/// Before a job writes anything: the HDD takes new files, like the SSD before it (a drive
+/// that only holds films or music is never written by the backups). Otherwise a drive
+/// Linux turned read-only makes the job fail part-way with only "Read-only file system
+/// (os error 30)".
+fn hdd_takes_writes(cfgpath: &Path) -> Result<()> {
+    let hdd = drive_mount(&common::json(cfgpath, 64000), "media_hdd", "media_mount")?;
+    no_writes("media_hdd", &hdd, false).map_or(Ok(()), |why| Err(Error::new(&why)))
 }
 /// A job interrupted while running is recorded as failed.
 /// A cut-off snapshot left something to finish: its resume journal, or a report still
@@ -3904,7 +3894,13 @@ pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> R
     make_room_with(
         root,
         needed,
-        &|| common::free_bytes(root),
+        &|| {
+            // Btrfs gives freed space back only once its transaction is written.
+            if let Ok(dir) = fs::File::open(root) {
+                unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&dir)) };
+            }
+            common::free_bytes(root)
+        },
         &|name| tree_bytes(&root.join(name)),
         short,
     )
@@ -3931,7 +3927,7 @@ fn make_room_with(
     size: &dyn Fn(&str) -> u128,
     short: &dyn Fn(u128) -> String,
 ) -> Result<Vec<String>> {
-    let have = free()?;
+    let mut have = free()?;
     if have >= needed {
         return Ok(vec![]);
     }
@@ -3952,10 +3948,6 @@ fn make_room_with(
     }
     let mut removed = vec![];
     loop {
-        let have = free()?;
-        if have >= needed {
-            return Ok(removed);
-        }
         let found = common::complete_snapshots(root)?;
         let [(_, oldest), _, ..] = found.as_slice() else {
             // Less came free than the snapshots took (something else is filling the drive).
@@ -3964,6 +3956,16 @@ fn make_room_with(
         common::remove_snapshot(root, oldest)?;
         println!("Backup: the drive was short of space, so the oldest snapshot ({oldest}) was removed early; the newest ones are kept");
         removed.push(oldest.clone());
+        let after = free()?;
+        if after >= needed {
+            return Ok(removed);
+        }
+        if after <= have {
+            // Removing it gave nothing back (a Btrfs snapshot tool such as snapper keeps
+            // its blocks): removing more would cost backups for nothing.
+            return Err(failed_after_room(root, &removed, Error::new(&short(after))));
+        }
+        have = after;
     }
 }
 /// The error of a backup that failed after `make_room` had removed snapshots (`removed`)
@@ -5755,6 +5757,15 @@ impl UsbRun {
         let dest = self.dest.to_string_lossy();
         let mut argv = vec!["mount"];
         if self.fstype == "exfat" {
+            // A desktop that mounted the drive itself (under /run/media) makes Linux reuse
+            // that mount, with the desktop user's rights, instead of a private one.
+            let (_, mounted) =
+                common::command(&["findmnt", "-n", "-o", "TARGET", "--source", &device], 10)?;
+            for target in mounted.lines().map(str::trim).filter(|t| !t.is_empty()) {
+                success(&["umount", target], 30).map_err(|e| {
+                    Error::new(&format!("The desktop has the USB drive open at {target} and it could not be unmounted ({e}): close what uses it there, or switch off auto-mount for that drive"))
+                })?;
+            }
             argv.extend(exfat_mount_arguments());
         }
         argv.extend(["-o", &options, &device, &dest]);
@@ -7254,6 +7265,12 @@ mod tests {
         assert!(
             mount.find("self.same_nas_disk(&device)").unwrap()
                 < mount.find("vec![\"mount\"]").unwrap()
+        );
+        // An exFAT drive the desktop mounted is unmounted there first: Linux would
+        // otherwise reuse that mount, which other accounts can read.
+        assert!(
+            mount.find("\"--source\", &device").unwrap()
+                < mount.find("exfat_mount_arguments()").unwrap()
         );
         let ready = body("    fn usb_ready(&self) -> Result<bool> {");
         let mounted = ready
@@ -9508,7 +9525,8 @@ mod tests {
             "{error}"
         );
         assert_eq!(names(&root), ["snapshot-300-1"]);
-        // Less came free than the snapshots took: the run says what went for it.
+        // A removal that gives nothing back (Btrfs under snapper) stops the removing: one
+        // backup goes, not all but the newest, and the run says what went for it.
         for name in ["snapshot-100-1", "snapshot-200-1"] {
             finished(&root, name);
         }
@@ -9516,7 +9534,7 @@ mod tests {
         let error = make_room_with(&root, 50, &stuck, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "short: 10 free. Before it failed, 2 older snapshots were removed to make room on the HDD, so 1 backup is left: free space on the HDD"
+            "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
         );
         // What a snapshot takes on the drive is measured from its files.
         fs::write(root.join("snapshot-300-1/big.db"), vec![7u8; 1 << 20]).unwrap();
@@ -11026,14 +11044,15 @@ mod tests {
         assert!(ro.starts_with("The drive d3 (/mnt/nekoserver-drives/d3) takes no new files"));
         assert_eq!(no_writes_said("media_hdd", hdd, false, false), None);
         assert_eq!(no_writes("media_hdd", &std::env::temp_dir(), false), None);
-        // Before a job writes its report, and in the drive check every job, setup and
-        // Docker's start guard make (that one only for a drive shut down: the recovery
-        // menu must still reach a read-only drive to check it).
+        // The SSD before a job writes its report; the HDD after, so its reason is in the
+        // report; and in the drive check every job, setup and Docker's start guard make
+        // (that one only for a drive shut down: the recovery menu must still reach a
+        // read-only drive to check it). A drive with only films or music stops no backup.
         let source = include_str!("backup.rs");
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
-        assert!(
-            body.find("drives_take_writes(cfg)?").unwrap() < body.find("running_row(").unwrap()
-        );
+        let running = body.find("running_row(").unwrap();
+        assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
+        assert!(running < body.find("hdd_takes_writes(cfg)").unwrap());
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()

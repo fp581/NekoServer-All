@@ -453,9 +453,11 @@ pub fn run(a: &Args) -> Result<()> {
     let names = selected(&job.cfg)?;
     let _lock = common::lock(Path::new(LOCK))?;
     let _recovery_lock = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
-    resume()?;
     let cloud = job.cfg["nextcloud"] == true;
     let result = backup::execute_with(Some(&job.data), "applications", &job.cfgpath, || {
+        // Apps a cut-off run left stopped are started first; one that does not start is
+        // the night's reason in the report, by name.
+        resume()?;
         backup::no_unfinished_update()?;
         // The media apps first; then Nextcloud, which runs whether
         // their backup went well or not, and whose failure leaves theirs as it is.
@@ -464,20 +466,22 @@ pub fn run(a: &Args) -> Result<()> {
         } else {
             snapshot(&job.cfgpath, &job.data, &job.media, &names)
         };
-        let missed = cloud
-            .then(|| nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media).err())
-            .flatten()
-            .map(|e| nextcloud_nightly::not_saved(&e));
-        with_cloud(apps, missed)
+        let note = cloud
+            .then(|| {
+                nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
+                    .unwrap_or_else(|e| Some(nextcloud_nightly::not_saved(&e)))
+            })
+            .flatten();
+        with_cloud(apps, note)
     });
     if result.is_ok() {
         record_docker_version(&job.data);
     }
     result
 }
-/// The night's result with what became of Nextcloud's backup: one that was not made
-/// (`missed`, said in plain words) makes the night "done in part", or is added to the
-/// media apps' own failure.
+/// The night's result with what became of Nextcloud's backup: one that was not made, or
+/// that removed older ones for room (`missed`, said in plain words), makes the night
+/// "done in part", or is added to the media apps' own failure.
 fn with_cloud(apps: Result<backup::Outcome>, missed: Option<String>) -> Result<backup::Outcome> {
     let Some(missed) = missed else {
         return apps;
@@ -621,7 +625,9 @@ fn app_container(name: &str, data: &Path, library_drives: &[&Path]) -> Result<Va
         || v["State"]["Paused"] == true
         || v["State"]["Restarting"] == true
     {
-        return Err(Error::new("Application state unsupported"));
+        return Err(Error::new(
+            "Application is restarting or paused, or not the container setup made",
+        ));
     }
     let expected = data.join("appdata").join(name);
     let mounts = v["Mounts"]
@@ -678,20 +684,31 @@ fn stop_cleanly(running: &[Value], containers: &[Value]) -> Result<()> {
     // 30 seconds, and an app killed at the limit (exit 137) fails the night's whole backup.
     // A killed app is still refused below: never a copy of a half write.
     for row in running {
-        docker(&["stop", "--time", "120", row["id"].as_str().unwrap()])?;
+        let stopped = docker(&["stop", "--time", "120", row["id"].as_str().unwrap()]);
+        named(row["service"].as_str().unwrap_or(""), stopped)?;
     }
     for row in containers {
-        let v = inspect(row["id"].as_str().unwrap())?;
+        let app = row["service"].as_str().unwrap_or("");
+        let v = named(app, inspect(row["id"].as_str().unwrap()))?;
         if v["State"]["Running"] == true {
-            return Err(Error::new("Application writer still running"));
+            return Err(Error::new(&format!(
+                "{app}: Application writer still running"
+            )));
         }
         if row["was_running"] == true
             && (v["State"]["ExitCode"] == 137 || v["State"]["OOMKilled"] == true)
         {
-            return Err(Error::new("Application did not shut down cleanly"));
+            return Err(Error::new(&format!(
+                "{app}: Application did not shut down cleanly"
+            )));
         }
     }
     Ok(())
+}
+/// `result`, with the app it is about named before its error, so the dashboard says
+/// which app to look at.
+fn named<T>(app: &str, result: Result<T>) -> Result<T> {
+    result.map_err(|e| Error::new(&format!("{app}: {e}")))
 }
 /// Every listed file copied into the snapshot's payload, with its checksum recorded.
 fn copy_listed(files: &mut [Value], data: &Path, payload: &Path) -> Result<()> {
@@ -718,7 +735,7 @@ fn snapshot(
     let library_drives = library_drives(cfgpath, data, media);
     let library_drives: Vec<&Path> = library_drives.iter().map(PathBuf::as_path).collect();
     for name in names {
-        let row = app_container(name, data, &library_drives)?;
+        let row = named(name, app_container(name, data, &library_drives))?;
         if row["was_running"] == true {
             running.push(row.clone());
         }
@@ -793,14 +810,24 @@ fn snapshot(
         let short = backup::short_history(&root, &removed, keep)?;
         Ok(done_in_part(refused, short))
     })();
-    let restarted = resume();
-    let partial = result.and_then(|partial| restarted.map(|()| partial))?;
+    let partial = common::first_error(result, resume())?;
     Ok(backup::Outcome { partial })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::DirBuilderExt;
+    /// Apps or Samba a cut-off run left stopped are started inside the night's run, so
+    /// one that does not start is written in the report instead of leaving it "running".
+    #[test]
+    fn a_failed_resume_is_written_in_the_nights_report() {
+        let source = include_str!("app_snapshot.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+        let source = include_str!("host_snapshot.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+    }
     /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
     /// app, it is refused.
     #[test]
@@ -855,6 +882,15 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "x"
+        );
+    }
+    /// An app that stops the night's backup is named, so the person knows which to look at.
+    #[test]
+    fn an_app_that_stops_the_night_is_named() {
+        let row = json!({"id": "not-a-container", "service": "sonarr", "was_running": false});
+        assert_eq!(
+            stop_cleanly(&[], &[row]).unwrap_err().to_string(),
+            "sonarr: Invalid container identity"
         );
     }
     #[test]
