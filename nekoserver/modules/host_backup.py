@@ -248,10 +248,11 @@ def definitions(config, binary, private):
     mounts = f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\n'
     # A night missed while the PC was off is caught up at boot, when the resume service
     # runs too and holds the same job lock: the backup waits for it instead of failing.
+    # It also waits for Samba to finish starting, so it never finds Samba half started.
     return {
         BACKUP_UNIT: '[Unit]\nDescription=NekoServer host and user snapshot\n'
         + mounts
-        + f'After={RESUME_UNIT} nekoserver-maintenance-resume.service\n'
+        + f'After={RESUME_UNIT} nekoserver-maintenance-resume.service smb.service smbd.service nmb.service nmbd.service\n'
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n'
         + f'ExecStart={binary} host-snapshot --config {private}\nExecStopPost={resume}\nTimeoutStopSec={RESUME_TIMEOUT}\n'
         + SANDBOX,
