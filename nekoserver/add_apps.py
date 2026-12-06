@@ -420,7 +420,7 @@ def outcome(item, plan, states, config, ran, before=None):
         if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
             lines.append(
                 'Tailscale: this server is not signed in. Sign it in (on the server run  sudo tailscale up  and open '
-                'the link it prints), then add it again here or run setup again.'
+                'the link it prints), then run setup again in a terminal on the server (sudo bash install.sh).'
             )
             links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
     if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':

@@ -200,6 +200,9 @@ class StepsTests(unittest.TestCase):
         status, said, links = add_apps.outcome('family_nest', plan, signed_out, config, True)
         self.assertEqual(status, 'needs_you')
         self.assertTrue(any('sudo tailscale up' in line for line in said))
+        # An added part has no Add button, so the way to finish it is setup in a terminal.
+        self.assertFalse(any('add it again' in line for line in said))
+        self.assertTrue(any('sudo bash install.sh' in line for line in said))
         self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
         # Family Nest's own step never ran (blocked behind Tailscale): it was not added.
         blocked = {
