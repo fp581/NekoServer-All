@@ -3533,8 +3533,8 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let Some(data) = data else {
         return operation().map(|_| ());
     };
-    drives_take_writes(cfg)?;
     common::safe(data)?;
+    ssd_takes_writes(data)?;
     guard_data(cfg, data)?;
     if !common::mounted(data) {
         return Err(Error::new("Application SSD missing"));
@@ -3544,7 +3544,8 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let now = common::now();
     let mut row = running_row(name, now, &old);
     common::atomic_json(&path, &row)?;
-    let result = operation();
+    // After the report says "running", so a HDD that takes no writes is the job's reason.
+    let result = drives_take_writes(cfg).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
     let row = report_that_fits(settled_report(row, &old, &result, keeps));
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
@@ -3771,17 +3772,15 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
         crate::collect::check_drive_choice()
     ))
 }
-/// Before a job writes anything: every drive it may write takes new files (the SSD, the
-/// HDD and each drive something is placed on). Otherwise a drive Linux turned read-only
-/// makes the job fail part-way with only "Read-only file system (os error 30)".
+/// Before a job writes anything: the drives the backups write take new files (the SSD
+/// and the HDD; a drive that only holds films or music is never written by them).
+/// Otherwise a drive Linux turned read-only makes the job fail part-way with only
+/// "Read-only file system (os error 30)".
 fn drives_take_writes(cfgpath: &Path) -> Result<()> {
     let cfg = common::json(cfgpath, 64000);
     let mut drives = vec![];
     for (key, mount_key) in [("data_ssd", "data_mount"), ("media_hdd", "media_mount")] {
-        drives.push((key.to_string(), drive_mount(&cfg, key, mount_key)?));
-    }
-    for name in common::drives_in_use(&cfg) {
-        drives.push((name.clone(), placed_folder(&cfg, &name)?));
+        drives.push((key, drive_mount(&cfg, key, mount_key)?));
     }
     match drives
         .iter()
@@ -11056,14 +11055,17 @@ mod tests {
         assert!(ro.starts_with("The drive d3 (/mnt/nekoserver-drives/d3) takes no new files"));
         assert_eq!(no_writes_said("media_hdd", hdd, false, false), None);
         assert_eq!(no_writes("media_hdd", &std::env::temp_dir(), false), None);
-        // Before a job writes its report, and in the drive check every job, setup and
-        // Docker's start guard make (that one only for a drive shut down: the recovery
-        // menu must still reach a read-only drive to check it).
+        // The SSD before a job writes its report; the HDD after, so its reason is in the
+        // report; and in the drive check every job, setup and Docker's start guard make
+        // (that one only for a drive shut down: the recovery menu must still reach a
+        // read-only drive to check it). A drive with only films or music stops no backup.
         let source = include_str!("backup.rs");
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
-        assert!(
-            body.find("drives_take_writes(cfg)?").unwrap() < body.find("running_row(").unwrap()
-        );
+        let running = body.find("running_row(").unwrap();
+        assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
+        assert!(running < body.find("drives_take_writes(cfg)").unwrap());
+        let drives = &source[source.find("fn drives_take_writes(").unwrap()..];
+        assert!(!drives[..drives.find("\n}\n").unwrap()].contains("drives_in_use"));
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()
