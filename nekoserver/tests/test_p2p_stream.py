@@ -320,13 +320,53 @@ class DashboardKeyTests(unittest.TestCase):
         self.needed = self.root.joinpath(*p2p_stream.NEEDS_KEY)
         self.waiting = self.root.joinpath(*p2p_stream.KEY_WAITING)
 
-    def give(self, jellyfin, said):
+    def give(self, jellyfin, said, refused=False):
         with (
             mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
             mock.patch.object(media_libraries, 'sign_in'),
             mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+            mock.patch.object(p2p_stream, 'tmdb_refuses', return_value=refused),
         ):
             return p2p_stream.give_key({'data_mount': str(self.root)}, said.append, factory=lambda app: jellyfin)
+
+    def test_a_key_tmdb_refuses_is_not_saved_and_the_card_stays(self):
+        jellyfin = Jellyfin()
+        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES):
+            p2p_stream.connect(jellyfin, self.root, True, ask=lambda prompt: '', log=lambda line: None)
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdee\n')
+        said = []
+        self.assertEqual(self.give(jellyfin, said, refused=True), 1)
+        self.assertFalse(jellyfin.settings.get('TmdbApiKey'))
+        self.assertTrue(self.needed.exists())  # the dashboard goes on asking
+        self.assertIn('TMDB did not accept that key', said[-1])
+
+    def test_a_new_key_pasted_replaces_the_one_the_plugin_has(self):
+        jellyfin = Jellyfin()
+        jellyfin.settings['TmdbApiKey'] = 'ffffffffffffffffffffffffffffffff'
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef\n')
+        self.assertEqual(self.give(jellyfin, []), 0)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+
+    def test_tmdb_is_asked_about_the_key_and_only_401_refuses_it(self):
+        import outside_request
+
+        asked = []
+
+        def send(url):
+            asked.append(url)
+            return answer
+
+        for answer, refused in (
+            ((outside_request.REFUSED, 401), True),
+            ((outside_request.ACCEPTED, 200), False),
+            ((outside_request.UNREACHABLE, None), False),
+            ((outside_request.REFUSED, 503), False),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(p2p_stream.tmdb_refuses('abc', send), refused)
+        self.assertEqual(asked[0], 'https://api.themoviedb.org/3/configuration?api_key=abc')
 
     def test_no_key_is_said_to_the_dashboard_and_the_pasted_one_reaches_the_plugin(self):
         jellyfin = Jellyfin()
