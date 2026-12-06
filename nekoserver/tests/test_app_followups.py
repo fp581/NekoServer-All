@@ -393,6 +393,18 @@ class RemovedAppConnectionTests(unittest.TestCase):
                 onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
                 run.assert_not_called()
 
+    def test_seerr_taken_out_names_what_jellyfin_still_points_at(self):
+        from modules import onboarding
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'compose/seerr').mkdir(parents=True)
+            (Path(d) / 'compose/seerr/compose.yaml').write_text('services: {}\n')
+            ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}}, log=mock.Mock())
+            onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
+        said = ' '.join(str(call.args[0]) for call in ctx.log.call_args_list)
+        self.assertIn('Seerr is no longer in media.services', said)
+        self.assertIn('Streamyfin plugin', said)
+
     def test_an_app_whose_group_was_switched_off_counts_as_taken_out(self):
         """Music switched off at a later setup run: Lidarr is stopped but stays in
         media.services. It counts as taken out, so Prowlarr's link to it goes, or Prowlarr

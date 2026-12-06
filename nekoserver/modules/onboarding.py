@@ -294,6 +294,14 @@ BY_HAND = {
             'server. Link Seerr to your media server again (Seerr, Settings), or take Seerr out of media.services too'
         ),
     ),
+    'seerr': (
+        ('jellyfin',),
+        (
+            'Seerr is no longer in media.services: Jellyfin Enhanced and the Streamyfin plugin still send requests '
+            'to it. In Jellyfin (Dashboard, Plugins) switch off Seerr in Jellyfin Enhanced and clear the Seerr '
+            'address in the Streamyfin plugin'
+        ),
+    ),
 }
 
 
