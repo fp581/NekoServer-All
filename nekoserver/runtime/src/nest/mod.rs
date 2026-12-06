@@ -219,7 +219,10 @@ pub fn run(args: &Args) -> Result<()> {
         "slot" => host::slot_requested(&place),
         "preview" => host::preview_requested(&place),
         "maintain" => host::maintain_now(&place),
-        "mount" => host::mount_all(&place, false),
+        "mount" => {
+            host::forget_unfinished(&place);
+            host::mount_all(&place, false)
+        }
         "pair" => page::pair_requested(&place),
         "kit" => page::kit_requested(&place),
         _ => Err(Error::new("Unknown Family Nest job")),

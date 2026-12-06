@@ -623,6 +623,23 @@ fn undo(place: &Place, slot: &str) {
     let _ = fs::remove_file(invite_file(place, slot));
 }
 
+/// Take away what a slot cut off while it was being made (a restart or a power cut) left
+/// behind: an image that slots.json does not list, perhaps hundreds of GB, and its login.
+/// nekoserver-nest@mount.service runs this at every start, when no slot is being made.
+pub fn forget_unfinished(place: &Place) {
+    let listed = slots(place);
+    for entry in fs::read_dir(&place.images).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(slot) = name.strip_suffix(".img").filter(|s| s.starts_with("nest-")) else {
+            continue;
+        };
+        if !listed.iter().any(|s| s["id"] == slot) {
+            println!("Family Nest: removing {name}, a slot cut off while it was being made");
+            undo(place, slot);
+        }
+    }
+}
+
 /// Mount one slot's image, if it is not mounted yet.
 fn mount_one(place: &Place, slot: &str) -> Result<()> {
     let mount = mount_of(place, slot);
@@ -1087,6 +1104,25 @@ mod tests {
         let refused = create(&place, &request).unwrap_err().to_string();
         assert!(refused.starts_with("The media drive is not connected"), "{refused}");
         assert!(!place.images.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_slot_cut_off_while_it_was_made_is_taken_away_at_start() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-unfinished-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        fs::create_dir_all(&place.images).unwrap();
+        fs::create_dir_all(place.host()).unwrap();
+        write(&place.host_file("slots.json"), &json!({"slots": [{"id": "nest-kept"}]})).unwrap();
+        for name in ["nest-kept.img", "nest-cutoff.img", "notes.txt"] {
+            fs::write(place.images.join(name), "").unwrap();
+        }
+        forget_unfinished(&place);
+        assert!(place.images.join("nest-kept.img").exists());
+        assert!(!place.images.join("nest-cutoff.img").exists());
+        assert!(place.images.join("notes.txt").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 
