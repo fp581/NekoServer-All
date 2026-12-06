@@ -5455,14 +5455,25 @@ pub fn update_apps(a: &Args) -> Result<()> {
             || job_lock(&data),
         )?;
         common::stage("");
-        // Anything a cut-off run left is finished first (or undone).
-        resume(&cfgpath, &cfg)?;
         Ok((only, locks))
     })();
     let (only, (_usb, _lock)) = match ready {
         Ok(ready) => ready,
         Err(e) => return reported(e),
     };
+    // Anything a cut-off run left is finished first (or undone). One this release can't
+    // finish is finished by a newer release that is due (upgrade.py does that first), so
+    // that release is still started; without it the server would stay stuck.
+    if let Err(e) = resume(&cfgpath, &cfg) {
+        drop((_usb, _lock));
+        let due = (only.is_none() && night(&cfg))
+            .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+            .flatten();
+        if let Some(tag) = due {
+            start_release(&cfg, &tag);
+        }
+        return reported(e);
+    }
     if only.is_none() && !night(&cfg) {
         return Err(Error::new(
             "App updates run only within the configured night window",
@@ -5505,13 +5516,17 @@ pub fn update_apps(a: &Args) -> Result<()> {
         crate::system_update::start(crate::system_update::Kind::Security);
     }
     if let Some(tag) = release {
-        let unit = format!("nekoserver-upgrade@{tag}.service");
-        match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-            (0, _) => println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(&cfg), "day", "days")),
-            _ => println!("NekoServer: the upgrade to {tag} could not be started; the next update night tries again, or press Upgrade NekoServer on the dashboard"),
-        }
+        start_release(&cfg, &tag);
     }
     result
+}
+/// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service).
+fn start_release(cfg: &Value, tag: &str) {
+    let unit = format!("nekoserver-upgrade@{tag}.service");
+    match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+        (0, _) => println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(cfg), "day", "days")),
+        _ => println!("NekoServer: the upgrade to {tag} could not be started; the next update night tries again, or press Upgrade NekoServer on the dashboard"),
+    }
 }
 /// An app whose update failed and could not be put back either: the night is a failure,
 /// not "undone", even when an earlier app's update was undone that night.
@@ -6072,6 +6087,24 @@ pub(crate) mod tests {
         changed["services"]["database"]["environment"]["POSTGRES_PASSWORD"] = json!("y");
         assert!(snapshot_ok(&changed, upload, db).is_err()); // not its own database
         assert!(snapshot_ok(&model, upload, Path::new("/elsewhere")).is_err());
+    }
+    #[test]
+    fn a_due_release_is_started_when_a_cut_off_run_cannot_be_finished() {
+        // The newer release finishes it first (upgrade.py); without it the server stays stuck.
+        let source = include_str!("maintenance.rs");
+        let night = &source[source.find("pub fn update_apps(").unwrap()..];
+        let failed = &night[night.find("if let Err(e) = resume(").unwrap()..];
+        assert!(
+            failed.find("start_release(").unwrap() < failed.find("return reported(e)").unwrap()
+        );
+        // The Upgrade button does not wait for it either.
+        let control = include_str!("control.rs");
+        let button = &control[control.find("fn start_upgrade(").unwrap()..];
+        assert!(
+            button.find("journals[0] = Path::new(\"\")").unwrap()
+                < button.find("unfinished_job(").unwrap()
+        );
+        assert!(include_str!("apps.rs").contains("[\n        Path::new(*maintenance::JOURNAL),"));
     }
     #[test]
     fn nothing_that_stops_apps_starts_while_nekoserver_is_upgraded() {
