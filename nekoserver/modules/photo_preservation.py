@@ -67,8 +67,9 @@ def calendars(cfg, schedule, interval):
 
 def service_text(name, cmd, data, media, binary, guard):
     """A job's unit. The one that makes the database copy pauses Immich: whenever it ends
-    (finished, failed, stopped or cut off), its ExecStopPost starts Immich again."""
-    text = f'[Unit]\nDescription={name}\nRequiresMountsFor={data} {media}\n[Service]\nType=oneshot\nExecStart={cmd}\n'
+    (finished, failed, stopped or cut off), its ExecStopPost starts Immich again. A run
+    caught up at boot waits for Docker, which pausing Immich needs."""
+    text = f'[Unit]\nDescription={name}\nRequiresMountsFor={data} {media}\nAfter=docker.service\nWants=docker.service\n[Service]\nType=oneshot\nExecStart={cmd}\n'
     if cmd.endswith(DB_BACKUP):
         text += f'ExecStopPost={resume_command(binary, guard)}\nTimeoutStopSec={RESUME_TIMEOUT}\n'
     return text

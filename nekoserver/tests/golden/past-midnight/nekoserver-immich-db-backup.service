@@ -1,6 +1,8 @@
 [Unit]
 Description=nekoserver-immich-db-backup
 RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+After=docker.service
+Wants=docker.service
 [Service]
 Type=oneshot
 ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.6/nekoserver-runtime preservation --config /etc/nekoserver-backups/storage.json --data /srv/nekoserver --media /mnt/nekoserver-media --min-age 600 --archive-dir photos/archive --db-keep 4 --db-backup

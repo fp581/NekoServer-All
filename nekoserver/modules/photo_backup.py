@@ -375,7 +375,10 @@ def unit_texts(config, cmd, photos, day, when):
         '[Unit]\nDescription=NekoServer add-only USB backup of photos and Nextcloud files\nRequiresMountsFor='
         + config['media_mount']
         + '\n'
-        + ('After=nekoserver-immich-db-backup.service\n' if photos else '')
+        # Docker is up first, for the Nextcloud pause in a run caught up at boot.
+        + 'After=docker.service'
+        + (' nekoserver-immich-db-backup.service' if photos else '')
+        + '\n'
         + '[Service]\nType=oneshot\nExecStart='
         + cmd
         + '\n'
