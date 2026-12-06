@@ -1836,9 +1836,27 @@ fn never_ran(
         ],
         8,
     );
+    let elsewhere = || {
+        let patterns = runs_also_as(unit);
+        if patterns.is_empty() {
+            return String::new();
+        }
+        let mut argv = vec![
+            "systemctl",
+            "list-units",
+            "--plain",
+            "--no-legend",
+            "--state=active,activating,deactivating,reloading",
+        ];
+        argv.extend_from_slice(patterns);
+        probe(&argv, 8).1
+    };
     if status == "fail" || undone {
         None
-    } else if status == "running" && cut_off(&service, started, now) {
+    } else if status == "running"
+        && cut_off(&service, started, now)
+        && elsewhere().trim().is_empty()
+    {
         Some("Stopped part-way: the PC restarted or the job was stopped. The next run starts it again.".to_string())
     } else {
         service_failure(unit, &service)
@@ -1968,6 +1986,17 @@ fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f6
 /// The report still says "running" but its service is not: the run was cut off (a power
 /// cut or restart) before it could record how it ended. Runs started in the last two
 /// minutes are left alone, so one that is just finishing isn't misread.
+/// The other services a job's run is at work as, which write its report: the system
+/// updates run as one service per kind (nekoserver-system-update@security or @all), and
+/// "Update now" writes the weekly updates' report from its own service
+/// (nekoserver-update-now@<app>:<sig>). A run of theirs at work is not cut off.
+fn runs_also_as(unit: &str) -> &'static [&'static str] {
+    match unit {
+        "nekoserver-system-update" => &["nekoserver-system-update@*.service"],
+        "nekoserver-updates" => &["nekoserver-update-now@*.service"],
+        _ => &[],
+    }
+}
 fn cut_off(show: &str, started: Option<f64>, now: f64) -> bool {
     let state = show
         .lines()
@@ -5286,6 +5315,26 @@ mod os_tests {
         assert!(!cut_off("ActiveState=inactive\n", Some(now - 30.0), now));
         // systemctl could not be asked: no evidence either way.
         assert!(!cut_off("", Some(now - 600.0), now));
+    }
+    #[test]
+    fn the_system_updates_and_update_now_are_asked_about_the_services_they_run_as() {
+        // Each job in the list names a unit; these two run as other services, which are
+        // asked about before a run is said to be cut off.
+        let named = |key: &str| JOBS.iter().find(|j| j.0 == key).unwrap().2;
+        assert_eq!(
+            runs_also_as(named("system_updates")),
+            ["nekoserver-system-update@*.service"]
+        );
+        assert_eq!(
+            runs_also_as(named("updates")),
+            ["nekoserver-update-now@*.service"]
+        );
+        assert!(runs_also_as(named("applications")).is_empty());
+        // The names the jobs really start under.
+        let system = include_str!("system_update.rs");
+        assert!(system.contains("nekoserver-system-update@"));
+        let control = include_str!("control.rs");
+        assert!(control.contains("nekoserver-update-now@"));
     }
     #[test]
     fn a_drive_full_for_the_apps_reads_full() {
