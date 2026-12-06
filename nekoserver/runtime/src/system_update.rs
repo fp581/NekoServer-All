@@ -311,7 +311,12 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
-    let _lock = crate::maintenance::job_lock_within(&data, LOCK_WAIT)?;
+    let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
+        Ok(lock) => lock,
+        // Recorded, so the Backups page never keeps showing the last result for a night
+        // whose updates were not installed.
+        Err(e) => return backup::execute_with(Some(&data), "system_updates", &cfgpath, || Err(e)),
+    };
     common::stage("");
     // The night that started this may have ended while another job held the lock.
     if !crate::maintenance::night(&cfg) {
@@ -797,7 +802,14 @@ mod tests {
         // job's lock and the install can run into the morning.
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn run(").unwrap()..];
-        let lock = body.find("job_lock_within(&data, LOCK_WAIT)?").unwrap();
+        let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
+        // A wait that gave up is recorded in the job's report.
+        assert!(body[lock..].starts_with(
+            "job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"
+        ));
+        assert!(body.contains(
+            "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
+        ));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
         let install = body.find("installing the system updates").unwrap();
         assert!(lock < first && first < install);
