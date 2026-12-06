@@ -1390,7 +1390,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         // Prowlarr lacking (media-connect.py): a background service, as for the upgrade.
         "app_recommended_sources" => match (&service.config, request["answer"].as_str()) {
             (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(_), Some(answer @ ("yes" | "no"))) => start_recommended_sources(answer),
+            (Some(config), Some(answer @ ("yes" | "no"))) => {
+                start_recommended_sources(config, answer)
+            }
             _ => refuse("E42", "Add them, or not?"),
         },
         // The TMDB key streaming in Jellyfin needs, pasted on the dashboard: given to
@@ -1662,7 +1664,10 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
 /// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
 /// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
 /// The answer to the new recommended download sources, given to setup's own step.
-fn start_recommended_sources(answer: &str) -> Value {
+fn start_recommended_sources(config: &Path, answer: &str) -> Value {
+    if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
+        return refused;
+    }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
         "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
@@ -1724,6 +1729,9 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
             "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
     };
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     if let Err(said) = keep_streaming_key(&data, key) {
         return refuse("E47", said);
     }
@@ -1763,6 +1771,9 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
             "The apps drive is not connected, so nothing can be changed now. Nothing was changed.",
         );
     };
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     if let Some(text) = file {
         let login = match (request["user"].as_str(), request["password"].as_str()) {
             (Some(u), Some(p)) if !u.is_empty() || !p.is_empty() => Some((u, p)),
@@ -1846,7 +1857,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
         return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
-    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
@@ -1897,7 +1908,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
         return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
-    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
     }
     let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
@@ -1906,12 +1917,14 @@ fn start_add(config: &Path, request: &Value) -> Value {
         _ => refuse("E47", "That could not be started. Is setup, an upgrade or a backup running? Try again when it has finished."),
     }
 }
-/// The drive the upgrade needs that is not connected, as the page names it, if any. The
-/// upgrade's service needs the SSD and the HDD mounted (RequiresMountsFor), and so does
-/// the setup it runs: with one unplugged, systemd would never start the service and the
-/// page would say "Upgrading" and then nothing, so it is refused first. A folder a NAS
-/// shares, or a folder of the system disk, has no disk to look for.
-fn upgrade_drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
+/// The drive a background job needs that is not connected, as the page names it, if any.
+/// The services the dashboard's buttons start (an upgrade, Update now, Check for updates,
+/// the recommended download sources, the TMDB key, the download VPN) need the SSD and the
+/// HDD mounted (RequiresMountsFor): with one unplugged, systemd never starts the service
+/// while `systemctl start --no-block` still succeeds, and the page would say "started"
+/// and then nothing, so the button is refused first. A folder a NAS shares, or a folder
+/// of the system disk, has no disk to look for.
+fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
         .into_iter()
         .find(|(key, _)| {
@@ -1925,14 +1938,23 @@ fn upgrade_drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
         })
         .map(|(_, name)| name)
 }
+/// The refusal of a button whose background job needs a drive that is not connected.
+fn job_drive_missing(cfg: &Value) -> Option<Value> {
+    drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
+        refuse("E47", &format!("The {drive} is not connected, and this needs every drive. Nothing was changed. Connect it, then try again."))
+    })
+}
 /// "Update now" for one app, to the version `sig` shown on the page
 /// (nekoserver-update-now@<app>:<sig>: the same snapshot, update, checks and undo as on
 /// the update night), or "Check for updates" (the daily check, now).
 fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
+    let cfg = common::json(config, 64000);
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     let unit = if op == "app_update_check" {
         "nekoserver-update-check.service".to_string()
     } else {
-        let cfg = common::json(config, 64000);
         let Some(app) = apps::installed(&cfg).into_iter().find(|a| *a == app) else {
             return refuse("E42", "That app isn't installed on this server");
         };
@@ -2470,21 +2492,35 @@ mod tests {
         fs::write(by_uuid.join("ssd-1"), "").unwrap();
         let cfg =
             json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(upgrade_drive_missing(&cfg, &by_uuid), Some("media HDD"));
+        assert_eq!(drive_missing(&cfg, &by_uuid), Some("media HDD"));
         fs::write(by_uuid.join("hdd-1"), "").unwrap();
-        assert_eq!(upgrade_drive_missing(&cfg, &by_uuid), None);
+        assert_eq!(drive_missing(&cfg, &by_uuid), None);
         // A folder a NAS shares, or one of the system disk, has no disk to look for.
         let shared = json!({"storage": {"data_ssd": {"uuid": "ssd-1"},
             "media_hdd": {"uuid": "nfs-0123456789abcdef", "network": {"transport": "nfs"}}}});
-        assert_eq!(upgrade_drive_missing(&shared, &by_uuid), None);
+        assert_eq!(drive_missing(&shared, &by_uuid), None);
         let folder = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/var/lib/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(upgrade_drive_missing(&folder, &by_uuid), None);
+        assert_eq!(drive_missing(&folder, &by_uuid), None);
         fs::remove_dir_all(&by_uuid).unwrap();
-        // Asked before the service is started.
+        // Asked before the service is started, by every button that starts one of these
+        // services, and before anything is written.
         let source = include_str!("control.rs");
-        let start = &source[source.find("fn start_upgrade(").unwrap()..];
-        assert!(start.find("upgrade_drive_missing(").unwrap() < start.find("systemctl").unwrap());
+        for button in [
+            "fn start_upgrade(",
+            "fn start_add(",
+            "fn start_update_job(",
+            "fn start_recommended_sources(",
+            "fn start_streaming_key(",
+            "fn download_vpn(",
+        ] {
+            let start = &source[source.find(button).unwrap()..];
+            let asked = start.find("drive_missing(").unwrap();
+            assert!(asked < start.find("systemctl").unwrap(), "{button}");
+            for write in ["keep_streaming_key(&", "vpn::keep(&"] {
+                assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
+            }
+        }
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
