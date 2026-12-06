@@ -1089,6 +1089,30 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.units.iterdir()], ['nekoserver-dashboard.service'])
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-dashboard.socket'], ran)
 
+    def test_setup_launch_without_an_account_and_its_failures_reach_the_caller(self):
+        """The launch shared with Add apps: no SUDO_USER without an account, and a run past
+        its time or one that cannot start is raised for the caller to judge."""
+        project = self.dir / 'project'
+        project.mkdir()
+        seen = {}
+
+        def run(argv, **kwargs):
+            seen.update(argv=argv, **kwargs)
+            return mock.Mock(returncode=3)
+
+        with mock.patch.dict(upgrade.os.environ, {}, clear=False):
+            upgrade.os.environ.pop('SUDO_USER', None)
+            code = upgrade.launch_setup(project, ['--finish'], None, self.dir / 'log', run)
+        self.assertEqual(code, 3)
+        self.assertEqual(seen['argv'], ['bash', str(project / 'install.sh'), '--finish'])
+        self.assertEqual(seen['cwd'], project)
+        self.assertEqual(seen['timeout'], upgrade.SETUP_LONGEST)
+        self.assertNotIn('SUDO_USER', seen['env'])
+        self.assertEqual(seen['env']['PYTHONUNBUFFERED'], '1')
+        for failure in (subprocess.TimeoutExpired('install.sh', 1), OSError('no bash')):
+            with self.assertRaises(type(failure)):
+                upgrade.launch_setup(project, [], 'neko', self.dir / 'log', mock.Mock(side_effect=failure))
+
     def test_setup_runs_without_questions_and_without_a_system_update(self):
         project = self.dir / 'project'
         project.mkdir()

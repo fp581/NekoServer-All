@@ -421,7 +421,7 @@ class AddRunTests(unittest.TestCase):
             (state / 'state.json').write_text(
                 json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'running'}})
             )
-            raise subprocess.TimeoutExpired('install.sh', add_apps.LONGEST)
+            raise subprocess.TimeoutExpired('install.sh', upgrade.SETUP_LONGEST)
 
         row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
         self.assertEqual(row['status'], 'fail')
@@ -449,7 +449,7 @@ class AddRunTests(unittest.TestCase):
         self.assertIs(kwargs['stdin'], subprocess.DEVNULL)
         self.assertEqual(kwargs['env']['NEKOSERVER_KEEP_SYSTEM'], '1')
         self.assertEqual(kwargs['env']['SUDO_USER'], 'me')
-        self.assertEqual(kwargs['timeout'], add_apps.LONGEST)
+        self.assertEqual(kwargs['timeout'], upgrade.SETUP_LONGEST)
         # Setup's own lines reach the log as they are written, not in blocks at the end.
         self.assertEqual(kwargs['env']['PYTHONUNBUFFERED'], '1')
 
