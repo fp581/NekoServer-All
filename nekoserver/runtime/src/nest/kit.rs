@@ -326,9 +326,9 @@ mod tests {
         assert_eq!(path, stick.join("nekoserver-recovery.kit"));
         let leftovers: Vec<_> = std::fs::read_dir(&stick).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 1, "only the kit is left on the stick");
-        // The second nest's kit goes beside the first one's, not over it.
+        // The second nest's kit goes beside the first one's, not over it ("-" sorts before ".").
         let second = save(&sample(), "n2", "correct horse battery", &stick, &stick).unwrap();
-        assert_eq!(kits_on(&stick), [path, second]);
+        assert_eq!(kits_on(&stick), [second, path]);
         std::fs::remove_dir_all(&stick).unwrap();
     }
 }

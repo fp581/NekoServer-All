@@ -6827,10 +6827,13 @@ pub(crate) mod tests {
         // Every step before the run's own report goes through `reported`, which writes a
         // failed report for Update now.
         let early = &body[body.find("let ready = (|| {").unwrap()..body.find("})();").unwrap()];
-        for step in ["mounts(", "update_now_target(", "both_locks(", "resume("] {
+        for step in ["mounts(", "update_now_target(", "both_locks("] {
             assert!(early.contains(step), "{step}");
         }
         assert!(body.contains("Err(e) => return reported(e),"));
+        // The resume runs once the locks are held, and its failure is reported too.
+        let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
+        assert!(resume[..resume.find("\n    }\n").unwrap()].ends_with("return reported(e);"));
         assert!(body.contains("backup::execute_with(Some(&data), \"updates\", &cfgpath, || {\n            Err::<backup::Outcome, _>(why)"));
     }
     #[test]
