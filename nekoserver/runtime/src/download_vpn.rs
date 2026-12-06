@@ -617,6 +617,15 @@ mod tests {
         // A refused file changes nothing.
         assert!(keep(&tmp, "hello", None).is_err());
         assert_eq!(kept(&tmp), Some(Kind::WireGuard));
+        // The other way round: an OpenVPN file newer than the WireGuard one is the one used.
+        fs::File::options()
+            .write(true)
+            .open(dir.join(Kind::WireGuard.file()))
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
+        assert_eq!(keep(&tmp, OPENVPN, None), Ok(Kind::OpenVpn));
+        assert_eq!(kept(&tmp), Some(Kind::OpenVpn));
         fs::remove_dir_all(&tmp).unwrap();
     }
 

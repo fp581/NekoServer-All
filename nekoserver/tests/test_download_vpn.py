@@ -586,6 +586,11 @@ class ApplyTests(unittest.TestCase):
         os.utime(old, (1, 1))
         download_vpn.choose(self.folder, True)
         self.assertEqual(download_vpn.kept(self.folder), 'wireguard')
+        # Whichever kind it is: an older WireGuard file gives way to a newer OpenVPN one.
+        wireguard = files / download_vpn.KINDS['wireguard']
+        os.utime(wireguard, (0, 0))
+        self.assertEqual(download_vpn.kept(self.folder), 'openvpn')
+        os.utime(wireguard)
         locked = mock.patch('recovery_tools.lock', return_value=mock.MagicMock())
         with locked, mock.patch.object(media, 'redeploy', side_effect=RuntimeError('no')):
             download_vpn.apply(self.config, lambda line: None)
