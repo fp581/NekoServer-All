@@ -1197,7 +1197,7 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(needs_you['heading'], 'Steam on your TV is added, and still needs you')
         self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
         self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
-        self.assertIn('Press Add again', stopped['lines'][0])
+        self.assertIn('Press Try again', stopped['lines'][0])
         self.assertEqual(failed['heading'], 'Adding Nextcloud did not finish')
         self.assertIsNone(none)
         source = (ROOT / 'dashboard/app.js').read_text()

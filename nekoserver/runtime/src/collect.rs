@@ -4389,11 +4389,12 @@ fn add_state(
     if item["on"] == true {
         let apps = item["apps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         // An app's Compose file is written before Docker starts it, so a step that failed
-        // after that (or never ran, waiting on one that failed) leaves the app not finished.
+        // after that, was cut off (still "running"), or never ran, waiting on one that
+        // failed, leaves the app not finished.
         let here = if apps.is_empty() {
             matches!(status, "success" | "needs_setup")
         } else {
-            !matches!(status, "failed" | "blocked")
+            !matches!(status, "failed" | "blocked" | "running")
                 && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
@@ -4698,6 +4699,9 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
+        // A step a power cut stopped part-way stays "running": not finished either.
+        fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_dir_all(&data).unwrap();
     }
 

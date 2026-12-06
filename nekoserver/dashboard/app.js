@@ -10649,7 +10649,7 @@ function addProgress(job) {
   } else if (status === 'stopped') {
     shown.heading = 'Adding ' + title + ' stopped part-way';
     shown.lines = [
-      'The server restarted, or the add was stopped, while setup ran. Press Add again: setup carries on where it stopped.'
+      'The server restarted, or the add was stopped, while setup ran. Press Try again on its card: setup carries on where it stopped.'
     ];
   } else {
     return null;
