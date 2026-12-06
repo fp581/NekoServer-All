@@ -1200,14 +1200,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     // The Backup cards page: every one of its requests needs the PIN, on the
     // server too, like the app controls: it writes onto a card plugged into the server.
     if op.starts_with("cards_") {
-        if !gate.pin_set() {
-            return refuse(
-                "E43",
-                "The Backup cards page needs a PIN. Run setup in a terminal on the server to choose one",
-            );
-        }
-        if !gate.signed_in(request) {
-            return coded("E43");
+        if let Some(refused) = pin_page_refused(&mut gate, request, "The Backup cards page needs") {
+            return refused;
         }
         drop(gate);
         return crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request);
@@ -1215,14 +1209,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     // The Family Nest page: every request needs the PIN, on the server too, like
     // the backup cards: it shows invites and Recovery Kits, which open a home's backups.
     if op.starts_with("nest_") {
-        if !gate.pin_set() {
-            return refuse(
-                "E43",
-                "The Family Nest page needs a PIN. Run setup in a terminal on the server to choose one",
-            );
-        }
-        if !gate.signed_in(request) {
-            return coded("E43");
+        if let Some(refused) = pin_page_refused(&mut gate, request, "The Family Nest page needs") {
+            return refused;
         }
         drop(gate);
         // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
@@ -1238,14 +1226,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         return crate::nest::page::answer(&cfg, op, request);
     }
     if op.starts_with("app_") || op.starts_with("desktop_") {
-        if !gate.pin_set() {
-            return refuse(
-                "E43",
-                "App controls need a PIN. Run setup in a terminal on the server to choose one",
-            );
-        }
-        if !gate.signed_in(request) {
-            return coded("E43");
+        if let Some(refused) = pin_page_refused(&mut gate, request, "App controls need") {
+            return refused;
         }
         if storage::needs_pin(op, request) {
             if let Some(refused) = gate.check_pin(request["pin"].as_str().unwrap_or(""), request) {
@@ -1356,6 +1338,16 @@ fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
         _ => return None,
     };
     apps_held(op, operation_lock)
+}
+
+/// Why a page that always needs the PIN refuses: no PIN chosen yet (`needs` names the
+/// page, as in "App controls need"), or this browser not signed in.
+fn pin_page_refused(gate: &mut Gate, request: &Value, needs: &str) -> Option<Value> {
+    if !gate.pin_set() {
+        let words = format!("{needs} a PIN. Run setup in a terminal on the server to choose one");
+        return Some(refuse("E43", &words));
+    }
+    (!gate.signed_in(request)).then(|| coded("E43"))
 }
 
 /// Restart a server app, or close a desktop app (the PIN is already checked).
