@@ -103,7 +103,12 @@ fn apt(rest: &[&str]) -> Vec<String> {
 /// zypper, without a question: a package whose licence must be agreed to (NVIDIA's
 /// repository, say) would otherwise stop the whole install.
 fn zypper(rest: &[&str]) -> Vec<String> {
-    let mut all = words(&["zypper", "--non-interactive", rest[0], "--auto-agree-with-licenses"]);
+    let mut all = words(&[
+        "zypper",
+        "--non-interactive",
+        rest[0],
+        "--auto-agree-with-licenses",
+    ]);
     all.extend(words(&rest[1..]));
     all
 }
@@ -294,6 +299,8 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
+/// The longest wait for a Family Nest backup to finish before the restart.
+const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
 
@@ -416,9 +423,19 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
+        // A Family Nest backup takes none of the jobs' locks and can run for hours: the
+        // restart waits a while for it, and is left for later rather than cut it off.
+        let waited = std::time::Instant::now();
+        while restart && nest_backup_at_work() && waited.elapsed() < NEST_WAIT {
+            common::stage("waiting for a Family Nest backup to finish before the restart");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
-        let after = after_updates(restart, crate::maintenance::night(&cfg));
+        let after = after_updates(
+            restart,
+            crate::maintenance::night(&cfg) && !nest_backup_at_work(),
+        );
         let scheduled = match after {
             After::Restart => {
                 // Started a minute from now, so this report is written first.
@@ -500,6 +517,20 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
         ))),
         None => Ok(why),
     }
+}
+
+/// Whether a Family Nest backup is at work: this home's own, or a relative's into one of
+/// this server's slots (none when Family Nest is off).
+fn nest_backup_at_work() -> bool {
+    use crate::nest::host;
+    let settings = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+    crate::nest::Place::from_settings(&settings).is_ok_and(|place| {
+        (place.client_enabled() && crate::nest::client::backup_at_work(&place))
+            || (place.host_enabled()
+                && host::slots(&place).iter().any(|slot| {
+                    host::backup_at_work(&host::mount_of(&place, slot["id"].as_str().unwrap_or("")))
+                }))
+    })
 }
 
 /// A step after the install that failed while the package tool still ended with 0: a
@@ -604,7 +635,8 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over: left for a person, and said (RESTART_LATER).
+    /// One is needed, but the night is over or a Family Nest backup is at work: left for a
+    /// person, and said (RESTART_LATER).
     Later,
     Nothing,
 }
@@ -616,7 +648,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
     }
 }
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but the night was over when they were installed, so it was not restarted. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 fn last_line(said: &str) -> String {
     said.trim()
@@ -822,9 +854,8 @@ mod tests {
         let body = &source[source.find("pub fn run(").unwrap()..];
         let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
         // A wait that gave up is recorded in the job's report.
-        assert!(body[lock..].starts_with(
-            "job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"
-        ));
+        assert!(body[lock..]
+            .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
         assert!(body.contains(
             "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
         ));
@@ -833,7 +864,7 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("let after = after_updates(restart, crate::maintenance::night(&cfg));")
+            .find("crate::maintenance::night(&cfg) && !nest_backup_at_work(),")
             .unwrap();
         assert!(install < guard && guard < restart);
         assert!(body[guard..restart].contains("After::Restart => {"));
@@ -861,13 +892,20 @@ mod tests {
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (10 minutes), one install, the minute of checks and the wait for the restart,
+        // (10 minutes), one install, the minute of checks, the wait for a Family Nest
+        // backup and the wait for the restart,
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
         assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
-        let longest =
-            LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60 + RESTART_WAIT;
+        let longest = LOCK_WAIT.as_secs()
+            + REFRESH_LIMIT
+            + 600
+            + 600
+            + INSTALL_LIMIT
+            + 60
+            + NEST_WAIT.as_secs()
+            + RESTART_WAIT;
         assert!(longest < 6 * 3600, "{longest} seconds");
     }
     #[test]
@@ -931,7 +969,10 @@ mod tests {
     fn a_package_tools_error_is_the_reason_never_its_last_output_line() {
         let err = "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.\n";
         assert_eq!(
-            reason("Reading package lists...\nReading state information...\n", err),
+            reason(
+                "Reading package lists...\nReading state information...\n",
+                err
+            ),
             err.trim()
         );
         assert_eq!(reason("", ""), "no reason given");
@@ -945,7 +986,10 @@ mod tests {
                 panic!()
             };
             assert_eq!(c[0], words(&["dpkg", "--configure", "-a"]));
-            assert!(c[1].contains(&"DPkg::Lock::Timeout=600".to_string()), "{c:?}");
+            assert!(
+                c[1].contains(&"DPkg::Lock::Timeout=600".to_string()),
+                "{c:?}"
+            );
         }
         // pacman's lock left behind is removed; one a program has open is kept.
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
