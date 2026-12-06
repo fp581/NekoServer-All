@@ -432,16 +432,6 @@ pub fn run(a: &Args) -> Result<()> {
                 scheduled
             }
             After::Later => {
-                // The System tab looks again now, so it says the restart is needed today.
-                let _ = common::probe(
-                    &[
-                        "systemctl",
-                        "start",
-                        "--no-block",
-                        "nekoserver-system-check.service",
-                    ],
-                    30,
-                );
                 println!("System updates: installed; {RESTART_LATER}");
                 Ok(())
             }
@@ -450,6 +440,20 @@ pub fn run(a: &Args) -> Result<()> {
                 Ok(())
             }
         };
+        if after != After::Restart {
+            // The System tab looks again now, so it no longer lists the updates just
+            // installed, and says when the restart is needed today. After a restart its
+            // timer looks once the computer is up.
+            let _ = common::probe(
+                &[
+                    "systemctl",
+                    "start",
+                    "--no-block",
+                    "nekoserver-system-check.service",
+                ],
+                30,
+            );
+        }
         let left = left_over(&after, &scheduled, &missing);
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),

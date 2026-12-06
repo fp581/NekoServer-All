@@ -243,8 +243,10 @@ def definitions(config, binary, guard):
         + shared
         + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         + f'ExecStart={binary} system-check --config {guard}\n',
+        # Also once after each start, so a restart that finished the night's system updates
+        # is not followed by a day of listing them as waiting.
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
-        f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
+        f'OnCalendar=*-*-* 13:51:00 {zone}\nOnBootSec=10min\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'
         f'OnCalendar=*-*-* 13:41:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         **(streaming_units(config, binary, guard) if streaming_on(config) else {}),

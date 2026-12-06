@@ -77,6 +77,11 @@ class ScheduleTests(unittest.TestCase):
         self.assertNotIn('Requires=docker.service', unit)
         # zypper waits for another zypper or PackageKit instead of failing at once.
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)
+        # The System tab looks again after the restart that finished the updates, and the
+        # job asks it to look when no restart follows.
+        self.assertIn('OnBootSec=10min\n', maintenance.definitions(config(), BIN, GUARD)[maintenance.SYSTEM_TIMER])
+        source = (ROOT / 'runtime/src/system_update.rs').read_text()
+        self.assertIn('if after != After::Restart {\n', source)
         for key in ('security_updates', 'system_updates_monthly'):
             maintenance.options(config(**{key: False}))
             settings = config(**{key: 'yes'})
