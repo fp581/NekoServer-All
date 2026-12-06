@@ -235,9 +235,9 @@ class LostDriveBackTests(Jobs):
     def test_setup_failing_after_it_never_undoes_onto_the_lost_drive(self):
         self.moved_to_d3()
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('d3 is not connected')):
-            self.assertEqual(self.run_job('back', kind='movies', copy=ID), 0)  # done, with what setup said
+            self.assertEqual(self.run_job('back', kind='movies', copy=ID), 1)  # done, with what setup said
         result = last_result(self.root)
-        self.assertEqual(result['state'], 'done')
+        self.assertEqual(result['state'], 'problem')
         self.assertIn('are on Media and backups drive now', result['message'])
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertIsNone(saved_journal(self.root))

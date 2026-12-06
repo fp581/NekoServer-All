@@ -1385,14 +1385,14 @@ def release(job):
     # The dashboard, the backups and the checks each keep their own copy of the drives, and
     # setup writes them (as it does when a drive is added). Without it they keep the drive
     # until setup next runs, and the Drives page goes on showing a drive given up as in use.
-    # The drive is given up by now whatever setup says, so its trouble is said, not failed.
     try:
         setup_again(job)
     except RuntimeError as problem:
-        return (
+        raise Stop(
             f'{done} Setup could not be run again to tell every service ({problem}); until it has, the Drives '
-            'page may still show the drive as in use. Run  sudo bash install.sh  on the server.'
-        )
+            'page may still show the drive as in use.',
+            'Run  sudo bash install.sh  on the server.',
+        ) from problem
     return done
 
 
@@ -2490,13 +2490,14 @@ def give_up_drive(job, drive):
 
 
 def stopped_state(saved):
-    """A job that ended with Stop: done after its commit point; failed before it changed
+    """A job that ended with Stop: problem after its commit point (the change is made, but
+    setup or the server check after it says something is wrong); failed before it changed
     anything (no journal yet, or still copying) or when setup refused the new place and
     the move was undone (unswitch); undone when it put things back."""
     if saved.get('phase') in ('unswitch', 'lost'):
         return 'failed'
     if saved.get('committed'):
-        return 'done'
+        return 'problem'
     if saved.get('phase') in (None, 'copy'):
         return 'failed'
     return 'undone'
@@ -2513,7 +2514,7 @@ def worked(job):
         state = stopped_state(saved)
         job.result(state, str(stop), stop.advice)
         job.done()
-        return 0 if state == 'done' else 1
+        return 1
     except Refused as refused:
         looked_again(job)  # refused for what the disks are now: the page shows that
         job.result('failed', f'{refused} Nothing was changed.')
@@ -2835,7 +2836,7 @@ def finish_held(job, saved):
         looked_again(job)
         job.result(state, str(stop), stop.advice, power_cut=not saved.get('stopped'))
         job.done()
-        return 0 if state == 'done' else 1
+        return 1
     except Exception as error:  # noqa: BLE001
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1

@@ -8810,6 +8810,7 @@ function mediaOutcome(answer) {
     [
       [!a.result, null],
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
+      [r.state === 'problem', ['warning', 'Done, with a problem', text(r.message)]],
       // Saved, but a step after it did not finish: What to do next names it (nothing is undone).
       [r.state === 'partial', ['warning', 'Partly done', text(r.message)]],
       [r.state === 'refused', ['warning', 'Not changed', text(r.message)]],
@@ -9691,6 +9692,7 @@ function driveOutcome(job) {
     [
       [!j.result, null],
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
+      [r.state === 'problem', ['warning', 'Done, with a problem', text(r.message)]],
       [r.state === 'resumed', ['pass', 'Finished after a restart', text(r.message) + cut]],
       [r.state === 'undone', ['warning', 'Put back as it was', text(r.message) + cut]],
       [r.state === 'failed', ['fail', 'Not done', text(r.message)]],

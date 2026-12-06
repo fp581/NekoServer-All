@@ -178,12 +178,12 @@ class UnswitchTests(Jobs):
             'FAILED gateway_lan: no',
         )
         with self.refusing((self.GATEWAY, log)):
-            self.assertEqual(self.run_job('move', kind='photos', to='d3'), 0)
+            self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
         self.assertEqual((self.root / 'drives/d3/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         self.assertEqual(self.saved()['locations'], {'photos': 'd3'})
         result = last_result(self.root)
-        self.assertEqual(result['state'], 'done')
+        self.assertEqual(result['state'], 'problem')
         self.assertIn('gateway_lan: no address', result['message'])
         self.assertIn('Run setup again', result['advice'])
         self.assertIsNone(saved_journal(self.root))

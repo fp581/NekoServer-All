@@ -411,13 +411,14 @@ class DriveTests(Jobs):
                 raise RuntimeError('setup did not finish')
 
             with mock.patch.object(storage_jobs, 'setup_again', no_setup):
-                self.assertEqual(self.run_job('release', drive='d3'), 0)
+                self.assertEqual(self.run_job('release', drive='d3'), 1)
+            self.assertEqual(last_result(self.root)['state'], 'problem')
             said = last_result(self.root)['message']
             self.assertIn(
                 'is no longer used. NekoServer has forgotten it; nothing on the drive was changed. Setup could not be run again',
                 said,
             )  # not connected here
-            self.assertIn('sudo bash install.sh', said)
+            self.assertIn('sudo bash install.sh', last_result(self.root)['advice'])
             self.assertNotIn('d3', self.saved()['storage'])
 
     def test_only_the_newest_setup_logs_are_kept(self):
