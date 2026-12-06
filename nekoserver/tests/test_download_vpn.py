@@ -304,12 +304,15 @@ class DeployTests(unittest.TestCase):
             with (
                 mock.patch.object(media, 'services_to_pull', return_value=['gluetun']),
                 mock.patch.object(media, 'pull_images', side_effect=lambda argv, *a: ran.append(argv)),
+                mock.patch.object(media, 'compose_image_override', return_value=['-f', 'pins']),
             ):
                 media.stopped_before_change(
                     context, 'qbittorrent', dest, qbittorrent(gluetun()), run=lambda argv, timeout: ran.append(argv)
                 )
             # The VPN's image is downloaded while qBittorrent still runs, and only then is it stopped.
             self.assertEqual(ran[0][-3:], ['pull', '--quiet', 'gluetun'])
+            # With the images maintenance pinned: qBittorrent's tested one is never downloaded anew.
+            self.assertIn('pins', ran[0])
             self.assertFalse((Path(folder) / 'compose.next.yaml').exists())
         ran.pop(0)
         self.assertEqual(ran[0][-1], 'down')

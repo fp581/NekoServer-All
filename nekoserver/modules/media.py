@@ -534,7 +534,7 @@ def stopped_before_change(context, name, dest, content, run=None):
         staged = dest.with_name('compose.next.yaml')
         atomic_write(staged, content, 0o640)
         try:
-            base = ['docker', 'compose', '-f', str(staged), '-p', f'neko-{name}']
+            base = ['docker', 'compose', '-f', str(staged), '-p', f'neko-{name}', *compose_image_override(staged)]
             named = services_to_pull(base, name)
             if named:
                 pull_images([*base, 'pull', '--quiet', *named], name, context.log)
