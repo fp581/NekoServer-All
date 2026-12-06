@@ -865,7 +865,7 @@ STEP_FAILED = {
     ),
     'copy': (
         'The copy into the library did not finish',
-        'Once the folder and the library drive are both connected, run setup again: it goes on with the copy.',
+        'Once the folder and the library drive are both connected, copy the folder again here, or run  sudo bash install.sh  in a terminal: either goes on with the copy.',
     ),
     'jobs': ("The backups' own list of your folders was not brought up to date", 'Run setup again.'),
     'jellyfin': ("Jellyfin's library was not updated", 'Check that Jellyfin runs (Your apps), then run setup again.'),
@@ -1299,9 +1299,11 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
             tell_apps(ctx, kinds, settings.path, out, steps)
         finally:
             progress.done()
-        if out['failed'] and asked.get('full'):
-            # The extra-room timer's switch: put back as it was, so its next run, ten minutes
-            # on, makes it again until every app is told. Nobody watches the page for it.
+        if asked.get('full') and {'mount', ROOT_FOLDERS, 'seerr'} & set(out['failed']):
+            # The extra-room timer's switch, with an app not told where new downloads go: put
+            # back as it was, so its next run, ten minutes on, makes it again until every app
+            # is told. Nobody watches the page for it. Any other step (a copy waiting from
+            # before, a library) would hold the switch back for good, so it does not count.
             config.clear()
             config.update(before)
             settings.save()

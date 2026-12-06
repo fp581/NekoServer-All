@@ -1222,6 +1222,12 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(switched['state'], 'partial', switched)
         self.assertIn('made again in ten minutes', switched['message'])
         self.assertEqual(self.pc.settings(), before)
+        # Only the backups' own list not brought up to date: the apps were told, so the
+        # switch stays (put back, it would be made again for good).
+        self.pc.steps = lambda: {**steps, 'jobs': restarting}
+        switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
+        self.assertEqual(switched['state'], 'partial', switched)
+        self.assertNotEqual(self.pc.settings(), before)
 
     def test_a_folder_nekoserver_made_stays_open_to_the_apps_when_new_films_go_elsewhere(self):
         """Choosing "Continue on this drive" on a second Extra drive keeps the first one's
