@@ -4373,9 +4373,19 @@ fn log_tail(path: &Path, lines: usize) -> Vec<String> {
         .map(|l| chars(l, 200))
         .collect()
 }
-/// Whether the add's service is still at work.
+/// Whether the add's service is still at work. It is a oneshot, which stays "activating"
+/// while it works (`systemctl is-active` says that is not active).
 fn add_running(unit: &str) -> bool {
-    probe(&["systemctl", "is-active", "--quiet", unit], 10).0 == 0
+    let (code, out) = probe(
+        &["systemctl", "show", "-p", "ActiveState", "--value", unit],
+        10,
+    );
+    code == 0 && at_work(&out)
+}
+/// A unit's ActiveState that means it is at work: running, starting (a oneshot at work) or
+/// reloading.
+fn at_work(state: &str) -> bool {
+    matches!(state.trim(), "active" | "activating" | "reloading")
 }
 #[cfg(test)]
 mod add_apps_tests {
@@ -4519,6 +4529,16 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
         fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_oneshot_add_at_work_counts_as_running() {
+        for state in ["active", "activating\n", "reloading"] {
+            assert!(at_work(state), "{state}");
+        }
+        for state in ["inactive", "failed", "deactivating", ""] {
+            assert!(!at_work(state), "{state}");
+        }
     }
 
     #[test]
