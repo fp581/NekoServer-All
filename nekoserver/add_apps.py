@@ -63,7 +63,8 @@ LONGEST = 6 * 3600
 BUSY_OPERATION = 'Another app is being added, or a drive move (migrate.py) or an upgrade is at work'
 
 # The steps whose result is the item's own: what the page says came of the add. An app is
-# also given its addresses, its backup and its tile on the dashboard (CONNECTING).
+# also given its addresses, its backup and its tile on the dashboard (CONNECTING). An
+# extra's page or card is set up by the dashboard's step, so that step is its own too.
 OWN_STEPS = {
     'media_photos': ('photos', 'accounts', 'photo_preservation', 'photo_backup'),
     'media_movies': ('media', 'accounts', 'onboarding'),
@@ -71,9 +72,9 @@ OWN_STEPS = {
     'media_music': ('media', 'accounts', 'music'),
     'music_downloads': ('media', 'accounts', 'onboarding', 'music'),
     'nextcloud': ('nextcloud', 'accounts'),
-    'tv': ('tv',),
-    'family_nest': ('family_nest', 'family_library', 'tailscale'),
-    'backup_cards': ('backup_cards',),
+    'tv': ('tv', 'dashboard'),
+    'family_nest': ('family_nest', 'family_library', 'tailscale', 'dashboard'),
+    'backup_cards': ('backup_cards', 'dashboard'),
 }
 CONNECTING = ('gateway_lan', 'gateway_tailnet', 'app_backup', 'dashboard')
 # Where the guides are read on the web (the same files are beside setup on the server).
@@ -368,11 +369,16 @@ def step_states(config):
     return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
 
 
+def connecting(item):
+    """The steps that connect the item to the rest of the server (CONNECTING) for an app;
+    none for an extra, whose steps are all its own."""
+    return CONNECTING if item_apps(explanations.EXTRA_BY_ID[item]) else ()
+
+
 def own_steps(item, plan):
     """The steps whose result is the item's (OWN_STEPS, with CONNECTING for an app), in
     the order setup ran them."""
-    extra = explanations.EXTRA_BY_ID[item]
-    wanted = set(OWN_STEPS[item]) | (set(CONNECTING) if item_apps(extra) else set())
+    wanted = set(OWN_STEPS[item]) | set(connecting(item))
     return [step for step in plan if step in wanted]
 
 
@@ -391,19 +397,23 @@ def outcome(item, plan, states, config, ran, before=None):
     before = before or {}
     lines, links = [], []
     failed = waiting = False
+    joining = connecting(item)
+    main = explanations.EXTRA_BY_ID[item]['step']
     for step in own_steps(item, plan):
         record = states.get(step, {})
         status = record.get('status')
-        if status in ('success', 'unavailable'):
+        # A step this PC can't have is no failure (Photos without a backup drive), except
+        # the item's own main step: Steam on your TV not available here was not added.
+        if status == 'success' or (status == 'unavailable' and step != main):
             continue
-        if step in CONNECTING and status == before.get(step, {}).get('status'):
+        if step in joining and status == before.get(step, {}).get('status'):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
         # A blocked step was skipped because a step it needs did not finish: nothing of
         # the item's own was set up. Only a connecting step may wait without failing.
-        blocked = status == 'blocked' and step not in CONNECTING
-        failed = failed or blocked or status in ('failed', 'running', None)
+        blocked = status == 'blocked' and step not in joining
+        failed = failed or blocked or status in ('failed', 'running', 'unavailable', None)
         waiting = waiting or status in ('needs_setup', 'blocked')
     if 'tailscale' in plan and states.get('tailscale', {}).get('status') != 'success':
         if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':

@@ -225,6 +225,24 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(status, 'fail')
         self.assertIn('Another NekoServer installation is active', said[0])
 
+    def test_an_extra_is_added_only_with_its_dashboard_page_and_on_this_pc(self):
+        _, plan = add_apps.profile_for(shipped(), 'tv', self.modules)
+        done = {step: {'status': 'success'} for step in plan}
+        for item in ('tv', 'family_nest', 'backup_cards'):
+            self.assertIn('dashboard', add_apps.own_steps(item, plan), item)
+            # The dashboard's step failed, before the add as now: the extra's page is not there.
+            page = {**done, 'dashboard': {'status': 'failed', 'reason': 'The web service did not start'}}
+            self.assertEqual(add_apps.outcome(item, plan, page, shipped(), True, page)[0], 'fail', item)
+        # Steam on your TV not available on this PC: it was not added.
+        here = {**done, 'tv': {'status': 'unavailable', 'reason': 'Steam is not packaged for this Linux'}}
+        status, said, _ = add_apps.outcome('tv', plan, here, shipped(), True)
+        self.assertEqual(status, 'fail')
+        self.assertIn('Steam on your TV: Steam is not packaged for this Linux', said)
+        # Another step this PC can't have does not stop an add.
+        no_backup = {**done, 'photo_backup': {'status': 'unavailable', 'reason': 'No backup drive'}}
+        with mock.patch.object(add_apps, 'not_set_up', return_value=[]):
+            self.assertEqual(add_apps.outcome('media_photos', plan, no_backup, shipped(), True)[0], 'pass')
+
     def test_a_pass_is_said_only_when_the_apps_are_really_set_up(self):
         # Every step ended well, but Navidrome got no Compose file: the add did not happen.
         folder = tempfile.mkdtemp()
