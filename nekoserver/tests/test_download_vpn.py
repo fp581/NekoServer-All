@@ -389,6 +389,12 @@ class ProwlarrTests(unittest.TestCase):
         self.assertIsNone(download_vpn.proxy_settings(own, True))
         self.assertIsNone(download_vpn.proxy_settings(own, False))
 
+    def test_a_prowlarr_not_set_up_yet_is_said_only_while_the_vpn_is_on(self):
+        config = {'data_mount': '/srv/neko', 'media': {'services': ['prowlarr']}}
+        with mock.patch.object(download_vpn, 'prowlarr_key', return_value=None):
+            self.assertIn('sent through the VPN once setup', download_vpn.prowlarr_proxy(config, True))
+            self.assertEqual(download_vpn.prowlarr_proxy(config, False), '')
+
     def test_the_settings_are_saved_whole(self):
         sent = []
 

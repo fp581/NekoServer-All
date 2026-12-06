@@ -283,7 +283,12 @@ def prowlarr_proxy(config, on, log=print, opener=None):
         return ''
     key = prowlarr_key(config['data_mount'])
     if not key:
-        return 'Prowlarr is not set up yet, so its searches are sent through the VPN once setup has connected it'
+        # With the VPN off there is nothing to take away from a Prowlarr not set up yet.
+        return (
+            'Prowlarr is not set up yet, so its searches are sent through the VPN once setup has connected it'
+            if on
+            else ''
+        )
     try:
         current = host_settings(key, opener=opener)
         changed = proxy_settings(current, on)
