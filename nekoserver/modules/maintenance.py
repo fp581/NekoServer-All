@@ -186,8 +186,11 @@ def definitions(config, binary, guard):
         # a question from the package tools; never cut off part-way by a time limit
         # shorter than an update needs. The system's usual file mode (UMask 0022): the
         # stricter one of NekoServer's own jobs would leave installed files unreadable.
+        # Wants, not Requires, Docker: Docker's own package restarts docker.service while it
+        # is installed, and with Requires systemd would stop this job, and the package tool
+        # in it, half-way through the install.
         'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
-        + shared
+        + shared.replace('Requires=docker.service', 'Wants=docker.service')
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
         + 'TimeoutStartSec=6h\n'
         + f'ExecStart={binary} system-update --kind %i --config {guard}\n',

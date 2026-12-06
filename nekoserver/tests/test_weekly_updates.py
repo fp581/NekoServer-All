@@ -72,6 +72,9 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn('Environment=DEBIAN_FRONTEND=noninteractive', unit)
         # The system's usual file mode: the jobs' own 0077 would leave installed files unreadable.
         self.assertIn('UMask=0022', unit)
+        # Docker's package restarts Docker while it is installed: that must not stop this job.
+        self.assertIn('Wants=docker.service', unit)
+        self.assertNotIn('Requires=docker.service', unit)
         for key in ('security_updates', 'system_updates_monthly'):
             maintenance.options(config(**{key: False}))
             settings = config(**{key: 'yes'})
