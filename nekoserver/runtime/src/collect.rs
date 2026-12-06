@@ -4498,10 +4498,15 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     // The tick it was started with (finding and downloading, Big Picture), so a Try again
     // after a reload sends the same one.
     let choice = report["choice"].as_bool();
+    // A refused add ran no setup: the log is an earlier add's.
+    let log = if status == "refused" {
+        vec![]
+    } else {
+        log_tail(&data.join(text(&facts["log"])), 12)
+    };
     json!({"item": report["item"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
         "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
-        "said": said, "links": links, "guide": guide,
-        "log": log_tail(&data.join(text(&facts["log"])), 12)})
+        "said": said, "links": links, "guide": guide, "log": log})
 }
 /// The last `lines` lines of a log, each cut short, with what looks like a secret taken
 /// out (common::sanitize); empty when it can't be read.
@@ -4785,6 +4790,11 @@ mod add_apps_tests {
             "Steam on your TV: Sign in to Steam on the TV"
         );
         assert_eq!(ended["links"][0]["label"], "Tailscale machines");
+        // A refused add shows no log: the one there is an earlier add's.
+        let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
+            "said": ["A backup or an app update is running. Nothing was changed."]});
+        fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
+        assert_eq!(add_job(&data, &states, &|_| false)["log"], json!([]));
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
