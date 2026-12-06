@@ -7,6 +7,7 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import http.cookiejar
 import json
 import secrets
+import socket
 import sys
 import tempfile
 import unittest
@@ -378,6 +379,21 @@ class StepTests(unittest.TestCase):
             ),
             0,
         )
+
+
+class DisplayTests(unittest.TestCase):
+    def test_no_wayland_socket_is_guessed_over_ssh(self):
+        # Over SSH there is no local DISPLAY: the desktop's socket would open the window on
+        # the PC's own screen, so none is guessed and the SSH tunnel tip is shown instead.
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder)
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(str(runtime / 'wayland-0'))
+            self.addCleanup(listener.close)
+            with mock.patch.dict('os.environ', {'DISPLAY': '', 'WAYLAND_DISPLAY': ''}):
+                self.assertEqual(guided_setup.display_environment(runtime), [])
+            with mock.patch.dict('os.environ', {'DISPLAY': ':0', 'WAYLAND_DISPLAY': ''}):
+                self.assertEqual(guided_setup.display_environment(runtime), ['DISPLAY=:0', 'WAYLAND_DISPLAY=wayland-0'])
 
 
 if __name__ == '__main__':
