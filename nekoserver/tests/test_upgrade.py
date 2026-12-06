@@ -17,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
 from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
 
@@ -66,6 +67,9 @@ class UpgradeTests(unittest.TestCase):
         patched = mock.patch.object(upgrade, 'UNITS', self.units)
         patched.start()
         self.addCleanup(patched.stop)
+        drives = mock.patch.object(storage_jobs, 'STATE', self.dir / 'storage')
+        drives.start()
+        self.addCleanup(drives.stop)
         waits = mock.patch.object(upgrade, 'restart_pending', return_value=None)
         waits.start()
         self.addCleanup(waits.stop)
@@ -349,6 +353,15 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.ran, [])
         self.assertFalse(self.journal.exists())
         self.assertIn('waits for a restart', self.said[-1])
+
+    def test_an_upgrade_waits_for_an_unfinished_drives_page_change(self):
+        """A Drives page change left part-way (its journal there) is finished or given up
+        first: setup must not run over drives half switched."""
+        (self.dir / 'storage').mkdir()
+        (self.dir / 'storage' / storage_jobs.JOURNAL).write_text('{}')
+        self.assertEqual(self.upgrade(self.setup(0)), 2)
+        self.assertEqual(self.ran, [])
+        self.assertIn('Drives page is not finished', self.said[-1])
 
     def unfinished_monthly_update(self, finished):
         """A monthly update left unfinished (its record there), and a stand-in for the
