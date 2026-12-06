@@ -329,7 +329,7 @@ pub fn run(a: &Args) -> Result<()> {
             if code != 0 {
                 return Err(Error::new(&format!(
                     "The package lists could not be refreshed: {}",
-                    last_line(&said)
+                    reason(&said, &common::last_stderr())
                 )));
             }
             not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
@@ -379,7 +379,7 @@ pub fn run(a: &Args) -> Result<()> {
                         return Err(Error::new(&format!(
                             "{} stopped: {}",
                             argv[0],
-                            last_line(&said)
+                            reason(&said, &common::last_stderr())
                         )))
                     }
                 }
@@ -563,6 +563,12 @@ fn last_line(said: &str) -> String {
         .last()
         .unwrap_or("no reason given")
         .to_string()
+}
+
+/// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
+/// pacman write their errors), or its last output line when it wrote no error.
+fn reason(said: &str, err: &str) -> String {
+    last_line(if err.trim().is_empty() { said } else { err })
 }
 
 /// Whether the night should start the system updates of `kind` (maintenance.json
@@ -850,6 +856,16 @@ mod tests {
         // Other tools have no such codes.
         assert_eq!(ended("apt-get", 102), Ended::Failed);
         assert_eq!(ended("dnf", 0), Ended::Done);
+    }
+    #[test]
+    fn a_package_tools_error_is_the_reason_never_its_last_output_line() {
+        let err = "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.\n";
+        assert_eq!(
+            reason("Reading package lists...\nReading state information...\n", err),
+            err.trim()
+        );
+        assert_eq!(reason("", ""), "no reason given");
+        assert_eq!(reason("Error: nothing to do\n", ""), "Error: nothing to do");
     }
     #[test]
     fn apps_not_running_again_are_named() {
