@@ -650,9 +650,10 @@ impl Lighting {
         }
         self.devices.as_ref().map(|(_, d)| d)
     }
-    /// Send the chosen lighting to every device (or just `only`). Succeeds only when
-    /// every device it was meant for was found and sent its lighting; a device that is
-    /// missing for now (still starting, unplugged) keeps it pending.
+    /// Send the chosen lighting to every device there (or just `only`). A light that is
+    /// missing (still starting, unplugged) fails only a change to it: the others are not
+    /// sent theirs again and again while it is away, and when it comes back, devices()
+    /// finds it not showing its choice and makes the lighting pending again.
     fn apply(&mut self, only: Option<&str>) -> std::io::Result<()> {
         let (mut client, named) = self.ask()?;
         let wanted = self
@@ -673,8 +674,8 @@ impl Lighting {
             }
         }
         self.devices = None; // read again, so the next look sees what they show now
-        if missing > 0 {
-            return Err(std::io::Error::other("Not every light was found"));
+        if missing > 0 && only.is_some() {
+            return Err(std::io::Error::other("That light was not found"));
         }
         Ok(())
     }
@@ -3712,19 +3713,37 @@ mod tests {
         assert_eq!(kept.values().next().unwrap().enable, "5");
     }
 
-    /// Lighting stays pending until every saved device has been found and sent its
-    /// lighting, so a device that shows up late still gets it.
+    /// A saved light that is not there keeps only a change to it waiting: the lights that
+    /// are there are set and nothing stays pending (or they would be sent their lighting
+    /// every 10 s for as long as it is away), and a light that shows up late is noticed
+    /// by the look at the devices, which makes the lighting pending again.
     #[test]
-    fn lights_stay_pending_until_every_device_got_its_setting() {
-        let body = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
-        let (port, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
+    fn a_missing_light_keeps_only_itself_waiting() {
+        let strip = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
+        let (port, seen) = openrgb::tests::fake_server(vec![strip.clone()], Duration::ZERO);
         let board = fans::tests::Board::new("late-light");
         let s = service(&board, None, port);
         let mut l = s.lights.lock().unwrap();
-        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, "Fan hub · Desk strip · HID": {"color": "#00ff00"}});
-        assert!(l.apply(None).is_err(), "the fan hub isn't there yet");
+        let hub = openrgb::tests::device_at("Fan hub", "HID: hub", &[("Direct", 0)], 2, false);
+        let (both, _) = openrgb::tests::fake_server(vec![strip, hub], Duration::ZERO);
+        l.openrgb = both.into();
+        let hub_key = l.status()["devices"][1]["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        l.openrgb = port.into();
+        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, hub_key.clone(): {"color": "#00ff00"}});
+        assert!(
+            l.apply(None).is_ok(),
+            "the strip is set while the fan hub is away"
+        );
         assert!(l.apply(Some("Strip · Desk strip · HID")).is_ok());
-        assert!(l.apply(Some("Fan hub · Desk strip · HID")).is_err());
+        assert!(l.apply(Some(&hub_key)).is_err(), "a change to it waits");
+        l.pending = false;
+        l.openrgb = both.into();
+        l.devices = None;
+        l.devices();
+        assert!(l.pending, "the fan hub came back without its lighting");
         drop(l);
         thread::sleep(Duration::from_millis(200));
         assert!(
