@@ -770,7 +770,7 @@ def provision(config, apps, output=print, client_factory=Client):
             continue
         output(store.APPS[app][0] + ': checking account setup')
         for attempt in range(1, TRIES + 1):
-            exc = one_check(config, app, entry, output, client_factory)
+            exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
             if exc is None:
                 break
             if attempt < TRIES and stopped_answering(exc):
@@ -793,17 +793,37 @@ def stopped_answering(exc):
     return isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
 
 
-def one_check(config, app, entry, output, client_factory):
-    """One try of an app's account step: None when it is verified, else what went wrong."""
+# How often a restarting app's container is looked for again.
+RESTART_LOOK = 3
+
+
+def running_again(config, app, seconds):
+    """For a try after the app stopped answering part-way (it restarts): Docker can say for
+    a moment that its container is not running. Waits, at most `seconds`, until
+    verify_project finds it again; still not running then, its NotRunning is raised."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return verify_project(config, app)
+        except NotRunning:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(RESTART_LOOK)
+
+
+def one_check(config, app, entry, output, client_factory, restarting=False):
+    """One try of an app's account step: None when it is verified, else what went wrong.
+    `restarting`: a try after the app stopped answering part-way, so a container not
+    running is waited for (running_again); on a first try it is said at once."""
     client = client_factory('navidrome' if app == 'navidrome_listener' else app)
     opened = []  # other clients the step opens, closed with this one
+    seconds = config.get('accounts', {}).get('wait_seconds', 180)
     try:
-        verify_project(config, app)
-        wait(
-            'navidrome' if app == 'navidrome_listener' else app,
-            client,
-            config.get('accounts', {}).get('wait_seconds', 180),
-        )
+        if restarting:
+            running_again(config, app, seconds)
+        else:
+            verify_project(config, app)
+        wait('navidrome' if app == 'navidrome_listener' else app, client, seconds)
         store.update(config, app, state='started')
         note = account_step(config, app, client, entry, client_factory, opened)
         store.update(config, app, state='verified', allow_create=False)

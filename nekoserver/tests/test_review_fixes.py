@@ -970,6 +970,80 @@ class AccountSetupReasonTests(unittest.TestCase):
         self.assertTrue(any('waiting for it and trying again' in line for line in logged))
         self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
 
+    def test_an_app_docker_says_is_not_running_while_it_restarts_is_waited_for(self):
+        """Jellyfin answered 503 part-way through, then for a moment Docker listed no running
+        container (it is mid-restart): the next try waits for it to run again, then verifies."""
+        import account_setup
+
+        class Client:
+            def __init__(self):
+                self.headers = {}
+
+            def close(self):
+                pass
+
+        entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
+        steps = iter([account_setup.HTTPFailure(503), None])
+        found = iter([None, account_setup.NotRunning('Jellyfin is not running'), None])
+
+        def step(*args, **kwargs):
+            answer = next(steps)
+            if answer:
+                raise answer
+
+        def verify(*args, **kwargs):
+            answer = next(found)
+            if answer:
+                raise answer
+            return 8096
+
+        logged, looked = [], []
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=entry),
+            mock.patch.object(account_setup.store, 'update'),
+            mock.patch.object(account_setup, 'verify_project', side_effect=verify),
+            mock.patch.object(account_setup, 'wait'),
+            mock.patch.object(account_setup, 'account_step', side_effect=step),
+            mock.patch.object(account_setup.time, 'sleep', side_effect=looked.append),
+        ):
+            pending = account_setup.provision(
+                {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
+            )
+        self.assertEqual(pending, [])
+        self.assertEqual(looked, [account_setup.RESTART_LOOK])  # looked for again once
+        self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+
+    def test_an_app_not_running_on_the_first_try_is_said_not_waited_for(self):
+        import account_setup
+
+        class Client:
+            def __init__(self):
+                self.headers = {}
+
+            def close(self):
+                pass
+
+        entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
+        looks, logged = [], []
+
+        def verify(*args, **kwargs):
+            looks.append(1)
+            raise account_setup.NotRunning('Jellyfin is not running: the step that starts it did not finish')
+
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=entry),
+            mock.patch.object(account_setup.store, 'update'),
+            mock.patch.object(account_setup, 'verify_project', side_effect=verify),
+            mock.patch.object(account_setup, 'wait'),
+            mock.patch.object(account_setup.time, 'sleep', side_effect=AssertionError('waited')),
+        ):
+            pending = account_setup.provision(
+                {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
+            )
+        self.assertEqual(pending, ['jellyfin'])
+        self.assertEqual(len(looks), 1)
+        self.assertIn('is not running', logged[-1])
+
     def test_a_refused_login_is_not_tried_again(self):
         """A wrong password is an answer, not a restart: it is said at once, tried only once."""
         import account_setup
