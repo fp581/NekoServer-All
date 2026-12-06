@@ -224,16 +224,6 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Whether an update needs the computer restarted: Debian's own flag, or a kernel newer
-/// than the one running (its modules folder there, the running one's gone).
-fn restart_needed() -> bool {
-    if Path::new("/run/reboot-required").exists() {
-        return true;
-    }
-    let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
-    !running.is_empty() && !Path::new("/usr/lib/modules").join(&running).exists()
-}
-
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
@@ -304,7 +294,9 @@ pub fn run(a: &Args) -> Result<()> {
                 )));
             }
         }
-        let restart = restart_needed();
+        // The System tab's own rules: on Fedora and RHEL dnf keeps the running kernel
+        // installed beside the new one, so its check (or a newer kernel) says it.
+        let restart = crate::system_check::restart_required(&os);
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = not_back(&before, &running_containers());
@@ -472,6 +464,15 @@ mod tests {
         let before = words(&["jellyfin", "immich_server", "neko-navidrome"]);
         let after = words(&["immich_server", "neko-navidrome"]);
         assert_eq!(not_back(&before, &after), ["jellyfin"]);
+    }
+
+    #[test]
+    fn the_restart_is_decided_by_the_system_tabs_rules() {
+        let source = include_str!("system_update.rs");
+        let run =
+            &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
+        assert!(run.contains("crate::system_check::restart_required(&os)"));
+        assert!(!run.contains("/usr/lib/modules"), "no rules of its own");
     }
 
     #[test]

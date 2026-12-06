@@ -636,6 +636,25 @@ fn call(argv: &[&str], timeout: u64) -> (i32, String) {
     common::command(argv, timeout).unwrap_or((TIMED_OUT, String::new()))
 }
 
+/// Whether this computer needs a restart now, by the System tab's own rules
+/// (restart_needed: the system's check, such as `dnf needs-restarting -r`, then the
+/// installed kernels): what the system update asks before it restarts the computer. Not
+/// known counts as not needed.
+pub fn restart_required(os_release: &str) -> bool {
+    let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    let kernels = Kernels {
+        running: &running,
+        modules: Path::new("/usr/lib/modules"),
+        flag: Path::new("/run/reboot-required"),
+    };
+    required(os_release, &call, &kernels)
+}
+/// restart_required with what it asks given.
+fn required(os_release: &str, call: Call, kernels: &Kernels) -> bool {
+    let family = system_update::family(os_release).map_or("", |(name, _)| name);
+    restart_needed(family, call, kernels).0 == REQUIRED
+}
+
 /// The line the timer's log gets.
 fn said(result: &Value) -> String {
     let count = match result["count"].as_u64() {
@@ -1065,6 +1084,13 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
                 vec!["the system says so (dnf needs-restarting)".to_string()]
             )
         );
+        // The system update asks the same: DNF keeps the running kernel installed beside
+        // the new one, so "its modules are gone" alone would never restart.
+        assert!(required(
+            "ID=fedora\n",
+            &needed,
+            &at("6.17.8-300.fc45.x86_64")
+        ));
         let not_needed = answer(
             0,
             "No core libraries or services have been updated since boot-up.\n\
