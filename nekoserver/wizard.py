@@ -1694,8 +1694,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     if settings is None:
         return 2
     path, created = settings
-    # `config` is None on a PC with no settings yet (a first install).
-    for line in welcome(config):
+    for line in welcome(read_json(path)):
         output(line)
     output(
         '\nYour settings are in '

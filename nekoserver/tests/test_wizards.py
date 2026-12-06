@@ -196,6 +196,23 @@ class WizardFlowTests(unittest.TestCase):
         self.assertFalse(any('keep running as they are' in line for line in out))
         self.assertTrue(any('your apps may be stopped' in line for line in out))
 
+    def test_a_settings_file_named_with_config_is_read_for_the_welcome(self):
+        # --config FILE hands setup a path: the welcome reads the settings in it, so a PC
+        # with no NekoServer yet gets the first install's welcome, not a traceback.
+        path = self.root / 'mine.json'
+        path.write_text(json.dumps({'data_mount': str(self.root / 'ssd')}))
+        out = []
+        with mock.patch.object(wizard.neko_common, 'SYSTEMD_UNITS', self.root / 'no-units'):
+            wizard.run(
+                mock.Mock(),
+                self.root / 'state',
+                prompt=answers('', 'no'),
+                output=out.append,
+                root=self.root,
+                config=str(path),
+            )
+        self.assertIn(wizard.WELCOME[0], out)
+
     def test_yes_runs_the_full_install_with_the_settings_file(self):
         execute = mock.Mock(return_value=0)
         out = []
