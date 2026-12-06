@@ -457,15 +457,23 @@ LIST_IN_BACKUP = (
 )
 
 
-def existing_login(config, app, value, prompt, password_prompt, output, on_page=False):
+def existing_login(config, app, value, prompt, password_prompt, output, on_page=False, refused=None):
     """The login an app with data already has: from a list of app passwords the recovery
     menu restored, when it holds this app; otherwise typed, after saying where a backup's
-    list is when there is one. Never one made up: the app would not know it."""
+    list is when there is one. Never one made up: the app would not know it. A restored
+    login the same as `refused` (the saved one the app did not take) is not used: the
+    login is typed instead."""
     found = restored_login(app)
-    if found:
+    if found and found == refused:
+        output(
+            '  The list of app passwords you restored (in /root/nekoserver-passwords-<time>) has the same login '
+            f'{APPS[app][0]} refused, so it is not used. Type the login it has now. To stop setup looking in that '
+            'list, remove that folder.'
+        )
+    elif found:
         output(f'  Its login is taken from the list of app passwords you restored: username {found[0]}.')
         return found
-    if password_lists(config):
+    elif password_lists(config):
         output(LIST_IN_BACKUP)
     return ask_login(app, True, value, prompt, password_prompt, output, on_page=on_page)
 
@@ -601,7 +609,8 @@ def correct_unverified(config, app, entry, value, asking):
             break
         output('Press Enter alone, or type c.')
     if answer == 'c':
-        username, password = existing_login(config, app, value, prompt, password_prompt, output)
+        refused = (entry.get('username'), entry.get('password'))
+        username, password = existing_login(config, app, value, prompt, password_prompt, output, refused=refused)
         entry.update(
             username=username, password=password, state='planned', source='custom-existing', allow_create=False
         )

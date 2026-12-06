@@ -124,6 +124,24 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertTrue(said[0].startswith('  Its login is taken from the list of app passwords you restored'))
         self.assertFalse([line for line in said if KEPT in line], 'the password is never said')
 
+    def test_a_restored_login_the_app_refused_is_not_used_again(self):
+        """The saved login came from the restored list and the app refused it: choosing c
+        asks for the login, instead of taking the same one from the list again."""
+        saved = self.store()
+        refused = {'username': 'neko-admin', 'password': KEPT, 'state': 'needs_setup', 'allow_create': False}
+        value = {'format': 1, 'mode': 'generate', 'apps': {'navidrome': refused}}
+        said = []
+        with (
+            mock.patch.object(account_store, 'restored_login', return_value=('neko-admin', KEPT)),
+            mock.patch.object(account_store, 'ask_login', return_value=('dana', 'typed-' + KEPT)) as asked,
+        ):
+            account_store.correct_unverified(
+                self.config, 'navidrome', refused, value, (lambda q='': 'c', None, said.append)
+            )
+        asked.assert_called_once()
+        self.assertEqual((saved['apps']['navidrome']['username'], refused['password']), ('dana', 'typed-' + KEPT))
+        self.assertTrue(any('remove that folder' in line for line in said))
+
     def test_without_one_it_says_where_a_backups_list_is_and_asks(self):
         asked = []
 
