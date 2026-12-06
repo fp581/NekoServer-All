@@ -485,10 +485,15 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
         )));
     }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
+    // Kept while the slot is being made: a restart part-way leaves it, and the next start
+    // takes away what was made (forget_unfinished).
+    let making = place.host_file(&format!("{slot}.making"));
+    common::atomic(&making, b"", 0o600)?;
     let made = make(place, &slot, request, bytes);
     if made.is_err() {
         undo(place, &slot);
     }
+    let _ = fs::remove_file(&making);
     made.map(|()| slot)
 }
 
@@ -624,19 +629,22 @@ fn undo(place: &Place, slot: &str) {
 }
 
 /// Take away what a slot cut off while it was being made (a restart or a power cut) left
-/// behind: an image that slots.json does not list, perhaps hundreds of GB, and its login.
-/// nekoserver-nest@mount.service runs this at every start, when no slot is being made.
+/// behind: its image, perhaps hundreds of GB, and its login. Only a slot marked as being
+/// made and not listed in slots.json: an image is never removed just because the list
+/// does not name it (a lost or older slots.json). nekoserver-nest@mount.service runs this
+/// at every start, when no slot is being made.
 pub fn forget_unfinished(place: &Place) {
     let listed = slots(place);
-    for entry in fs::read_dir(&place.images).into_iter().flatten().flatten() {
+    for entry in fs::read_dir(place.host()).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let Some(slot) = name.strip_suffix(".img").filter(|s| s.starts_with("nest-")) else {
+        let Some(slot) = name.strip_suffix(".making") else {
             continue;
         };
         if !listed.iter().any(|s| s["id"] == slot) {
-            println!("Family Nest: removing {name}, a slot cut off while it was being made");
+            println!("Family Nest: removing {slot}, a slot cut off while it was being made");
             undo(place, slot);
         }
+        let _ = fs::remove_file(entry.path());
     }
 }
 
@@ -1102,7 +1110,10 @@ mod tests {
         .unwrap();
         let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
         let refused = create(&place, &request).unwrap_err().to_string();
-        assert!(refused.starts_with("The media drive is not connected"), "{refused}");
+        assert!(
+            refused.starts_with("The media drive is not connected"),
+            "{refused}"
+        );
         assert!(!place.images.exists());
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1115,14 +1126,25 @@ mod tests {
             Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
         fs::create_dir_all(&place.images).unwrap();
         fs::create_dir_all(place.host()).unwrap();
-        write(&place.host_file("slots.json"), &json!({"slots": [{"id": "nest-kept"}]})).unwrap();
-        for name in ["nest-kept.img", "nest-cutoff.img", "notes.txt"] {
-            fs::write(place.images.join(name), "").unwrap();
+        write(
+            &place.host_file("slots.json"),
+            &json!({"slots": [{"id": "nest-kept"}]}),
+        )
+        .unwrap();
+        for name in ["nest-kept", "nest-cutoff", "nest-unlisted"] {
+            fs::write(place.images.join(format!("{name}.img")), "").unwrap();
+        }
+        // Cut off while being made, and cut off once listed (only the mark was left).
+        for name in ["nest-cutoff", "nest-kept"] {
+            fs::write(place.host_file(&format!("{name}.making")), "").unwrap();
         }
         forget_unfinished(&place);
-        assert!(place.images.join("nest-kept.img").exists());
         assert!(!place.images.join("nest-cutoff.img").exists());
-        assert!(place.images.join("notes.txt").exists());
+        assert!(place.images.join("nest-kept.img").exists());
+        // An image slots.json does not name, with no mark (an older slots.json): kept.
+        assert!(place.images.join("nest-unlisted.img").exists());
+        assert!(!place.host_file("nest-cutoff.making").exists());
+        assert!(!place.host_file("nest-kept.making").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 
