@@ -337,17 +337,26 @@ def refresh_sources(config, log=print, factory=None):
             client.close()
 
 
-# One read-only TMDB request that answers 401 for a key TMDB does not know.
-TMDB_CHECK = 'https://api.themoviedb.org/3/configuration?api_key='
+# One read-only TMDB request that answers 401 for a key TMDB does not know. The short API
+# Key goes in its address; the long API Read Access Token (it starts with "eyJ") is
+# refused there, and goes in the Authorization header instead.
+TMDB_CHECK = 'https://api.themoviedb.org/3/configuration'
+REFUSED, ACCEPTED, UNCHECKED = 'refused', 'accepted', 'unchecked'
 
 
-def tmdb_refuses(key, send=None):
-    """TMDB answers that it does not know the key. A key that could not be checked (no
-    internet, TMDB busy) is not refused: it is given, and streaming says later if it fails."""
+def tmdb_check(key, send=None):
+    """What TMDB says of the key: REFUSED when it does not know it, ACCEPTED, or UNCHECKED
+    when it could not be asked (no internet, TMDB busy). An unchecked key is still given,
+    and that is said."""
     import outside_request
 
-    happened, status = (send or outside_request.send)(TMDB_CHECK + urllib.parse.quote(key, safe=''))
-    return happened == outside_request.REFUSED and status == 401
+    if key.startswith('eyJ'):
+        happened, status = (send or outside_request.send)(TMDB_CHECK, headers={'Authorization': f'Bearer {key}'})
+    else:
+        happened, status = (send or outside_request.send)(TMDB_CHECK + '?api_key=' + urllib.parse.quote(key, safe=''))
+    if happened == outside_request.ACCEPTED:
+        return ACCEPTED
+    return REFUSED if happened == outside_request.REFUSED and status == 401 else UNCHECKED
 
 
 def give_key(config, log=print, factory=None):
@@ -370,7 +379,8 @@ def give_key(config, log=print, factory=None):
         client = signed_in(config, factory)
         if client is None:
             raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
-        if tmdb_refuses(key):
+        checked = tmdb_check(key)
+        if checked == REFUSED:
             log(
                 'TMDB did not accept that key, so it was not saved: copy it again from themoviedb.org '
                 '(Settings, API, "API Key") and paste it on the dashboard'
@@ -386,6 +396,11 @@ def give_key(config, log=print, factory=None):
     if any(r.get('status') != 'pass' for r in rows):
         log('Streaming in Jellyfin: ' + '; '.join(str(r.get('reason')) for r in rows if r.get('status') != 'pass'))
         return 1
+    if checked == UNCHECKED:
+        log(
+            'TMDB could not be reached to check the key, so it was saved without being checked. '
+            'If films you do not have still never play, copy the key again from themoviedb.org and paste it again'
+        )
     log('Streaming in Jellyfin has its TMDB key: search in Jellyfin for a film you do not have')
     return 0
 
