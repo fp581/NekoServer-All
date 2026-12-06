@@ -453,9 +453,11 @@ pub fn run(a: &Args) -> Result<()> {
     let names = selected(&job.cfg)?;
     let _lock = common::lock(Path::new(LOCK))?;
     let _recovery_lock = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
-    resume()?;
     let cloud = job.cfg["nextcloud"] == true;
     let result = backup::execute_with(Some(&job.data), "applications", &job.cfgpath, || {
+        // Apps a cut-off run left stopped are started first; one that does not start is
+        // the night's reason in the report, by name.
+        resume()?;
         backup::no_unfinished_update()?;
         // The media apps first; then Nextcloud, which runs whether
         // their backup went well or not, and whose failure leaves theirs as it is.
@@ -802,6 +804,17 @@ fn snapshot(
 mod tests {
     use super::*;
     use std::os::unix::fs::DirBuilderExt;
+    /// Apps or Samba a cut-off run left stopped are started inside the night's run, so
+    /// one that does not start is written in the report instead of leaving it "running".
+    #[test]
+    fn a_failed_resume_is_written_in_the_nights_report() {
+        let source = include_str!("app_snapshot.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+        let source = include_str!("host_snapshot.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+    }
     /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
     /// app, it is refused.
     #[test]
