@@ -258,8 +258,8 @@ pub fn state(place: &Place) -> Value {
         // room less the 2 GB host.rs keeps spare, so the page never suggests a size the
         // nest would refuse.
         let images = &place.images;
-        let room_gb = host::room(images)
-            .or_else(|_| host::room(images.parent().unwrap_or(images)))
+        let room_gb = crate::common::room(images)
+            .or_else(|_| crate::common::room(images.parent().unwrap_or(images)))
             .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
             .ok()
             .filter(|_| !host::images_drive_away(place));
