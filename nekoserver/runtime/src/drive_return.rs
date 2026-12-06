@@ -79,18 +79,20 @@ fn refresh_commands(
 }
 
 /// The recovery services of the jobs that stop apps (the monthly update, the nightly app
-/// and host snapshots, the weekly Immich and Nextcloud pauses, a photo snapshot), in the order they are
-/// finished: the monthly update's journal first (it decides whether apps roll back),
-/// then the others'. Each finds its own journal and does nothing without one. Starting
+/// and host snapshots, the weekly Immich and Nextcloud pauses, a photo snapshot, an
+/// upgrade), in the order they are finished: the monthly update's journal first (it
+/// decides whether apps roll back), then the others', and a cut-off upgrade last (its
+/// way back runs setup over the apps the others put back). Each finds its own journal and does nothing without one. Starting
 /// Docker alone does not do this: containers a job stopped stay stopped under
 /// `unless-stopped`.
-const RESUMES: [&str; 6] = [
+const RESUMES: [&str; 7] = [
     "nekoserver-maintenance-resume.service",
     "nekoserver-app-resume.service",
     "nekoserver-host-resume.service",
     "nekoserver-immich-resume.service",
     "nekoserver-nextcloud-resume.service",
     "nekoserver-immich-snapshot-resume.service",
+    "nekoserver-upgrade-resume.service",
 ];
 
 /// The device (MAJ:MIN) and source (/dev/sdb1, or /dev/sdb1[/@data] for a Btrfs
@@ -1033,7 +1035,8 @@ mod tests {
                 "nekoserver-app-resume.service",
                 "nekoserver-host-resume.service",
                 "nekoserver-immich-resume.service",
-                "nekoserver-nextcloud-resume.service"
+                "nekoserver-nextcloud-resume.service",
+                "nekoserver-upgrade-resume.service"
             ]
         );
         started.borrow_mut().clear();
@@ -1077,6 +1080,11 @@ mod tests {
                 .values()
                 .any(|job| job["service"] == unit && job["journal"].is_string());
             assert!(known, "{unit} has no journal in shared.json");
+        }
+        // And every job shared.json can recover is finished once the drive is back.
+        for job in common::SHARED["recovery"].as_object().unwrap().values() {
+            let unit = job["service"].as_str().unwrap();
+            assert!(RESUMES.contains(&unit), "{unit} is not started when a drive returns");
         }
         assert!(!cut_off_job("nekoserver-no-such-resume.service"));
         // Asked before the service runs: afterwards the journal is gone.
