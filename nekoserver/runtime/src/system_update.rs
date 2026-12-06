@@ -230,16 +230,6 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Whether an update needs the computer restarted: Debian's own flag, or a kernel newer
-/// than the one running (its modules folder there, the running one's gone).
-fn restart_needed() -> bool {
-    if Path::new("/run/reboot-required").exists() {
-        return true;
-    }
-    let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
-    !running.is_empty() && !Path::new("/usr/lib/modules").join(&running).exists()
-}
-
 // The time limits of the job's parts. Together they stay well within the 6 hours its
 // service may run (modules/maintenance.py), so systemd never stops a package tool
 // part-way through an install, which would leave half-installed packages behind.
@@ -342,7 +332,10 @@ pub fn run(a: &Args) -> Result<()> {
                 }
             }
         }
-        let restart = tool_asks_restart || restart_needed();
+        // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
+        // write no flag file, so a new kernel there is found by comparing kernels or by
+        // asking dnf or zypper.
+        let restart = tool_asks_restart || crate::system_check::restart_required(family);
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = not_back(&before, &running_containers());
@@ -576,6 +569,16 @@ mod tests {
         // Other tools have no such codes.
         assert_eq!(ended("apt-get", 102), Ended::Failed);
         assert_eq!(ended("dnf", 0), Ended::Done);
+    }
+    #[test]
+    fn a_new_kernel_is_found_as_the_system_tab_finds_it() {
+        // Fedora, RHEL and openSUSE keep the running kernel's modules and write no flag
+        // file: the System tab's checks (dnf or zypper, or the kernels compared) are used.
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn run(").unwrap()..];
+        assert!(body.contains(
+            "let restart = tool_asks_restart || crate::system_check::restart_required(family);"
+        ));
     }
     #[test]
     fn apps_not_running_again_are_named() {

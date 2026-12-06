@@ -653,6 +653,22 @@ fn said(result: &Value) -> String {
     format!("System: {count}{restart}")
 }
 
+/// This computer's kernels, with `running` the one it runs now (uname -r).
+fn this_pc(running: &str) -> Kernels<'_> {
+    Kernels {
+        running,
+        modules: Path::new("/usr/lib/modules"),
+        flag: Path::new("/run/reboot-required"),
+    }
+}
+
+/// Whether this computer needs a restart now, by the System tab's own checks: the night's
+/// system updates restart it when they do.
+pub(crate) fn restart_required(family: &str) -> bool {
+    let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
+}
+
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -665,12 +681,7 @@ pub fn run(a: &Args) -> Result<()> {
     let held = common::expect_drive(&data)?;
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
-    let kernels = Kernels {
-        running: &running,
-        modules: Path::new("/usr/lib/modules"),
-        flag: Path::new("/run/reboot-required"),
-    };
-    let result = status(&os_release, &call, &kernels, common::now());
+    let result = status(&os_release, &call, &this_pc(&running), common::now());
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;
     held.unless_gone(common::atomic_json(&folder.join("system.json"), &result))?;
