@@ -5572,11 +5572,16 @@ fn install_due(
                 ..c
             },
             Ok(None) => {
-                println!("{app}: setup changed it since the new version was found; the next check looks again");
+                let said = format!("{app}: setup changed it since the new version was found; the next check looks again");
+                println!("{said}");
                 let _held = crate::updates::hold(data)?;
                 let mut left = crate::updates::pending(data);
                 crate::updates::forget(data, &mut left, &app)?;
                 crate::updates::save_pending(data, &left)?;
+                // Update now installed nothing: not a success.
+                if only.is_some() {
+                    failed.push(said);
+                }
                 continue;
             }
             Err(e) => {
@@ -8255,6 +8260,40 @@ pub(crate) mod tests {
         assert!(update_now_target("jellyfin", &apps).is_err());
         assert!(update_now_target("immich:0123abcd", &apps).is_err());
         assert!(update_now_target("jellyfin:../../x", &apps).is_err());
+    }
+    #[test]
+    fn update_now_that_installs_nothing_is_not_a_success() {
+        let root =
+            std::env::temp_dir().join(format!("neko-update-now-none-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("ssd");
+        fs::create_dir_all(data.join("compose/immich")).unwrap();
+        fs::write(data.join("compose/immich/.env"), "IMMICH_VERSION=v2.5.0\n").unwrap();
+        let sig = "0123abcd";
+        let folder = crate::updates::candidate_folder(&data, "immich", sig);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("candidate.json"),
+            json!({"format": "neko-update-candidate-v1", "app": "immich", "images": {}, "immich_release": "v3.0.1"}).to_string(),
+        )
+        .unwrap();
+        let found = json!({"format": "neko-pending-updates-v1",
+            "apps": {"immich": [{"sig": sig, "version": "v3.0.1", "first_seen": 1.0}]}});
+        crate::updates::save_pending(&data, &found).unwrap();
+        // The major's approval was taken back since the check: nothing is installed.
+        let cfg = json!({"media_mount": "/mnt/m", "maintenance": {}});
+        let undone = std::cell::Cell::new(false);
+        let said = install_due(
+            &root.join("config.json"),
+            &cfg,
+            &data,
+            &undone,
+            Some(("immich", sig)),
+        )
+        .expect_err("Update now that installed nothing must not pass")
+        .to_string();
+        assert!(said.contains("setup changed it"), "{said}");
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn a_cached_immich_major_needs_its_approval_still_when_installed() {
