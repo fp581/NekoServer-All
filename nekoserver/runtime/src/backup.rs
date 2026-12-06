@@ -2807,8 +2807,9 @@ const NEXTCLOUD_DUMPS: DumpKind = DumpKind {
     no_note: "has no note with its checksum",
     guide: "To bring back Nextcloud's database, see RECOVERY.md, \"Nextcloud's database\".",
 };
-/// A database copy older than this is reported as stale (copies are made daily or weekly).
-const DUMP_STALE_DAYS: f64 = 8.0;
+/// A database copy or nightly app backup older than this is reported as stale (they are
+/// made daily or weekly).
+pub(crate) const DUMP_STALE_DAYS: f64 = 8.0;
 /// `immich-<stamp>.sql.json` beside each database copy: the Immich version that made it,
 /// when, and its checksum. Written when the copy is made; travels with it.
 fn dump_note(dump: &Path) -> PathBuf {
