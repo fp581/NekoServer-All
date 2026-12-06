@@ -214,7 +214,8 @@ Without it no new server can open them. Keep it **away from your server**.
 - **On a USB key** (recommended). Under **Recovery Kit**, plug in a USB key, press
   **Look for USB keys**, choose it, and type a **passphrase** twice: 12 characters or more,
   a few words you'll remember, **not** the dashboard PIN. The kit is saved as
-  `nekoserver-recovery.kit` on the key, encrypted with that passphrase, and read back to
+  `nekoserver-recovery.kit` on the key (a nest added later gets its own file beside it,
+  such as `nekoserver-recovery-n2.kit`), encrypted with that passphrase, and read back to
   check it. Keep the key in a drawer away from the server, or with the nest's owner.
 - **On paper or in a password manager.** Press **Show the Recovery Kit** and keep a copy.
   It is the same line as the invite, not encrypted: anyone with it can read the backups.

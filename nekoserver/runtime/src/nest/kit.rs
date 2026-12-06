@@ -2,7 +2,9 @@
 //! from its nest, kept away from the server.
 //!
 //! The kit is the invite this home was paired with (invite.rs). On a USB key it is the
-//! file `nekoserver-recovery.kit` at the top of the stick, encrypted with a passphrase
+//! file `nekoserver-recovery.kit` at the top of the stick (`nekoserver-recovery-n2.kit`
+//! and so on for the nests added after the first, so one key holds them all), encrypted
+//! with a passphrase
 //! the family member chooses (12 characters or more; never the dashboard's PIN, which is
 //! short enough to guess). OpenSSL does the encrypting, AES-256 with a key made from the
 //! passphrase by PBKDF2 (600,000 rounds), so a kit can also be opened by hand on any
@@ -21,7 +23,32 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const FILE_NAME: &str = "nekoserver-recovery.kit";
+/// The kit's file name on a USB key, for nest `nest` ("" the first).
+pub fn file_name(nest: &str) -> String {
+    match nest {
+        "" => "nekoserver-recovery.kit".to_string(),
+        id => format!("nekoserver-recovery-{id}.kit"),
+    }
+}
+
+/// The kits at the top of the USB key mounted at `mount`.
+pub fn kits_on(mount: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(mount)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with("nekoserver-recovery") && name.ends_with(".kit")
+                })
+        })
+        .collect();
+    found.sort();
+    found
+}
 const FIRST_LINE: &str = "NekoServer Recovery Kit 1";
 /// The shortest passphrase a kit takes.
 pub const SHORTEST: usize = 12;
@@ -117,10 +144,17 @@ pub fn open(text: &str, passphrase: &str, scratch: &Path) -> Result<Invite> {
     Invite::from_text(&String::from_utf8_lossy(&plain))
 }
 
-/// Write the kit onto the USB key mounted at `mount`, and read it back to be sure.
-pub fn save(invite: &Invite, passphrase: &str, mount: &Path, scratch: &Path) -> Result<PathBuf> {
+/// Write nest `nest`'s kit onto the USB key mounted at `mount`, and read it back to be
+/// sure.
+pub fn save(
+    invite: &Invite,
+    nest: &str,
+    passphrase: &str,
+    mount: &Path,
+    scratch: &Path,
+) -> Result<PathBuf> {
     let text = seal(invite, passphrase, scratch)?;
-    let path = mount.join(FILE_NAME);
+    let path = mount.join(file_name(nest));
     write_on_stick(&path, text.as_bytes())?;
     let back = String::from_utf8(common::bytes(&path, 65536)?)
         .map_err(|_| Error::new("The kit could not be read back from the USB key"))?;
@@ -141,7 +175,8 @@ fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     common::safe(path)?;
     let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
-    let temp = parent.join(format!(".{FILE_NAME}.{}.new", std::process::id()));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = parent.join(format!(".{name}.{}.new", std::process::id()));
     let written = (|| -> Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -182,7 +217,8 @@ pub fn read_command(args: &crate::Args) -> Result<()> {
 }
 
 /// `nest-kit --find <folder>`, for setup's "Restore from a Family Nest": one JSON line
-/// for each USB key or SD card with a Recovery Kit on it (`{"kit", "label", "size"}`).
+/// for each Recovery Kit on a USB key or SD card (`{"kit", "label", "size", "saved"}`,
+/// "saved" its "Saved:" line, which names the nest).
 /// A stick that is not mounted is mounted read-only under <folder> to look; it stays
 /// mounted when it has a kit (setup unmounts it when done) and is unmounted otherwise.
 fn find_command(folder: &Path) -> Result<()> {
@@ -197,11 +233,15 @@ fn find_command(folder: &Path) -> Result<()> {
                 None => continue,
             },
         };
-        let kit = mount.join(FILE_NAME);
-        if kit.is_file() {
-            let found = serde_json::json!({"kit": kit, "label": drive.label, "size": drive.size});
+        let kits = kits_on(&mount);
+        for kit in &kits {
+            let text = String::from_utf8(common::bytes(kit, 65536).unwrap_or_default())
+                .unwrap_or_default();
+            let saved = text.lines().find_map(|l| l.strip_prefix("Saved: ")).unwrap_or("");
+            let found = serde_json::json!({"kit": kit, "label": drive.label, "size": drive.size, "saved": saved});
             println!("{found}");
-        } else if drive.mount.is_none() {
+        }
+        if kits.is_empty() && drive.mount.is_none() {
             let _ = common::command(&["umount", &mount.to_string_lossy()], 30);
         }
     }
@@ -279,10 +319,13 @@ mod tests {
         }
         let stick = std::env::temp_dir().join(format!("nest-kit-{}", std::process::id()));
         std::fs::create_dir_all(&stick).unwrap();
-        let path = save(&sample(), "correct horse battery", &stick, &stick).unwrap();
-        assert_eq!(path, stick.join(FILE_NAME));
+        let path = save(&sample(), "", "correct horse battery", &stick, &stick).unwrap();
+        assert_eq!(path, stick.join("nekoserver-recovery.kit"));
         let leftovers: Vec<_> = std::fs::read_dir(&stick).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 1, "only the kit is left on the stick");
+        // The second nest's kit goes beside the first one's, not over it.
+        let second = save(&sample(), "n2", "correct horse battery", &stick, &stick).unwrap();
+        assert_eq!(kits_on(&stick), [path, second]);
         std::fs::remove_dir_all(&stick).unwrap();
     }
 }

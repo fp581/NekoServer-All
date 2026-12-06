@@ -464,7 +464,8 @@ def opened_kit(binary, kit, passphrase, run=subprocess.run):
 def kit_label(kit):
     size = kit.get('size') or 0
     name = kit.get('label') or 'USB key'
-    return f'{name} ({size / 1e9:.0f} GB)' if size >= 1e9 else name
+    name = f'{name} ({size / 1e9:.0f} GB)' if size >= 1e9 else name
+    return f"{name}, kit saved {kit['saved']}" if kit.get('saved') else name
 
 
 def typed_kit(ask=None):

@@ -686,7 +686,7 @@ fn kit_drives(cfg: &Value) -> Result<Value> {
             let has_kit = d
                 .mount
                 .as_ref()
-                .is_some_and(|m| m.join(kit::FILE_NAME).exists());
+                .is_some_and(|m| !kit::kits_on(m).is_empty());
             json!({"path": d.path, "label": d.label, "size": d.size, "has_kit": has_kit})
         })
         .collect();
@@ -769,6 +769,7 @@ fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
     };
     let saved = kit::save(
         &invite,
+        &place.nest,
         asked["passphrase"].as_str().unwrap_or(""),
         &mount,
         &place.private(),
