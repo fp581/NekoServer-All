@@ -313,19 +313,36 @@ pub fn run(a: &Args) -> Result<()> {
             println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
         }
         let before = running_containers();
+        let mut tool_asks_restart = false;
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            let (code, said) = common::command(&argv, INSTALL_LIMIT)?;
-            if code != 0 {
-                return Err(Error::new(&format!(
-                    "{} stopped: {}",
-                    argv[0],
-                    last_line(&said)
-                )));
+            let started = std::time::Instant::now();
+            let mut again = true;
+            loop {
+                // A second run shares the first one's time limit.
+                let left = INSTALL_LIMIT
+                    .saturating_sub(started.elapsed().as_secs())
+                    .max(60);
+                let (code, said) = common::command(&argv, left)?;
+                match ended(argv[0], code) {
+                    Ended::Done => break,
+                    Ended::NeedsRestart => {
+                        tool_asks_restart = true;
+                        break;
+                    }
+                    Ended::RunAgain if again => again = false,
+                    Ended::RunAgain | Ended::Failed => {
+                        return Err(Error::new(&format!(
+                            "{} stopped: {}",
+                            argv[0],
+                            last_line(&said)
+                        )))
+                    }
+                }
             }
         }
-        let restart = restart_needed();
+        let restart = tool_asks_restart || restart_needed();
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = not_back(&before, &running_containers());
@@ -357,6 +374,25 @@ pub fn run(a: &Args) -> Result<()> {
             }),
         })
     })
+}
+
+/// How a package tool's run ended, by its exit code.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Done,
+    /// Installed, and the computer needs a restart (zypper's 102).
+    NeedsRestart,
+    /// zypper updated itself first and asks for the same command once more (103).
+    RunAgain,
+    Failed,
+}
+fn ended(tool: &str, code: i32) -> Ended {
+    match (tool, code) {
+        (_, 0) => Ended::Done,
+        ("zypper", 102) => Ended::NeedsRestart,
+        ("zypper", 103) => Ended::RunAgain,
+        _ => Ended::Failed,
+    }
 }
 
 fn last_line(said: &str) -> String {
@@ -530,6 +566,16 @@ mod tests {
             found.contains(&"linux-image-amd64".to_string()),
             "{found:?}"
         );
+    }
+    #[test]
+    fn zyppers_restart_and_run_again_answers_are_not_failures() {
+        assert_eq!(ended("zypper", 102), Ended::NeedsRestart);
+        assert_eq!(ended("zypper", 103), Ended::RunAgain);
+        assert_eq!(ended("zypper", 0), Ended::Done);
+        assert_eq!(ended("zypper", 104), Ended::Failed);
+        // Other tools have no such codes.
+        assert_eq!(ended("apt-get", 102), Ended::Failed);
+        assert_eq!(ended("dnf", 0), Ended::Done);
     }
     #[test]
     fn apps_not_running_again_are_named() {
