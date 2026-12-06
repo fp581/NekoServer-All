@@ -517,12 +517,13 @@ def streamyfin_rows(jellyfin, root, apply, wanted, with_seerr):
         return [row(streamyfin_plugin.CHECK, 'fail', f'The Streamyfin plugin could not be set up: {exc}')]
 
 
-def streaming_rows(jellyfin, root, apply, wanted):
-    """P2P Stream's rows (p2p_stream.py): streaming in Jellyfin what the server does not have."""
+def streaming_rows(jellyfin, root, apply, wanted, with_prowlarr):
+    """P2P Stream's rows (p2p_stream.py): streaming in Jellyfin what the server does not have.
+    `with_prowlarr`: Prowlarr is one of the apps, so its download sources are used."""
     import p2p_stream
 
     try:
-        return p2p_stream.connect(jellyfin, root, apply, wanted)
+        return p2p_stream.connect(jellyfin, root, apply, wanted, with_prowlarr)
     except SetupRequired as exc:
         return [row(p2p_stream.CHECK, 'needs_setup', str(exc))]
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
@@ -582,7 +583,7 @@ def configure(
             results += search_and_request_rows(jf, root, apply, search_and_request)
         # Streamyfin's plugin needs Jellyfin alone; Seerr's address only with Seerr.
         results += streamyfin_rows(jf, root, apply, streamyfin, 'seerr' in apps)
-        results += streaming_rows(jf, root, apply, streaming)
+        results += streaming_rows(jf, root, apply, streaming, 'prowlarr' in apps)
         return results
     finally:
         jf.close()

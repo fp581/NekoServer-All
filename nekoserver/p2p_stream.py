@@ -241,6 +241,8 @@ def connect(
     client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=print, clock=None, sleep=None, given=None
 ):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
+    `with_prowlarr`: Prowlarr is one of the apps; a Prowlarr switched off keeps its key
+    file, but is never asked.
     `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one).
     `given`: a TMDB key the person just gave on the dashboard, which replaces any key
     the plugin has. A key pasted there that could not be given then (KEY_WAITING) is
@@ -337,7 +339,7 @@ def refresh_sources(config, log=print, factory=None):
         client = signed_in(config, factory) if prowlarr_key(root) else None
         if client is None:
             return
-        for result in connect(client, root, True, log=log):
+        for result in connect(client, root, True, with_prowlarr='prowlarr' in media_services(config), log=log):
             if result.get('status') != 'pass':
                 log(f'Streaming in Jellyfin: {result.get("reason")}')
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
@@ -450,7 +452,7 @@ def given_once(config, root, key, log, factory):
         checked = tmdb_check(key)
         if checked == REFUSED:
             return checked, None
-        rows = connect(client, root, True, log=log, given=key)
+        rows = connect(client, root, True, with_prowlarr='prowlarr' in media_services(config), log=log, given=key)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
         return checked, str(exc)
     finally:

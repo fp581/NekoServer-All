@@ -393,7 +393,8 @@ def extras_without_a_terminal(ctx, settings):
         rows += media_libraries.streamyfin_rows(
             client, root, True, settings.get('streamyfin', True), 'seerr' in services
         )
-        return rows + media_libraries.streaming_rows(client, root, True, settings.get('streaming', True))
+        streaming = settings.get('streaming', True)
+        return rows + media_libraries.streaming_rows(client, root, True, streaming, 'prowlarr' in services)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
         return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS]
     finally:

@@ -106,6 +106,22 @@ class StreamingTests(unittest.TestCase):
         self.listed = listed
         return rows
 
+    def test_a_prowlarr_switched_off_is_never_asked(self):
+        # Downloads switched off: Prowlarr's key file stays, but Prowlarr is stopped. The
+        # plugin is set up with its own sources instead of the step failing.
+        jellyfin = Jellyfin()
+        config = {'data_mount': str(self.root), 'media': {'services': ['jellyfin']}}
+        with (
+            mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(p2p_stream, 'tmdb_check', return_value=p2p_stream.ACCEPTED),
+            mock.patch.object(p2p_stream, 'prowlarr_sources', side_effect=RuntimeError('refused')) as listed,
+        ):
+            given = p2p_stream.given_once(config, str(self.root), 'key', self.said.append, lambda app: jellyfin)
+        listed.assert_not_called()
+        self.assertEqual(given, (p2p_stream.ACCEPTED, None))
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], 'key')
+
     def test_a_key_the_person_gave_jellyfin_is_used_and_not_asked_for(self):
         jellyfin = Jellyfin(own_tmdb=' their-key ')
         asked = []
@@ -211,7 +227,7 @@ class StreamingTests(unittest.TestCase):
         self.assertIn('jellyfin:streaming', media_readiness.REPORTED_ONLY)
         self.assertIn('jellyfin:streaming', onboarding.EXTRAS)
         with mock.patch.object(p2p_stream, 'connect', side_effect=RuntimeError('jellyfin: HTTP 500')):
-            [row] = media_libraries.streaming_rows(Jellyfin(), self.root, True, True)
+            [row] = media_libraries.streaming_rows(Jellyfin(), self.root, True, True, True)
         self.assertEqual(row['status'], 'fail')
 
 
@@ -242,19 +258,20 @@ class RefreshTests(unittest.TestCase):
             (Path(d) / 'appdata/jellyfin').mkdir(parents=True)
             (Path(d) / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
             jellyfin, said = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'k'}), []
+            config = {'data_mount': d, 'media': {'services': ['jellyfin', 'prowlarr']}}
             with (
                 mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
                 mock.patch.object(media_libraries, 'sign_in'),
                 mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
             ):
-                p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
+                p2p_stream.refresh_sources(config, said.append, factory=lambda app: jellyfin)
             self.assertEqual(len(jellyfin.settings['Indexers']), 2)
             self.assertLessEqual({'Streaming films', 'Streaming shows'}, {f['Name'] for f in jellyfin.libraries})
             with (
                 mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
                 mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
             ):
-                p2p_stream.refresh_sources({'data_mount': d}, said.append, factory=lambda app: jellyfin)
+                p2p_stream.refresh_sources(config, said.append, factory=lambda app: jellyfin)
             self.assertIn('could not be set up yet', said[-1])
 
 

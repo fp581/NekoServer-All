@@ -210,7 +210,7 @@ class ExtrasSaidTests(unittest.TestCase):
         ):
             rows = onboarding.extras_without_a_terminal(ctx, {})
         search.assert_called_once_with(client, '/nonexistent', True, True)
-        streaming.assert_called_once_with(client, '/nonexistent', True, True)  # P2P Stream too
+        streaming.assert_called_once_with(client, '/nonexistent', True, True, False)  # P2P Stream too, no Prowlarr
         self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin', 'b'])
         self.assertTrue(client.closed)
 
