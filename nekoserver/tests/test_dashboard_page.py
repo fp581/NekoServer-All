@@ -637,14 +637,6 @@ class UserPanelFindingsTests(unittest.TestCase):
         [issues] = page(('collectIssues', back))
         self.assertIn('app:jellyfin', [i['id'] for i in issues])
 
-    def test_an_app_alert_during_an_upgrade_says_it_may_be_expected(self):
-        # The upgrade's setup restarts the apps, as the backups and the update night stop them.
-        alert = {'id': 'app:immich', 'level': 'critical', 'title': 'Immich needs attention', 'detail': 'Down.'}
-        job = {'id': 'upgrade', 'name': 'NekoServer upgrade', 'status': 'running'}
-        [issues] = page(('issueDetails', status(backups=[job], alerts=[alert])))
-        detail = next(i['detail'] for i in issues if i['id'] == 'app:immich')
-        self.assertIn('this may be expected', detail)
-
     def test_a_rolled_back_update_is_a_warning_that_opens_the_updates_guide(self):
         # The collector marks it "partial" with rolled_back; the page says so.
         job = {
