@@ -347,18 +347,6 @@ def run_setup(project, settings, account, log_file, profile, run=subprocess.run)
     return upgrade.launch_setup(project, arguments, account, log_file, run)
 
 
-def step_states(config):
-    """Each step's record from setup's state on the app SSD: {step: record}."""
-    import json
-    import upgrade
-
-    try:
-        states = json.loads((upgrade.ssd(config) / 'installer/state/state.json').read_text())
-    except (OSError, ValueError, RuntimeError):
-        return {}
-    return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
-
-
 def connecting(item):
     """The steps that connect the item to the rest of the server (CONNECTING) for an app;
     none for an extra, whose steps are all its own."""
@@ -528,7 +516,7 @@ def added(item, choice, files, config, row, out, setup):
     log_file = fresh_log(config)
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
-    before = step_states(config)
+    before = upgrade.step_records(config)
     stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
@@ -539,7 +527,7 @@ def added(item, choice, files, config, row, out, setup):
         stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
-    status, said, links = outcome(item, plan, step_states(config), read_settings(settings), ran, before)
+    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, before)
     row.update(status=status, said=stopped + said, links=links)
 
 

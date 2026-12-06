@@ -258,15 +258,18 @@ def kept_release(config, folder):
     return path
 
 
-def step_states(config):
-    """Each setup step's recorded status (the record on the SSD): {name: status}."""
+def step_records(config):
+    """Each setup step's record on the SSD: {name: record}; {} when there is none to read."""
     try:
         states = json.loads((ssd(config) / 'installer/state/state.json').read_text())
     except (OSError, ValueError, KeyError, RuntimeError):
         return {}
-    if not isinstance(states, dict):
-        return {}
-    return {name: state.get('status') for name, state in states.items() if isinstance(state, dict)}
+    return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
+
+
+def step_states(config):
+    """Each setup step's recorded status: {name: status}."""
+    return {name: record.get('status') for name, record in step_records(config).items()}
 
 
 def steps_done(config):

@@ -768,6 +768,21 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.upgrade(self.setup(), tag='v9.9.9Bata'), 2)
         self.assertEqual(self.ran, [])
 
+    def test_step_records_read_nothing_from_a_missing_or_damaged_state(self):
+        """The one reader of setup's step records (Add apps needs whole records, the upgrade
+        their status): a missing, damaged or odd file is no record at all."""
+        config = {'data_mount': str(self.data)}
+        state = self.data / 'installer/state/state.json'
+        state.write_text(json.dumps({'tv': {'status': 'running', 'reason': 'r'}, 'odd': 'x'}))
+        self.assertEqual(upgrade.step_records(config), {'tv': {'status': 'running', 'reason': 'r'}})
+        self.assertEqual(upgrade.step_states(config), {'tv': 'running'})
+        for text in ('', '{not json', '["tv"]'):
+            state.write_text(text)
+            self.assertEqual(upgrade.step_records(config), {})
+        state.unlink()
+        self.assertEqual(upgrade.step_states(config), {})
+        self.assertEqual(upgrade.step_records({}), {})
+
     def test_the_check_finds_a_step_that_stopped_working(self):
         # The status looked for must be the one the installer writes, or no lost step is found.
         self.assertEqual(upgrade.DONE, 'success')
