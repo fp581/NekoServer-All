@@ -203,10 +203,11 @@ def definitions(config, binary, guard):
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
         # The download VPN switched on or off, or given a new file, on the dashboard
         # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
-        # and Prowlarr set up for it (download_vpn.py).
+        # and Prowlarr set up for it (download_vpn.py). It may wait for a backup that holds
+        # the shared lock, so it has longer.
         SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
         + shared
-        + ONESHOT_HALF_HOUR
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
         # had (only while the upgrade's record is there).

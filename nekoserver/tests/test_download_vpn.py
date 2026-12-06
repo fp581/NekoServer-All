@@ -476,6 +476,46 @@ class ReportTests(unittest.TestCase):
             self.assertIn('timed out', written['message'])
 
 
+class ApplyTests(unittest.TestCase):
+    """The dashboard's change set up by its service (download_vpn.py apply)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = tmp.name
+        self.config = {
+            'data_mount': self.folder,
+            'media': {'services': ['prowlarr', 'qbittorrent'], 'download_vpn': False},
+            'media_apps': {'downloads': True},
+        }
+        Path(self.folder, 'reports').mkdir()
+        download_vpn.choose(self.folder, False)
+        (download_vpn.folder(self.folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+
+    def written(self):
+        return json.loads(Path(self.folder, 'reports/download-vpn.json').read_text())
+
+    def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
+        from recovery_tools import BUSY
+
+        download_vpn.choose(self.folder, True)
+        held = mock.MagicMock()
+        held.__enter__.side_effect = RuntimeError(BUSY)
+        said = []
+        with (
+            mock.patch.object(media, 'redeploy') as redeploy,
+            mock.patch('recovery_tools.lock', return_value=held) as lock,
+        ):
+            self.assertEqual(download_vpn.apply(self.config, said.append), 1)
+        redeploy.assert_not_called()
+        self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
+        written = self.written()
+        self.assertEqual((written['on'], written['wanted']), (False, True))
+        self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
+        self.assertIn('Switch it again', written['message'])
+        self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+
+
 class LoginCheckTests(unittest.TestCase):
     """Before the saved login is sent to qBittorrent, its port is proved to be its own:
     behind the VPN, the port is the VPN container's of the same project."""

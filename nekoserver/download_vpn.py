@@ -353,27 +353,45 @@ class Step:
         self.config, self.log, self.apply = config, log, True
 
 
+# How long a change waits for a backup or monthly update that holds the shared lock:
+# within the service's time limit (modules/maintenance.py).
+LOCK_WAIT_SECONDS = 15 * 60
+
+
 def apply(config, log=print):
     """The dashboard's change set up: qBittorrent's project again, with the VPN when it is
-    switched on and a file is kept (or without it), then Prowlarr's proxy. Returns 0, or 1
-    when qBittorrent could not be set up (said in the report)."""
+    switched on and a file is kept (or without it), then Prowlarr's proxy. A backup or
+    monthly update holding the shared lock is waited for; when it takes too long, nothing
+    is changed and the card says so. Returns 0, or 1 when qBittorrent could not be set up
+    (said in the report)."""
     from modules import media
-    from recovery_tools import lock
+    from recovery_tools import BUSY, lock
 
     data = config['data_mount']
     if 'qbittorrent' not in media_services(config):
         report(config, False, 'qBittorrent is not one of the apps on this server.')
         return 0
     vpn = kept(data) if wanted(config, data) else None
-    with lock(config):
-        try:
-            media.redeploy(Step(config, log), 'qbittorrent', vpn)
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            # Docker taking longer than its time limit, or a file that could not be
-            # written, is said on the card too, never left as a crash with no report.
-            report(config, False, f'qBittorrent could not be set up: {exc}')
-            log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
-            return 1
+    try:
+        with lock(config, patient=True, limit=LOCK_WAIT_SECONDS):
+            try:
+                media.redeploy(Step(config, log), 'qbittorrent', vpn)
+            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                # Docker taking longer than its time limit, or a file that could not be
+                # written, is said on the card too, never left as a crash with no report.
+                report(config, False, f'qBittorrent could not be set up: {exc}')
+                log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+                return 1
+    except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
+        said = (
+            f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '
+            'minutes (the Backups page shows it). Switch it again once that has finished.'
+            if str(exc) == BUSY
+            else f'Nothing was changed: {exc}'
+        )
+        report(config, deployed(data), said)
+        log(f'Downloads through a VPN: {said}')
+        return 1
     said = prowlarr_proxy(config, vpn is not None, log)
     report(config, vpn is not None, said)
     log('Downloads through a VPN: ' + ('on' if vpn else 'off'))
