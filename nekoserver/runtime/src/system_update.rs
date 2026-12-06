@@ -674,8 +674,13 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     cfg["maintenance"][key] != false
 }
 
-/// Start them (their own job, after the night's locks are let go).
-pub fn start(kind: Kind) {
+/// Start them (their own job, after the night's locks are let go), while the night lasts
+/// (`in_night`); otherwise it is said, so their skipped run is seen in the log.
+pub fn start(kind: Kind, in_night: bool) {
+    if !in_night {
+        println!("System updates: not started, because the night's own work ran past the end of the night; the next night that runs them starts them");
+        return;
+    }
     let unit = format!(
         "nekoserver-system-update@{}.service",
         if kind == Kind::Security {

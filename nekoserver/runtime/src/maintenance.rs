@@ -4844,8 +4844,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // after the month's snapshot and restore test went well, while the night lasts,
         // as their own job.
         Ok(()) => {
-            if night(&cfg) && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
-                crate::system_update::start(crate::system_update::Kind::All);
+            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+                crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
             }
             Ok(())
         }
@@ -5504,11 +5504,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // every service already).
     let system = only.is_none()
         && release.is_none()
-        && night(&cfg)
         && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
     drop((_usb, _lock));
     if system {
-        crate::system_update::start(crate::system_update::Kind::Security);
+        crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));
     }
     if let Some(tag) = release {
         let unit = format!("nekoserver-upgrade@{tag}.service");
@@ -6732,6 +6731,10 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("let system = only.is_none()").unwrap()..];
         assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
+        // Past the night they are not started, and that is said (system_update::start).
+        assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
+        assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
+        assert!(source.contains("start(crate::system_update::Kind::All, night(&cfg))"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
