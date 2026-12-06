@@ -4469,10 +4469,16 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
         .flatten()
         .filter_map(|row| Some((row[0].as_str()?, row[1].as_str()?)))
         .collect::<Vec<_>>();
+    // A step a cut-off run left "running" is not this add's until this add starts it again.
+    let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
+    let started_now = |record: &Value| {
+        chrono::DateTime::parse_from_rfc3339(text(&record["started_at"]))
+            .is_ok_and(|t| t.timestamp_millis() as f64 / 1000.0 >= began)
+    };
     let step = (status == "running")
         .then(|| {
             plan.iter()
-                .position(|(id, _)| states[*id]["status"] == "running")
+                .position(|(id, _)| states[*id]["status"] == "running" && started_now(&states[*id]))
         })
         .flatten()
         .map(|at| json!({"index": at + 1, "count": plan.len(), "title": chars(plan[at].1, 120)}));
@@ -4756,10 +4762,14 @@ mod add_apps_tests {
             .join("\n")
             + "\npassword=hunter2\n";
         fs::write(data.join("installer/adds/add.log"), log).unwrap();
-        let states = json!({"system": {"status": "success"}, "media": {"status": "running"}});
-        let job = add_job(&data, &states, &|unit| {
-            unit == "nekoserver-add@media_music:downloads.service"
-        });
+        let at_work = |unit: &str| unit == "nekoserver-add@media_music:downloads.service";
+        // A step left "running" by a run before this add (started at 100) is not its step.
+        let left =
+            json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
+        assert_eq!(add_job(&data, &left, &at_work)["step"], Value::Null);
+        let states = json!({"system": {"status": "success"},
+            "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
+        let job = add_job(&data, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
