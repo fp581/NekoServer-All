@@ -3241,24 +3241,44 @@ function when(at) {
 }
 
 /* ---- this home's backups ---- */
-function nestPairCard() {
+/* The card that pairs this home with its first nest, or, once paired (`c`), with a new
+   invite from that nest: its owner replaced the slot, and every message says to paste it. */
+function nestPairCard(c = {}) {
   const card = el('article', 'card');
-  card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
-  card.append(
-    el(
-      'p',
-      '',
-      'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
-        'On a new server, paste your Recovery Kit instead: it is the same line.'
-    )
-  );
+  if (c.paired) {
+    const who = text(object(c.nest).from, 'the nest');
+    card.append(
+      el('h3', '', 'Pair with a new invite'),
+      el(
+        'p',
+        '',
+        'When ' +
+          who +
+          ' made your slot again and sent a new invite, paste it here: backups to this nest go to the new slot.'
+      )
+    );
+  } else {
+    card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
+    card.append(
+      el(
+        'p',
+        '',
+        'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
+          'On a new server, paste your Recovery Kit instead: it is the same line.'
+      )
+    );
+  }
   const box = el('textarea', 'copy-text');
   box.rows = 3;
   box.placeholder = 'NEST1-…';
   box.setAttribute('aria-label', 'Invite or Recovery Kit');
   card.append(
     box,
-    button('Pair with this nest', () => void nestAsk('nest-pair', { invite: box.value }), 'button')
+    button(
+      c.paired ? 'Pair with the new invite' : 'Pair with this nest',
+      () => void askFor(c, 'nest-pair', { invite: box.value }),
+      'button'
+    )
   );
   return card;
 }
@@ -4646,7 +4666,7 @@ function nestTypingIn() {
 function nestClientNodes(c) {
   const nodes = [el('h3', '', 'This home’s backups')];
   if (c.paired) {
-    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c));
+    nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c), nestPairCard(c));
   } else {
     nodes.push(nestPairCard());
   }
