@@ -3446,14 +3446,15 @@ def also_connected(uuid, folder, run):
     disk Linux runs from), or another drive is mounted inside it (a media folder of the
     person's, backups on an extra drive, apps on another drive), which Linux will not
     unmount it under. Asked before anything is stopped, so a check that could never go on
-    leaves the apps running."""
-    found = ''
+    leaves the apps running. Docker's own mounts in its folder on the drive (overlay,
+    tmpfs) are left out: they go when the apps stop."""
+    found = []
     for where in (['-S', f'UUID={uuid}'], ['-R', str(folder)]):
-        found += (
-            run(['findmnt', '-rno', 'TARGET', *where], capture_output=True, text=True, timeout=30, check=False).stdout
-            or ''
-        )
-    others = [t for t in dict.fromkeys(found.split()) if t != str(folder)]
+        said = run(
+            ['findmnt', '-rno', 'TARGET,FSTYPE', *where], capture_output=True, text=True, timeout=30, check=False
+        ).stdout
+        found += [row[0] for row in map(str.split, (said or '').splitlines()) if row[-1] not in ('overlay', 'tmpfs')]
+    others = [t for t in dict.fromkeys(found) if t != str(folder)]
     if not others:
         return None
     return (

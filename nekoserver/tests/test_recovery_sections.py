@@ -687,7 +687,7 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
 
         def run(argv, **_):
             ran.append(argv)
-            shown = '/mnt/nekoserver-drives/one\n/srv/nekoserver\n/mnt/nekoserver-media\n'
+            shown = '/mnt/nekoserver-drives/one ext4\n/srv/nekoserver ext4\n/mnt/nekoserver-media ext4\n'
             return mock.Mock(returncode=0, stdout=shown if argv[0] == 'findmnt' else '')
 
         self.check(run, said)
@@ -700,12 +700,27 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
 
         def run(argv, **_):
             ran.append(argv)
-            inside = '/mnt/nekoserver-media\n/mnt/nekoserver-media/library/existing/a\n'
-            return mock.Mock(returncode=0, stdout=inside if '-R' in argv else '/mnt/nekoserver-media\n')
+            inside = '/mnt/nekoserver-media ext4\n/mnt/nekoserver-media/library/existing/a ext4\n'
+            return mock.Mock(returncode=0, stdout=inside if '-R' in argv else '/mnt/nekoserver-media ext4\n')
 
         self.check(run, said)
         self.assertNotIn('systemctl', [argv[0] for argv in ran])
         self.assertIn('/mnt/nekoserver-media/library/existing/a', said[-1])
+
+    def test_dockers_own_mounts_on_the_drive_do_not_refuse_it(self):
+        ran = []
+
+        def run(argv, **_):
+            ran.append(argv)
+            docker = (
+                '/mnt/nekoserver-media/docker/overlay2/x/merged overlay\n/mnt/nekoserver-media/docker/c/shm tmpfs\n'
+            )
+            return mock.Mock(returncode=0, stdout='/mnt/nekoserver-media ext4\n' + docker * ('-R' in argv))
+
+        with mock.patch.object(recovery_wizard, 'unmounted', side_effect=RuntimeError('stop here')):
+            with self.assertRaises(RuntimeError):
+                self.check(run, [])
+        self.assertIn('systemctl', [argv[0] for argv in ran])
 
     def check(self, run, said):
         rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
