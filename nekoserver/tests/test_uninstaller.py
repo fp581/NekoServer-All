@@ -856,6 +856,24 @@ class RemoveTests(unittest.TestCase):
         for unit in ('nekoserver-openrgb-proxy.socket', 'nekoserver-openrgb-proxy.service'):
             self.assertFalse(self.exists('/etc/systemd/system/' + unit), unit)
 
+    def test_the_streaming_watch_and_its_timer_stop_before_their_service_and_go(self):
+        # Either would start the streaming sync again once it is stopped.
+        units = (
+            'nekoserver-streaming-sync.path',
+            'nekoserver-streaming-sync.timer',
+            'nekoserver-streaming-sync.service',
+        )
+        for unit in units:
+            self.system.write('/etc/systemd/system/' + unit, '[Unit]\n')
+        self.plan = self.system.plan()
+        self.remove({'server'})
+        calls = self.system.calls
+        stop = ['systemctl', 'disable', '--now']
+        for starter in units[:2]:
+            self.assertLess(calls.index(stop + [starter]), calls.index(stop + [units[2]]))
+        for unit in units:
+            self.assertFalse(self.exists('/etc/systemd/system/' + unit), unit)
+
     def test_the_server_alone_leaves_every_drive_and_the_apps_data(self):
         self.remove({'server'})
         for gone in (

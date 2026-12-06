@@ -236,6 +236,17 @@ class StopTests(unittest.TestCase):
             migrate.read(self.journal)['stopped'], ['nekoserver-app-backup.timer', 'nekoserver-photo-backup.timer']
         )
 
+    def test_the_streaming_watch_and_its_timer_stop_first_with_the_timers(self):
+        # Either would start the streaming sync again during the copy.
+        self.units['active'] += ['nekoserver-streaming-sync.path', 'nekoserver-streaming-sync.timer']
+        stopped = migrate.stop_writers(self.journal)
+        self.assertEqual(
+            stopped[:3],
+            ['nekoserver-app-backup.timer', 'nekoserver-streaming-sync.path', 'nekoserver-streaming-sync.timer'],
+        )
+        stops = [argv[2] for argv in self.calls if argv[:2] == ['systemctl', 'stop']]
+        self.assertEqual(stops[-1], 'nekoserver-dashboard.service')
+
     def test_with_no_job_at_work_everything_stops_and_is_noted(self):
         self.assertEqual(
             migrate.stop_writers(self.journal), ['nekoserver-app-backup.timer', 'nekoserver-dashboard.service']

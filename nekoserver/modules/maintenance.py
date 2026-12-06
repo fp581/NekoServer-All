@@ -40,6 +40,10 @@ UPGRADE_RESUME = 'nekoserver-upgrade-resume.service'
 # Streaming in Jellyfin: what the plugin writes into its two libraries' folders is brought
 # into Jellyfin (streaming_sync.rs), started by the folders changing.
 STREAMING_WATCH = 'nekoserver-streaming-sync.path'
+# The same check every 10 minutes: a folder watch is not recursive, so a new episode in a
+# season folder that is there already is not seen by it.
+STREAMING_TIMER = 'nekoserver-streaming-sync.timer'
+STREAMING_STARTERS = (STREAMING_WATCH, STREAMING_TIMER)
 STREAMING_SYNC = 'nekoserver-streaming-sync.service'
 UPGRADE_JOURNAL = str(RECOVERY['upgrade'][0])
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
@@ -250,8 +254,10 @@ def streaming_units(config, binary, guard):
     """A search in Jellyfin makes P2P Stream write what it found into its two folders, and
     the plugin's own quick scan does not always bring it into Jellyfin. Each new entry in
     either folder starts the runtime's check, which asks Jellyfin to scan that library when
-    something is missing (streaming_sync.rs). A folder's changes only: nothing runs on a
-    timer."""
+    something is missing (streaming_sync.rs). The watch sees the two folders only, not the
+    seasons inside a show (systemd's folder watches are not recursive), so a timer runs the
+    same check every 10 minutes too; it looks only at the title and season folders that
+    changed since its last check, so it costs next to nothing when nothing did."""
     import p2p_stream
 
     catalog = Path(config['data_mount']).joinpath(*p2p_stream.CATALOG_ON_SSD)
@@ -259,6 +265,9 @@ def streaming_units(config, binary, guard):
     return {
         STREAMING_WATCH: '[Unit]\nDescription=NekoServer watch for films and shows found in Jellyfin\'s search\n'
         + f'[Path]\n{watched}Unit={STREAMING_SYNC}\n[Install]\nWantedBy=paths.target\n',
+        STREAMING_TIMER: '[Unit]\nDescription=NekoServer look for new episodes found in Jellyfin\'s search\n'
+        + f'[Timer]\nOnBootSec=5min\nOnUnitActiveSec=10min\nAccuracySec=1min\nUnit={STREAMING_SYNC}\n'
+        + '[Install]\nWantedBy=timers.target\n',
         STREAMING_SYNC: '[Unit]\nDescription=NekoServer bring films and shows found in Jellyfin\'s search into its libraries\n'
         + f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\n'
         + '[Service]\nType=oneshot\nUMask=0077\nNice=10\nTimeoutStartSec=10min\n'
@@ -267,16 +276,18 @@ def streaming_units(config, binary, guard):
 
 
 def streaming_watch(config, run=subprocess.run):
-    """The folder watch on while streaming in Jellyfin is set up; switched off (and its
-    files removed) when it no longer is."""
+    """The folder watch and its timer on while streaming in Jellyfin is set up; switched
+    off (and their files removed) when it no longer is."""
     if streaming_on(config):
-        run(['systemctl', 'enable', '--now', STREAMING_WATCH], check=True, capture_output=True, timeout=120)
+        for unit in STREAMING_STARTERS:
+            run(['systemctl', 'enable', '--now', unit], check=True, capture_output=True, timeout=120)
         return
-    watch = safe_path(SYSTEMD_UNITS / STREAMING_WATCH)
-    if not watch.exists():
+    there = [unit for unit in STREAMING_STARTERS if safe_path(SYSTEMD_UNITS / unit).exists()]
+    if not there:
         return
-    run(['systemctl', 'disable', '--now', STREAMING_WATCH], check=False, capture_output=True, timeout=120)
-    for name in (STREAMING_WATCH, STREAMING_SYNC):
+    for unit in there:
+        run(['systemctl', 'disable', '--now', unit], check=False, capture_output=True, timeout=120)
+    for name in (*STREAMING_STARTERS, STREAMING_SYNC):
         safe_path(SYSTEMD_UNITS / name).unlink(missing_ok=True)
     run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=120)
 

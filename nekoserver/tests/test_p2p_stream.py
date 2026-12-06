@@ -279,13 +279,20 @@ class LibrarySyncUnitTests(unittest.TestCase):
             self.assertIn(f'PathChanged=/srv/nekoserver/appdata/jellyfin/p2pstream/{folder}\n', watch)
         self.assertIn('Unit=nekoserver-streaming-sync.service\n', watch)
         self.assertIn('WantedBy=paths.target', watch)
+        # The watch is not recursive: the same check every 10 minutes catches a new episode
+        # in a season folder that was there already.
+        timer = units['nekoserver-streaming-sync.timer']
+        for line in ('OnBootSec=5min', 'OnUnitActiveSec=10min', 'AccuracySec=1min'):
+            self.assertIn(line + '\n', timer)
+        self.assertIn('Unit=nekoserver-streaming-sync.service\n', timer)
+        self.assertIn('WantedBy=timers.target', timer)
         sync = units['nekoserver-streaming-sync.service']
         self.assertIn('ExecStart=/r/nekoserver-runtime jellyfin-streaming-sync --config /etc/g.json\n', sync)
         self.assertIn('"jellyfin-streaming-sync" => streaming_sync::run', (ROOT / 'runtime/src/main.rs').read_text())
         off = self.units({**self.config, 'onboarding': {'streaming': False}})
         self.assertFalse([name for name in off if 'streaming-sync' in name])
 
-    def test_switched_off_the_watch_is_removed(self):
+    def test_switched_off_the_watch_and_its_timer_are_removed(self):
         calls = []
 
         def run(argv, **kw):
@@ -293,12 +300,19 @@ class LibrarySyncUnitTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(self.maintenance, 'SYSTEMD_UNITS', Path(d)):
             self.maintenance.streaming_watch(self.config, run)
-            self.assertEqual(calls, [['systemctl', 'enable', '--now', 'nekoserver-streaming-sync.path']])
+            self.assertEqual(
+                calls,
+                [
+                    ['systemctl', 'enable', '--now', 'nekoserver-streaming-sync.path'],
+                    ['systemctl', 'enable', '--now', 'nekoserver-streaming-sync.timer'],
+                ],
+            )
             calls.clear()
-            for name in ('nekoserver-streaming-sync.path', 'nekoserver-streaming-sync.service'):
-                (Path(d) / name).write_text('[Unit]\nDescription=NekoServer x\n')
+            for kind in ('path', 'timer', 'service'):
+                (Path(d) / f'nekoserver-streaming-sync.{kind}').write_text('[Unit]\nDescription=NekoServer x\n')
             self.maintenance.streaming_watch({**self.config, 'onboarding': {'streaming': False}}, run)
             self.assertEqual(calls[0], ['systemctl', 'disable', '--now', 'nekoserver-streaming-sync.path'])
+            self.assertEqual(calls[1], ['systemctl', 'disable', '--now', 'nekoserver-streaming-sync.timer'])
             self.assertEqual(calls[-1], ['systemctl', 'daemon-reload'])
             self.assertEqual(list(Path(d).iterdir()), [])
             calls.clear()

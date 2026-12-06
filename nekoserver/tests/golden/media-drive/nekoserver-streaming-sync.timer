@@ -1,0 +1,9 @@
+[Unit]
+Description=NekoServer look for new episodes found in Jellyfin's search
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Unit=nekoserver-streaming-sync.service
+[Install]
+WantedBy=timers.target
