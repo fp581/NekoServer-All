@@ -94,7 +94,9 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_library_sign_in" => library::sign_in(&place, &cfg["library"]),
         "nest_library_add" => library::add(&place, &cfg["library"], request),
         "nest_library_change" => library::change(&place, &cfg["library"], request),
-        "nest_library_remove" => library::remove(&place, &cfg["library"], request),
+        "nest_library_remove" => {
+            library::remove(&place, &cfg["library"], &cfg["media"]["services"], request)
+        }
         "nest_library_find" => library::find(&place, &cfg["library"], request),
         "nest_library_mark" => library::mark(&place, &cfg["library"], request),
         _ => return refuse("Request not supported"),
