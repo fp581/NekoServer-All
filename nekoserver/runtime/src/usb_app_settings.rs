@@ -296,7 +296,9 @@ fn encrypt(snapshot: &Path, output: &Path, pass_file: &Path) -> Result<String> {
             to.write_all(&buffer[..n])?;
         }
     })();
-    drop(to);
+    // Both pipe ends close first: when openssl stopped early, tar then ends instead of
+    // blocking for ever on a pipe that nothing reads.
+    drop((from, to));
     let (archived, encrypted) = (tar.wait()?, enc.wait()?);
     streamed?;
     if !archived.success() || !encrypted.success() {
@@ -346,6 +348,22 @@ mod tests {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     const PASSWORD: &str = "the backup password";
+
+    #[test]
+    fn encrypt_ends_when_the_drive_fails_mid_copy() {
+        let root = scratch("enc-fails");
+        let snap = root.join("snap");
+        write(&snap.join("manifest.json"), b"{}");
+        write(&snap.join("payload/big"), &vec![7u8; 8 << 20]);
+        write(&root.join("pass"), PASSWORD.as_bytes());
+        // openssl cannot open its output, so it stops while tar still has data.
+        let output = root.join("missing/settings.tar.enc");
+        let (done, ended) = std::sync::mpsc::channel();
+        let (s, p) = (snap.clone(), root.join("pass"));
+        std::thread::spawn(move || done.send(encrypt(&s, &output, &p).is_err()));
+        let failed = ended.recv_timeout(std::time::Duration::from_secs(30));
+        assert_eq!(failed, Ok(true));
+    }
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let root =
