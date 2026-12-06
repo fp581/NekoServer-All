@@ -4319,7 +4319,18 @@ fn log_tail(path: &Path, lines: usize) -> Vec<String> {
 }
 /// Whether the add's service is still at work.
 fn add_running(unit: &str) -> bool {
-    probe(&["systemctl", "is-active", "--quiet", unit], 10).0 == 0
+    unit_at_work(
+        &probe(
+            &["systemctl", "show", "-p", "ActiveState", "--value", unit],
+            10,
+        )
+        .1,
+    )
+}
+/// Whether systemd's ActiveState means the service is at work. The add service is a
+/// one-shot: while setup runs, systemd says "activating", never "active".
+fn unit_at_work(state: &str) -> bool {
+    ["active", "activating", "deactivating", "reloading"].contains(&state.trim())
 }
 #[cfg(test)]
 mod add_apps_tests {
@@ -4328,6 +4339,17 @@ mod add_apps_tests {
     fn item(id: &str, step: &str, apps: &[&str], on: bool, way: &str) -> Value {
         json!({"id": id, "title": id, "step": step, "apps": apps, "on": on, "way": way,
             "needs": null, "not_here": null})
+    }
+
+    #[test]
+    fn an_add_service_still_running_setup_counts_as_at_work() {
+        // systemd says "activating" for the whole time a one-shot service runs.
+        assert!(unit_at_work("activating\n"));
+        assert!(unit_at_work("active"));
+        assert!(unit_at_work("deactivating"));
+        assert!(!unit_at_work("inactive\n"));
+        assert!(!unit_at_work("failed"));
+        assert!(!unit_at_work(""));
     }
 
     #[test]
