@@ -2036,29 +2036,31 @@ def unswitch(job, kind, here, stopped, why):
     job.journal('unswitch', True, change=back_change, why=str(why))
     job.progress('unswitch')
     earlier = job.undo().get('stopped_again') or []
-    again = migrate.stop_writers(
-        out=job.out,
-        note=lambda units: job.journal('unswitch', True, stopped_again=[*earlier, *units]),
-        own=left_alone(),
-    )
-    stopped = list(dict.fromkeys([*(stopped or []), *earlier, *again]))
-    if not job.undo().get('files_back'):
-        unswitch_files(job, kind, here)
-    else:
-        # Undone at the start already, before Docker (resume): only what an app wrote in a
-        # new folder since (one its record still named) is added, nothing deleted.
-        for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
-            if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip):
-                old.mkdir(parents=True, exist_ok=True)
-                migrate.copy(new, old, out=job.out, **copy_skip(skip))
     also = ''
     try:
-        setup_again(job)
-    except Exception as error:  # noqa: BLE001
-        # Said; the files and the settings are as before.
-        also = f' Setup run again for {place_words(here)} stopped too: {error}'
+        migrate.stop_writers(
+            out=job.out,
+            note=lambda units: job.journal('unswitch', True, stopped_again=[*earlier, *units]),
+            own=left_alone(),
+        )
+        if not job.undo().get('files_back'):
+            unswitch_files(job, kind, here)
+        else:
+            # Undone at the start already, before Docker (resume): only what an app wrote in a
+            # new folder since (one its record still named) is added, nothing deleted.
+            for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
+                if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip):
+                    old.mkdir(parents=True, exist_ok=True)
+                    migrate.copy(new, old, out=job.out, **copy_skip(skip))
+        try:
+            setup_again(job)
+        except Exception as error:  # noqa: BLE001
+            # Said; the files and the settings are as before.
+            also = f' Setup run again for {place_words(here)} stopped too: {error}'
     finally:
-        migrate.start_again(stopped, job.out)
+        # Whatever stopped the undo, the apps run again: the journal still says "unswitch",
+        # so the next start goes on with it before Docker.
+        migrate.start_again(list(dict.fromkeys([*(stopped or []), *job.undo().get('stopped_again', [])])), job.out)
         paused(job)
     raise Stop(
         f'Your {KIND_WORDS[kind]} {verb(kind, "stay")} on {place_words(here)}: setup could not use '

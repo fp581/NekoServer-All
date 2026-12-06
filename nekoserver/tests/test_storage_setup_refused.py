@@ -92,6 +92,16 @@ class UnswitchTests(Jobs):
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started[-1], ['nekoserver-immich.service'])
 
+    def test_an_undo_that_fails_starts_the_apps_again_and_keeps_its_journal(self):
+        self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
+        with (
+            self.refusing(REFUSED),
+            mock.patch.object(storage_jobs, 'unswitch_files', side_effect=OSError('Input/output error')),
+        ):
+            self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
+        self.assertEqual(self.started[-1], ['nekoserver-immich.service'])
+        self.assertEqual(saved_journal(self.root)['phase'], 'unswitch')
+
     def test_a_second_refusal_still_leaves_the_old_state_and_no_journal(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         with self.refusing(REFUSED, 'FAILED gateway_lan: no address'):
