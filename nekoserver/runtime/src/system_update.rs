@@ -334,11 +334,10 @@ pub fn run(a: &Args) -> Result<()> {
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(restart, crate::maintenance::night(&cfg));
-        let mut left = Vec::new();
-        match after {
+        let scheduled = match after {
             After::Restart => {
                 // Started a minute from now, so this report is written first.
-                let _ = common::probe(
+                let (code, said) = common::probe(
                     &[
                         "shutdown",
                         "-r",
@@ -347,10 +346,14 @@ pub fn run(a: &Args) -> Result<()> {
                     ],
                     30,
                 );
-                println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)");
+                let scheduled = restart_scheduled(code, &said);
+                match &scheduled {
+                    Ok(()) => println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)"),
+                    Err(why) => println!("System updates: installed; {why}"),
+                }
+                scheduled
             }
             After::Later => {
-                left.push(RESTART_LATER.to_string());
                 // The System tab looks again now, so it says the restart is needed today.
                 let _ = common::probe(
                     &[
@@ -362,19 +365,56 @@ pub fn run(a: &Args) -> Result<()> {
                     30,
                 );
                 println!("System updates: installed; {RESTART_LATER}");
+                Ok(())
             }
-            After::Nothing => println!("System updates: installed"),
-        }
-        if !missing.is_empty() && after != After::Restart {
-            left.push(format!(
-                "Not running again after the system updates: {}",
-                missing.join(", ")
-            ));
-        }
+            After::Nothing => {
+                println!("System updates: installed");
+                Ok(())
+            }
+        };
+        let left = left_over(&after, &scheduled, &missing);
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
     })
+}
+
+/// Whether `shutdown -r +1` scheduled the restart: Ok, or why not, in words.
+fn restart_scheduled(code: i32, said: &str) -> std::result::Result<(), String> {
+    if code == 0 {
+        return Ok(());
+    }
+    let why = if said.trim().is_empty() {
+        format!("shutdown exit code {code}")
+    } else {
+        last_line(said)
+    };
+    Err(format!("the restart could not be scheduled: {why}. Restart the computer yourself to finish the updates"))
+}
+
+/// What the job's report says is left (its partial lines, shown on Backups and in Needs
+/// attention): a restart left for later or not scheduled, and the apps not running again.
+/// Only a restart that was scheduled leaves those out: they start again with the computer.
+fn left_over(
+    after: &After,
+    scheduled: &std::result::Result<(), String>,
+    missing: &[String],
+) -> Vec<String> {
+    let mut left = Vec::new();
+    if *after == After::Later {
+        left.push(RESTART_LATER.to_string());
+    }
+    if let Err(why) = scheduled {
+        left.push(why.clone());
+    }
+    let restarting = *after == After::Restart && scheduled.is_ok();
+    if !missing.is_empty() && !restarting {
+        left.push(format!(
+            "Not running again after the system updates: {}",
+            missing.join(", ")
+        ));
+    }
+    left
 }
 
 /// What follows the updates.
@@ -586,6 +626,34 @@ mod tests {
         let looked = run.find("crate::maintenance::night(&cfg)").unwrap();
         assert!(looked > run.find("installing the system updates").unwrap());
         assert!(looked < run.find("\"shutdown\"").unwrap());
+    }
+
+    #[test]
+    fn a_restart_that_could_not_be_scheduled_is_said_with_the_apps_still_down() {
+        let down = words(&["jellyfin"]);
+        // Scheduled: the apps start again with the computer, nothing is left to say.
+        assert_eq!(restart_scheduled(0, ""), Ok(()));
+        assert!(left_over(&After::Restart, &Ok(()), &down).is_empty());
+        // Refused: said plainly, and the app that stayed down is still named.
+        let refused = restart_scheduled(1, "Failed to set wall message, ignoring: Access denied\nFailed to schedule shutdown: Access denied\n");
+        let left = left_over(&After::Restart, &refused, &down);
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(
+            left[0].starts_with(
+                "the restart could not be scheduled: Failed to schedule shutdown: Access denied"
+            ),
+            "{left:?}"
+        );
+        assert_eq!(
+            left[1],
+            "Not running again after the system updates: jellyfin"
+        );
+        assert!(restart_scheduled(-1, "")
+            .unwrap_err()
+            .contains("shutdown exit code -1"));
+        // No restart needed, or left for later: the apps down are named as before.
+        assert_eq!(left_over(&After::Nothing, &Ok(()), &down).len(), 1);
+        assert_eq!(left_over(&After::Later, &Ok(()), &down).len(), 2);
     }
 
     #[test]
