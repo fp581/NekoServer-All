@@ -762,7 +762,10 @@ def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=prin
             AHEAD['mode'] = asked_mode(prompt, output)
         mode = 'generate' if AHEAD['mode'] == 'generate' else 'custom'
         for app in apps:
-            AHEAD['apps'][app] = login_ahead(config, app, mode, stored, prompt, password_prompt, output)
+            # The rows typed above on this page count too (the music listener's username
+            # must differ from the Navidrome administrator's typed just before it).
+            known = {**stored, 'apps': {**stored['apps'], **AHEAD['apps']}}
+            AHEAD['apps'][app] = login_ahead(config, app, mode, known, prompt, password_prompt, output)
         for key in others:
             AHEAD['others'][key] = asked_other(key, mode, password_prompt, output)
         if backup:

@@ -78,6 +78,16 @@ class AheadTests(unittest.TestCase):
         self.assertEqual(account_store.AHEAD['mode'], 'generate')
         self.assertNotIn('Type 1 or 2.', self.said)
 
+    def test_the_music_listener_may_not_take_the_administrator_typed_just_before(self):
+        config = {**settings(self.folder), 'media': {'services': ['navidrome']}}
+        config['media_apps'] = {'photos': False, 'movies': False, 'music': True}
+        answers = iter(['2', 'mary', 'mary', 'listener'])
+        secrets_typed = iter(['p' * 12] * 6 + ['', '', 's' * 14, 's' * 14])
+        account_store.ask_ahead(config, lambda q='': next(answers), lambda q='': next(secrets_typed), self.said.append)
+        self.assertEqual(account_store.AHEAD['apps']['navidrome']['username'], 'mary')
+        self.assertEqual(account_store.AHEAD['apps']['navidrome_listener']['username'], 'listener')
+        self.assertIn('The music listener must have a different username from the administrator', self.said)
+
     def test_typed_ones_are_checked_and_a_pin_may_be_left_out(self):
         config = settings(self.folder)
         answers = iter(['2', 'neko@example.org'])
