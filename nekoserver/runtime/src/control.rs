@@ -66,7 +66,9 @@ fn coded(code: &str) -> Value {
 }
 
 /* ---------- PIN ---------- */
-pub(crate) fn random_hex(bytes: usize) -> Result<String> {
+/// `bytes` random bytes from the kernel, as lowercase hex. The system's own error is
+/// returned as it is, so a caller that words it itself (Ask Neko) keeps its sentence.
+pub(crate) fn random_hex(bytes: usize) -> std::io::Result<String> {
     let mut buf = vec![0u8; bytes];
     fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
     use std::fmt::Write as _;
