@@ -830,7 +830,7 @@ fn restore_into(
     ]);
     args.push(target.display().to_string());
     for path in includes {
-        args.extend(["--include".to_string(), path.clone()]);
+        args.extend(["--include".to_string(), include_pattern(path)]);
     }
     let mut last = Value::Null;
     let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
@@ -850,6 +850,20 @@ fn restore_into(
         }));
     }
     Ok(last)
+}
+
+/// restic's --include pattern that matches exactly `path`: restic reads [ ] * ? as a
+/// pattern, so a folder named "Holiday [2024]" would match nothing and the restore would
+/// end well having restored nothing. Each of them, and the backslash, is escaped.
+fn include_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '[' | ']' | '*' | '?' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
 }
 
 /// restic's per-file restore errors, said in a line: how many, and the first one in its
@@ -1204,6 +1218,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_folder_name_restic_would_read_as_a_pattern_is_restored_as_it_is() {
+        assert_eq!(include_pattern("/home/a/Photos"), "/home/a/Photos");
+        assert_eq!(
+            include_pattern("/home/a/Holiday [2024]/best*?"),
+            "/home/a/Holiday \\[2024\\]/best\\*\\?"
+        );
+        assert_eq!(include_pattern("/srv/a\\b"), "/srv/a\\\\b");
+    }
     #[test]
     fn a_restore_s_errors_are_said_in_restic_s_own_words() {
         let json_errors = [
