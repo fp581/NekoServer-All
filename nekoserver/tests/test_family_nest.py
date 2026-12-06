@@ -107,25 +107,34 @@ class RestorePointTests(unittest.TestCase):
             config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=said.append, config=config, apply=True)
             with (
-                mock.patch.object(family_nest, 'nest_enabled', return_value=True),
-                mock.patch.object(family_nest, 'wanted_sides', return_value=(False, True)),
-                mock.patch.object(family_nest, 'definitions', return_value=[]),
+                # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
+                mock.patch.multiple(
+                    family_nest,
+                    nest_enabled=mock.Mock(return_value=True),
+                    wanted_sides=mock.Mock(return_value=(False, True)),
+                    definitions=mock.Mock(return_value=[]),
+                    folders=mock.Mock(return_value=(folder / 'p', folder)),
+                    nest_folder=mock.Mock(return_value=folder),
+                    restore_running=mock.Mock(return_value=True),
+                    **dict.fromkeys(
+                        (
+                            'verify_storage',
+                            'restic_program',
+                            'ensure_directory',
+                            'backup_service',
+                            'atomic_json',
+                            'settings',
+                            'check_units',
+                            'write_units',
+                        ),
+                        mock.DEFAULT,
+                    ),
+                ),
                 mock.patch.object(family_nest.os, 'geteuid', return_value=0),
-                mock.patch.object(family_nest, 'verify_storage'),
                 mock.patch.dict(sys.modules, {'host': mock.Mock()}),
-                mock.patch.object(family_nest, 'restic_program'),
                 mock.patch.object(family_nest.native_runtime, 'deploy', return_value=Path('/bin/runtime')),
-                mock.patch.object(family_nest, 'folders', return_value=(folder / 'p', folder)),
-                mock.patch.object(family_nest, 'ensure_directory'),
-                mock.patch.object(family_nest, 'backup_service'),
-                mock.patch.object(family_nest, 'atomic_json'),
-                mock.patch.object(family_nest, 'settings'),
-                mock.patch.object(family_nest, 'check_units'),
-                mock.patch.object(family_nest, 'write_units'),
                 mock.patch.object(family_nest.subprocess, 'run'),
                 mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
-                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
-                mock.patch.object(family_nest, 'restore_running', return_value=True),
                 mock.patch.object(family_nest, 'wait_for_restore', return_value={'state': 'completed'}) as waited,
             ):
                 family_nest.run(ctx)
