@@ -97,6 +97,14 @@ fn apt(rest: &[&str]) -> Vec<String> {
     all
 }
 
+/// zypper, without a question: a package whose licence must be agreed to (NVIDIA's
+/// repository, say) would otherwise stop the whole install.
+fn zypper(rest: &[&str]) -> Vec<String> {
+    let mut all = words(&["zypper", "--non-interactive", rest[0], "--auto-agree-with-licenses"]);
+    all.extend(words(&rest[1..]));
+    all
+}
+
 /// The commands for `kind` on `family`; `security_packages`: for Debian, the packages
 /// with a security update (security_packages). `snapshot`: a startable snapshot was taken.
 pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapshot: bool) -> Plan {
@@ -123,17 +131,9 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
         }
         ("fedora" | "rhel", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
-        ("suse", Kind::Security) => vec![words(&[
-            "zypper",
-            "--non-interactive",
-            "patch",
-            "--category",
-            "security",
-        ])],
-        ("suse", Kind::All) if rolling => {
-            vec![words(&["zypper", "--non-interactive", "dist-upgrade"])]
-        }
-        ("suse", Kind::All) => vec![words(&["zypper", "--non-interactive", "update"])],
+        ("suse", Kind::Security) => vec![zypper(&["patch", "--category", "security"])],
+        ("suse", Kind::All) if rolling => vec![zypper(&["dist-upgrade"])],
+        ("suse", Kind::All) => vec![zypper(&["update"])],
         ("arch", Kind::All) => vec![words(&["pacman", "-Syu", "--noconfirm"])],
         _ => return Plan::Skip("This Linux has no NekoServer package support".into()),
     };
@@ -699,7 +699,24 @@ mod tests {
         }
         assert_eq!(
             plan("suse", false, Kind::All, &[], false),
-            Plan::Run(vec![words(&["zypper", "--non-interactive", "update"])])
+            Plan::Run(vec![words(&[
+                "zypper",
+                "--non-interactive",
+                "update",
+                "--auto-agree-with-licenses"
+            ])])
+        );
+        // A licence to agree to never stops the security patches either.
+        assert_eq!(
+            plan("suse", false, Kind::Security, &[], false),
+            Plan::Run(vec![words(&[
+                "zypper",
+                "--non-interactive",
+                "patch",
+                "--auto-agree-with-licenses",
+                "--category",
+                "security"
+            ])])
         );
     }
 
@@ -722,7 +739,8 @@ mod tests {
             Plan::Run(vec![words(&[
                 "zypper",
                 "--non-interactive",
-                "dist-upgrade"
+                "dist-upgrade",
+                "--auto-agree-with-licenses"
             ])])
         );
     }
