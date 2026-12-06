@@ -401,6 +401,21 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
         self.assertIn('Another app is being added', said[0])
 
+    def test_setup_stopped_after_six_hours_says_the_step_it_was_on(self):
+        def setup(project, settings, account, log_file, profile):
+            state = self.data / 'installer/state'
+            state.mkdir(parents=True)
+            (state / 'state.json').write_text(
+                json.dumps({'system': {'status': 'success'}, 'tv': {'status': 'running'}})
+            )
+            raise subprocess.TimeoutExpired('install.sh', add_apps.LONGEST)
+
+        row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(row['status'], 'fail')
+        self.assertIn('more than six hours', row['said'][0])
+        self.assertIn('Steam on your TV: it did not finish', row['said'])
+        self.assertFalse(any('did not get to the steps' in line for line in row['said']))
+
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
         def setup(project, settings, account, log_file, profile):
             Path(log_file).write_text('Another NekoServer installation is active\n')

@@ -546,15 +546,18 @@ def added(item, choice, files, config, row, out, setup):
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
     before = step_states(config)
+    stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
         ran = setup_reached_steps(log_file, 0)
     except subprocess.TimeoutExpired:
-        ran = 'it ran for more than six hours and was stopped'
+        # Stopped in the middle of its steps: their records say how far it got.
+        ran = True
+        stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
     status, said, links = outcome(item, plan, step_states(config), read_settings(settings), ran, before)
-    row.update(status=status, said=said, links=links)
+    row.update(status=status, said=stopped + said, links=links)
 
 
 def instance_of(item, choice):
