@@ -478,13 +478,13 @@ def balanced(array, errors, ctx):
     rc, said = ctx.run(['btrfs', 'balance', 'start', *BALANCE, array['mount']])
     if errors:
         return {
-            'state': 'done',
+            'state': 'problem',
             'message': f'The new drive is in the pool, but {errors} pieces could not be read from the drive left, so some files may be damaged. Check the pool as RECOVERY.md says.',
             'advice': f'Run `sudo btrfs scrub start -B {array["mount"]}` to find which files.',
         }
     if rc != 0:
         return {
-            'state': 'done',
+            'state': 'problem',
             'message': 'The new drive is in the pool. Mirroring what was written while the drive was missing did not finish; restart the server, then run the balance RECOVERY.md names.',
             'advice': last_words(said),
         }

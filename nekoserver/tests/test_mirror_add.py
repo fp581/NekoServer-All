@@ -560,7 +560,7 @@ class Btrfs(unittest.TestCase):
             answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), errs]}),
         )
         result = mirror_add.run_job(POOL, stand.ctx)
-        self.assertEqual(result['state'], 'done', result)
+        self.assertEqual(result['state'], 'problem', result)
         self.assertNotIn('both drives again', result['message'])
         self.assertIn('3 pieces could not be read', result['message'])
         self.assertIn('btrfs scrub start -B /mnt/nekoserver-media', result['advice'])

@@ -177,7 +177,7 @@ class BtrfsMemberTests(Folders):
         )
         result = mirror_add.run_job(POOL, stand.ctx)
         self.assertEqual(set(result), {'state', 'message', 'advice'})
-        self.assertEqual(result['state'], 'done')
+        self.assertEqual(result['state'], 'problem')
         self.assertIn('did not finish', result['message'])
         self.assertEqual(result['advice'], 'There may be more info in syslog')
         self.assertIn(('rebuild', 100.0), stand.steps)
