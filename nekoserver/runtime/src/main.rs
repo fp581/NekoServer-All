@@ -133,9 +133,7 @@ fn entry() -> Result<()> {
     let allowed = match mode.as_str() {
         "storage-guard" | "gateway-guard" | "drive-return" | "nas-watch" | "heartbeat"
         | "home-address" | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume"
-        | "cloud-resume" | "seal-passwords" => {
-            vec!["config"]
-        }
+        | "cloud-resume" | "seal-passwords" | "system-check" | "job-states" => vec!["config"],
         "music-backup"
         | "app-snapshot"
         | "app-resume"
@@ -146,11 +144,9 @@ fn entry() -> Result<()> {
         | "jellyfin-streaming-sync" => vec!["config"],
         "update-apps" => vec!["config", "app"],
         "system-update" => vec!["config", "kind"],
-        "system-check" => vec!["config"],
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
         "download-vpn" => vec!["config", "file", "login"],
-        "job-states" => vec!["config"],
         "nest" => vec!["config", "job"],
         "nest-kit" => vec!["kit", "find"],
         "notify" => vec!["config", "snapshot", "state", "runtime", "test"],
