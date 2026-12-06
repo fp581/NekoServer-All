@@ -705,7 +705,19 @@ def bind_line_index(lines, mountpoint, entry, connected=None, notes=None):
     disk), None when its place has no line yet. NekoServer's own line there is replaced:
     its bind line, or its line for a drive that is not connected any more (the drive given
     up for the system disk). Any other line for the place stops setup."""
+    folder = f'the folder {entry.split()[0]}'
     connected = connected or drive_connected
+    return replaceable_line(
+        lines, mountpoint, own_bind_line, connected, notes, folder + ' on the disk Linux runs from', folder
+    )
+
+
+def replaceable_line(lines, mountpoint, mine, connected, notes, replaced_by, written_for, why=''):
+    """The index of the one fstab line for `mountpoint`'s folder that NekoServer may
+    replace, None when the folder has no line yet: its own line of this kind (`mine`), or
+    its line for a drive that is not connected any more, said through `notes` as
+    `replaced_by`. Any other line for the folder stops setup, saying what NekoServer did
+    not write it for (`written_for`) and `why` it mounts the folder itself."""
     folder = fstab_folder(mountpoint)
     matches = [
         (i, s.split())
@@ -715,20 +727,20 @@ def bind_line_index(lines, mountpoint, entry, connected=None, notes=None):
     if not matches:
         return None
     index, found = matches[0]
-    if len(matches) == 1 and own_bind_line(found):
+    if len(matches) == 1 and mine(found):
         return index
     if len(matches) == 1 and own_line(found) and not connected(found[0][len(BY_UUID_WORD) :]):
         if notes is not None:
             notes.append(
                 f'{mountpoint}: the earlier drive ({found[0]}) is not connected; its line in /etc/fstab '
-                f'is replaced by one for the folder {entry.split()[0]} on the disk Linux runs from'
+                f'is replaced by one for {replaced_by}'
             )
         return index
     theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
     raise RuntimeError(
-        f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for the folder '
-        f'{entry.split()[0]}:\n{theirs}\nTake that line out of /etc/fstab, unmount what is mounted there '
-        '(sudo umount <folder>), and run  sudo bash install.sh  again.'
+        f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for {written_for}:\n'
+        f'{theirs}\n{why}Take that line out of /etc/fstab, unmount what is mounted there (sudo umount <folder>), '
+        'and run  sudo bash install.sh  again.'
     )
 
 
@@ -1270,31 +1282,12 @@ def shared_folder_line(lines, mountpoint, entry, connected=drive_connected, note
     for the NAS). Any other line for the folder stops setup, as for a drive."""
     import nfs_exports
 
-    folder = fstab_folder(mountpoint)
-    matches = [
-        (i, s.split())
-        for i, s in enumerate(lines)
-        if s.strip() and not s.lstrip().startswith('#') and len(s.split()) >= 2 and fstab_folder(s.split()[1]) == folder
-    ]
-    if not matches:
-        return None
-    index, found = matches[0]
-    if len(matches) == 1 and nfs_exports.own_line(found):
-        return index
-    if len(matches) == 1 and own_line(found) and not connected(found[0][len(BY_UUID_WORD) :]):
-        if notes is not None:
-            notes.append(
-                f'{mountpoint}: the earlier drive ({found[0]}) is not connected; its line in /etc/fstab '
-                f'is replaced by one for the shared folder {entry.split()[0]}'
-            )
-        return index
-    theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
-    raise RuntimeError(
-        f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for the shared folder '
-        f'{entry.split()[0]}:\n{theirs}\nNekoServer mounts the shared folder itself at {mountpoint} (with options '
-        'that let the PC start even when the NAS is off). Take that line out of /etc/fstab, unmount what is '
-        'mounted there (sudo umount <folder>), and run  sudo bash install.sh  again.'
+    shared = f'the shared folder {entry.split()[0]}'
+    why = (
+        f'NekoServer mounts the shared folder itself at {mountpoint} (with options that let the PC start even '
+        'when the NAS is off). '
     )
+    return replaceable_line(lines, mountpoint, nfs_exports.own_line, connected, notes, shared, shared, why)
 
 
 def line_for(spec, lines, kinds, notes):
