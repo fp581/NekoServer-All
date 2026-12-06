@@ -14,46 +14,79 @@ use std::{
 pub(crate) fn label_of(id: &str) -> Option<String> {
     label(id)
 }
+/// The alerts whose id always says the same thing on the phone.
+const FIXED: &[(&str, &str)] = &[
+    ("monitoring-stale", "Monitoring data unavailable"),
+    (
+        "nas:hold",
+        "The apps are held: a NAS drive stopped taking writes",
+    ),
+    ("memory-pressure", "Available RAM is low"),
+    ("temperature", "CPU temperature is high"),
+    ("media-stale", "Media connection checks are stale"),
+    ("media-failure", "Media connection checks failed"),
+    (
+        "backup-key",
+        "Monthly backups keep the app passwords unencrypted",
+    ),
+    // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
+    // the label must not say "signed out" to a server that was never signed in.
+    ("tailscale:login", "Phone access needs a Tailscale sign-in"),
+    ("tailscale:off", "Phone access is off: Tailscale needs you"),
+    (
+        "tailscale:expiry",
+        "Phone access stops soon: Tailscale sign-in runs out",
+    ),
+    (
+        "heartbeat:delivery",
+        "Outage alerts: the outside monitor is not reached",
+    ),
+    ("battery", "The server is running on its battery"),
+    (
+        crate::collect::VPN_DOWN,
+        "Downloads stopped: the download VPN is not connected",
+    ),
+    (
+        crate::collect::VPN_NOT_APPLIED,
+        "The download VPN switch did not take effect",
+    ),
+    (
+        crate::collect::STREAMING_KEY_NEEDED,
+        "Streaming in Jellyfin needs a free TMDB key",
+    ),
+    (
+        "home-network",
+        "Home addresses stopped: this server's address at home changed",
+    ),
+    (
+        "notifications:delivery",
+        "Phone alerts could not be delivered for a while",
+    ),
+    (
+        "timezone:changed",
+        "This PC's time zone changed: backups may now stop the apps in your day",
+    ),
+    (
+        "backup:same-drive",
+        "Your backups are on the same drive as your files",
+    ),
+];
+/// A key from an alert id that is safe to say: not empty, at most `max` bytes, and only
+/// letters, digits and the bytes in `extra`.
+fn plain(key: &str, max: usize, extra: &[u8]) -> bool {
+    !key.is_empty()
+        && key.len() <= max
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+}
 fn label(id: &str) -> Option<String> {
-    match id {
-        "monitoring-stale" => return Some("Monitoring data unavailable".into()),
-        "nas:hold" => return Some("The apps are held: a NAS drive stopped taking writes".into()),
-        "memory-pressure" => return Some("Available RAM is low".into()),
-        "temperature" => return Some("CPU temperature is high".into()),
-        "media-stale" => return Some("Media connection checks are stale".into()),
-        "media-failure" => return Some("Media connection checks failed".into()),
-        "backup-key" => return Some("Monthly backups keep the app passwords unencrypted".into()),
-        // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
-        // the label must not say "signed out" to a server that was never signed in.
-        "tailscale:login" => return Some("Phone access needs a Tailscale sign-in".into()),
-        "tailscale:off" => return Some("Phone access is off: Tailscale needs you".into()),
-        "tailscale:expiry" => {
-            return Some("Phone access stops soon: Tailscale sign-in runs out".into())
-        }
-        "heartbeat:delivery" => {
-            return Some("Outage alerts: the outside monitor is not reached".into())
-        }
-        "battery" => return Some("The server is running on its battery".into()),
-        crate::collect::VPN_DOWN => {
-            return Some("Downloads stopped: the download VPN is not connected".into())
-        }
-        crate::collect::VPN_NOT_APPLIED => {
-            return Some("The download VPN switch did not take effect".into())
-        }
-        crate::collect::STREAMING_KEY_NEEDED => {
-            return Some("Streaming in Jellyfin needs a free TMDB key".into())
-        }
-        "home-network" => {
-            return Some("Home addresses stopped: this server's address at home changed".into())
-        }
-        "notifications:delivery" => {
-            return Some("Phone alerts could not be delivered for a while".into())
-        }
-        "cards:quiet" => {
-            let days = crate::collect::cards_reminder_days();
-            return Some(format!("Backup cards: no card written for {days:.0} days"));
-        }
-        _ => {}
+    if let Some((_, words)) = FIXED.iter().find(|(fixed, _)| *fixed == id) {
+        return Some(words.to_string());
+    }
+    if id == "cards:quiet" {
+        let days = crate::collect::cards_reminder_days();
+        return Some(format!("Backup cards: no card written for {days:.0} days"));
     }
     let (kind, key) = id.split_once(':')?;
     if kind == "nest"
@@ -66,33 +99,23 @@ fn label(id: &str) -> Option<String> {
     }
     if kind == "nest" {
         // nest:late:<slot id> (collect.rs nest_alerts): said without the person's name.
-        let plain = key.strip_prefix("late:").is_some_and(|id| {
-            !id.is_empty()
-                && id.len() <= 64
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
-        return plain.then(|| "Family Nest: a family member's backups have stopped".to_string());
+        let late = key
+            .strip_prefix("late:")
+            .is_some_and(|id| plain(id, 64, b"-"));
+        return late.then(|| "Family Nest: a family member's backups have stopped".to_string());
     }
     if kind == "nas" {
         // nas:<target's iSCSI name>: only a plain name is said.
-        let plain = !key.is_empty()
-            && key.len() <= 223
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".:-_".contains(&b));
-        return plain.then(|| "Network storage box: connection lost".to_string());
+        return plain(key, 223, b".:-_")
+            .then(|| "Network storage box: connection lost".to_string());
     }
     if kind == "share" {
         // share:<what it holds> (collect.rs share_alerts): a folder of the person's own
         // on a network share (films or music used where they are), not answering, with
         // the apps that use it stopped. Without a label here the phone would never hear of
         // it, though the dashboard shows it as urgent.
-        let plain = !key.is_empty()
-            && key.len() <= 20
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
-        return plain.then(|| "Your shared folder on the network does not answer".to_string());
+        return plain(key, 20, b"_-")
+            .then(|| "Your shared folder on the network does not answer".to_string());
     }
     if kind == "startup" {
         // startup:<unit> (won't start after a restart) or startup:<unit>:failed.
@@ -128,23 +151,9 @@ fn label(id: &str) -> Option<String> {
         // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
         return Some(format!("Extra drive {key}: {}", drive_words(kind)));
     }
-    match id {
-        "timezone:changed" => {
-            return Some(
-                "This PC's time zone changed: backups may now stop the apps in your day".into(),
-            )
-        }
-        "backup:same-drive" => {
-            return Some("Your backups are on the same drive as your files".into())
-        }
-        _ => {}
-    }
     if kind == "setup" {
         // setup:<step> (collect.rs setup_alerts): a step of setup that did not finish.
-        let plain = !key.is_empty()
-            && key.len() <= 40
-            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        return plain.then(|| "Setup: a step did not finish".to_string());
+        return plain(key, 40, b"_").then(|| "Setup: a step did not finish".to_string());
     }
     let name = match kind {
         "mount" | "space" | "smart" => match key {
