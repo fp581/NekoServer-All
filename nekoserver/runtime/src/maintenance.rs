@@ -4856,11 +4856,11 @@ fn both_locks<U, R>(
 /// The backups' shared lock, as the monthly run takes it: setup holding it for half an
 /// hour postpones the job (it is not a failure, and it runs at its next time).
 pub(crate) fn job_lock(data: &Path) -> Result<fs::File> {
-    common::nightly_lock_wait(
-        &data.join("installer/recovery.lock"),
-        Duration::from_secs(3 * 3600),
-        SETUP_WAIT,
-    )
+    job_lock_within(data, Duration::from_secs(3 * 3600))
+}
+/// `job_lock`, waited for at most `max`.
+pub(crate) fn job_lock_within(data: &Path, max: Duration) -> Result<fs::File> {
+    common::nightly_lock_wait(&data.join("installer/recovery.lock"), max, SETUP_WAIT)
 }
 const UNFINISHED_UPDATE: &str = "An update is not finished yet, so nothing else is looked at or installed; it is finished by: sudo systemctl start nekoserver-maintenance-resume.service";
 /// A NekoServer upgrade at work or cut off (upgrade.py keeps this record): no app update,

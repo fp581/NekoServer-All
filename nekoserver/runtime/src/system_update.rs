@@ -234,6 +234,16 @@ fn restart_needed() -> bool {
     !running.is_empty() && !Path::new("/usr/lib/modules").join(&running).exists()
 }
 
+// The time limits of the job's parts. Together they stay well within the 6 hours its
+// service may run (modules/maintenance.py), so systemd never stops a package tool
+// part-way through an install, which would leave half-installed packages behind.
+/// The longest wait for another job's lock; after it the updates wait for the next night.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// Seconds the package lists may take to refresh.
+const REFRESH_LIMIT: u64 = 30 * 60;
+/// Seconds one install command may take.
+const INSTALL_LIMIT: u64 = 4 * 3600;
+
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
@@ -248,7 +258,7 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
-    let _lock = crate::maintenance::job_lock(&data)?;
+    let _lock = crate::maintenance::job_lock_within(&data, LOCK_WAIT)?;
     common::stage("");
     // The night that started this may have ended while another job held the lock.
     if !crate::maintenance::night(&cfg) {
@@ -271,7 +281,7 @@ pub fn run(a: &Args) -> Result<()> {
         };
         if !refresh.is_empty() {
             common::stage("refreshing the package lists");
-            let (code, said) = common::command(refresh, 1800)?;
+            let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
             if code != 0 {
                 return Err(Error::new(&format!(
                     "The package lists could not be refreshed: {}",
@@ -300,7 +310,7 @@ pub fn run(a: &Args) -> Result<()> {
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            let (code, said) = common::command(&argv, 4 * 3600)?;
+            let (code, said) = common::command(&argv, INSTALL_LIMIT)?;
             if code != 0 {
                 return Err(Error::new(&format!(
                     "{} stopped: {}",
@@ -481,7 +491,7 @@ mod tests {
         // job's lock and the install can run into the morning.
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn run(").unwrap()..];
-        let lock = body.find("job_lock(&data)?").unwrap();
+        let lock = body.find("job_lock_within(&data, LOCK_WAIT)?").unwrap();
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
         let install = body.find("installing the system updates").unwrap();
         assert!(lock < first && first < install);
@@ -491,6 +501,16 @@ mod tests {
             .unwrap();
         assert!(install < guard && guard < restart);
         assert!(body[guard..restart].contains("} else if restart_now {"));
+    }
+    #[test]
+    fn the_job_fits_within_its_service_time_limit() {
+        // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
+        // (10 minutes), one install and the minute of checks, against the unit's limit.
+        let unit = include_str!("../../modules/maintenance.py");
+        let at = unit.find("'nekoserver-system-update@.service'").unwrap();
+        assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
+        let longest = LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60;
+        assert!(longest < 6 * 3600, "{longest} seconds");
     }
     #[test]
     fn apps_not_running_again_are_named() {
