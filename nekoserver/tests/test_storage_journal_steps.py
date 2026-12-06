@@ -489,6 +489,27 @@ class FinishedAtTheStartTests(Marked):
         self.assertIn([UNIT], self.started)
         self.assertEqual(last_result(self.root)['state'], 'resumed')
 
+    def test_a_finish_that_fails_once_the_apps_started_never_says_they_stay_stopped(self):
+        self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        self.committed('move', kind='photos', to='media')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        saved['undo'].update(here='ssd', to='media')
+        storage_jobs.write_state('journal.json', saved, self.root / 'state')
+
+        def stop_writers(out=print, note=None, own=()):
+            note([UNIT])
+            return [UNIT]
+
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(storage_jobs, 'retire_old', side_effect=OSError('the old folder could not be renamed')),
+        ):
+            self.assertEqual(self.finish(), 1)
+        self.assertEqual(self.started, [[UNIT]])
+        message = last_result(self.root)['message']
+        self.assertIn('the old folder could not be renamed', message)
+        self.assertNotIn('stay stopped', message)
+
     def test_the_finish_copies_with_the_last_copys_care(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})

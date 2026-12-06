@@ -2780,13 +2780,19 @@ def finish_cut_move(job, saved):
     def note(units):
         job.journal('start', True, stopped=list(dict.fromkeys([*earlier, *units])))
 
-    stopped = migrate.stop_writers(out=job.out, note=note, own=left_alone())
-    stopped = list(dict.fromkeys([*earlier, *stopped]))
-    if not away(job.config, here):
-        news = paths(job.config, kind, saved['undo']['to'])
-        for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
-            if old.exists() and not os.path.ismount(old) and new.exists():
-                migrate.copy(old, new, final=True, out=job.out, **copy_skip(skip))
+    try:
+        stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
+        if not away(job.config, here):
+            news = paths(job.config, kind, saved['undo']['to'])
+            for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
+                if old.exists() and not os.path.ismount(old) and new.exists():
+                    migrate.copy(old, new, final=True, out=job.out, **copy_skip(skip))
+    except Stop:
+        raise
+    except (RuntimeError, OSError) as error:
+        # The apps stay stopped: started at the new place now, what they wrote there would
+        # be deleted by the copy "Try again" makes from the old place.
+        raise RuntimeError(f'{error}. The apps it stopped stay stopped until it is finished') from error
     finish_move(job, kind, here, stopped)
 
 
@@ -2831,10 +2837,7 @@ def finish_held(job, saved):
         job.done()
         return 0 if state == 'done' else 1
     except Exception as error:  # noqa: BLE001
-        # The apps it stopped stay stopped: started on the new place now, what they wrote
-        # there would be deleted by the copy "Try again" makes from the old place.
-        held = '. The apps it stopped stay stopped until it is finished' if job.undo().get('stopped') else ''
-        job.result('failed', f'Finishing the job at the start stopped: {error}{held}', STUCK_ADVICE)
+        job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
     looked_again(job)
