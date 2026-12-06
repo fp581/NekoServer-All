@@ -158,7 +158,6 @@ class RefreshTests(unittest.TestCase):
         self.config['photos']['deploy_immich'] = False
         ctx = mock.Mock(config=self.config, apply=True, log=self.logged.append)
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(photo_backup, 'SERVICE_UNIT', self.unit),
             mock.patch.object(photo_backup, 'TIMER_UNIT', self.timer),
         ):
