@@ -80,9 +80,11 @@ ARCHIVE = 'https://codeload.github.com/fp581/NekoServer-All/tar.gz/refs/tags/{ta
 # pre-releases such as v2.0.0-beta.1 or v2.0.0-rc.1): the same rule as the runtime's.
 TAG = re.compile(SHARED['release_tag'])
 # The status the installer records for a step that worked (installer.py
-# complete_status); a step waiting for you (Tailscale's sign-in, say) was waiting
-# before too and is not the upgrade's doing.
+# complete_status), and those of a step waiting for you (Tailscale signed out after its
+# 180 days, say, and the steps that wait on it): never the upgrade's doing, also when the
+# step worked before.
 DONE = 'success'
+WAITING_STATES = ('needs_setup', 'blocked')
 UNITS = Path('/etc/systemd/system')
 # Where each release's files are kept on the SSD (modules/recovery.py).
 RELEASES = 'installer/releases'
@@ -416,12 +418,13 @@ def is_inside(folder, path):
 
 def works_on(config, tag, before, version_now, running_now):
     """Why the server does not pass its check for release `tag` (after the upgrade, or
-    after the previous release was put back), or None: a step that worked before does not
-    now, the dashboard does not answer with that release, or an installed service still
+    after the previous release was put back), or None: a step that worked before has failed
+    now (one only waiting for you does not count), the dashboard does not answer with that release, or an installed service still
     runs another one. The optional AI assistant does not count: whatever happens to it
     (its download cut off, too little memory now) must never put the previous release
     back for everything else."""
-    lost = sorted(set(before) - steps_done(config) - {ASSISTANT})
+    now = step_states(config)
+    lost = sorted(step for step in set(before) - {ASSISTANT} if now.get(step) not in (DONE, *WAITING_STATES))
     if lost:
         return 'these steps worked before and do not now: ' + ', '.join(lost)
     wanted = release_name(numbers(tag))

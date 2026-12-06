@@ -773,6 +773,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('photos', found)
         self.state({'storage': 'success', 'photos': 'success'})
         self.assertIsNone(upgrade.works_on(config, NEWER, before, answers, lambda v: []))
+        # A step that now only waits for you (Tailscale signed out, a step waiting on it) is not lost.
+        self.state({'storage': 'needs_setup', 'photos': 'blocked'})
+        self.assertIsNone(upgrade.works_on(config, NEWER, before, answers, lambda v: []))
         self.assertIn('dashboard', upgrade.works_on(config, NEWER, before, lambda v: VERSION, lambda v: []))
         behind = upgrade.works_on(config, NEWER, before, answers, lambda v: ['nekoserver-app-backup.service'])
         self.assertIn('nekoserver-app-backup.service', behind)
