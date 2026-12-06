@@ -56,7 +56,8 @@ extern "C" fn on_stop(_: libc::c_int) {
 /// Short coded answers, shown by the page like the server's other errors.
 /// The longest request line the control service reads.
 pub(crate) const REQUEST_LINE: u64 = 128 * 1024;
-fn refuse(code: &str, message: &str) -> Value {
+/// A refusal the page shows like the server's other errors: `code` and its sentence.
+pub(crate) fn refuse(code: &str, message: &str) -> Value {
     json!({"ok": false, "error": code, "message": message})
 }
 /// A refusal with the code's own standard sentence.

@@ -15,6 +15,7 @@
 //! Every name, path and word list comes from shared.json ("media_folders"), which
 //! media_locations.py reads too.
 use crate::common::{self, SHARED};
+use crate::control::refuse;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -214,10 +215,6 @@ impl Folders {
             }
         }
     }
-}
-
-fn refuse(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": code, "message": message})
 }
 
 /// An absolute path as written: no '..', '.', empty parts or trailing slash, no control

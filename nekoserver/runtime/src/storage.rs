@@ -9,6 +9,7 @@
 //! storage_jobs.py as root. One job at a time; a job cut off by a power cut (its journal
 //! still there) is finished or put back at the next start before anything else is taken.
 use crate::common::{self, SHARED};
+use crate::control::refuse;
 use crate::media_folders::Runner;
 use serde_json::{json, Value};
 use std::{
@@ -190,10 +191,6 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
         }
     }
     Ok(asked)
-}
-
-fn refuse(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": code, "message": message})
 }
 
 /// The page's job folder and the state folder, and how it starts the service. One lock:

@@ -21,6 +21,7 @@ use crate::{
     app_snapshot, backup,
     collect::APPS,
     common::{self, Error, Result},
+    control::refuse,
     host_snapshot,
     live::{self, PROTECTED_SERVICES},
     maintenance, media,
@@ -113,10 +114,6 @@ impl Actions {
         });
         json!(map.values().cloned().collect::<Vec<_>>())
     }
-}
-
-fn refused(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": code, "message": message})
 }
 fn started(key: &str) -> Value {
     json!({"ok": true, "key": key})
@@ -212,16 +209,16 @@ impl Restart<'_> {
     pub fn start(self) -> Value {
         let cfg = common::json(self.config, 64000);
         let Some(app) = installed(&cfg).into_iter().find(|a| *a == self.app) else {
-            return refused("E42", "That app isn't installed on this server");
+            return refuse("E42", "That app isn't installed on this server");
         };
         let name = app_name(app);
         let key = format!("app:{app}");
         if let Some(job) = unfinished_job(&journals()) {
-            return refused("E47", &format!("{job} is still waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own (or at the next restart of the computer); try again after that."));
+            return refuse("E47", &format!("{job} is still waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own (or at the next restart of the computer); try again after that."));
         }
         let lock = match shared_lock(self.config) {
             Ok(path) => path,
-            Err(_) => return refused("E47", DRIVE_NOT_THERE),
+            Err(_) => return refuse("E47", DRIVE_NOT_THERE),
         };
         // Recorded first, so two requests at once can't both take the lock.
         if !self.actions.begin(
@@ -231,14 +228,14 @@ impl Restart<'_> {
             "message": format!("Restarting {name}…"), "began": common::now(), "at": common::now()}),
             true,
         ) {
-            return refused(
+            return refuse(
                 "E47",
                 "An app is already restarting. Wait for it to finish, then try again.",
             );
         }
         let Ok(held) = common::lock(&lock) else {
             self.actions.forget(&key);
-            return refused("E47", &format!("A backup or the monthly update is running right now. Restarting {name} could disturb it, so wait for it to finish (Backups shows which one), then try again."));
+            return refuse("E47", &format!("A backup or the monthly update is running right now. Restarting {name} could disturb it, so wait for it to finish (Backups shows which one), then try again."));
         };
         let (actions, key2, app) = (self.actions.clone(), key.clone(), app.to_string());
         thread::spawn(move || {
@@ -597,13 +594,13 @@ pub struct Close<'a> {
 impl Close<'_> {
     pub fn start(self) -> Value {
         if self.host.start_of(self.pid) != Some(self.start) {
-            return refused(
+            return refuse(
                 "E42",
                 "That program has already ended. The list updates in a moment.",
             );
         }
         let Some(app) = self.host.desktop(self.pid) else {
-            return refused("E48", "This is part of the server or the desktop itself, so it can't be closed from here. Only apps you opened on the desktop can.");
+            return refuse("E48", "This is part of the server or the desktop itself, so it can't be closed from here. Only apps you opened on the desktop can.");
         };
         let key = format!("desktop:{}", app.path);
         let (verb, doing) = if self.force {
@@ -616,7 +613,7 @@ impl Close<'_> {
             "label": label, "verb": verb, "state": "running", "message": format!("{doing} {label}…"),
             "began": common::now(), "at": common::now()}), false)
         {
-            return refused("E47", &format!("{label} is already being closed."));
+            return refuse("E47", &format!("{label} is already being closed."));
         }
         let signal = if self.force {
             libc::SIGKILL
@@ -1109,7 +1106,7 @@ mod tests {
     fn a_restart_refused_for_a_drive_names_any_drive() {
         let source = include_str!("apps.rs");
         let start = &source[source.find("pub fn start(self) -> Value {").unwrap()..];
-        assert!(start.contains("Err(_) => return refused(\"E47\", DRIVE_NOT_THERE),"));
+        assert!(start.contains("Err(_) => return refuse(\"E47\", DRIVE_NOT_THERE),"));
         assert!(!DRIVE_NOT_THERE.contains("media drive"));
     }
 }
