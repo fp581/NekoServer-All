@@ -516,6 +516,25 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(asked, ['wireguard', None])
         self.assertEqual((self.written()['on'], self.written()['wanted']), (False, False))
 
+    def test_a_press_while_it_is_set_up_keeps_the_card_changing(self):
+        # Pressed again while qBittorrent restarts: the report of that round is older than
+        # the press, so the card says "Changing" (download_vpn.rs reading) until the next
+        # round is set up, not "Not switched off yet" with its alert.
+        download_vpn.choose(self.folder, True)
+
+        def redeploy(step, app, vpn):
+            time.sleep(0.01)
+            download_vpn.choose(self.folder, False)
+
+        with (
+            mock.patch.object(media, 'redeploy', side_effect=redeploy),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
+        ):
+            self.assertEqual(download_vpn.apply_once(self.config, lambda line: None), 0)
+        chosen = json.loads((download_vpn.folder(self.folder) / download_vpn.FACTS['choice']).read_text())
+        self.assertGreater(chosen['chosen_at'], self.written()['applied_at'])
+
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY
 

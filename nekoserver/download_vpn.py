@@ -317,8 +317,10 @@ def deployed(data):
     return isinstance(value, dict) and value.get('on') is True
 
 
-def report(config, on, message=''):
-    """What was set up, for the dashboard's card (download_vpn.rs reading)."""
+def report(config, on, message='', asked_at=None):
+    """What was set up, for the dashboard's card (download_vpn.rs reading). `asked_at`: when
+    the switch was read for it (now when not given). A switch pressed after that moment is
+    newer than what was set up, so the card goes on saying it is changing."""
     data = config['data_mount']
     atomic_json(
         safe_path(Path(data) / FACTS['report']),
@@ -327,7 +329,7 @@ def report(config, on, message=''):
             'on': on,
             'wanted': wanted(config, data),
             'kind': kept(data) if on else None,
-            'applied_at': time.time(),
+            'applied_at': asked_at or time.time(),
             'streaming': streaming_on(config),
             'message': message,
         },
@@ -398,8 +400,9 @@ def apply_once(config, log):
     from recovery_tools import BUSY, lock
 
     data = config['data_mount']
+    asked_at = time.time()
     if 'qbittorrent' not in media_services(config):
-        report(config, False, 'qBittorrent is not one of the apps on this server.')
+        report(config, False, 'qBittorrent is not one of the apps on this server.', asked_at)
         return 0
     vpn = kept(data) if wanted(config, data) else None
     try:
@@ -409,7 +412,7 @@ def apply_once(config, log):
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 # Docker taking longer than its time limit, or a file that could not be
                 # written, is said on the card too, never left as a crash with no report.
-                report(config, False, f'qBittorrent could not be set up: {exc}')
+                report(config, False, f'qBittorrent could not be set up: {exc}', asked_at)
                 log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
                 return 1
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
@@ -419,11 +422,11 @@ def apply_once(config, log):
             if str(exc) == BUSY
             else f'Nothing was changed: {exc}'
         )
-        report(config, deployed(data), said)
+        report(config, deployed(data), said, asked_at)
         log(f'Downloads through a VPN: {said}')
         return 1
     said = prowlarr_proxy(config, vpn is not None, log)
-    report(config, vpn is not None, said)
+    report(config, vpn is not None, said, asked_at)
     log('Downloads through a VPN: ' + ('on' if vpn else 'off'))
     return 0
 
