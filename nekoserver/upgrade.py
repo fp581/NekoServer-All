@@ -579,7 +579,8 @@ BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
 def upgrade(tag, settings, out=print, **more):
     """The whole upgrade (see the top of this file), holding the operation lock from start
     to end, so a drive move started meanwhile (from a terminal too) waits. Returns 0 when
-    the server runs the new release, 1 when it was put back on this one, 2 when it needs you."""
+    the server runs the new release, 1 when it was put back on this one, 2 when it needs
+    you (its record stays) or when nothing was changed (refused, or the download failed)."""
     held = hold_operation(OPERATION_LOCK)
     if held is None:
         out(BUSY_MOVE + '; the upgrade did not start, nothing was changed. Try again later.')
@@ -700,7 +701,7 @@ def upgrade_held(
         # of these too: the record goes, and app updates and the monthly check go on.
         journal.unlink(missing_ok=True)
         out(f'{download_words(exc, tag, work)}; this server stays on {VERSION}')
-        return 1
+        return 2
     # Not "it builds the background program": since 1.2.8 it is mostly the release's
     # ready-built one, taken in seconds (seen on a real server: 2 minutes 41 in all).
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
@@ -951,7 +952,9 @@ RESUME_UNIT = 'nekoserver-upgrade-resume'
 def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     """Run work(out) and keep its report as the other jobs keep theirs: "running" while at
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
-    release: the apps work) or "fail" (it needs you: the record is still there). The
+    release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
+    that changed nothing says so ("nothing_changed"), so the update night tries that
+    release again; one put back it does not. The
     reason is the last thing the upgrade said. The report is written only to the SSD
     when it is mounted, and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
@@ -998,7 +1001,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         elif code == 2 and journal.exists():
             row.update(status='fail', reason=last)
         else:
-            row.update(status='partial', missing=[last], last_partial=row['finished_at'])
+            row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
         keep_report(path, row)
     return code
 
