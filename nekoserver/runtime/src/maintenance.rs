@@ -3695,14 +3695,18 @@ fn make_update_room(data: &Path, media: &Path, app: &str, retention: &mut Value)
 /// bytes free); a complete snapshot is never removed for room. They would otherwise go
 /// only once newer complete runs replace them, which the full HDD prevents: a server cut
 /// off a few times could never run its monthly job again. Returns the free bytes after.
-fn make_room(media: &Path, retention: &mut Value, wanted: u64) -> Result<u64> {
-    let folder = media.join("backups/monthly");
-    let runs: Vec<String> = retention["incomplete_not_removed"]
+/// The unfinished monthly runs retention kept (its `incomplete_not_removed`).
+fn unfinished_runs(retention: &Value) -> Vec<String> {
+    retention["incomplete_not_removed"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|r| r.as_str().map(str::to_string))
-        .collect();
+        .collect()
+}
+fn make_room(media: &Path, retention: &mut Value, wanted: u64) -> Result<u64> {
+    let folder = media.join("backups/monthly");
+    let runs = unfinished_runs(retention);
     let mut have = drive_space(media)?.0;
     let mut left = vec![];
     for run in runs {
@@ -4433,12 +4437,7 @@ fn room(
         }
         if have < wanted {
             let unfinished = if snapshots_here {
-                let runs: Vec<String> = retention["incomplete_not_removed"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|r| r.as_str().map(str::to_string))
-                    .collect();
+                let runs = unfinished_runs(&retention);
                 unfinished_note(folder, &runs, size(folder, &runs).unwrap_or(0))
             } else {
                 String::new()
