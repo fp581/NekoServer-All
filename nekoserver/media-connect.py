@@ -754,7 +754,8 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
     recommended sources it lacks are offered with one question, the ones that need no
     login only (RuTracker's is typed in Prowlarr, or in the picker of a first setup). Yes
     adds them all (through Byparr where Cloudflare guards the site); no, or nobody there
-    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once.
+    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once;
+    a source that could not be added is not kept, so it is offered again next time.
     Returns the names added."""
     record = safe_path(Path(root).joinpath(*RECOMMENDED_ADDED))
     try:
@@ -787,18 +788,19 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
         wanted = None
     if wanted is None:
         return []  # left for later: offered again next time
-    added = []
+    added, failed = [], set()
     for schema, name in zip(offered, names) if wanted else ():
         try:
             created_indexer(prepared(schema, profiles), name, key)
         except RuntimeError as exc:
-            print(f'{name}: not added ({exc}); add it in Prowlarr')
+            print(f'{name}: not added ({exc}); it is offered again next time, or add it in Prowlarr')
+            failed.add(name)
             continue
         print(f'{name}: added, a recommended download source')
         added.append(name)
     if not wanted:
         print('Prowlarr is left as it is; the new recommended sources can be added in Prowlarr')
-    atomic_write(record, json.dumps(sorted(done | set(names))) + '\n', 0o640)
+    atomic_write(record, json.dumps(sorted(done | (set(names) - failed))) + '\n', 0o640)
     return added
 
 
