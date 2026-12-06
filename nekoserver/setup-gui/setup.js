@@ -23,15 +23,9 @@
     blocked: 'waiting',
     pending: 'waiting'
   };
-  // A group's status as a class, for its mark and colour.
-  const GROUP_CLASS = {
-    completed: 'success',
-    running: 'running',
-    'needs you': 'needs_setup',
-    failed: 'failed',
-    waiting: 'pending',
-    'not on this PC': 'unavailable'
-  };
+  // A group's status as a class, for its mark and colour: WORDS turned round ('waiting'
+  // is 'pending', the last of its two).
+  const GROUP_CLASS = Object.fromEntries(Object.entries(WORDS).map(([key, word]) => [word, key]));
   const HEADERS = { 'Content-Type': 'application/json' };
   const chosen = {}; // the switches pressed here that are not saved yet
   let switches = {}; // every switch as it stands: {id: on}
