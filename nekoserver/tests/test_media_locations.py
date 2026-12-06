@@ -1203,6 +1203,22 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(self.kind(switched)['target'], 'movies')
         self.assertEqual(media_locations.overflow_due(self.pc.settings(), free), [])  # done once
 
+    def test_an_extra_room_switch_the_apps_were_not_all_told_of_is_made_again(self):
+        """The timer's switch with Radarr restarting: the settings are put back, so the
+        next timer run finds the drive full again and makes the switch once more."""
+        self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
+        before = self.pc.settings()
+
+        def restarting(*args):
+            raise RuntimeError('Radarr did not answer (HTTP 503).')
+
+        steps = self.pc.steps()
+        self.pc.steps = lambda: {**steps, 'root_folders': restarting}
+        switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
+        self.assertEqual(switched['state'], 'partial', switched)
+        self.assertIn('made again in ten minutes', switched['message'])
+        self.assertEqual(self.pc.settings(), before)
+
     def test_a_folder_nekoserver_made_stays_open_to_the_apps_when_new_films_go_elsewhere(self):
         """Choosing "Continue on this drive" on a second Extra drive keeps the first one's
         made folder writable, so Sonarr can still save new episodes of shows it keeps there. A folder of

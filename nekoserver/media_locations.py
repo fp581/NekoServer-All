@@ -1290,7 +1290,17 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
             tell_apps(ctx, kinds, settings.path, out, steps)
         finally:
             progress.done()
-        if out['failed']:
+        if out['failed'] and asked.get('full'):
+            # The extra-room timer's switch: put back as it was, so its next run, ten minutes
+            # on, makes it again until every app is told. Nobody watches the page for it.
+            config.clear()
+            config.update(before)
+            settings.save()
+            out['state'] = 'partial'
+            out['message'] = (
+                'Not every app could be told about the extra room, so the switch is made again in ten minutes.'
+            )
+        elif out['failed']:
             out['state'] = 'partial'
             out['message'] += ' ' + PARTLY
 
