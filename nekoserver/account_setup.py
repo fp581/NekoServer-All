@@ -612,10 +612,12 @@ def door(project, value):
     check(re.fullmatch(CONTAINER_ID, vpn))
     found = json.loads(docker(['inspect', vpn]))
     check(isinstance(found, list) and len(found) == 1)
+    if found[0].get('State', {}).get('Running') is not True:
+        # Restarting: qBittorrent cannot be reached now, which says nothing about its login.
+        raise NotRunning('qBittorrent cannot be reached: the download VPN it runs behind is not running')
     labels = found[0].get('Config', {}).get('Labels', {})
     check(
-        found[0].get('State', {}).get('Running') is True
-        and labels.get('com.docker.compose.project') == 'neko-' + project
+        labels.get('com.docker.compose.project') == 'neko-' + project
         and labels.get('com.docker.compose.service') == VPN['service']
     )
     return found[0]
@@ -652,10 +654,11 @@ def verify_project(config, app, quarantined=False):
     values = json.loads(docker(['inspect', ids[0]]))
     check(isinstance(values, list) and len(values) == 1)
     value = values[0]
+    if value.get('State', {}).get('Running') is not True:
+        raise stopped  # restarting: nothing can be asked of it now
     labels = value.get('Config', {}).get('Labels', {})
     check(
-        value.get('State', {}).get('Running') is True
-        and labels.get('com.docker.compose.project') == 'neko-' + project
+        labels.get('com.docker.compose.project') == 'neko-' + project
         and labels.get('com.docker.compose.service') == service
     )
     expected = (

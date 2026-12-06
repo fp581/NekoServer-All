@@ -21,6 +21,7 @@ person confirmed (the phone, the TV, a playback) cannot be checked by a program 
 import os
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -193,7 +194,15 @@ def login_signs_in(config, app):
 
     try:
         account_setup.signs_in(config, app, seconds=LOGIN_WAIT)
-    except (account_setup.HTTPFailure, account_setup.NotRunning, OSError, KeyError, TypeError, ValueError):
+    except (
+        account_setup.HTTPFailure,
+        account_setup.NotRunning,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        subprocess.SubprocessError,
+    ):
         return None
     except RuntimeError:
         return False
