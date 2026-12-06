@@ -611,8 +611,7 @@ fn snapshot(
         println!("{}", written(&stage.name, &files, &root, &left_out));
         Ok(())
     })();
-    let restarted = resume();
-    result.and(restarted)?;
+    common::first_error(result, resume())?;
     Ok(backup::Outcome {
         partial: (!left_out.is_empty())
             .then(|| json!({"source": STEAM_LEFT_OUT, "left_out": left_out})),

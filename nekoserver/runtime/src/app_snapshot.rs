@@ -795,8 +795,7 @@ fn snapshot(
         let short = backup::short_history(&root, &removed, keep)?;
         Ok(done_in_part(refused, short))
     })();
-    let restarted = resume();
-    let partial = result.and_then(|partial| restarted.map(|()| partial))?;
+    let partial = common::first_error(result, resume())?;
     Ok(backup::Outcome { partial })
 }
 #[cfg(test)]
