@@ -131,15 +131,13 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         ("debian", Kind::Security) => {
             let mut install = apt(&["install", "--only-upgrade"]);
             install.extend(security.iter().cloned());
-            vec![words(&["dpkg", "--configure", "-a"]), install]
+            vec![install]
         }
         // Never removes a package a person or another package needs; new ones an update
-        // needs come in. Packages an install that was cut off left half set up are set up
-        // first: apt refuses to run until then. Each kernel update is a new package, so
-        // the ones nothing needs any more are removed after (apt keeps the running kernel
-        // and the newest), or /boot fills up and later kernel updates fail.
+        // needs come in. Each kernel update is a new package, so the ones nothing needs
+        // any more are removed after (apt keeps the running kernel and the newest), or
+        // /boot fills up and later kernel updates fail.
         ("debian", Kind::All) => vec![
-            words(&["dpkg", "--configure", "-a"]),
             apt(&["upgrade", "--with-new-pkgs"]),
             apt(&["autoremove", "--purge"]),
         ],
@@ -365,7 +363,7 @@ pub fn run(a: &Args) -> Result<()> {
             vec![]
         };
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
-        let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
+        let mut commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
                 return Ok(backup::Outcome { partial: None });
@@ -381,6 +379,12 @@ pub fn run(a: &Args) -> Result<()> {
         }
         if family == "arch" {
             clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
+        }
+        // An install that was cut off left packages half set up, and apt refuses to run
+        // ("dpkg was interrupted") until dpkg sets them up. Only then: dpkg, unlike apt,
+        // never waits for another install at work (Ubuntu's own automatic updates).
+        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
+            commands.insert(0, words(&["dpkg", "--configure", "-a"]));
         }
         let mut tool_asks_restart = false;
         let mut printed = String::new();
@@ -413,13 +417,13 @@ pub fn run(a: &Args) -> Result<()> {
                 }
             }
         }
-        if let Some(line) = step_failed(&printed) {
-            return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
-        }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
         let restart = tool_asks_restart || crate::system_check::restart_required(family);
+        if let Some(line) = step_failed(&printed).filter(|_| restart) {
+            return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
+        }
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
@@ -544,6 +548,12 @@ fn step_failed(said: &str) -> Option<String> {
             line.contains("command failed to execute correctly") || line.contains("scriptlet fail")
         })
         .map(str::to_string)
+}
+
+/// Whether dpkg was cut off part-way: it left files in its `updates` folder, which apt
+/// refuses to run beside.
+fn dpkg_interrupted(updates: &Path) -> bool {
+    std::fs::read_dir(updates).is_ok_and(|mut files| files.next().is_some())
 }
 
 /// pacman's lock, removed when a pacman that was cut off left it behind (no program has
@@ -736,11 +746,11 @@ mod tests {
         assert_eq!(security, ["libssl3", "openssl"]);
         match plan("debian", false, Kind::Security, &security, false) {
             Plan::Run(commands) => {
-                assert_eq!(commands.len(), 2);
-                assert!(commands[1].contains(&"--only-upgrade".to_string()));
-                assert!(commands[1].ends_with(&["libssl3".to_string(), "openssl".to_string()]));
+                assert_eq!(commands.len(), 1);
+                assert!(commands[0].contains(&"--only-upgrade".to_string()));
+                assert!(commands[0].ends_with(&["libssl3".to_string(), "openssl".to_string()]));
                 // A settings file a person changed is kept.
-                assert!(commands[1].contains(&"Dpkg::Options::=--force-confold".to_string()));
+                assert!(commands[0].contains(&"Dpkg::Options::=--force-confold".to_string()));
             }
             other => panic!("{other:?}"),
         }
@@ -768,7 +778,7 @@ mod tests {
         // The fix is counted; the new package it needs comes with it.
         assert_eq!(security, ["libssl3", "openssl"]);
         match plan("debian", false, Kind::Security, &security, false) {
-            Plan::Run(commands) => assert!(commands[1]
+            Plan::Run(commands) => assert!(commands[0]
                 .windows(2)
                 .any(|w| w == ["install", "--only-upgrade"])),
             other => panic!("{other:?}"),
@@ -797,9 +807,9 @@ mod tests {
         match plan("debian", false, Kind::All, &[], false) {
             // upgrade (with new packages), never dist-upgrade or full-upgrade: nothing removed.
             Plan::Run(c) => {
-                assert!(c[1].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]));
+                assert!(c[0].ends_with(&["upgrade".to_string(), "--with-new-pkgs".to_string()]));
                 // Old kernels are removed after, so /boot never fills up.
-                assert!(c[2].ends_with(&["autoremove".to_string(), "--purge".to_string()]));
+                assert!(c[1].ends_with(&["autoremove".to_string(), "--purge".to_string()]));
             }
             other => panic!("{other:?}"),
         }
@@ -985,24 +995,27 @@ mod tests {
     }
     #[test]
     fn a_busy_or_cut_off_package_tool_does_not_fail_the_night() {
-        // apt waits for dpkg's lock, and an install that was cut off is finished first.
+        // apt waits for dpkg's lock.
         for kind in [Kind::Security, Kind::All] {
             let Plan::Run(c) = plan("debian", false, kind, &words(&["openssl"]), false) else {
                 panic!()
             };
-            assert_eq!(c[0], words(&["dpkg", "--configure", "-a"]));
             assert!(
-                c[1].contains(&"DPkg::Lock::Timeout=600".to_string()),
+                c[0].contains(&"DPkg::Lock::Timeout=600".to_string()),
                 "{c:?}"
             );
         }
-        // pacman's lock left behind is removed; one a program has open is kept.
+        // A dpkg that was cut off is finished first, only then (dpkg never waits).
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        assert!(!dpkg_interrupted(&dir));
+        assert!(!dpkg_interrupted(&dir.join("absent")));
+        // pacman's lock left behind is removed; one a program has open is kept.
         let lock = dir.join("db.lck");
         let held = std::fs::File::create(&lock).unwrap();
         clear_stale_lock(&lock);
         assert!(lock.exists());
+        assert!(dpkg_interrupted(&dir));
         drop(held);
         clear_stale_lock(&lock);
         assert!(!lock.exists());
@@ -1018,10 +1031,13 @@ mod tests {
         let dnf = "Non-fatal POSTTRANS scriptlet failure in rpm package kernel-core\n";
         assert!(step_failed(dnf).is_some());
         assert_eq!(step_failed("(2/4) Updating linux initcpios...\n"), None);
-        // Looked at before the restart is decided.
+        // Looked at before the restart, only when one is needed.
         let source = include_str!("system_update.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        assert!(run.find("step_failed(&printed)").unwrap() < run.find("\"shutdown\",").unwrap());
+        let check = run
+            .find("step_failed(&printed).filter(|_| restart)")
+            .unwrap();
+        assert!(check < run.find("\"shutdown\",").unwrap());
     }
     #[test]
     fn apps_not_running_again_are_named() {

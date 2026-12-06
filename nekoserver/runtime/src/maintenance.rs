@@ -5715,12 +5715,14 @@ fn finish_report(
         return Ok(false);
     }
     let mut value = load(report)?;
-    // Putting the earlier version back failed during the run ("; then: ") and is done
-    // now, with every app well: the report says the update was undone after all.
+    // Putting the earlier version back failed during the run ("; then: ", its journal
+    // kept) and is done now, with every app well: the report says the update was undone
+    // after all.
     let reason = value["reason"].as_str().unwrap_or("").to_string();
     if value["status"] == "fail"
         && value["rolled_back"] != true
         && reason.contains("; then: ")
+        && cut_in.is_some()
         && !installed
         && unwell.is_none()
     {
@@ -9617,6 +9619,9 @@ pub(crate) mod tests {
             // A way back that failed in the run and was finished at a later try.
             let broken = r#"{"status":"fail","reason":"immich: refused; then: not ready"}"#;
             fs::write(&report, broken).unwrap();
+            // Without a journal nothing was put back now (an app left unwell in the run).
+            finish_report(&report, false, None, unwell).unwrap();
+            assert!(load(&report).unwrap()["rolled_back"].is_null());
             finish_report(&report, false, Some("restoring"), unwell).unwrap();
             assert_eq!(
                 load(&report).unwrap()["rolled_back"] == true,
