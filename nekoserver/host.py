@@ -498,9 +498,11 @@ class Family:
 
     @classmethod
     def reboot_pending(cls, root='/'):
-        """An earlier update needs a restart before services are changed. (Arch's
-        new-kernel check runs in install.sh, right after its system update.)"""
-        return False
+        """An earlier update needs a restart before services are changed: the running
+        kernel's modules are gone (a new kernel replaced them, as on Arch), so a module
+        not loaded yet can no longer be loaded (as system_check.rs restart_needed)."""
+        modules = Path(root) / 'usr/lib/modules'
+        return modules.is_dir() and not (modules / os.uname().release).is_dir()
 
     def _call(self, argv, timeout, **extra):
         extra.setdefault('env', environment())
@@ -1089,7 +1091,7 @@ class Debian(PackageLock, Family):
 
     @classmethod
     def reboot_pending(cls, root='/'):
-        return (Path(root) / 'run/reboot-required').exists()
+        return (Path(root) / 'run/reboot-required').exists() or super().reboot_pending(root)
 
     def refresh(self):
         """Refresh the package lists (never an upgrade), once. The system refreshes them

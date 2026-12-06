@@ -559,6 +559,11 @@ class DebianTest(unittest.TestCase):
         self.file('run/reboot-required')
         self.assertTrue(host.Debian.reboot_pending(self.root))
         self.assertFalse(host.Arch.reboot_pending(self.root))
+        # A kernel update replaced the running kernel's modules: every family waits.
+        (self.root / 'usr/lib/modules/0.0.1-newer').mkdir(parents=True)
+        self.assertTrue(host.Arch.reboot_pending(self.root))
+        (self.root / 'usr/lib/modules' / os.uname().release).mkdir()
+        self.assertFalse(host.Arch.reboot_pending(self.root))
 
     # A failed or interrupted installation
 
