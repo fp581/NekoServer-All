@@ -839,9 +839,14 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
     # The weekly update night's day: "Install at the next update night" names it
-    # (control.rs update_night).
+    # (control.rs update_night). Which system updates the nights install by themselves:
+    # the Updates page's System tab says so (system_update.rs wanted).
     maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
-    clean['maintenance'] = {'update_day': maintenance.get('update_day', 'Wed')}
+    clean['maintenance'] = {
+        'update_day': maintenance.get('update_day', 'Wed'),
+        'security_updates': maintenance.get('security_updates', True),
+        'system_updates_monthly': maintenance.get('system_updates_monthly', True),
+    }
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}

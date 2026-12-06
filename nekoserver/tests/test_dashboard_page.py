@@ -39,6 +39,22 @@ def status(**parts):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class DashboardPageTests(unittest.TestCase):
+    def test_the_system_tab_says_which_system_updates_nekoserver_installs(self):
+        both, weekly, monthly, none, unknown = page(
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True}),
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False}),
+            ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': True}),
+            ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': False}),
+            ('systemUpdatesNote', {}),
+        )
+        self.assertTrue(both.startswith('NekoServer installs the security updates on the weekly update night and all'))
+        self.assertIn('"system_updates_monthly": false', weekly)
+        self.assertIn('"security_updates": false', monthly)
+        self.assertTrue(none.startswith('NekoServer does not install system updates'))
+        self.assertEqual(unknown, both, 'on unless switched off, as the nights decide')
+        for said in (both, weekly, monthly):
+            self.assertNotIn('later release', said)
+
     def test_each_waiting_version_says_when_it_really_installs(self):
         # The update night installs one version: the one you chose, else the newest that
         # has waited long enough. Only that one says it installs, and never on a past date.

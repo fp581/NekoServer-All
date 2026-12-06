@@ -45,7 +45,9 @@
     "interval_seconds": 60
   },
   "maintenance": {
-    "update_day": "Wed"
+    "update_day": "Wed",
+    "security_updates": true,
+    "system_updates_monthly": true
   },
   "heartbeat": {
     "interval_seconds": 300

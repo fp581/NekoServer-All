@@ -196,6 +196,14 @@ class CollectorPlacesTests(unittest.TestCase):
         saturday = dict(self.settings(), maintenance={'update_day': 'Sat'})
         self.assertEqual(dashboard.collector_settings(saturday, 1800)['maintenance']['update_day'], 'Sat')
 
+    def test_the_collector_is_told_which_system_updates_the_nights_install(self):
+        written = dashboard.collector_settings(self.settings(), 1800)['maintenance']
+        self.assertIs(written['security_updates'], True)
+        self.assertIs(written['system_updates_monthly'], True)
+        off = dict(self.settings(), maintenance={'security_updates': False, 'system_updates_monthly': False})
+        written = dashboard.collector_settings(off, 1800)['maintenance']
+        self.assertEqual((written['security_updates'], written['system_updates_monthly']), (False, False))
+
     def test_an_upgrade_writes_the_places_into_a_file_from_before(self):
         cfg = self.settings()
         with tempfile.TemporaryDirectory() as tmp:

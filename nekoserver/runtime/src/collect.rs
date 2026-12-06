@@ -4016,6 +4016,14 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!({})
     };
+    // Which of the system's own updates NekoServer installs by itself: the security ones on
+    // the weekly update night, all of them on the monthly night (the System tab says so).
+    for (key, kind) in [
+        ("security_weekly", crate::system_update::Kind::Security),
+        ("all_monthly", crate::system_update::Kind::All),
+    ] {
+        result["system_updates"][key] = json!(crate::system_update::wanted(&cfg, kind));
+    }
     result["nekoserver_release"] = if ok {
         let mut shown = crate::updates::release_for_dashboard(data);
         shown["upgrading"] = json!(Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists());
