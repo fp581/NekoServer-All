@@ -239,6 +239,8 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
+/// Seconds the job waits, holding its lock, for the restart it started to stop it.
+const RESTART_WAIT: u64 = 10 * 60;
 
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -261,7 +263,8 @@ pub fn run(a: &Args) -> Result<()> {
         println!("System updates: the night ended while another job was at work, so they wait for the next night");
         return Ok(());
     }
-    backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+    let restarting = std::cell::Cell::new(false);
+    let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
         crate::maintenance::no_upgrade()?;
         let Some((family, rolling)) = family(&os) else {
             println!(
@@ -346,17 +349,9 @@ pub fn run(a: &Args) -> Result<()> {
         if restart && !restart_now {
             println!("System updates: installed; the computer needs a restart to finish them (a new kernel or system library), and the night is over, so it is not restarted now. Restart it when nobody is using it; the System tab says restart required until then");
         } else if restart_now {
-            // Started a minute from now, so this report is written first.
-            let _ = common::probe(
-                &[
-                    "shutdown",
-                    "-r",
-                    "+1",
-                    "NekoServer: restarting for the system updates",
-                ],
-                30,
-            );
-            println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)");
+            // Restarted once this report is written (below).
+            restarting.set(true);
+            println!("System updates: installed; the computer restarts now to finish them (a new kernel or system library)");
         } else {
             println!("System updates: installed");
         }
@@ -368,7 +363,25 @@ pub fn run(a: &Args) -> Result<()> {
                 )])
             }),
         })
-    })
+    });
+    if restarting.get() {
+        // Restarted while this job still holds the backups' lock, which it keeps until the
+        // restart stops it: a backup waiting behind the updates starts after the restart,
+        // never in the minute before it.
+        match common::probe(
+            &[
+                "shutdown",
+                "-r",
+                "now",
+                "NekoServer: restarting for the system updates",
+            ],
+            30,
+        ) {
+            (0, _) => std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT)),
+            _ => println!("System updates: the restart could not be started; restart the computer when nobody is using it (the System tab says restart required until then)"),
+        }
+    }
+    result
 }
 
 /// The first package list `apt-get update` could not download, from what it said: it
@@ -564,13 +577,38 @@ mod tests {
         assert!(body[guard..restart].contains("} else if restart_now {"));
     }
     #[test]
+    fn the_restart_comes_while_the_backups_lock_is_still_held() {
+        // A backup waiting behind the updates must not start in the minute before the
+        // restart: the restart is started after the report, before the lock is let go.
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn run(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let lock = body.find("let _lock = ").unwrap();
+        let report = body.find("let result = backup::execute_with(").unwrap();
+        let reported = body.find("\n    });\n").unwrap();
+        let restart = body.find("\"shutdown\",").unwrap();
+        assert!(
+            lock < report && reported < restart,
+            "restarted inside the job"
+        );
+        assert!(
+            !body.contains("\"+1\""),
+            "a delayed restart lets the lock go first"
+        );
+        assert!(body[restart..]
+            .contains("std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT))"));
+        assert!(body.trim_end().ends_with("result"));
+    }
+    #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (10 minutes), one install and the minute of checks, against the unit's limit.
+        // (10 minutes), one install, the minute of checks and the wait for the restart,
+        // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
         assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
-        let longest = LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60;
+        let longest =
+            LOCK_WAIT.as_secs() + REFRESH_LIMIT + 600 + 600 + INSTALL_LIMIT + 60 + RESTART_WAIT;
         assert!(longest < 6 * 3600, "{longest} seconds");
     }
     #[test]
