@@ -1732,7 +1732,14 @@ impl JobSeen {
             start.as_f64().is_none_or(|t| now - t > max)
         } else {
             let weekly = weekly || ["updates", "external"].contains(&key);
-            job_overdue(weekly, success.as_f64(), installed, &timer, now, max)
+            // A run done in part ran too (the settings backup with Steam open, say): the
+            // job is not overdue, and its own reason stays on the card.
+            let partial = common::shown_time(&saved["last_partial"], now).as_f64();
+            let ran = [success.as_f64(), partial]
+                .into_iter()
+                .flatten()
+                .reduce(f64::max);
+            job_overdue(weekly, ran, installed, &timer, now, max)
         };
         JobSeen {
             key,
@@ -6159,6 +6166,26 @@ mod os_tests {
                 "Last success is overdue"
             );
         }
+    }
+    /// A job done in part every night (the settings backup with Steam open) is not
+    /// overdue: the card keeps saying what was left out.
+    #[test]
+    fn a_job_done_in_part_each_night_is_not_overdue() {
+        let data = std::env::temp_dir().join(format!("neko-partial-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        let cfg = json!({"data_mount": data.to_string_lossy()});
+        let now = 1_000_000.0;
+        let saved = json!({"status": "partial", "last_success": 1.0, "last_partial": now - 100.0});
+        fs::write(data.join("reports/jobs/host.json"), saved.to_string()).unwrap();
+        let job = JobSeen::read(
+            &cfg,
+            (now, true),
+            ("host", "nekoserver-host-backup", 172800.0),
+        );
+        assert!(!job.stale);
+        assert_eq!(job.verdict(now).0, "partial");
+        let _ = fs::remove_dir_all(&data);
     }
     /// The USB drive taken away: the weekly copy finds it missing. That is a warning that
     /// says what happened, not an urgent alert at 3 am repeated while it stays away; any
