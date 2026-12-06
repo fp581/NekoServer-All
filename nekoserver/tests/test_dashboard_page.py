@@ -1061,6 +1061,34 @@ class CatCompanionTests(unittest.TestCase):
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
 
+    def test_a_try_again_after_a_reload_keeps_the_tick_its_add_was_started_with(self):
+        def item(state):
+            return {
+                'id': 'media_movies',
+                'title': 'Movies and shows',
+                'state': state,
+                'way': 'add',
+                'choice': {'label': 'Also find and download new ones', 'default': True},
+            }
+
+        def reading(choice, status='stopped', of='media_movies'):
+            return {'add_apps': {'job': {'item': of, 'choice': choice, 'status': status}}}
+
+        unticked, ticked, other, fresh = page(
+            ('addRetry', {'item': item('unfinished'), 's': reading(False)}),
+            ('addRetry', {'item': item('unfinished'), 's': reading(True, 'fail')}),
+            ('addRetry', {'item': item('unfinished'), 's': reading(False, of='media_music')}),
+            ('addRetry', {'item': item('addable'), 's': reading(False)}),
+        )
+        self.assertFalse(unticked['ticked'])
+        self.assertEqual(unticked['sent'], [['/api/control/app-add', {'item': 'media_movies', 'option': False}]])
+        self.assertTrue(ticked['ticked'])
+        self.assertEqual(ticked['sent'][0][1]['option'], True)
+        # Another item's add, or a first Add, starts with the tick's own default.
+        self.assertTrue(other['ticked'])
+        self.assertTrue(fresh['ticked'])
+        self.assertEqual(fresh['sent'][0][1]['option'], True)
+
     def test_a_part_the_page_does_not_add_shows_its_own_way_when_not_finished(self):
         terminal, vpn = page(
             (

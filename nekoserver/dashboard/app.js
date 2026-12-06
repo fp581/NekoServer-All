@@ -10470,7 +10470,8 @@ function renderDrives() {
 /* ---------- add apps ---------- */
 /* The Add apps page: setup's first page as the server lists it (collect.rs add_apps),
  * each part with whether it is here, and the add at work or the last one. The ticks
- * chosen before Add are kept here until the page is reloaded; `asked` is the reading an
+ * chosen before Add are kept here until the page is reloaded (a Try again then starts
+ * with the tick its last add had); `asked` is the reading an
  * add was started on, so its buttons stay off until a reading shows it at work. */
 const ADD = { choices: {}, asked: null };
 /* The only parts an Add or Try again button is ever offered for: the ones the control
@@ -10549,7 +10550,14 @@ function addCard(item, s = {}, busy = false) {
     lines.push(TAILSCALE_SIGN_IN);
     links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
   }
-  const choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
+  let choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
+  if (choice) {
+    // A Try again starts with the tick the last add of it was started with (the server's
+    // record), so a reload never puts back a tick the person took off.
+    const job = s.add_apps?.job;
+    const again = state === 'unfinished' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+    choice = { ...choice, start: again ? job.choice : choice.default !== false };
+  }
   return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
 }
 /* What the add at work, or the last one, shows: a heading, the step setup is on with a
@@ -10647,7 +10655,7 @@ function addActionNode(item, card) {
   const nodes = [];
   if (card.choice) {
     const id = text(item.id);
-    if (!Object.hasOwn(ADD.choices, id)) ADD.choices[id] = card.choice.default !== false;
+    if (!Object.hasOwn(ADD.choices, id)) ADD.choices[id] = card.choice.start;
     const tick = inputOf('checkbox', '');
     tick.checked = ADD.choices[id];
     tick.addEventListener('change', () => {

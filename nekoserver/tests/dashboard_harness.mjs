@@ -121,7 +121,8 @@ const DETAILED = new Set([
   'libraryAdd',
   'libraryAdded',
   'libraryPick',
-  'vpnCard'
+  'vpnCard',
+  'addRetry'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -155,7 +156,10 @@ const ASK_PAGE = [
   'libraryShares',
   'fileTarget',
   // The Downloads through a VPN card (vpnCard below).
-  'vpnCard'
+  'vpnCard',
+  // An Add apps card, opened afresh (addRetry below).
+  'ADD',
+  'addCardNode'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -393,6 +397,9 @@ function keptPage() {
       },
       showModal() {
         node.open = true; // the PIN dialog
+      },
+      close() {
+        node.open = false;
       },
       setAttribute(name, value) {
         node[name] = value;
@@ -824,6 +831,22 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   }
   await settle();
   return { words, sent };
+};
+
+/* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its
+   tick shows ticked, then its Add or Try again pressed and confirmed, and what that sent.
+   argument: {item, s}. The server refuses the add, so the page only says so. */
+SPECIAL.addRetry = async ({ item, s }) => {
+  const byId = keptPage();
+  app.ADD.choices = {};
+  const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));
+  const card = app.addCardNode(item, [item], s, false);
+  const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
+  const pressed = find(card, n => n.tag === 'button' && ['Add', 'Try again'].includes(n.textContent));
+  await pressed.clicked();
+  await buttonNamed(byId('dialog-content'), 'Add').clicked();
+  await settle();
+  return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

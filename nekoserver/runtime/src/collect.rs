@@ -4338,7 +4338,10 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     let guide = report["guide"]
         .as_str()
         .filter(|g| g.starts_with("https://github.com/fp581/NekoServer-All/"));
-    json!({"item": report["item"], "title": chars(text(&report["title"]), 120), "status": status,
+    // The tick it was started with (finding and downloading, Big Picture), so a Try again
+    // after a reload sends the same one.
+    let choice = report["choice"].as_bool();
+    json!({"item": report["item"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
         "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
         "said": said, "links": links, "guide": guide,
         "log": log_tail(&data.join(text(&facts["log"])), 12)})
@@ -4554,14 +4557,16 @@ mod add_apps_tests {
         let cut = add_job(&data, &states, &|_| false);
         assert_eq!(cut["status"], "stopped");
         assert_eq!(cut["step"], Value::Null);
+        assert_eq!(cut["choice"], Value::Null, "this add had no tick");
         // Ended: how it ended and what to do next, as the report says.
-        let done = json!({"format": "neko-add-v1", "item": "tv", "title": "Steam on your TV",
+        let done = json!({"format": "neko-add-v1", "item": "tv", "choice": false, "title": "Steam on your TV",
             "unit": "nekoserver-add@tv.service", "status": "needs_you", "plan": [],
             "said": ["Steam on your TV: Sign in to Steam on the TV"],
             "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
         fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
         let ended = add_job(&data, &states, &|_| false);
         assert_eq!(ended["status"], "needs_you");
+        assert_eq!(ended["choice"], false);
         assert_eq!(
             ended["said"][0],
             "Steam on your TV: Sign in to Steam on the TV"
