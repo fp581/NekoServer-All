@@ -930,6 +930,11 @@ pub fn restore(place: &Place) -> Result<()> {
                 "Restored into {}. Nothing was overwritten.",
                 done["target"].as_str().unwrap_or("")
             ));
+            if request["original"] == true {
+                if let Err(e) = back_up_restored(place, &request["paths"]) {
+                    println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
+                }
+            }
         }
         Err(e) => {
             state["state"] = json!("failed");
@@ -939,9 +944,50 @@ pub fn restore(place: &Place) -> Result<()> {
     write(&result_path, &state)
 }
 
+/// After a restore into the folders' own places worked, those folders are backed up to
+/// the nest from now on, when none are chosen yet (a new pairing has none). Done by the
+/// job itself, so it holds also when nobody waits for the restore (setup let go with
+/// Ctrl+C). Only after it worked: chosen before, a failed restore would leave the next
+/// backup to save the empty folders as the newest restore point.
+fn back_up_restored(place: &Place, paths: &Value) -> Result<()> {
+    let file = place.client_file("settings.json");
+    let mut settings = read(&file);
+    let restored: Vec<&str> = paths
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !folders(&settings).is_empty() || restored.is_empty() {
+        return Ok(());
+    }
+    settings["folders"] = json!(restored);
+    write(&file, &settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_restored_folders_are_backed_up_from_then_on() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restored-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        let file = place.client_file("settings.json");
+        write(&file, &json!({"folders": [], "time": "02:00"})).unwrap();
+        back_up_restored(&place, &json!(["/srv/photos"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
+        assert_eq!(read(&file)["time"], "02:00");
+        // Folders chosen already are kept.
+        back_up_restored(&place, &json!(["/elsewhere"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
+        let source = include_str!("client.rs");
+        let body = &source[source.find("pub fn restore(").unwrap()..];
+        assert!(body.contains("back_up_restored(place, &request[\"paths\"])"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn today() -> (String, u32) {
         ("2026-11-30".to_string(), 3 * 60)

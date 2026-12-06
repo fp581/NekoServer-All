@@ -67,7 +67,9 @@ class RestorePointTests(unittest.TestCase):
         self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c and 2 more')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
 
-    def test_the_restored_folders_are_backed_up_only_once_the_restore_worked(self):
+    def test_the_restore_is_asked_into_the_folders_own_places(self):
+        # The restore job itself chooses the restored folders for the backups once it
+        # worked (runtime nest client.rs back_up_restored): nothing is chosen before.
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest, 'job') as job:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -75,14 +77,34 @@ class RestorePointTests(unittest.TestCase):
             request = family_nest.read_json(folder / 'client' / 'restore-request.json')
             self.assertEqual(request, {'snapshot': 'ab12', 'paths': ['/srv/photos'], 'original': True})
             job.assert_called_once_with('restore', wait=False)
-            # Not before it worked: a failed restore must not leave empty folders backed up.
             self.assertEqual(family_nest.read_json(folder / 'client' / 'settings.json'), {})
-            family_nest.back_up_restored(folder, ['/srv/photos'])
-            settings = family_nest.read_json(folder / 'client' / 'settings.json')
-            self.assertEqual(settings['folders'], ['/srv/photos'])
-            # Folders chosen already are kept.
-            family_nest.back_up_restored(folder, ['/elsewhere'])
-            self.assertEqual(family_nest.read_json(folder / 'client' / 'settings.json')['folders'], ['/srv/photos'])
+
+    def test_ctrl_c_during_the_restore_stops_setup_before_the_apps_start(self):
+        said = []
+        ctx = SimpleNamespace(log=said.append)
+        with (
+            mock.patch.object(family_nest, 'wait_for_restore', side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            family_nest.waited_for_restore(ctx, Path('/nonexistent'))
+        self.assertIn('Run  sudo bash install.sh  again then: it starts the apps.', said[-1])
+
+    def test_setup_run_again_waits_for_a_restore_still_at_work(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'client').mkdir()
+            (Path(folder) / 'client' / 'restore.json').write_text(json.dumps({'state': 'running'}))
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': True}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=Path(folder)),
+                mock.patch.object(family_nest, 'restore_running', return_value=True),
+                mock.patch.object(family_nest, 'wait_for_restore', return_value={'state': 'completed'}) as waited,
+            ):
+                family_nest.offer_restore(ctx, Path('/nonexistent'))
+            waited.assert_called_once()
+            self.assertTrue(any('restored.' in line for line in said))
 
     def test_setup_waits_for_the_restore_and_says_how_it_goes(self):
         import json

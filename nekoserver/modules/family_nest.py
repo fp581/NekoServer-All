@@ -518,6 +518,12 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     Asked once; the dashboard's Family Nest page does all of it later too."""
     section = ctx.config.setdefault('family_nest', {})
     if section.get('restore_offered'):
+        # Setup stopped with Ctrl+C while the restore ran, and is run again: the apps
+        # start only once the restore has ended.
+        folder = nest_folder(ctx.config)
+        if read_json(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
+            ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
+            said_how_it_ended(ctx, waited_for_restore(ctx, folder))
         return
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
@@ -579,18 +585,29 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     mark_restore_offered(ctx)
     ctx.log(
         f'{TITLE}: restoring {", ".join(paths)}. The apps are started once it is done, so '
-        'they find their files in place (a big backup can take hours). Press Ctrl+C to let '
-        'it go on in the background instead.'
+        'they find their files in place (a big backup can take hours). Press Ctrl+C to stop '
+        'setup here instead: the restore goes on, and setup run again starts the apps once it is done.'
     )
+    said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+
+
+def waited_for_restore(ctx, folder):
+    """The restore's result, waited for. Ctrl+C stops setup (the apps must not start in
+    folders still being restored) and leaves the restore at work."""
     try:
-        ended = wait_for_restore(folder, ctx.log)
+        return wait_for_restore(folder, ctx.log)
     except KeyboardInterrupt:
         ctx.log(
-            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is done.'
+            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is '
+            'done. Run  sudo bash install.sh  again then: it starts the apps.'
         )
-        return
+        raise
+
+
+def said_how_it_ended(ctx, ended):
+    """How the restore ended, said. The job itself chooses the restored folders for the
+    backups once it worked (runtime nest client.rs back_up_restored)."""
     if ended.get('state') == 'completed':
-        back_up_restored(folder, paths)
         ctx.log(
             f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
         )
@@ -613,17 +630,6 @@ def start_restore(folder, point):
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
     job('restore', wait=False)
-
-
-def back_up_restored(folder, paths):
-    """The restored folders backed up to the nest from now on, when none are chosen yet.
-    Only after the restore worked: chosen before it, a failed restore would leave the next
-    night's backup to save the empty folders as the newest restore point."""
-    settings_file = folder / 'client' / 'settings.json'
-    chosen = read_json(settings_file)
-    if not chosen.get('folders'):
-        chosen['folders'] = paths
-        atomic_json(settings_file, chosen)
 
 
 def restore_running():
