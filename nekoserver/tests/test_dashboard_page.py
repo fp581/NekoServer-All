@@ -1083,7 +1083,8 @@ class CatCompanionTests(unittest.TestCase):
             card['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False}
         )
         self.assertEqual(vpn_on['state'], 'installed')
-        self.assertEqual(needs_you['label'], 'Installed, needs you')
+        self.assertEqual(needs_you['label'], 'Needs you')
+        self.assertEqual(needs_you['action']['label'], 'Try again')
         self.assertIn('Still to do: Sign in to Steam on the TV.', needs_you['lines'])
         self.assertEqual(unfinished['action']['label'], 'Try again')
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
@@ -1194,7 +1195,7 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(running['log'], ['[..] START media'])
         self.assertEqual(running['links'], [])  # only https links
         self.assertEqual((starting['step'], starting['percent']), ('Getting setup ready', 0))
-        self.assertEqual(needs_you['heading'], 'Steam on your TV is added, and still needs you')
+        self.assertEqual(needs_you['heading'], 'Steam on your TV still needs you')
         self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
         self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
         self.assertIn('Press Try again', stopped['lines'][0])

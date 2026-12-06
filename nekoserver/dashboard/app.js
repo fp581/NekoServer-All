@@ -10539,7 +10539,7 @@ const ADD_ITEMS = new Set([
 ]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
-  needs_you: ['needs_setup', 'Installed, needs you'],
+  needs_you: ['needs_setup', 'Needs you'],
   unfinished: ['needs_setup', 'Not finished'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
@@ -10569,6 +10569,8 @@ function addCard(item, s = {}, busy = false) {
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
+    // Once that is done, Try again finishes it from here.
+    action = add('', true);
   } else if (state === 'unfinished') {
     lines.push(
       'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
@@ -10604,7 +10606,7 @@ function addCard(item, s = {}, busy = false) {
     // A Try again starts with the tick the last add of it was started with (the server's
     // record), so a reload never puts back a tick the person took off.
     const job = s.add_apps?.job;
-    const again = state === 'unfinished' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+    const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
     choice = { ...choice, start: again ? job.choice : choice.default !== false };
   }
   return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
@@ -10641,7 +10643,7 @@ function addProgress(job) {
   } else if (status === 'pass') {
     shown.heading = title + ' is added';
   } else if (status === 'needs_you') {
-    shown.heading = title + ' is added, and still needs you';
+    shown.heading = title + ' still needs you';
   } else if (status === 'fail') {
     shown.heading = 'Adding ' + title + ' did not finish';
   } else if (status === 'refused') {
