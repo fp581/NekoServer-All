@@ -1694,7 +1694,8 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     }
 }
 /// One fact of where the pasted TMDB key waits for the service that gives it to P2P
-/// Stream, which removes it (shared.json "streaming_key", p2p_stream.py KEY_WAITING).
+/// Stream, which removes it once it is given (shared.json "streaming_key", p2p_stream.py
+/// KEY_WAITING).
 fn streaming_key(fact: &str) -> &'static str {
     common::SHARED["streaming_key"][fact].as_str().unwrap_or("")
 }

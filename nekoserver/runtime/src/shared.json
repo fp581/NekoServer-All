@@ -163,7 +163,7 @@
     "busy": "Already working on a change to your drives. Wait until it has finished (this page shows it), then try again."
   },
   "streaming_key": {
-    "_about": "The TMDB key pasted on the dashboard for streaming in Jellyfin (Your apps). The control service (control.rs) writes it as `file` in `folder` on the app SSD: a folder of its own, private to root, which setup makes when streaming in Jellyfin is set up and which is the only part of the secrets folder the control service may write to. nekoserver-streaming-key.service (p2p_stream.py) gives it to P2P Stream and removes it. `old` is where earlier releases (1.2.3 to 1.2.8, and 2.0.0's betas and release candidates up to rc.4) put it (a place the control service could not write to); a key found there is still taken.",
+    "_about": "The TMDB key pasted on the dashboard for streaming in Jellyfin (Your apps). The control service (control.rs) writes it as `file` in `folder` on the app SSD: a folder of its own, private to root, which setup makes when streaming in Jellyfin is set up and which is the only part of the secrets folder the control service may write to. nekoserver-streaming-key.service (p2p_stream.py) gives it to P2P Stream and removes it once it is given or TMDB refuses it; a key that could not be given yet stays for the next setup or upgrade. `old` is where earlier releases (1.2.3 to 1.2.8, and 2.0.0's betas and release candidates up to rc.4) put it (a place the control service could not write to); a key found there is still taken.",
     "folder": "secrets/streaming-key",
     "file": "tmdb-key",
     "old": "secrets/streaming-tmdb-key"
