@@ -147,6 +147,7 @@ def run(ctx):
     if not 0 <= wait <= 600:
         raise RuntimeError('Onboarding wait must be 0..600 seconds')
     cmd = [sys.executable, str(script), '--config', str(config), '--wait', str(wait)]
+    sources_left = None
     if sys.stdin.isatty():
         result = connected_with_you(ctx, settings, cmd)
         extras_said(ctx, extras_reported(ctx.config))
@@ -158,7 +159,7 @@ def run(ctx):
             # connecting fixes (a new Sonarr not yet in Seerr), and passing it alone
             # can still leave a connection out (Lidarr's music folder).
             result = connected_without_you(ctx, settings, cmd)
-        sources_without_a_terminal(ctx, settings, release / 'media-connect.py', config)
+        sources_left = sources_without_a_terminal(ctx, settings, release / 'media-connect.py', config)
         # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:
         # they are set up without a terminal too, so an upgrade or a run from the weekly
         # update gives them to a server set up before they existed.
@@ -169,14 +170,14 @@ def run(ctx):
     import download_vpn
 
     download_vpn.prowlarr_proxy(ctx.config, download_vpn.deployed(ctx.config['data_mount']), ctx.log)
-    if not result:
+    if not result and not sources_left:
         remember_connected(ctx.config)
-    if result:
+    if result or sources_left:
         # Something to fix, said with its reason: a row of the finishing page, never a
         # question here: nothing is asked after the one approval that does not need the
         # running server. What is left is finished in the apps; the step's
         # Retry, or setup run again, checks it.
-        why = first_problem(ctx.config)
+        why = first_problem(ctx.config) if result else sources_left
         ctx.log('Media deployed; connecting the apps is not finished: ' + why)
         return {
             'status': 'needs_setup',
@@ -313,26 +314,32 @@ def remove_stale(ctx, release, config):
         )
 
 
-# Said for the connector's row, which has no reason of its own: its messages are above.
+# Said when the download sources step without a terminal did not end well.
+SOURCES_LEFT = 'the download sources could not all be set up in Prowlarr (the messages above say which)'
+
+
 def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run):
     """The download sources step, which asks nothing once Prowlarr has sources or the
     answer was kept: Byparr set up as Prowlarr's proxy, a site Cloudflare turned away tried
     once more through it, the recommended sources Prowlarr lacks left for the dashboard's
     question, and Jellyfin's streaming given the list. An upgrade started from the
     dashboard, or on the update night, runs setup without a terminal, so this runs there
-    too: otherwise Byparr would run with Prowlarr never using it."""
+    too: otherwise Byparr would run with Prowlarr never using it. Returns what is left
+    to do when the download sources could not all be set up, else None."""
     if not settings.get('configure_indexers', True) or 'prowlarr' not in media_services(ctx.config):
-        return
+        return None
     from recovery_tools import lock
 
     cmd = [sys.executable, str(script), '--config', str(config), '--indexers', '--no-picker', '--apply']
     with lock(ctx.config):
         done = run(cmd, check=False, stdin=subprocess.DEVNULL).returncode == 0
-    if not done:
-        ctx.log(
-            'The download sources could not all be set up (the lines above say which); '
-            'run  sudo bash install.sh  again to have setup try once more'
-        )
+    if done:
+        return None
+    ctx.log(
+        'The download sources could not all be set up (the lines above say which); '
+        'run  sudo bash install.sh  again to have setup try once more'
+    )
+    return SOURCES_LEFT
 
 
 # Extras that never hold setup up (media_readiness.REPORTED_ONLY), and what each is to the
@@ -397,6 +404,7 @@ def extras_said(ctx, rows):
             )
 
 
+# Said for the connector's row, which has no reason of its own: its messages are above.
 CONNECTOR = (
     'the app connections (Prowlarr and the download sources it was given, the download client, or the '
     "library folders; setup's log says which)"
