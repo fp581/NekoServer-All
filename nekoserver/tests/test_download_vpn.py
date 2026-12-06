@@ -428,6 +428,25 @@ class ReportTests(unittest.TestCase):
             self.assertFalse(json.loads(Path(folder, 'reports/download-vpn.json').read_text())['streaming'])
             self.assertFalse(download_vpn.deployed(folder))
 
+    def test_docker_too_slow_to_stop_qbittorrent_is_said_on_the_card(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = {
+                'data_mount': folder,
+                'media': {'services': ['jellyfin', 'qbittorrent'], 'download_vpn': False},
+                'media_apps': {'movies': True},
+            }
+            Path(folder, 'reports').mkdir()
+            slow = subprocess.TimeoutExpired(['docker', 'compose', 'down'], 300)
+            said = []
+            with (
+                mock.patch.object(media, 'redeploy', side_effect=slow),
+                mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            ):
+                self.assertEqual(download_vpn.apply(config, said.append), 1)
+            written = json.loads(Path(folder, 'reports/download-vpn.json').read_text())
+            self.assertIn('qBittorrent could not be set up', written['message'])
+            self.assertIn('timed out', written['message'])
+
 
 class LoginCheckTests(unittest.TestCase):
     """Before the saved login is sent to qBittorrent, its port is proved to be its own:
