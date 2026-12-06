@@ -205,19 +205,19 @@ class KeptSettingsTests(unittest.TestCase):
         (self.ssd / 'appdata/seerr').mkdir()
         (self.ssd / 'appdata/seerr/settings.json').write_text('{}')
         made = {'username': 'neko-admin', 'allow_create': True}
-        said = account_setup.what_to_do(self.config, 'seerr', made)
+        said = account_setup.what_to_do('seerr', made)
         self.assertNotIn('has an account of its own', said)
         self.assertIn('press Enter when it asks about Seerr administrator', said)
 
     def test_not_verified_says_what_to_do(self):
         self.keep('navidrome')
         typed = {'username': 'dana', 'allow_create': False}
-        said = account_setup.what_to_do(self.config, 'navidrome', typed)
+        said = account_setup.what_to_do('navidrome', typed)
         self.assertIn('Navidrome administrator has an account of its own', said)
         self.assertIn('choose c when it asks', said)
         self.assertIn('The list of app passwords', said)
         made = {'username': 'neko-admin', 'allow_create': True}
-        fresh = account_setup.what_to_do(self.config, 'jellyfin', made)
+        fresh = account_setup.what_to_do('jellyfin', made)
         self.assertIn('setup tries to make its account again', fresh)
         # The retry question says why the made login cannot work.
         saved = self.store({'navidrome': {**made, 'password': 'made-' + secrets.token_hex(8),

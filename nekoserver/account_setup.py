@@ -719,7 +719,7 @@ def signs_in(config, app, client_factory=Client, seconds=60):
         client.close()
 
 
-def what_to_do(config, app, entry, answered=True):
+def what_to_do(app, entry, answered=True):
     """What to do about an app that did not take its saved login, in plain words. An app
     that did not answer at all (`answered` false) has not refused anything: it is tried
     again, never re-typed."""
@@ -871,7 +871,7 @@ def not_verified(config, app, entry, exc, output, pending):
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
-    advice = what_to_do(config, app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
+    advice = what_to_do(app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')
