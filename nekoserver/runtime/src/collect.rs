@@ -3227,16 +3227,28 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
-        if !failed && !stale {
-            continue;
-        }
-        let title = match (failed, last) {
-            (true, _) => format!("Backups to {who} failed"),
-            (false, Some(at)) => format!(
-                "No backup to {who} for {} days",
-                now.saturating_sub(at) / 86_400
+        // A folder whose drive is not connected is left out of every backup, which still
+        // ends "Backed up": said here, or the folder could go unbacked for months.
+        let missing: Vec<&str> = nest["missing_folders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let (title, detail) = match (failed, stale, last) {
+            (true, _, _) => (format!("Backups to {who} failed"), text(&nest["message"]).to_string()),
+            (false, true, Some(at)) => (
+                format!("No backup to {who} for {} days", now.saturating_sub(at) / 86_400),
+                text(&nest["message"]).to_string(),
             ),
-            (false, None) => continue,
+            _ if !missing.is_empty() => (
+                format!("Backups to {who} leave folders out"),
+                format!(
+                    "Not found or empty (a drive not connected?), left out: {}.",
+                    missing.join(", ")
+                ),
+            ),
+            _ => continue,
         };
         out.add(
             format!(
@@ -3248,7 +3260,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             ),
             "warning",
             title,
-            &match text(&nest["message"]) {
+            &match detail.as_str() {
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
                 said => format!("{said} The Family Nest page has Test the connection."),
             },
@@ -4219,7 +4231,8 @@ pub fn run(a: &Args) -> Result<()> {
                         let invite = crate::nest::client::paired(&one)?;
                         let status = crate::nest::read(&one.client_file("status.json"));
                         Some(json!({"id": id, "from": invite.from, "state": status["state"],
-                            "message": status["message"], "last_success": status["last_success"]["at"]}))
+                            "message": status["message"], "last_success": status["last_success"]["at"],
+                            "missing_folders": status["missing_folders"]}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -8417,6 +8430,8 @@ mod split_tests {
             {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
             {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+            {"id": "n4", "from": "Ana", "state": "completed", "last_success": 9 * day,
+                "missing_folders": ["/srv/usb/Photos"]},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -8425,9 +8440,11 @@ mod split_tests {
             titles,
             [
                 "Backups to Dana failed",
-                "No backup to the family nest for 5 days"
+                "No backup to the family nest for 5 days",
+                "Backups to Ana leave folders out"
             ]
         );
+        assert!(out.0[2]["detail"].as_str().unwrap().contains("/srv/usb/Photos"));
         assert_eq!(out.0[0]["id"], "nest:backup:n2");
         assert!(out.0[0]["detail"]
             .as_str()
