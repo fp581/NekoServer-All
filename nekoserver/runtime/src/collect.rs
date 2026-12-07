@@ -3969,8 +3969,9 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
     }
 }
 /// A Drives page or Media folders change that did not end well in the last three days,
-/// or a Drives page change left unfinished: their pages may well be closed (they say so),
-/// so it is said where problems are looked for, and to the phone.
+/// a Drives page change left unfinished, or an add whose card still shows it did not end
+/// well: their pages may well be closed (they say so), so it is said where problems are
+/// looked for, and to the phone.
 fn change_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0);
     let recent = |at: &Value| at.as_f64().is_some_and(|at| now - at < 3.0 * 86400.0);
@@ -4004,11 +4005,39 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             ),
         );
     }
+    let add = &s["add_apps"]["job"];
+    let card = s["add_apps"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|i| {
+            i["id"] == add["item"] && matches!(text(&i["state"]), "unfinished" | "needs_you")
+        });
+    if let Some(card) =
+        card.filter(|_| matches!(text(&add["status"]), "fail" | "stopped" | "needs_you"))
+    {
+        let title = text(&card["title"]);
+        out.add(
+            ADD_CHANGE.into(),
+            "warning",
+            if card["state"] == "needs_you" {
+                format!("{title} was added and needs you")
+            } else {
+                format!("Adding {title} did not finish")
+            },
+            &format!(
+                "{} Open the Add apps page to see what to do.",
+                card["reason"].as_str().unwrap_or("")
+            ),
+        );
+    }
 }
 /// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
 /// gives them their phone labels).
 pub(crate) const STORAGE_CHANGE: &str = "drives:change";
 pub(crate) const MEDIA_CHANGE: &str = "media-folders:change";
+/// The alert of an add from the Add apps page that did not end well.
+pub(crate) const ADD_CHANGE: &str = "add-apps:add";
 /// The alert of streaming in Jellyfin without its TMDB key (notify.rs gives it its phone
 /// label).
 pub(crate) const STREAMING_KEY_NEEDED: &str = "jellyfin:streaming-key";
@@ -5112,6 +5141,37 @@ mod change_alert_tests {
         );
         assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
         assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
+    }
+    /// An add that failed, stopped or waits for a person is said too while its card shows
+    /// it; once the card is installed, the alert goes.
+    #[test]
+    fn an_add_that_did_not_end_well_needs_attention() {
+        let raised = |status: &str, state: &str| {
+            let s = json!({"add_apps": {"job": {"item": "media_photos", "status": status},
+                "items": [{"id": "media_photos", "title": "Photos", "state": state, "reason": "Docker could not pull Immich."}]}});
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == ADD_CHANGE)
+                .map(|a| text(&a["title"]).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            raised("fail", "unfinished"),
+            ["Adding Photos did not finish"]
+        );
+        assert_eq!(
+            raised("stopped", "unfinished"),
+            ["Adding Photos did not finish"]
+        );
+        assert_eq!(
+            raised("needs_you", "needs_you"),
+            ["Photos was added and needs you"]
+        );
+        assert!(raised("fail", "installed").is_empty());
+        assert!(raised("pass", "installed").is_empty());
+        assert!(crate::notify::label_of(ADD_CHANGE).is_some());
     }
 }
 #[cfg(test)]
