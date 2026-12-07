@@ -711,7 +711,7 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
     result = folder / 'client' / 'restore.json'
     started = clock()
     said = started
-    sleep(5)  # the job writes "running" first
+    sleep(5)  # the job's unit takes a moment to start
     while True:
         found = json_object(result)
         if found.get('state') in ('completed', 'failed'):
