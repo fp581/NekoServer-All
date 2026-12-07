@@ -185,21 +185,22 @@ fn image_bytes(names: &[String]) -> Result<u64> {
         .fold(0u64, |sum, size| sum.saturating_add(*size)))
 }
 /// (SSD, HDD) bytes a run needs, before the reserve. The HDD holds the snapshot (app
-/// data, media paths and the saved images), the unpacked restore test and, for an
-/// update's rollback, an unpacked copy of the media paths. The SSD holds an update's
-/// rollback copy of the app data and the new images it downloads; the monthly check
-/// (`audit`) writes neither. 1 GiB to spare on each.
+/// data, media paths and the saved images) and what is unpacked from it: the monthly
+/// check's (`audit`) restore test of all of it, or an update's rollback copy of the media
+/// paths. The SSD holds an update's rollback copy of the app data; its new images are on
+/// the PC already (the daily check downloaded them). 1 GiB to spare on each.
 fn space_needed(app: u64, media: u64, images: u64, audit: bool) -> (u64, u64) {
     let spare = 1u64 << 30;
-    let update = |bytes: u64| if audit { 0 } else { bytes };
-    let ssd = update(app.saturating_add(images)).saturating_add(spare);
-    let hdd = app
-        .saturating_add(media)
-        .saturating_add(images)
-        .saturating_add(app.saturating_add(media))
-        .saturating_add(update(media))
-        .saturating_add(spare);
-    (ssd, hdd)
+    let (ssd, unpacked) = if audit {
+        (0, app.saturating_add(media))
+    } else {
+        (app, media)
+    };
+    let snapshot = app.saturating_add(media).saturating_add(images);
+    (
+        ssd.saturating_add(spare),
+        snapshot.saturating_add(unpacked).saturating_add(spare),
+    )
 }
 /// (free, size) bytes of the drive holding `path`.
 fn drive_space(path: &Path) -> Result<(u64, u64)> {
@@ -4392,7 +4393,7 @@ fn checks_first(
 }
 /// Old snapshots tidied first (the monthly ones by keep_snapshots, an app's own update
 /// snapshots by UPDATE_SNAPSHOTS), then each drive checked for room: the HDD for the
-/// snapshot, the SSD for a rollback copy and the new images, each keeping its reserve.
+/// snapshot, the SSD for a rollback copy of the app data, each keeping its reserve.
 /// For the monthly check, unfinished monthly snapshots are removed to make room. Returns
 /// the retention report.
 fn room(
@@ -4480,7 +4481,7 @@ fn no_room(
 ) -> Error {
     let gb = |b: u64| (b as f64 / 1e9).ceil() as u64;
     Error::new(&format!(
-        "Not enough space on the {what} ({}) for the snapshot and update: {} GB free, about {} GB needed (a copy of the app data and the new app images, plus the {} GB reserve{}). Free up space there, or lower the reserve{unfinished}",
+        "Not enough space on the {what} ({}) for the snapshot and update: {} GB free, about {} GB needed (the snapshot and what is unpacked from it, plus the {} GB reserve{}). Free up space there, or lower the reserve{unfinished}",
         root.display(),
         gb(have),
         gb(wanted),
@@ -7934,8 +7935,8 @@ pub(crate) mod tests {
         // 10 GiB of app data, no media paths, 1 GiB of images (shared by 20 containers:
         // image_bytes counts it once).
         let (ssd, hdd) = space_needed(10 * gib, gib, gib, false);
-        assert_eq!(ssd, 12 * gib); // rollback copy + new images + spare
-        assert_eq!(hdd, 25 * gib); // snapshot (12) + restore test (11) + media copy + spare
+        assert_eq!(ssd, 11 * gib); // rollback copy + spare (the new images are here already)
+        assert_eq!(hdd, 14 * gib); // snapshot (12) + media copy + spare, no restore test
         assert_eq!(space_needed(u64::MAX, 1, 1, false).0, u64::MAX);
         // The monthly check downloads nothing and rolls nothing back.
         assert_eq!(space_needed(10 * gib, gib, gib, true), (gib, 24 * gib));
