@@ -1904,6 +1904,13 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('Not known while the apps drive is away.', words)
         self.assertNotIn('Use this file', words)
 
+    def test_docker_not_answering_keeps_the_buttons(self):
+        words = self.card({'state': 'no_answer', 'on': True, 'wanted': True, 'file': 'wireguard'})['words']
+        self.assertIn('Docker did not answer just now', words)
+        self.assertNotIn('apps drive is away', words)
+        self.assertIn('Switch off', words)
+        self.assertIn('Use this file', words)
+
     def test_the_switch_sends_on_or_off(self):
         said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='Switch on')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])

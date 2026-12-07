@@ -413,7 +413,7 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     }))
 }
 /// The VPN container as Docker sees it: "up" (running, its own health check passes: the
-/// tunnel works), "starting", "down", or "unknown" when Docker does not answer.
+/// tunnel works), "starting", "down", or "no_answer" when Docker does not answer.
 fn gluetun_state() -> &'static str {
     let (code, out) = common::probe(
         &[
@@ -432,7 +432,7 @@ fn gluetun_state() -> &'static str {
         15,
     );
     if code != 0 {
-        return "unknown";
+        return "no_answer";
     }
     let rows: Vec<Value> = out
         .lines()
