@@ -275,7 +275,9 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
     let rows = cfg["host_backup"]["sources"]
         .as_array()
         .ok_or_else(|| Error::new("Sources required"))?;
-    if rows.is_empty() || rows.len() > 100 {
+    // Well above what setup lists: every nekoserver-* unit is a source of its own (about 50
+    // on a full server), and "extra_paths" adds up to 32.
+    if rows.is_empty() || rows.len() > 400 {
         return Err(Error::new("Invalid source count"));
     }
     let mut out = vec![];
@@ -712,6 +714,14 @@ mod tests {
         let cfg =
             json!({"host_backup":{"sources":[{"id":"source0","path":"/media","optional":true}]}});
         assert!(sources(&cfg, Path::new("/media")).is_err());
+    }
+    #[test]
+    fn a_full_servers_sources_are_taken() {
+        let rows: Vec<Value> = (0..150)
+            .map(|n| json!({"id": format!("source{n}"), "path": format!("/etc/systemd/system/nekoserver-{n}.service"), "optional": true}))
+            .collect();
+        let cfg = json!({"host_backup": {"sources": rows}});
+        assert_eq!(sources(&cfg, Path::new("/media")).unwrap().len(), 150);
     }
     #[test]
     fn duplicate_id_refused() {
