@@ -122,7 +122,8 @@ fn copy_newest_with(
         .iter()
         .map(|copy| crate::backup::tree_bytes(copy))
         .sum();
-    if free < size + SPARE && free + old >= size + SPARE {
+    let removed_first = free < size + SPARE && free + old >= size + SPARE;
+    if removed_first {
         println!("USB: the app settings copy before is removed first to make room for the new one");
         remove(&before)?;
         free += old;
@@ -140,6 +141,10 @@ fn copy_newest_with(
         .and_then(|()| Ok(fs::rename(&partial, folder.join(&name))?));
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&partial);
+        if removed_first {
+            let said = format!("{e}; the copy before was removed to make room, so the USB drive holds no app settings now");
+            return Err(Error::new(&said));
+        }
         return Err(e);
     }
     fs::File::open(&folder)?.sync_all()?;
@@ -622,6 +627,17 @@ mod tests {
             None
         );
         assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
+        nightly(&media, "snapshot-1700172800000000-3", "third");
+        // The old copy goes first; when the new one then fails, the drive holds none,
+        // and the words say so.
+        let cert = keys.join(crate::maintenance::SECRETS_CERT);
+        fs::write(&cert, b"not a certificate").unwrap();
+        let said = copy_newest_with(&media, &usb, &keys, &work, &spare).unwrap_err();
+        assert!(
+            said.to_string().contains("holds no app settings now"),
+            "{said}"
+        );
+        assert_eq!(names(&usb.join(FOLDER)), Vec::<String>::new());
         let _ = fs::remove_dir_all(root);
     }
 
