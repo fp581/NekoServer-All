@@ -115,6 +115,7 @@ const DETAILED = new Set([
   'nestReach',
   'nestShare',
   'nestLast',
+  'nestSlot',
   'nestVisible',
   'nestMachine',
   'nestBrowse',
@@ -154,6 +155,7 @@ const ASK_PAGE = [
   'nestReachHelp',
   'nestShareHelp',
   'nestLastBackup',
+  'nestSlotCard',
   'nestBusy',
   'nestPairCard',
   'nestVisibleHelp',
@@ -750,6 +752,12 @@ SPECIAL.nestShare = ({ nest, check }) => {
 SPECIAL.nestLast = ({ host, slot }) => {
   keptPage();
   return app.nestLastBackup(host, slot).map(shown);
+};
+
+// A slot's whole card: { host, slot } as the page gets them.
+SPECIAL.nestSlot = ({ host, slot }) => {
+  keptPage();
+  return shown(app.nestSlotCard(host, slot));
 };
 
 // The backing-up card's "What <name> can see": the nest as the page gets it.

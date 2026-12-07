@@ -3901,15 +3901,27 @@ function nestLastBackup(h, slot) {
 }
 function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
+  const away = usage.mounted === false;
   const card = el('article', 'card');
   card.append(
     cardHeading(
       text(slot.name, slot.id),
-      badge(usage.nearly_full ? 'warning' : 'pass', usage.nearly_full ? 'Nearly full' : 'In use')
+      badge(
+        away || usage.nearly_full ? 'warning' : 'pass',
+        away ? 'Not mounted' : usage.nearly_full ? 'Nearly full' : 'In use'
+      )
     )
   );
-  if (usage.mounted === false) {
-    card.append(el('p', 'reason', 'This slot is not mounted. Restart the server, or check the media drive.'));
+  if (away) {
+    card.append(
+      el(
+        'p',
+        'reason',
+        'This slot is not mounted, so no backup from ' +
+          text(slot.name, 'the family member') +
+          ' can arrive. Restart the server, or check the media drive.'
+      )
+    );
   }
   card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
   card.append(...nestLastBackup(h, slot));
