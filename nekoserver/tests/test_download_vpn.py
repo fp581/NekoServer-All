@@ -473,6 +473,9 @@ class SetupSaysTests(unittest.TestCase):
                 'media': {'services': ['prowlarr', 'qbittorrent'], 'download_vpn': True},
                 'media_apps': {'downloads': True},
             }
+            manifest = Path(folder, 'compose/qbittorrent/compose.yaml')
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('services:\n  qbittorrent:\n' + media.BEHIND_VPN)
             Path(folder, 'reports').mkdir()
             download_vpn.report(config, True)
             logs = []
@@ -562,10 +565,23 @@ class ReportTests(unittest.TestCase):
                 (written['on'], written['wanted'], written['streaming'], written['message']), (True, True, True, 'said')
             )
             self.assertLessEqual(abs(written['applied_at'] - time.time()), 5)
-            self.assertTrue(download_vpn.deployed(folder))
             config['onboarding'] = {'streaming': False}
             download_vpn.report(config, False)
             self.assertFalse(json.loads(Path(folder, 'reports/download-vpn.json').read_text())['streaming'])
+
+    def test_what_runs_is_read_from_qbittorrents_compose_file(self):
+        # Switched off, a start that failed after the old project (and its VPN) was taken
+        # down leaves the new file: Prowlarr must not be left sending searches to the VPN.
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(download_vpn.deployed(folder))
+            manifest = Path(folder, 'compose/qbittorrent/compose.yaml')
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('services:\n  qbittorrent:\n' + media.BEHIND_VPN)
+            Path(folder, 'reports').mkdir()
+            download_vpn.report({'data_mount': folder, 'media': {}}, False)  # an older report says off
+            self.assertTrue(download_vpn.deployed(folder))
+            manifest.write_text('services:\n  qbittorrent:\n    ports: []\n')
+            download_vpn.report({'data_mount': folder, 'media': {}}, True)
             self.assertFalse(download_vpn.deployed(folder))
 
     def test_docker_too_slow_to_stop_qbittorrent_is_said_on_the_card(self):
@@ -650,8 +666,10 @@ class ApplyTests(unittest.TestCase):
     def test_switching_off_takes_prowlarrs_proxy_away_even_when_qbittorrent_fails(self):
         # The VPN is stopped before qBittorrent's start fails: Prowlarr must not go on
         # sending every search to a proxy that is gone. qBittorrent is not set up again,
-        # so the card goes on saying it is as set up before, with Try again.
-        download_vpn.report(self.config, True)
+        # so the card goes on saying it is as its Compose file stands, with Try again.
+        manifest = Path(self.folder, 'compose/qbittorrent/compose.yaml')
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('services:\n  qbittorrent:\n' + media.BEHIND_VPN)
         with (
             mock.patch.object(media, 'redeploy', side_effect=RuntimeError('the downloads drive is away')),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),

@@ -484,10 +484,9 @@ def _run(context):
     failed = deploy_manifests(context, manifests, migrations, new_definitions)
     stop_unselected(compose_dir, selected, context.log)
     if 'qbittorrent' in selected:
-        # qBittorrent not set up again, switched on or off: with the VPN as it was, its
-        # containers still run as before.
-        started = not any(reason.startswith('qbittorrent') for reason in failed)
-        on = vpn is not None if started else download_vpn.deployed(data)
+        # As its Compose file now stands: not set up again, it runs as before; stopped and
+        # then not started again, it runs as the new file says once it starts.
+        on = download_vpn.deployed(data)
         # Failed, the connecting step that sets Prowlarr's proxy does not run: it is set here.
         said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
         download_vpn.report(context.config, on, said)
