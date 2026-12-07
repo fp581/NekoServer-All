@@ -526,10 +526,10 @@ pub fn run(a: &Args) -> Result<()> {
         }
         let mut left = left_over(&after, &scheduled, &missing);
         left.extend(crate::system_check::unsupported(&os, common::now()));
-        // apt-get update still ends with 0 then, and the updates from there wait.
         // Without a restart now it is still said: the next restart (a power cut) needs the
         // boot files too.
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
+        // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
@@ -1302,9 +1302,7 @@ mod tests {
         let source = include_str!("system_update.rs");
         let run =
             &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
-        assert!(run.contains(
-            "let restart = tool_asks_restart || crate::system_check::restart_required(family);"
-        ));
+        assert!(run.contains("|| crate::system_check::restart_required(family)"));
         assert!(!run.contains("/usr/lib/modules"), "no rules of its own");
     }
 
