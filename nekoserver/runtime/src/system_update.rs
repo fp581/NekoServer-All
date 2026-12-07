@@ -9,9 +9,9 @@
 //!   update within this Linux version. Never a jump to a new version (Debian 12 to 13,
 //!   Fedora 42 to 43): the dashboard says when one is out, and a person does it.
 //!
-//! On a system that updates as a whole only (Arch, openSUSE Tumbleweed) security updates
-//! alone do not exist, and the monthly update runs only after a snapshot of the system
-//! disk that can be started from the boot menu (snapper with grub-btrfs or
+//! On a system that updates as a whole only (Arch, openSUSE Tumbleweed and Slowroll)
+//! security updates alone do not exist, and the monthly update runs only after a snapshot
+//! of the system disk that can be started from the boot menu (snapper with grub-btrfs or
 //! limine-snapper-sync, or openSUSE's own): without one, the updates are left for a
 //! person. A restart follows only when an update needs one (a new kernel), within the
 //! night. Afterwards every app that ran before must run again; one that does not is said.
@@ -65,7 +65,7 @@ pub fn family(os_release: &str) -> Option<(&'static str, bool)> {
     } else if is("rhel") || is("centos") || is("rocky") || is("almalinux") {
         Some(("rhel", false))
     } else if is("suse") || is("opensuse") || id.starts_with("opensuse") {
-        Some(("suse", id.contains("tumbleweed")))
+        Some(("suse", id.contains("tumbleweed") || id.contains("slowroll")))
     } else {
         None
     }
@@ -727,6 +727,10 @@ mod tests {
         );
         assert_eq!(
             family("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"),
+            Some(("suse", true))
+        );
+        assert_eq!(
+            family("ID=\"opensuse-slowroll\"\nID_LIKE=\"opensuse suse\"\n"),
             Some(("suse", true))
         );
         assert_eq!(
