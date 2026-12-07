@@ -145,28 +145,26 @@ def tested_through_seerr(seerr, app, standard, connection, verify_only):
     return tested
 
 
-# Seerr keeps what Sonarr and Radarr told it (their root folders, for an hour) and answers
-# from that; an answer older than ten seconds is given once more while Seerr asks the app
-# again behind it. So the first test after a folder was added to the app may not show it
-# yet. The app itself has the folder by then (checked before), so the test is asked again,
-# a few seconds apart, instead of failing with "Seerr cannot see the expected Arr root folder".
+# Seerr keeps what Sonarr and Radarr told it (their root folders and quality profiles, for
+# an hour) and answers from that; an answer older than ten seconds is given once more while
+# Seerr asks the app again behind it. So the first test after a folder or a profile was
+# added to the app may not show it yet. The app itself has it by then (checked before), so
+# the test is asked again, a few seconds apart, before setup says the two do not agree.
 SEERR_TRIES = 5
 SEERR_WAIT = 3
 
 
-def seen_through_seerr(seerr, app, standard, connection, verify_only, directory):
-    """tested_through_seerr, asked again while Seerr's answer is the one from before the
-    folder for requests was added to the app. The last answer, with or without it."""
+def seen_through_seerr(seerr, app, standard, connection, verify_only, local_profiles, base, directory):
+    """tested_through_seerr, asked again while Seerr's answer is not yet the app's own
+    (agreed_profiles): Seerr's answer, and the profiles both report."""
     for tries in range(1, SEERR_TRIES + 1):
         tested = tested_through_seerr(seerr, app, standard, connection, verify_only)
-        roots = tested.get('rootFolders')
-        listed = roots if isinstance(roots, list) else []
-        if tries == SEERR_TRIES or any(
-            isinstance(x, dict) and same_folder(x.get('path', ''), directory) for x in listed
-        ):
-            break
+        try:
+            return tested, agreed_profiles(local_profiles, tested, base, directory)
+        except SetupRequired:
+            if tries == SEERR_TRIES:
+                raise
         time.sleep(SEERR_WAIT)
-    return tested
 
 
 def agreed_profiles(local_profiles, tested, base, directory):
@@ -334,8 +332,9 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     if len(expected) != 1 or expected[0].get('accessible') is not True:
         raise SetupRequired('Expected Arr root folder is missing or inaccessible; run --configure first')
     local_profiles = profiles(manager.call('/qualityprofile'))
-    tested = seen_through_seerr(seerr, app, standard, connection, verify_only, directory)
-    available = agreed_profiles(local_profiles, tested, base, directory)
+    tested, available = seen_through_seerr(
+        seerr, app, standard, connection, verify_only, local_profiles, base, directory
+    )
     languages = profiles(tested.get('languageProfiles')) if app == 'sonarr' and major == 3 else None
     if standard:
         follow = apply and not verify_only
