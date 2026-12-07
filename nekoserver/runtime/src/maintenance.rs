@@ -4816,6 +4816,15 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         let phase = journal["phase"].as_str().map(str::to_string);
         let unwell = match resume_unwell(&cfgpath, &cfg) {
             Ok(unwell) => unwell,
+            // The check passed and stands: the resume service opens the apps once this
+            // run ends, so it is not a failure to try again the next night.
+            Err(e) if installed => {
+                return Ok(backup::Outcome {
+                    partial: Some(json!([format!(
+                        "{failure}; then: {e}; the apps are opened again once this run ends"
+                    )])),
+                })
+            }
             Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
         };
         tidy_after_failure(&cfg);
@@ -4869,9 +4878,11 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         ))),
         // The system's own updates, all within this Linux version (system_update.rs):
         // after the month's snapshot and restore test went well, while the night lasts,
-        // as their own job.
+        // as their own job; not while its apps wait to be opened again (its journal kept).
         Ok(()) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
+                && !Path::new(*JOURNAL).exists()
+            {
                 crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
             }
             Ok(())
@@ -5686,7 +5697,15 @@ fn install_due(
                 let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
                 let phase = journal["phase"].as_str();
                 if let Err(e) = resume(cfgpath, cfg) {
-                    return Err(left_broken(&app, &failure, &e, undone));
+                    if !installed {
+                        return Err(left_broken(&app, &failure, &e, undone));
+                    }
+                    // The update stands: the resume service opens the app once this run
+                    // ends. The other apps wait, as no update starts beside its journal.
+                    crate::updates::installed(data, &app, &sig)?;
+                    done.push(format!("{app} {version}"));
+                    failed.push(format!("{app} {version}: installed, but {e}; it is opened again once this run ends, and the other updates wait for the next update night"));
+                    break;
                 }
                 tidy_after_failure(cfg);
                 if installed {
@@ -6822,6 +6841,20 @@ pub(crate) mod tests {
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its journal was written changed nothing, and says so.
         assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+    }
+    #[test]
+    fn an_update_that_stands_is_never_a_failure_while_its_apps_reopen() {
+        let source = include_str!("maintenance.rs");
+        let due = &source[source.find("fn install_due(").unwrap()..];
+        let due = &due[..due.find("\n}\n").unwrap()];
+        let broken = due.find("return Err(left_broken(").unwrap();
+        assert!(due[..broken].ends_with("if !installed {\n                        "));
+        assert!(due[broken..].contains("done.push(format!(\"{app} {version}\"));"));
+        let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        assert!(
+            run.contains("Err(e) if installed => {\n                return Ok(backup::Outcome {")
+        );
     }
     #[test]
     fn a_run_put_right_at_boot_finishes_only_its_own_report() {
