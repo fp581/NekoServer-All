@@ -38,6 +38,14 @@ impl Kind {
             _ => Err(Error::new("Use --kind security or --kind all")),
         }
     }
+    /// When updates of this kind are tried again: a week or a month away (only a monthly
+    /// check that went well starts the monthly kind).
+    fn next(self) -> &'static str {
+        match self {
+            Kind::Security => "the next update night",
+            Kind::All => "next month's check",
+        }
+    }
 }
 
 /// The Linux family, from /etc/os-release, as host.py names it; and whether the system
@@ -296,8 +304,8 @@ fn containers(answer: Result<(i32, String)>) -> std::result::Result<Vec<String>,
 
 /// Why the update is not started when the apps running before it are not known: without
 /// them nothing could tell an app that did not come back.
-fn no_baseline(why: &str) -> Error {
-    Error::new(&format!("Docker did not say which apps are running ({why}), so the system updates were not installed: afterwards nothing could check that every app runs again. The next night tries again"))
+fn no_baseline(why: &str, next: &str) -> Error {
+    Error::new(&format!("Docker did not say which apps are running ({why}), so the system updates were not installed: afterwards nothing could check that every app runs again. They wait for {next}"))
 }
 
 /// Those of `before` not running in `after`.
@@ -357,11 +365,7 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
-    // Only a monthly check that went well starts the monthly kind.
-    let next = match kind {
-        Kind::Security => "the next update night",
-        Kind::All => "next month's check",
-    };
+    let next = kind.next();
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         // Setup lets go of this lock while it waits at a question, and keeps running: the
         // updates give way to it then too (Docker's own update restarts every app, a new
@@ -464,7 +468,7 @@ pub fn run(a: &Args) -> Result<()> {
         };
         // The apps running now, to check each one runs again after: not known, nothing is
         // installed (a check against no list would pass whatever stayed down).
-        let before = running_containers().map_err(|why| no_baseline(&why))?;
+        let before = running_containers().map_err(|why| no_baseline(&why, next))?;
         if snapshot_ok {
             common::stage("taking a snapshot of the system disk");
             println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
@@ -584,7 +588,7 @@ pub fn run(a: &Args) -> Result<()> {
         // boot files too.
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
-        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
+        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -871,7 +875,10 @@ pub fn start(kind: Kind, in_night: bool) {
     );
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => println!("System updates: started ({unit})"),
-        _ => println!("System updates: could not be started; the next night tries again"),
+        _ => println!(
+            "System updates: could not be started; they wait for {}",
+            kind.next()
+        ),
     }
 }
 
@@ -1069,8 +1076,11 @@ mod tests {
         assert!(body.contains("lock_given_up(e, next)"));
         // A run that did not start says it waits for the next run of its kind, a week or
         // a month away.
-        assert!(body.contains("Kind::Security => \"the next update night\","));
-        assert!(body.contains("Kind::All => \"next month's check\","));
+        assert!(body.contains("let next = kind.next();"));
+        assert_eq!(
+            (Kind::Security.next(), Kind::All.next()),
+            ("the next update night", "next month's check")
+        );
         // The install starts only with an hour of the night left, or with the night still
         // on when the update time itself leaves less than an hour.
         // Counted from the update time chosen, not from when the job starts.
@@ -1404,11 +1414,15 @@ mod tests {
         let refused = containers(Ok((1, "Cannot connect to the Docker daemon".into())));
         assert!(refused.clone().unwrap_err().contains("Cannot connect"));
         // Before the update: nothing is installed without the list.
-        let why = no_baseline(&refused.unwrap_err()).to_string();
+        let why = no_baseline(&refused.unwrap_err(), Kind::All.next()).to_string();
         assert!(
-            why.contains("the system updates were not installed"),
+            why.contains("the system updates were not installed")
+                && why.ends_with("They wait for next month's check"),
             "{why}"
         );
+        // No message promises the next night when the next try is a week or a month away.
+        let source = include_str!("system_update.rs");
+        assert!(!source.contains(concat!("the next night ", "tries again")));
         // After it: not known is said, never a pass.
         let left = left_over(&After::Nothing, &Ok(()), &Err("docker ps: timeout".into()));
         assert_eq!(
@@ -1420,7 +1434,7 @@ mod tests {
         let run = &source
             [source.find("pub fn run(").unwrap()..source.find("fn restart_scheduled").unwrap()];
         let baseline = run
-            .find("running_containers().map_err(|why| no_baseline(&why))?")
+            .find("running_containers().map_err(|why| no_baseline(&why, next))?")
             .unwrap();
         assert!(baseline < run.find("take_snapshot()").unwrap());
         assert!(baseline < run.find("installing the system updates").unwrap());
