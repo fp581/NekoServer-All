@@ -1790,7 +1790,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched on yet',
-          'Switched on, but qBittorrent is not behind the VPN: it still downloads from your home address. The message below says why. Press Try again once that is fixed.'
+          'Switched on, but qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address. The message below says why. Press Try again once that is fixed.'
         ]
       ],
       [

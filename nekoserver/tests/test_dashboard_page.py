@@ -1923,7 +1923,7 @@ class DownloadVpnCardTests(unittest.TestCase):
         vpn = {'state': 'off', 'on': False, 'wanted': True, 'file': 'wireguard', 'not_applied': True}
         said = self.card({**vpn, 'message': 'Nothing was changed yet: a backup was still running.'})
         self.assertIn('Not switched on yet', said['words'])
-        self.assertIn('it still downloads from your home address', said['words'])
+        self.assertIn('it is stopped, or still downloads from your home address', said['words'])
         self.assertIn('a backup was still running', said['words'])
         said = self.card(vpn, press='Try again')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
