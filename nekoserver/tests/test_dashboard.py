@@ -600,6 +600,9 @@ class FanAndLightControlTests(unittest.TestCase):
         run = source[source.index('def run(ctx):') :]
         self.assertLess(run.index('make_control_folders(data, cards, nest)'), run.index('start_services('))
         self.assertIn('ProtectHome=yes', control)
+        # With Family Nest on, the page sees folders under /home to back up or restore into.
+        nest = dashboard.control_units(self.code, False, data=Path('/srv/n'), nest=True)[dashboard.CONTROL]
+        self.assertIn('ProtectHome=read-only\n', nest)
         # The web server stays unprivileged and only gains the control socket's group.
         web = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60, control=True)[dashboard.SERVICE]
         self.assertIn('DynamicUser=yes', web)

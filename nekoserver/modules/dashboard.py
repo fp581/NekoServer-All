@@ -321,8 +321,11 @@ def control_units(
         'Environment=DOCKER_CONFIG=/run/nekoserver-control/docker\n'
         # The shared lock that backups and monthly updates hold (an app restart waits for none),
         # and the version you choose with "Install at the next update night" (approved.json):
-        # the only folders on the SSD it may write to.
-        'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nReadWritePaths='
+        # the only folders on the SSD it may write to. The Family Nest page checks the
+        # folders typed in (often under /home) and a restore's target, so it sees /home.
+        'NoNewPrivileges=yes\nProtectHome='
+        + ('read-only' if nest else 'yes')
+        + '\nProtectSystem=strict\nReadWritePaths='
         + str(CONTROL_CONFIG)
         + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
         + (cards_paths(data) if cards and data else '')
