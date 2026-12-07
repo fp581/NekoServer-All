@@ -220,12 +220,14 @@ def failure_reason(exc):
     return type(exc).__name__
 
 
-def stopped_by_hand(states, name, state_path, log):
-    """Stopped with Ctrl+C: recorded as such (not "running"), so the next run starts this
-    step again; the setup then ends without a traceback."""
-    states[name] = {'status': 'failed', 'reason': 'Stopped with Ctrl+C'}
+def step_stopped(states, name, state_path, log, reason):
+    """Stopped with Ctrl+C, or the whole run ended (SystemExit: recovery_tools.set_aside
+    found an unfinished monthly update): recorded as such, not "running", which would say
+    a power cut, so the next run starts this step again; the setup then ends without a
+    traceback."""
+    states[name] = {'status': 'failed', 'reason': reason}
     atomic_json_write(state_path, states)
-    log(f'STOPPED {name}: Ctrl+C')
+    log(f'STOPPED {name}: {reason}')
 
 
 # Every setup run adds to its log (each upgrade and "Run setup again" too), so it grew for
@@ -670,8 +672,8 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
         setup_progress.step(name, 'running')
         try:
             return modules[name]['object'].run(ctx)
-        except KeyboardInterrupt:
-            stopped_by_hand(states, name, state_path, log)
+        except (KeyboardInterrupt, SystemExit) as stop:
+            step_stopped(states, name, state_path, log, str(stop) or 'Stopped with Ctrl+C')
             raise
         except Exception as exc:
             reason = code_error_reason(exc, log.path) if isinstance(exc, CODE_ERRORS) else failure_reason(exc)
