@@ -189,7 +189,7 @@ def tv_not_here():
     reason = tv.unavailable_reason(family)
     if reason:
         return reason
-    if family.name == 'arch' and not family.installed('steam'):
+    if family.name == 'arch' and not tv.find_program('steam'):
         return 'Steam is not installed yet. ' + host.ARCH_NEW_PACKAGES
     return None if tv.has_desktop() else tv.NO_DESKTOP
 

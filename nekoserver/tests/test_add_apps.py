@@ -90,11 +90,14 @@ class CatalogueTests(unittest.TestCase):
         update: without Steam the page sends the person to install.sh instead."""
         import host
 
-        arch = SimpleNamespace(name='arch', release={}, installed=lambda name: False)
-        with mock.patch.object(host, 'current', return_value=arch):
-            self.assertIn('sudo bash install.sh', add_apps.tv_not_here())
-            arch.installed = lambda name: True
-            with mock.patch('modules.tv.has_desktop', return_value=True):
+        arch = SimpleNamespace(name='arch', release={})
+        with (
+            mock.patch.object(host, 'current', return_value=arch),
+            mock.patch('modules.tv.has_desktop', return_value=True),
+        ):
+            with mock.patch('modules.tv.find_program', return_value=None):
+                self.assertIn('sudo bash install.sh', add_apps.tv_not_here())
+            with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
                 self.assertIsNone(add_apps.tv_not_here())
 
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
