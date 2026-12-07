@@ -116,6 +116,40 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - A cut-off "Stop using this drive" is finished by setup run again; an added drive is finished when setup fails on a step that is not the drive's.
 
+### Bug hunt fixes, round 8
+
+#### Add apps and the dashboard
+- **Home says "Docker is not answering" after five minutes** instead of "Everything looks good", and sends one alert with the command that restarts it.
+- Steam on your TV no longer stays on "Needs you": the tests it cannot run from the dashboard are left for setup; an add's alert follows the card of the last add, and a step that was failing stays failing after the next setup run.
+- On Arch, adding Movies or Photos goes on without new video drivers, and the advice to run setup says which switch to turn on.
+- "Install at the next update night" names the real date and time; a cut-off app restart is tried again until its containers start; the SSD check is short enough for every dashboard button and for Ask Neko; Join the beta says the job at work must end within 3 hours.
+
+#### Setup, logins and media
+- **Setup ends the whole run when it cannot take its lock back after a question**, and the finishing page's wait ends after an hour, in the window's question too.
+- Logins are kept when the admin check was slow; the TMDB key is given again when another job took its file meanwhile; "Nothing was changed" is said when this PC could not be looked at.
+- The media step goes on when the library drive drops during a copy.
+
+#### Download VPN
+- The dashboard's VPN choice is put back exactly as it was when setup stops; Prowlarr stays on the VPN while qBittorrent still runs behind it; a server that never had the VPN is not told Prowlarr's searches fail.
+
+#### Upgrades
+- **A drive move or home address change passes a step that was failing before it**, and a step that was only cut off before an upgrade counts against it if it fails; setup brings the release folder up to date with a checkout of the release, not a pull.
+
+#### Backups
+- **Every Steam folder in the home is backed up**, Flatpak beside an old native one, and a Steam folder moved to another disk with a link; when the settings backup holds too many files, the bigger part is named.
+
+#### Monthly check and system updates
+- **The monthly check is never reported as an undone update**, and neither is an app's update while it runs or when it changed nothing, nor a night where a later app failed untouched.
+- A due NekoServer release starts even when an app's update failed; a night that waited past its end for another job is recorded, not failed; the restart waits for a restore from any Family Nest.
+- The system updates start only with an hour of the night left, record why they waited, and say they wait for the next update night; images an app's pins name are kept when cleaning downloads; CachyOS and realtime kernel updates say they need a restart.
+
+#### Family Nest
+- **A restore of setup's that was cut off keeps newer files when tried again**, and setup refuses its restore while the dashboard's restore runs; setup tells a restore that never reached the nest from an unfinished one.
+- A backup waiting to try again ends when its nest was forgotten during the wait, and does not send the old nest's folders to another family member paired in its place.
+
+#### Drives and recovery
+- A cut-off drive add or release is finished as the live job does; setup goes on without an unplugged extra drive that holds nothing; a step ended by an unfinished update is recorded as failed.
+
 ## v2.0.0-rc.7
 
 Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
