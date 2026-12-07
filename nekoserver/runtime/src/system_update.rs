@@ -379,7 +379,11 @@ pub fn run(a: &Args) -> Result<()> {
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
-                return Ok(backup::Outcome { partial: None });
+                // A restart an earlier run left for later is still said until it happens.
+                let restart = crate::system_check::restart_required(family);
+                return Ok(backup::Outcome {
+                    partial: restart.then(|| json!([RESTART_STILL])),
+                });
             }
             Plan::Run(commands) => commands,
         };
@@ -677,6 +681,10 @@ fn after_updates(restart: bool, in_night: bool) -> After {
 }
 /// Said when the restart an update needs is left for a person.
 const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+
+/// Said when nothing is installed but the restart an earlier run left for later is still
+/// needed.
+const RESTART_STILL: &str = "the computer still needs a restart to finish earlier updates. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 fn last_line(said: &str) -> String {
     said.trim()
@@ -1158,6 +1166,19 @@ mod tests {
             .unwrap();
         assert!(baseline < run.find("take_snapshot()").unwrap());
         assert!(baseline < run.find("installing the system updates").unwrap());
+    }
+
+    #[test]
+    fn a_restart_still_needed_is_said_when_nothing_is_installed() {
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let skip = &run[run.find("Plan::Skip(why) => {").unwrap()..];
+        let skip = &skip[..skip.find("Plan::Run(").unwrap()];
+        assert!(skip.contains("restart_required(family)"), "{skip}");
+        assert!(
+            skip.contains("restart.then(|| json!([RESTART_STILL]))"),
+            "{skip}"
+        );
     }
 
     #[test]
