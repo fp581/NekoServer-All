@@ -73,7 +73,7 @@ class SetupTests(unittest.TestCase):
 
         seen = {}
 
-        def setup(run, bundle, settings, account, log):
+        def setup(run, bundle, settings, account, log, failing):
             seen['umask'] = os.umask(0o077)
             os.umask(seen['umask'])
             # upgrade.run_setup's launch tells setup to wait for the backups' lock.
@@ -93,6 +93,32 @@ class SetupTests(unittest.TestCase):
         finally:
             os.umask(before)
         self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup})
+
+    def test_a_step_failing_before_the_run_does_not_fail_it(self):
+        """A step that already failed (an image that cannot be downloaded) failing again is
+        not the drive change's doing: setup passes, or a drive move stays stuck for good."""
+        import installer
+        import migrate
+        import upgrade
+
+        def setup(project, settings, account, log_file):
+            lines = ('START storage', 'FAILED shows: the image could not be pulled', 'Finished: 1 of 2 steps done')
+            with Path(log_file).open('a') as log:
+                log.writelines(f'[t] {line}\n' for line in lines)
+            return installer.STEP_FAILED
+
+        states = {'storage': {'status': 'success'}, 'shows': {'status': 'failed'}}
+        with (
+            mock.patch.object(upgrade, 'kept_release', return_value=Path('/srv/x/r')),
+            mock.patch.object(upgrade, 'owner', return_value='ana'),
+            mock.patch.object(upgrade, 'run_setup', setup),
+            mock.patch.object(upgrade, 'step_records', return_value=states),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', out=lambda line: None)
+            states['shows'] = {'status': 'success'}
+            with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):
+                migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', out=lambda line: None)
 
 
 class UnitTests(unittest.TestCase):
