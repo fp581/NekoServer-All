@@ -300,7 +300,9 @@ The nest, not the family member's server, removes old restore points: the family
 restore**, and choose **Into this new folder**. Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
 A restore whose files would not fit on that folder's drive, with 2 GB to spare, is
-refused before it starts, and says how much it needs and how much is free.
+refused before it starts, and says how much it needs and how much is free. A folder on a
+drive that is not mounted now (one /etc/fstab mounts) is refused too, and names that
+drive: its files would go onto the system disk, under the drive's empty folder.
 
 
 **Bring back one file.** Under **Bring back one file** on the same card, press **Look
@@ -342,9 +344,14 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    (only empty folders or lost+found) before the first try, a file it cut off part-way is written again; a folder that held files keeps them.
 6. Backups go on to the same slot, with the same folders.
 
+A folder whose place is not on the new server (the home folder of an old Linux user name,
+or a drive that is not connected) is left out, and the others are restored. Setup names the
+folders left out and goes on; restore those from the dashboard into a folder you choose.
+
 A new disk for Linux, with the app SSD kept: the server is still paired, and setup asks
-the same question while a folder chosen for the backups is missing on it. Answered no,
-it asks again at the next `sudo bash install.sh` as long as that folder is missing.
+the same question when a folder chosen for the backups is missing on it. It asks on that
+new Linux only, until it is answered: a folder renamed or a USB disk unplugged later, on a
+server that kept its Linux, does not bring the question back.
 
 Missed the question? The dashboard does the same: paste the kit under **Invite or
 Recovery Kit**, pair, then **Restore files**.

@@ -511,6 +511,34 @@ class FinishedAtTheStartTests(Marked):
         self.assertIn([UNIT], self.started)
         self.assertEqual(last_result(self.root)['state'], 'resumed')
 
+    def test_try_again_whose_last_copy_fails_keeps_the_apps_it_stopped_stopped(self):
+        """The "Try again" stops the running apps, then the finish's last copy fails: they stay
+        stopped, or what they write at the new place is deleted by the next copy from the
+        old place, and the next finish starts them."""
+        self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
+        self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        self.committed('move', kind='photos', to='media')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        saved['undo'].update(here='ssd', to='media')
+        storage_jobs.write_state('journal.json', saved, self.root / 'state')
+        running = [UNIT]
+
+        def stop_writers(out=print, note=None, own=()):
+            stopped, running[:] = list(running), []
+            note(stopped)
+            return stopped
+
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
+        ):
+            self.assertEqual(self.run_job('retry'), 1)
+        self.assertEqual(self.started, [])
+        self.assertIn(UNIT, saved_journal(self.root)['undo']['stopped'])
+        with mock.patch.object(migrate, 'stop_writers', stop_writers):
+            self.assertEqual(self.finish(), 0)
+        self.assertIn([UNIT], self.started)
+
     def test_a_finish_that_fails_once_the_apps_started_never_says_they_stay_stopped(self):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
         self.committed('move', kind='photos', to='media')
@@ -674,6 +702,12 @@ class UseAndReleaseTests(Marked):
         with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append((given, named['strict']))):
             SETUP_AGAIN(job)
         self.assertEqual(called, [((self.config, self.settings[-1], self.root / f'state/setup-{ID}.log'), True)])
+
+    def test_a_drive_given_up_does_not_count_a_step_that_was_already_failing(self):
+        called = []
+        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append(named['strict'])):
+            SETUP_AGAIN(self.job('release', drive='d3'))
+        self.assertEqual(called, [False])
 
 
 class MirrorJournalTests(Marked):

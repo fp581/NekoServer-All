@@ -1450,13 +1450,15 @@ def drop_fstab_line(mountpoint, fstab=None):
 def setup_again(job):
     """Setup without questions, so every service and backup knows the new place
     (migrate.setup_again: the way an upgrade and a drive move run it). It waits for the
-    backups' lock instead of refusing its steps (upgrade.launch_setup)."""
+    backups' lock instead of refusing its steps (upgrade.launch_setup). It counts a step
+    that was already failing, as refused_place reads them, except for a drive given up,
+    which reads none: an unrelated step failing then is not the release's doing."""
     import migrate
 
     log = job.state / f'setup-{job.id}.log'
     try:
         with system_umask_held():
-            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out, strict=True)
+            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out, strict=job.action != 'release')
     finally:
         old_setup_logs_gone(job.state)
 
@@ -2438,15 +2440,24 @@ def retry(job):
             migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
             return 1
+        handed = False
         try:
             code = resume(job.config, job.settings_files, job.state, job.folder, job.out, hand_off=False)
             saved = read_state(JOURNAL, job.state)
             if code or not saved or not saved.get('committed'):
                 return code
+            if saved.get('job') in ('move', 'back'):
+                # What this run stopped is the finish's to start, as what it stops itself: it
+                # keeps the apps stopped when its last copy fails, or what they write at the
+                # new place meanwhile is deleted by the next copy from the old place.
+                saved['undo']['stopped'] = list(dict.fromkeys([*(saved['undo'].get('stopped') or []), *stopped]))
+                write_state(JOURNAL, saved, job.state)
+                handed = True
             config = job.config
             return finish_held(Job(saved['request'], config, job.settings_files, job.state, job.folder, job.out), saved)
         finally:
-            migrate.start_again(stopped, out=job.out)
+            if not (handed and (read_state(JOURNAL, job.state) or {}).get('committed')):
+                migrate.start_again(stopped, out=job.out)
 
 
 def give_up(job, stuck):

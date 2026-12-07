@@ -96,7 +96,9 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('Run  sudo bash install.sh  again then: it starts the apps.', said[-1])
 
     def setup_run(self, ctx, folder, **patched):
-        """Family Nest's setup step on a paired server whose nest folder is `folder`."""
+        """Family Nest's setup step on a paired server whose nest folder is `folder`, with
+        the nest's settings in /etc there unless `SETTINGS` names a file that is not."""
+        patched.setdefault('SETTINGS', folder / 'client')
         with (
             # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
             mock.patch.multiple(
@@ -107,7 +109,6 @@ class RestorePointTests(unittest.TestCase):
                 folders=mock.Mock(return_value=(folder / 'p', folder)),
                 nest_folder=mock.Mock(return_value=folder),
                 restore_running=mock.Mock(return_value=True),
-                **patched,
                 **dict.fromkeys(
                     (
                         'verify_storage',
@@ -120,13 +121,15 @@ class RestorePointTests(unittest.TestCase):
                         'write_units',
                     ),
                     mock.DEFAULT,
-                ),
+                )
+                | patched,
             ),
             mock.patch.object(family_nest.os, 'geteuid', return_value=0),
             mock.patch.dict(sys.modules, {'host': mock.Mock()}),
             mock.patch.object(family_nest.native_runtime, 'deploy', return_value=Path('/bin/runtime')),
             mock.patch.object(family_nest.subprocess, 'run'),
             mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+            mock.patch.object(family_nest.guided_setup, 'save_settings'),
         ):
             family_nest.run(ctx)
 
@@ -161,17 +164,38 @@ class RestorePointTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
+            new_linux = {'SETTINGS': folder / 'not-in-etc-yet.json'}
             chosen = {'folders': [str(folder)]}
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+            offered = mock.Mock()
+            self.setup_run(ctx, folder, offer_restore=offered, **new_linux)
+            offered.assert_not_called()
+            chosen['folders'].append(str(folder / 'Documents'))
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            self.setup_run(ctx, folder, offer_restore=offered, **new_linux)
+            offered.assert_called_once()
+            # A run cut off after the nest's settings are written still asks the next time.
+            config['family_nest']['restore_offered'] = True
+            with self.assertRaises(OSError):
+                self.setup_run(ctx, folder, write_units=mock.Mock(side_effect=OSError), **new_linux)
+            self.assertIs(config['family_nest']['restore_offered'], False)
+
+    def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
+        """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for
+        months: setup does not ask the new-server restore question at every run."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            chosen = {'folders': [str(folder / 'Pictures/2024')]}
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
             config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
             offered = mock.Mock()
             self.setup_run(ctx, folder, offer_restore=offered)
             offered.assert_not_called()
-            chosen['folders'].append(str(folder / 'Documents'))
-            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
-            self.setup_run(ctx, folder, offer_restore=offered)
-            offered.assert_called_once()
 
     def test_a_folder_on_a_drive_that_is_away_is_not_offered_for_restore(self):
         """The media drive is unplugged and its empty mount folder is still there: a restore
@@ -211,6 +235,23 @@ class RestorePointTests(unittest.TestCase):
                 family_nest.wait_for_running_restore(ctx)
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
         self.assertIn('the restore did not finish (connection lost). Setup stops here', said[-1])
+
+    def test_no_to_the_restore_keeps_the_result_of_a_restore_at_work(self):
+        """A restore from the dashboard's Family Nest page runs while setup asks: a "no"
+        leaves its result, so its card still shows it and a second Restore is refused."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'restore.json').write_text('{"state": "running"}')
+            ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'restore_running', return_value=True),
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=False),
+                mock.patch.object(family_nest.guided_setup, 'save_settings'),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            self.assertTrue((folder / 'client' / 'restore.json').exists())
 
     def test_a_retried_restore_reuses_the_pairing_and_stops_setup_while_the_nest_is_away(self):
         import json

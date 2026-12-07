@@ -3364,7 +3364,11 @@ def stopped_timers(run):
     systemd would mount it again in the middle of the check (which then reads a drive in use
     and reports damage that is not there). Stopped they stay after damage or an error, until
     a later check or repair ends well or sudo bash install.sh starts everything again; each
-    is listed by being switched on, so one an earlier check stopped is started again too."""
+    is listed by being switched on, so one an earlier check stopped is started again too.
+    The outside heartbeat (as through a move) and the phone alerts touch no drive and keep
+    ticking, so the server is never reported down meanwhile and alerts still come after damage."""
+    from migrate import HEARTBEAT
+
     listed = run(
         ['systemctl', 'list-unit-files', '--plain', '--no-legend', '--type=timer', '--state=enabled', 'nekoserver-*'],
         capture_output=True,
@@ -3372,7 +3376,9 @@ def stopped_timers(run):
         timeout=30,
         check=False,
     )
+    ticking = (*HEARTBEAT, 'nekoserver-notifications.timer')
     timers = [line.split()[0] for line in (listed.stdout or '').splitlines() if line.split()]
+    timers = [timer for timer in timers if timer not in ticking]
     if timers:
         run(['systemctl', 'stop', *timers], capture_output=True, text=True, timeout=600, check=False)
     return timers
