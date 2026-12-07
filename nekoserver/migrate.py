@@ -55,7 +55,9 @@ from neko_common import (
     ensure_directory,
     held_lock_reason,
     hold_operation,
+    json_object,
     mount_path,
+    nest_slots,
     read_journal,
     settings_path,
 )
@@ -254,8 +256,11 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     update, monthly check, upgrade or move, or a backup or app update at work (the
     backups' shared lock, `recovery`). A change from the Drives page that is not finished
     has copies at work at a drive's top (nekoserver-new-...): the whole drive is never
-    copied with them."""
+    copied with them. A copy of this file from another release than the server runs is
+    refused too: setup after the switch runs this file's release, which would put an older
+    one back or not be kept on the SSD at all."""
     import storage_jobs
+    import upgrade
 
     for path, what in (
         (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
@@ -268,6 +273,13 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     ):
         if Path(path).exists():
             return what
+    behind = upgrade.services_behind(VERSION)
+    if behind:
+        return (
+            f'This migrate.py is NekoServer {VERSION}, but the server runs another release ({behind[0]} names '
+            'it). Bring this folder up to date (git pull, or download the release the dashboard shows), or for '
+            'the media drive run the copy kept in installer/releases on the app SSD'
+        )
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
@@ -398,11 +410,7 @@ def copy_note(journal):
 
 
 def our_copy(journal, drive, old_uuid, new_uuid):
-    try:
-        note = json.loads(copy_note(journal).read_text())
-    except (OSError, ValueError):
-        return False
-    return isinstance(note, dict) and note == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
+    return json_object(copy_note(journal)) == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
 
 
 def switching(journal):
@@ -683,14 +691,18 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
-def setup_again(config, settings, log_file, out=print):
+def setup_again(config, settings, log_file, out=print, said=None):
     """This release's setup, without questions and without a system update, so every
-    service and backup learns the new drive (upgrade.py runs it the same way)."""
+    service and backup learns the new drive (upgrade.py runs it the same way). `said` is
+    what it tells first (home_address.py says why it runs). RuntimeError with why when it
+    did not work. A step that failed before this run failing again is not the drive
+    change's doing, so it does not count."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    out('Running setup again so every service knows the new drive (this takes a while)...')
-    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file)
+    failing = upgrade.steps_failed(config)
+    out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
+    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, failing)
     if problem:
         raise RuntimeError(problem.replace('its setup', 'setup', 1))
 
@@ -950,10 +962,6 @@ def mounted_in_place(mountpoint, new, there, fstab, drive):
     )
 
 
-# Family Nest's slots: disk images in <images> on a drive, mounted under <mounts>.
-NEST = SHARED['nest']
-
-
 def mounted_inside(mountpoint):
     """What keeps the drive at `mountpoint` busy besides the apps, in the order it is
     unmounted: what is mounted inside its folder (the person's own media folders, bound
@@ -974,10 +982,7 @@ def mounted_inside(mountpoint):
     for top in tops:
         walk(top.get('children') or [])
     inside.reverse()  # deepest first
-    slots = Path(NEST['mounts'])
-    if (Path(mountpoint) / NEST['images']).is_dir() and slots.is_dir():
-        inside += [str(slot) for slot in sorted(slots.iterdir()) if os.path.ismount(slot)]
-    return inside
+    return inside + nest_slots(mountpoint)
 
 
 def mount_inside_again(mountpoint, inside):

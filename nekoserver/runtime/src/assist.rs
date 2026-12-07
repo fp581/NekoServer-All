@@ -1010,7 +1010,7 @@ pub fn repair(
 }
 
 /// Why a backup cannot be started now, or None: setup is running, an upgrade or a drive
-/// move is under way, an interrupted job waits to be finished, or another NekoServer job
+/// move is under way, a job is at work or waits to be finished, or another NekoServer job
 /// is running (each job holds its own lock while it runs).
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
@@ -1020,7 +1020,7 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
         return Some("A NekoServer upgrade or a move to a new drive is under way".into());
     }
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return Some(format!("{job} is still waiting to be finished"));
+        return Some(format!("{job} is at work or waiting to be finished"));
     }
     collect::JOBS
         .iter()
@@ -1164,19 +1164,6 @@ fn asks() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, As
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A random id for an ask: 32 hex characters from the kernel's random numbers.
-fn new_id() -> std::result::Result<String, String> {
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|e| format!("no random numbers ({e})"))?;
-    use std::fmt::Write as _;
-    Ok(bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    }))
-}
-
 /// Start answering in the background (the turn is held until the answer has ended) and
 /// return the ask's id. `owner` is who may read it.
 #[allow(clippy::too_many_arguments)]
@@ -1190,7 +1177,8 @@ pub fn begin(
     repairs: Vec<(String, String)>,
     limits: Limits,
 ) -> std::result::Result<String, String> {
-    let id = new_id()?;
+    // A random id: 32 hex characters from the kernel's random numbers.
+    let id = crate::control::random_hex(16).map_err(|e| format!("no random numbers ({e})"))?;
     {
         let mut all = asks();
         all.retain(|_, a| a.ended.is_none_or(|t| t.elapsed() < KEEP_AFTER));
@@ -2662,6 +2650,12 @@ mod tests {
     fn making_a_question_ready_ends_inside_the_web_services_wait() {
         // Everything it may take, with room to spare under the web service's wait.
         assert!(PREPARE + MODELS_WAIT + Duration::from_secs(1) < crate::serve::CONTROL_WAIT);
+        // The app SSD's check and the look at the models come first, inside PREPARE.
+        let ssd_check = Duration::from_secs(crate::backup::FINDMNT_WAIT);
+        assert!(ssd_check + MODELS_WAIT <= PREPARE);
+        let source = include_str!("control.rs");
+        let asking = &source[source.find("fn assistant(").unwrap()..];
+        assert!(asking.find("+ assist::PREPARE").unwrap() < asking.find("guarded_ssd").unwrap());
         let app = Source::App("jellyfin".into());
         let given = std::cell::RefCell::new(vec![]);
         // docker answers after `slow`; each call notes the time limit it was given.

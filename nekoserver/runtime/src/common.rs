@@ -215,6 +215,14 @@ pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many
     let words = if n == N::from(1) { one } else { many };
     format!("{n} {words}")
 }
+/// The first `n` of `items` joined with ", ", and " and M more" for the rest.
+pub fn first_few(items: &[String], n: usize) -> String {
+    let mut shown = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
+    if items.len() > n {
+        shown += &format!(" and {} more", items.len() - n);
+    }
+    shown
+}
 /// `result`, with a later failure (unmounting, writing the report) added after its own
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
@@ -906,16 +914,29 @@ pub(crate) fn shut_down(look: &std::io::Result<fs::Metadata>) -> bool {
     look.as_ref()
         .is_err_and(|e| e.raw_os_error() == Some(libc::EIO))
 }
-/// Bytes free for this program on the filesystem holding `path`.
-pub fn free_bytes(path: &Path) -> Result<u128> {
+/// (total, free) bytes of the filesystem holding `path`; free is what this program
+/// may use.
+pub fn room(path: &Path) -> Result<(u64, u64)> {
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
     if unsafe { libc::statvfs(c.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: statvfs returned 0, so it filled the buffer.
     let stat = unsafe { stat.assume_init() };
-    Ok(stat.f_bavail as u128 * stat.f_frsize as u128)
+    let unit = stat.f_frsize.max(1);
+    Ok((
+        stat.f_blocks.saturating_mul(unit),
+        stat.f_bavail.saturating_mul(unit),
+    ))
+}
+/// Room a backup leaves free on the drive it writes to (2 GB), for what is written there
+/// after it: the other backups, the database copies and the checksum lists.
+pub const RESERVE: u128 = 2 << 30;
+/// Bytes free for this program on the filesystem holding `path`.
+pub fn free_bytes(path: &Path) -> Result<u128> {
+    Ok(room(path)?.1 as u128)
 }
 pub fn file(path: &Path) -> Result<File> {
     safe(path)?;
@@ -1306,10 +1327,10 @@ pub static OPERATION_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(
 /// How a job begins its message when it gave way to setup. Not a failure: the job ends
 /// without an error (main.rs), so no alert is sent, and it runs at its next time.
 pub const POSTPONED: &str = "Postponed: setup is running";
-/// The same for a nightly job that gave way to a change on the Drives page, an upgrade or
-/// a drive move: no failure, it runs at its next time.
+/// The same for a nightly job that gave way to a change on the Drives or Media folders
+/// page, an upgrade or a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives page, an upgrade or a drive move is at work";
+    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is at work";
 pub fn postponed(e: &Error) -> bool {
     let said = e.to_string();
     said.starts_with(POSTPONED) || said.starts_with(POSTPONED_FOR_WORK)
@@ -1322,11 +1343,11 @@ pub fn shared_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Re
     shared_lock_wait_with(path, Path::new(*SETUP_LOCK), max, while_setup)
 }
 /// `shared_lock_wait` for the nightly jobs (the backups, the photo copy, the USB copy and
-/// the monthly update): they also give way to a change on the Drives page, an upgrade or
-/// a drive move, which hold the operation lock (a backup running during an erase from the
-/// Drives page would make the erase's steps fail). They wait as they do for setup, then
-/// are postponed (rc 0, never "failed") to their next time. A job started by the one
-/// holding it (none is today) is not held up by it.
+/// the monthly update): they also give way to a change on the Drives or Media folders
+/// page, an upgrade or a drive move, which hold the operation lock (a backup running
+/// during an erase from the Drives page would make the erase's steps fail). They wait as
+/// they do for setup, then are postponed (rc 0, never "failed") to their next time. A job
+/// started by the one holding it (none is today) is not held up by it.
 pub fn nightly_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Result<File> {
     lock_wait_giving_way(
         path,
@@ -1373,6 +1394,8 @@ fn lock_wait_giving_way(
             Ok(f) => return Ok(f),
             Err(e) if !busy(&e) => return Err(e),
             Err(_) if held_by(path, setup_lock) => Holder::Setup,
+            // Held by the work itself (a copy on the Media folders page holds both locks).
+            Err(_) if work_elsewhere() => Holder::Work,
             Err(_) => Holder::Other,
         };
         let limit = if holder == Holder::Other {
@@ -1386,7 +1409,7 @@ fn lock_wait_giving_way(
                     "{POSTPONED} (sudo bash install.sh holds the backups' lock, perhaps waiting at a question); this run did not fail and runs again at its next time"
                 )),
                 Holder::Work => Error::new(&format!(
-                    "{POSTPONED_FOR_WORK} (the Drives page or the Updates page shows it); this run did not fail and runs again at its next time"
+                    "{POSTPONED_FOR_WORK} (the Drives, Media folders or Updates page shows it); this run did not fail and runs again at its next time"
                 )),
                 Holder::Other => still_held(path, max),
             });
@@ -1395,7 +1418,8 @@ fn lock_wait_giving_way(
             let who = match holder {
                 Holder::Setup => "setup (sudo bash install.sh)".to_string(),
                 Holder::Work => {
-                    "a change on the Drives page, an upgrade or a drive move".to_string()
+                    "a change on the Drives or Media folders page, an upgrade or a drive move"
+                        .to_string()
                 }
                 Holder::Other => self::holder(path),
             };
@@ -1405,10 +1429,10 @@ fn lock_wait_giving_way(
         thread::sleep(Duration::from_secs(5).min(limit));
     }
 }
-/// Whether a process other than this one and those that started it holds the operation
-/// lock at `op` (read-only, as held_by: the kernel's list of locks, confirmed through the
-/// holder's own open file and its lock on it).
-fn operation_elsewhere(op: &Path) -> bool {
+/// Whether a process other than this one and those that started it holds the lock at
+/// `op` (the operation lock, apt's lock on its lists): read-only, as held_by, from the
+/// kernel's list of locks, confirmed through the holder's own open file and its lock on it.
+pub(crate) fn operation_elsewhere(op: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = fs::metadata(op) else {
         return false;
@@ -1604,13 +1628,18 @@ pub(crate) fn shortened(text: &str, max: usize) -> String {
     kept
 }
 thread_local! {
-    /// The last part of the error output (stderr) of the last command this thread ran,
-    /// sanitized; kept so a failure can say why instead of only that it failed. One for
-    /// each thread, so a command another thread runs in between cannot replace it and give
-    /// a failure that command's reason instead of its own.
+    /// The last 8 KB of the error output (stderr) of the last command this thread ran;
+    /// kept so a failure can say why instead of only that it failed. One for each thread,
+    /// so a command another thread runs in between cannot replace it and give a failure
+    /// that command's reason instead of its own.
     static LAST_STDERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
+/// That error output's reason, sanitized.
 pub fn last_stderr() -> String {
+    sanitize(&last_errors())
+}
+/// That error output as written, every line, for a check that must see all of them.
+pub fn last_errors() -> String {
     LAST_STDERR.with(|last| last.borrow().clone())
 }
 /// Turn a failed command into an error that names the program and its reason.
@@ -1708,7 +1737,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let output = joined(read, Duration::from_secs(5))
         .ok_or_else(|| Error::new("Command output did not finish"))??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
-    LAST_STDERR.with(|last| *last.borrow_mut() = sanitize(&String::from_utf8_lossy(&tail)));
+    LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
     if output.len() > 2_000_000 {
         return Err(Error::new("Oversized command output"));
     }
@@ -1942,6 +1971,41 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod first_few_tests {
+    use super::first_few;
+
+    /// The "a, b and 3 more" wording of backups, the host snapshot and the card checks.
+    #[test]
+    fn first_few_names_some_and_counts_the_rest() {
+        let names = |n: usize| (1..=n).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        assert_eq!(first_few(&[], 3), "");
+        assert_eq!(first_few(&names(1), 3), "f1");
+        assert_eq!(first_few(&names(3), 3), "f1, f2, f3");
+        assert_eq!(first_few(&names(5), 3), "f1, f2, f3 and 2 more");
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::{free_bytes, room};
+    use std::path::Path;
+
+    /// The one free-space reader (the nest's slots, the update run, backups): a real
+    /// folder gives its drive's figures, a missing or impossible path an error.
+    #[test]
+    fn room_reads_the_drive_and_refuses_a_bad_path() {
+        let here = std::env::temp_dir();
+        let (total, free) = room(&here).unwrap();
+        assert!(total > 0 && free <= total, "{total} {free}");
+        // Other programs write meanwhile: the second look need not match to the byte.
+        assert!(free_bytes(&here).unwrap() <= total as u128);
+        assert!(room(Path::new("/nonexistent/neko-room")).is_err());
+        assert!(free_bytes(Path::new("/nonexistent/neko-room")).is_err());
+        assert!(room(Path::new("bad\0path")).is_err());
+    }
+}
+
 #[cfg(test)]
 mod media_answer_tests {
     use super::{immich_wanted, media_group, media_services};
@@ -2936,6 +3000,12 @@ sys.stdin.read()",
             .unwrap_err();
         assert!(postponed(&gave), "{gave}");
         assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
+        // The same when the work holds the backups' lock as well.
+        let held = lock(&shared).unwrap();
+        let gave = lock_wait_giving_way(&shared, &setup, &|| true, Duration::from_secs(60), short)
+            .unwrap_err();
+        assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
+        drop(held);
         assert!(
             lock_wait_giving_way(&shared, &setup, &|| false, patient, short).is_ok(),
             "the backups' lock was let go again"

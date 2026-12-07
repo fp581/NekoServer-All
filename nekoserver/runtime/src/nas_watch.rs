@@ -220,11 +220,8 @@ pub fn run(a: &crate::Args) -> Result<()> {
     }
     let mut record = json!({"at": common::now(), "drives": seen, "held": held, "since": state["since"], "stopped_for": state["stopped_for"]});
     let act = decide(&states, held);
-    if act == Act::Nothing {
-        return save(&record);
-    }
     match act {
-        Act::Nothing => Ok(()),
+        Act::Nothing => save(&record),
         Act::Hold => {
             let failing: Vec<String> = drives
                 .iter()

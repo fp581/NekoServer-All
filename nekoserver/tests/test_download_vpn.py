@@ -4,6 +4,7 @@ switch), Prowlarr's searches go through gluetun's proxy, and nothing else change
 file is kept root-only in the SSD's secrets, never in the settings file."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import json
 import os
 import re
@@ -419,6 +420,17 @@ class ProwlarrTests(unittest.TestCase):
             self.assertIn('sent through the VPN once setup', download_vpn.prowlarr_proxy(config, True))
             self.assertEqual(download_vpn.prowlarr_proxy(config, False), '')
 
+    def test_a_prowlarr_that_does_not_answer_fails_no_search_on_a_server_that_never_had_the_vpn(self):
+        unreachable = mock.Mock(open=mock.Mock(side_effect=OSError('connection refused')))
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            with mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'):
+                self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, unreachable), '')
+                download_vpn.folder(folder).mkdir(parents=True)
+                (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+                said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
+        self.assertIn('its searches fail', said)
+
     def test_the_settings_are_saved_whole(self):
         sent = []
 
@@ -463,6 +475,59 @@ class SetupSaysTests(unittest.TestCase):
             written = json.loads(Path(folder, 'reports/download-vpn.json').read_text())
         self.assertIn('proxy of your own', written['message'])
         self.assertTrue(any('proxy of your own' in line for line in logs), logs)
+
+    def test_prowlarr_follows_the_vpn_when_the_connecting_step_does_not_run(self):
+        from modules import media, onboarding
+
+        config = {'data_mount': '/ssd', 'media': {'services': ['prowlarr', 'qbittorrent']}}
+        ctx = mock.Mock(config=config, apply=True)
+        # The media step failed on another app: the connecting step is blocked.
+        quiet = [
+            'checked_host',
+            'files_root',
+            'refuse_linked_folders',
+            'library_folders',
+            'app_folders',
+            'media_network',
+            'stop_unselected',
+        ]
+        with contextlib.ExitStack() as stack:
+            for name in quiet:
+                stack.enter_context(mock.patch.object(media, name, return_value=mock.MagicMock()))
+            stack.enter_context(mock.patch.object(media, 'prepared_manifests', return_value=({}, {})))
+            stack.enter_context(mock.patch.object(media, 'checked_ids', return_value=(1000, 1000, 'UTC', '')))
+            stack.enter_context(mock.patch.object(media, 'chosen_services', return_value=['prowlarr', 'qbittorrent']))
+            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value=['sonarr: port in use']))
+            stack.enter_context(mock.patch.object(media.custom_indexers, 'install', return_value=[]))
+            stack.enter_context(mock.patch.object(media.os, 'geteuid', return_value=0))
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
+            stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
+            proxy = stack.enter_context(mock.patch.object(download_vpn, 'prowlarr_proxy', return_value='said'))
+            report = stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            proxy.assert_called_once_with(config, False, ctx.log)
+            report.assert_called_once_with(config, False, 'said')
+            # qBittorrent not set up again with the VPN as it was: it still runs behind it.
+            stack.enter_context(
+                mock.patch.object(media, 'deploy_manifests', return_value=['qbittorrent: pull refused'])
+            )
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
+            stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
+            proxy.reset_mock()
+            report.reset_mock()
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            proxy.assert_called_once_with(config, True, ctx.log)
+            report.assert_called_once_with(config, True, 'said')
+            # Logins not verified yet: the connecting step returns early.
+            stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
+            stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
+            stack.enter_context(mock.patch.object(onboarding, 'apps_to_connect', return_value=True))
+            stack.enter_context(mock.patch.object(onboarding, 'logins_not_verified', return_value=True))
+            through = stack.enter_context(mock.patch.object(onboarding, 'prowlarr_through_vpn'))
+            self.assertEqual(onboarding.run(ctx)['status'], 'needs_setup')
+            through.assert_called_once_with(ctx)
 
 
 class ReportTests(unittest.TestCase):
@@ -597,12 +662,42 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(old.exists())
         with (
             locked,
-            mock.patch.object(media, 'redeploy'),
+            mock.patch.object(media, 'redeploy') as redeploy,
             mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
         ):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 0)
+        # The clean-up is no second press: qBittorrent is set up once.
+        redeploy.assert_called_once()
         self.assertFalse(old.exists())
         self.assertTrue((files / download_vpn.KINDS['wireguard']).exists())
+
+    def test_a_file_of_the_other_kind_given_while_one_is_set_up_is_set_up_next(self):
+        files = download_vpn.folder(self.folder)
+        download_vpn.choose(self.folder, True)
+        newer = files / download_vpn.KINDS['openvpn']
+        # The OpenVPN login kept from before: given again without it, the file uses it.
+        login = [files / download_vpn.FACTS[key] for key in ('user', 'password')]
+        for path in login:
+            path.write_text('kept\n')
+            os.utime(path, (1, 1))
+        asked = []
+
+        def redeploy(step, app, vpn):
+            asked.append(vpn)
+            if len(asked) == 1:
+                time.sleep(0.01)
+                newer.write_text('client\n')  # given on the dashboard meanwhile
+
+        with (
+            mock.patch.object(media, 'redeploy', side_effect=redeploy),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
+        ):
+            download_vpn.apply(self.config, lambda line: None)
+        self.assertEqual(asked, ['wireguard', 'openvpn'])
+        self.assertTrue(newer.exists())
+        self.assertTrue(all(path.exists() for path in login))
+        self.assertFalse((files / download_vpn.KINDS['wireguard']).exists())
 
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY

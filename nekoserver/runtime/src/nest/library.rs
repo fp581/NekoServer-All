@@ -1097,7 +1097,16 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
         }
     }
     let before = member["libraries"].clone();
-    if let Some(jellyfin) = member["jellyfin"].as_str().map(str::to_string) {
+    // An app taken out of this server keeps the member's old login in the record: it is
+    // left alone, as Seerr is below.
+    let login = |app: &str| {
+        member[app]
+            .as_str()
+            .map(str::to_string)
+            .filter(|_| apps.has(app))
+    };
+    let (jellyfin, navidrome) = (login("jellyfin"), login("navidrome"));
+    if let Some(jellyfin) = jellyfin {
         let user = apps.jellyfin("GET", &format!("/Users/{jellyfin}"), None)?;
         let policy = family_policy(&user["Policy"], &id, chosen);
         apps.jellyfin("POST", &format!("/Users/{jellyfin}/Policy"), Some(&policy))?;
@@ -1109,7 +1118,7 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
     } else {
         chosen.record(member);
     }
-    if let Some(navidrome) = member["navidrome"].as_str().map(str::to_string) {
+    if let Some(navidrome) = navidrome {
         if let Err(e) = navidrome_libraries(apps, &navidrome, &chosen.ids("navidrome")) {
             // Jellyfin's part is changed, Navidrome's is as it was: the record says so.
             let mut libraries: Vec<Value> = words_or_rows(&member["libraries"])
@@ -1127,7 +1136,8 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
             )));
         }
     }
-    if let (Some(seerr), Some(key)) = (member["seerr"].as_u64(), apps.seerr_key()) {
+    let key = apps.seerr_key().filter(|_| apps.has("seerr"));
+    if let (Some(seerr), Some(key)) = (member["seerr"].as_u64(), key) {
         save_seerr_limits(apps, &key, seerr, &name, chosen)?;
     }
     match clean_stale(apps, member) {
@@ -1363,7 +1373,7 @@ fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> V
         }
     }
     if let Some(id) = member["seerr"].as_u64() {
-        match apps.seerr_key() {
+        match apps.seerr_key().filter(|_| !gone_from(cfg, "seerr")) {
             // Seerr is not set up here any more: its users went with it.
             None => member["seerr"] = Value::Null,
             Some(key) => match gone(apps.seerr(&key, "DELETE", &format!("/user/{id}"), None)) {
@@ -1741,13 +1751,48 @@ mod tests {
     }
 
     #[test]
+    fn a_member_with_requests_is_removed_and_changed_once_seerr_is_not_set_up_any_more() {
+        // Seerr's settings stay on the SSD after it is taken out of the media apps.
+        let data = std::env::temp_dir().join(format!("neko-library-seerr-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("appdata/seerr")).unwrap();
+        std::fs::write(
+            data.join("appdata/seerr/settings.json"),
+            r#"{"main": {"apiKey": "k"}}"#,
+        )
+        .unwrap();
+        let apps = Apps { data, ..silent() };
+        let mut member = hiding();
+        member["jellyfin"] = Value::Null;
+        member["navidrome"] = Value::Null;
+        let mut chosen = Chosen::from_request(&asked(), &choices(), false).unwrap();
+        chosen.libraries.clear();
+        assert!(change_member(&apps, &chosen, &json!({}), &mut member).is_ok());
+        let cfg = json!({"media": {"services": ["sonarr"]}});
+        let left = remove_member(&apps, &json!({}), &cfg, &mut member);
+        let _ = std::fs::remove_dir_all(&apps.data);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(member["seerr"], Value::Null);
+    }
+
+    #[test]
     fn a_change_that_could_not_set_the_policy_changes_nothing() {
         let mut member = hiding();
         let mut request = asked();
         request["way"] = json!("all");
         let chosen = Chosen::from_request(&request, &choices(), false).unwrap();
-        assert!(change_member(&silent(), &chosen, &json!({}), &mut member).is_err());
+        let apps = Apps {
+            passes: Pass::list(
+                &json!([{"app": "jellyfin", "port": 8096, "target": "jellyfin:8096"}]),
+            ),
+            ..silent()
+        };
+        assert!(change_member(&apps, &chosen, &json!({}), &mut member).is_err());
         assert_eq!(member, hiding());
+        // Jellyfin and Navidrome taken out of this server: the change is saved all the same.
+        let mut chosen = Chosen::from_request(&request, &choices(), false).unwrap();
+        chosen.libraries.clear();
+        assert!(change_member(&silent(), &chosen, &json!({}), &mut member).is_ok());
+        assert_eq!(member["way"], "all");
     }
 
     #[test]

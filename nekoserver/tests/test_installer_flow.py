@@ -171,6 +171,18 @@ class InstallerFlowTests(unittest.TestCase):
             installer.tried_step('photos', modules, mock.Mock(), {}, state, log, True)
         self.assertEqual(json.loads(state.read_text())['photos'], {'status': 'failed', 'reason': 'the drive is busy'})
 
+    def test_a_run_ended_by_an_unfinished_update_records_the_step_as_failed(self):
+        def ended(ctx):
+            raise SystemExit('A monthly update did not finish')
+
+        modules = {'photos': {'object': mock.Mock(run=ended)}}
+        self.state.mkdir(parents=True)
+        state = self.state / 'state.json'
+        with self.assertRaises(SystemExit):
+            installer.tried_step('photos', modules, mock.Mock(), {}, state, mock.Mock(), True)
+        expected = {'status': 'failed', 'reason': 'A monthly update did not finish'}
+        self.assertEqual(json.loads(state.read_text())['photos'], expected)
+
     def test_a_closed_terminal_stops_setup_as_ctrl_c_does(self):
         """A closed terminal or dropped SSH connection (SIGHUP), and a `kill` or the PC shutting
         down (SIGTERM), still run what a step tidies in a finally block (such as unmounting a
@@ -709,7 +721,7 @@ class SteamLeftOpenTests(unittest.TestCase):
 
     def test_the_runtime_leaves_steam_out_instead_of_failing(self):
         source = (ROOT / 'runtime/src/host_snapshot.rs').read_text()
-        self.assertIn('copied_now(all, steam_open(cfg)?)', source)
+        self.assertIn('copied_now(all, steam_out.is_some())', source)
         self.assertNotIn('fn idle(', source)
 
 

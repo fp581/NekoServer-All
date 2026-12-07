@@ -151,7 +151,9 @@ impl Nest {
             &json!({"name": "Amy", "quota_gb": quota_gb, "household": "Gran"}),
         )
         .unwrap();
-        let slot = host::create(&host, &request).unwrap();
+        // No nest machine runs here: it reads as one not signed in yet, so the invite names
+        // this server's own Tailscale address, as for a slot paired before the nest machine.
+        let slot = host::create(&host, &request, &json!({"state": "sign_in"})).unwrap();
         let text = host::take_invite(&host, &slot).expect("an invite for the new slot");
         assert!(
             host::take_invite(&host, &slot).is_none(),
@@ -408,7 +410,7 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
 
     // Fill the slot, as a family's many earlier backups would, leaving about 30 MB.
     let mount = host::mount_of(&nest.host, &nest.slot);
-    let (_, free) = host::room(&mount).unwrap();
+    let (_, free) = crate::common::room(&mount).unwrap();
     let filler = mount.join("filler");
     let status = Command::new("fallocate")
         .args([
@@ -457,7 +459,7 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
         "never smaller or the same"
     );
     host::grow(&nest.host, &nest.slot, 2).unwrap();
-    let (total, _) = host::room(&mount).unwrap();
+    let (total, _) = crate::common::room(&mount).unwrap();
     assert!(total > 1_500_000_000, "the filesystem grew: {total}");
     assert_eq!(host::slots(&nest.host)[0]["quota_gb"], 2);
     client::backup_now(&nest.family).unwrap();

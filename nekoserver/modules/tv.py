@@ -543,7 +543,13 @@ def run(ctx):
         + str(root / REPORT)
     )
     if any(row['status'] == 'needs_setup' for row in results):
-        return {'status': 'needs_setup', 'reason': 'TV software installed; unfinished desktop/hardware handoffs remain'}
+        return {
+            'status': 'needs_setup',
+            # The server's side is done: the tests are for the person, when they like (installer.outcome).
+            'later': True,
+            'reason': 'Steam on your TV is installed. Its tests (Steam sign-in, the controller, picture and sound) '
+            'are confirmed by running  sudo bash install.sh  in a terminal on the server',
+        }
     return {
         'status': 'configured',
         'reason': 'Steam on your TV is set up and its tests were confirmed by you; see tv-setup.json',

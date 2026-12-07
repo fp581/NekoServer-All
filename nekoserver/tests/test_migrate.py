@@ -878,7 +878,7 @@ class MoveTests(unittest.TestCase):
         found = {'filesystems': [{'target': str(drive), 'children': [{'target': str(drive / 'own')}]}]}
         with (
             mock.patch.object(migrate, 'run', return_value=mock.Mock(stdout=json.dumps(found))),
-            mock.patch.dict(migrate.NEST, {'mounts': str(slots)}),
+            mock.patch.dict(migrate.SHARED['nest'], {'mounts': str(slots)}),
             mock.patch.object(migrate.os.path, 'ismount', lambda path: Path(path).name == 'a1'),
         ):
             self.assertEqual(migrate.mounted_inside(drive), [str(drive / 'own'), str(slots / 'a1')])

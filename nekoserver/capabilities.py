@@ -374,7 +374,7 @@ def preflight(rows=None, out=sys.stderr, root=None, units=None, journal=None):
     if newer:
         print(
             f'This folder has NekoServer {VERSION}, and this server already runs {newer} (upgraded from the '
-            'dashboard). Run  git pull  here first, then  sudo bash install.sh  again.',
+            f'dashboard). Run  git fetch --tags && git checkout v{newer}  here first, then  sudo bash install.sh  again.',
             file=out,
         )
     return 1 if problems or newer else 0

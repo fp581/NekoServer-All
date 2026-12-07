@@ -115,6 +115,7 @@ const DETAILED = new Set([
   'nestReach',
   'nestShare',
   'nestLast',
+  'nestSlot',
   'nestVisible',
   'nestMachine',
   'nestBrowse',
@@ -129,7 +130,10 @@ const DETAILED = new Set([
   'addRetry',
   'streamingKeyCard',
   'lightsInTurn',
-  'nestTwoAsks'
+  'nestTwoAsks',
+  'nestRestorePick',
+  'nestTypedSave',
+  'libraryMarkMany'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -151,6 +155,7 @@ const ASK_PAGE = [
   'nestReachHelp',
   'nestShareHelp',
   'nestLastBackup',
+  'nestSlotCard',
   'nestBusy',
   'nestPairCard',
   'nestVisibleHelp',
@@ -174,8 +179,15 @@ const ASK_PAGE = [
   // All the lights at once (lightsInTurn below).
   'cooling',
   'allOff',
-  // Back up now on two nests (nestTwoAsks below).
-  'askFor'
+  // Back up now on two nests, and Save for two family members (nestTwoAsks below).
+  'askFor',
+  'nestAsk',
+  // Many titles shared at once (libraryMarkMany below).
+  'libraryMark',
+  // A nest's Restore card (nestRestorePick below).
+  'nestRestoreCard',
+  // The Family Nest page drawn while someone types (nestTypedSave below).
+  'renderNest'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -742,6 +754,12 @@ SPECIAL.nestLast = ({ host, slot }) => {
   return app.nestLastBackup(host, slot).map(shown);
 };
 
+// A slot's whole card: { host, slot } as the page gets them.
+SPECIAL.nestSlot = ({ host, slot }) => {
+  keptPage();
+  return shown(app.nestSlotCard(host, slot));
+};
+
 // The backing-up card's "What <name> can see": the nest as the page gets it.
 SPECIAL.nestVisible = nest => {
   keptPage();
@@ -827,17 +845,70 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
   return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
 };
 
+/* "Share all shown" for `count` titles, the request numbered `refuseAt` refused: how many
+   titles each request carried, and how often the picker was read again. */
+SPECIAL.libraryMarkMany = async ({ count, refuseAt }) => {
+  let marks = 0;
+  const sent = server((path, body) => {
+    if (!path.endsWith('nest-library-mark')) return { ok: true, library: {} };
+    marks += 1;
+    return marks === refuseAt ? { ok: false, error: 'E21' } : { ok: true, changed: body.items.length };
+  });
+  let read = 0;
+  const ids = Array.from({ length: count }, (_, i) => 'title' + i);
+  await app.libraryMark('amy', ids, true, () => {
+    read += 1;
+  });
+  await settle();
+  const carried = sent.filter(([path]) => path.endsWith('nest-library-mark')).map(([, body]) => body.items.length);
+  return { carried, read };
+};
+
 /* Back up now pressed on two nests, and twice on the first, while no answer has come:
    the nests the requests were sent for. */
 SPECIAL.nestTwoAsks = async () => {
   const sent = [];
   globalThis.fetch = async (path, options) => {
-    sent.push(JSON.parse(options.body).nest);
+    const body = JSON.parse(options.body);
+    sent.push(body.nest ?? body.member);
     return { json: async () => ({ ok: false, error: 'E47', message: 'Not now.' }) };
   };
   // Each press is taken (or dropped) before any answer can come.
   await Promise.all(['grandma', 'grandma', 'uncle'].map(id => app.askFor({ id }, 'nest-backup')));
+  await Promise.all(['amy', 'amy', 'ben'].map(member => app.nestAsk('nest-library-change', { member })));
   return sent;
+};
+
+/* A restore point chosen on the first nest's Restore card, then both cards drawn again:
+   the point each one shows. */
+SPECIAL.nestRestorePick = ({ first, second, choose }) => {
+  keptPage();
+  const pickOf = c => find(app.nestRestoreCard(c), n => n.tag === 'select');
+  const pick = pickOf(first);
+  pick.value = choose;
+  pick.clicked();
+  return [pickOf(first).value, pickOf(second).value];
+};
+
+/* Someone types in a box of the Family Nest page while the page has news, then presses
+   Save with the mouse: whether the page was drawn again when the box was left (at
+   mouse-down, before the click), and after the pointer was let go. */
+SPECIAL.nestTypedSave = async () => {
+  const byId = keptPage();
+  const box = Object.assign(document.createElement('input'), { tagName: 'INPUT' });
+  const ups = [];
+  byId('nest-page').contains = () => true;
+  Object.assign(document, { activeElement: box, addEventListener: (type, run) => ups.push([type, run]) });
+  app.state.status = { nest: { enabled: true } };
+  Object.assign(app.NEST, { asked: true, answer: null, refused: 'Locked.', drawn: '' });
+  app.renderNest();
+  document.activeElement = document.body;
+  box.clicked(); // the box is left: mouse-down on Save
+  await settle();
+  const atBlur = app.NEST.drawn !== '';
+  for (const [type, run] of ups) if (type === 'pointerup') run();
+  await settle();
+  return [atBlur, app.NEST.drawn !== ''];
 };
 
 /* All off with three lights: the most requests at work at once, and the lights sent. */

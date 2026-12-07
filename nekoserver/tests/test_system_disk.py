@@ -220,5 +220,127 @@ class RoomTests(unittest.TestCase):
             )
 
 
+SNAPPER_ROOT = 'SUBVOLUME="/"\nFSTYPE="btrfs"\nTIMELINE_CREATE="no"\nNUMBER_LIMIT="50"\n'
+
+
+class SnapshotTests(unittest.TestCase):
+    """1.0.1, a real PC (CachyOS: Linux on Btrfs, snapper taking a snapshot of "/" around
+    every package update). A role kept on the disk Linux runs from is a folder of the tree
+    those snapshots hold: deleted files go on taking room, and going back to a snapshot
+    takes the apps back with Linux. The drive list says so before that disk is chosen."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def found(self, fstype='btrfs', with_linux=True):
+        with (
+            mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', fstype)),
+            mock.patch.object(storage, 'kept_with_linux', return_value=with_linux),
+        ):
+            return storage.system_snapshots(self.root)
+
+    def test_snapper_with_a_configuration_for_the_root_is_found(self):
+        self.assertEqual(self.found(), [])  # no snapshot tool on this PC
+        self.write(storage.SNAPPER_CONFIGS + '/home', 'SUBVOLUME="/home"\nFSTYPE="btrfs"\n')
+        self.assertEqual(self.found(), [])  # snapshots of /home hold nothing of NekoServer
+        self.write(storage.SNAPPER_CONFIGS + '/root', SNAPPER_ROOT)
+        self.assertEqual(self.found(), ['snapper'])
+        for line in ("SUBVOLUME='/'", 'SUBVOLUME=/', '  SUBVOLUME = "/"  '):
+            with self.subTest(line=line):
+                self.write(storage.SNAPPER_CONFIGS + '/root', '# snapper\n' + line + '\nFSTYPE="btrfs"\n')
+                self.assertEqual(self.found(), ['snapper'])
+        for line in ('#SUBVOLUME="/"', 'SUBVOLUME="/srv"', 'SUBVOLUME="/\''):
+            with self.subTest(line=line):
+                self.write(storage.SNAPPER_CONFIGS + '/root', line + '\n')
+                self.assertEqual(self.found(), [])
+
+    def test_timeshift_counts_in_its_btrfs_mode_only(self):
+        self.write(storage.TIMESHIFT_SETTINGS, '{"backup_device_uuid": "abcd", "btrfs_mode": "false"}')
+        self.assertEqual(self.found(), [])  # its rsync mode copies files, to another place
+        self.write(storage.TIMESHIFT_SETTINGS, '{"backup_device_uuid": "abcd", "btrfs_mode": "true"}')
+        self.assertEqual(self.found(), ['Timeshift'])
+        self.write(storage.SNAPPER_CONFIGS + '/root', SNAPPER_ROOT)
+        self.assertEqual(self.found(), ['snapper', 'Timeshift'])
+        for text in ('', 'not json', '[]', '{"btrfs_mode": null}'):
+            with self.subTest(text=text):
+                self.write(storage.TIMESHIFT_SETTINGS, text)
+                self.assertEqual(self.found(), ['snapper'])  # a file that says nothing: not there
+
+    def test_nothing_is_said_off_btrfs_or_with_the_folder_in_a_subvolume_of_its_own(self):
+        self.write(storage.SNAPPER_CONFIGS + '/root', SNAPPER_ROOT)
+        self.assertEqual(self.found('ext4'), [])
+        # openSUSE keeps /var outside its snapshots; so does a folder made as a subvolume.
+        self.assertEqual(self.found(with_linux=False), [])
+        with mock.patch.object(storage, 'system_filesystem', side_effect=RuntimeError('findmnt / gave no UUID')):
+            self.assertEqual(storage.system_snapshots(self.root), [])
+        with (
+            mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'btrfs')),
+            mock.patch.object(storage, 'kept_with_linux', side_effect=OSError('gone')),
+        ):
+            self.assertEqual(storage.system_snapshots(self.root), [])
+
+    def test_the_folder_counts_by_where_it_is_or_will_be_made(self):
+        # Not made yet: the nearest folder above it says which tree it will be in.
+        (self.root / 'var').mkdir()
+        self.assertTrue(storage.kept_with_linux(self.root))
+        real = Path.stat
+
+        def stat(path, **more):
+            found = real(path, **more)
+            if Path(path) == self.root / 'var/lib/nekoserver':
+                return mock.Mock(st_dev=found.st_dev + 1)  # a subvolume: a device number of its own
+            return found
+
+        (self.root / 'var/lib/nekoserver').mkdir(parents=True)
+        with mock.patch.object(Path, 'stat', stat):
+            self.assertFalse(storage.kept_with_linux(self.root))
+        self.assertTrue(storage.kept_with_linux(self.root))
+        self.assertEqual(Path(storage.SYSTEM_HOME), Path(APPS).parent)
+        self.assertEqual(Path(storage.SYSTEM_HOME), Path(MEDIA).parent)
+
+    def test_the_list_says_the_snapshots_with_the_disk_before_it_is_chosen(self):
+        with mock.patch.object(storage, 'system_snapshots', return_value=[]):
+            self.assertEqual(drive_table.system_caution(), drive_table.SYSTEM_DISK)
+        with mock.patch.object(storage, 'system_snapshots', return_value=['snapper']):
+            said = drive_table.system_caution()
+        self.assertTrue(
+            said.startswith(drive_table.SYSTEM_DISK + ' This PC also keeps snapshots of that disk (snapper)')
+        )
+        self.assertIn('files deleted later go on taking room until the snapshots holding them are removed', said)
+        self.assertIn('going back to a snapshot takes the apps and their files back to that day as well', said)
+        with mock.patch.object(storage, 'system_snapshots', return_value=['snapper', 'Timeshift']):
+            self.assertIn('(snapper and Timeshift)', drive_table.system_caution())
+
+    def test_the_window_and_the_terminal_say_it_for_the_disk_linux_runs_from_only(self):
+        system = {'system': True, 'number': 1, 'name': 'sda', 'uuid': '', 'device': None, 'backup': None}
+        system.update(size='119.2G', size_note='', type='SSD', model='HFS128G', label='', fstype='', mountpoint=None)
+        system.update(disks=['sda'], full=None, files=None, problem='', export='', twin='', on_disks={})
+        other = {**system, 'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'hdd-0001', 'fstype': 'ext4'}
+        other.update(disks=['sdb'], device={'name': 'sdb1', 'uuid': 'hdd-0001', 'fstype': 'ext4'})
+        lines = []
+        with (
+            mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'btrfs')),
+            mock.patch.object(storage, 'system_free_gb', return_value=300),
+            mock.patch.object(storage, 'system_snapshots', return_value=['snapper']),
+            mock.patch.object(drive_table, 'verdict', side_effect=lambda row, key, config: ''),
+        ):
+            cards = drive_table.for_window([system, other], 'data_ssd', dict(MOUNTS))
+            usb = drive_table.for_window([system, other], 'usb', dict(MOUNTS))
+            drive_table.say_taken(system, 'data_ssd', dict(MOUNTS), lines.append)
+            taken = len(lines)
+            drive_table.say_taken(other, 'data_ssd', dict(MOUNTS), lines.append)
+        self.assertIn('keeps snapshots of that disk (snapper)', cards[0]['caution'])
+        self.assertEqual((cards[1]['caution'], usb[0]['caution']), ('', ''))
+        self.assertEqual(sum('keeps snapshots of that disk (snapper)' in line for line in lines[:taken]), 1)
+        self.assertFalse(any('snapshots' in line for line in lines[taken:]))
+
+
 if __name__ == '__main__':
     unittest.main()

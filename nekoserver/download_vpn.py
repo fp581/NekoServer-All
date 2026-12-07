@@ -39,6 +39,7 @@ from neko_common import (
     app_port,
     atomic_json,
     checked_settings,
+    json_object,
     default_settings,
     local_opener,
     media_group,
@@ -299,6 +300,9 @@ def prowlarr_proxy(config, on, log=print, opener=None):
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+        # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
+        if not on and kept(config['data_mount']) is None:
+            return ''
         return 'Prowlarr could not be changed now; setup tries again when it next runs' + (
             '' if on else '. Until then its searches fail: they still go to the VPN, which is off'
         )
@@ -323,11 +327,7 @@ def deployed(data):
     # proved to lie on the SSD with every link followed.
     if not path.startswith(root + os.sep):
         return False
-    try:
-        value = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    return isinstance(value, dict) and value.get('on') is True
+    return json_object(path).get('on') is True
 
 
 def report(config, on, message='', asked_at=None):
@@ -398,7 +398,9 @@ def apply(config, log=print):
     for _ in range(ROUNDS):
         seen = asked(data)
         code = apply_once(config, log)
-        if asked(data) == seen:
+        # A file gone now is the round's own clean-up of the other kind's file: the
+        # dashboard only writes files, so only a file written since is a new press.
+        if all(now == before or now[1] is None for now, before in zip(asked(data), seen)):
             return code
         log('Downloads through a VPN: changed again on the dashboard while it was being set up; setting it up again')
     return code
@@ -417,9 +419,9 @@ def apply_once(config, log):
     if 'qbittorrent' not in media_services(config):
         report(config, False, 'qBittorrent is not one of the apps on this server.', asked_at)
         return 0
-    vpn = kept(data) if wanted(config, data) else None
     try:
         with lock(config, patient=True, limit=LOCK_WAIT_SECONDS):
+            vpn = kept(data) if wanted(config, data) else None  # as it stands once the wait is over
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
@@ -435,10 +437,14 @@ def apply_once(config, log):
                 return 1
             if vpn:
                 # Set up with the new file: the other kind's, and the OpenVPN login once
-                # WireGuard is used, are bound no more.
-                login = [FACTS['user'], FACTS['password']] if vpn == 'wireguard' else []
+                # WireGuard is used, are bound no more. One kept on the dashboard after
+                # that file is the next change (apply sets it up): it stays, with its login.
+                used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
+                login = [FACTS['user'], FACTS['password']] if kept(data) == vpn == 'wireguard' else []
                 for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
-                    (folder(data) / name).unlink(missing_ok=True)
+                    path = folder(data) / name
+                    if path.is_file() and path.stat().st_mtime_ns <= used:
+                        path.unlink()
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
         said = (
             f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '

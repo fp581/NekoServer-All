@@ -37,13 +37,13 @@ import explanations
 from neko_common import (
     APP_GROUPS,
     FINDING,
-    LOCK_WAIT,
     OPERATION_LOCK,
     SETUP_LOCK,
     SHARED,
     atomic_json,
     checked_settings,
     ensure_directory,
+    find_program,
     hold_operation,
     immich_wanted,
     read_settings,
@@ -56,10 +56,6 @@ ITEMS = tuple(FACTS['items'])
 CHOICES = FACTS['choices']
 FORMAT = FACTS['format']
 UNIT = FACTS['unit']
-# How long setup waits for the backups' lock, as for an upgrade (upgrade.SETUP_LOCK_WAIT).
-LOCK_SECONDS = 600
-# The longest an add may take: setup's own longest run, as for an upgrade.
-LONGEST = 6 * 3600
 # Why an add can't start while another one holds the operation lock.
 BUSY_OPERATION = 'Another app is being added, or a drive move (migrate.py) or an upgrade is at work'
 
@@ -113,19 +109,24 @@ def switched_on(config, extra):
     return explanations.extra_state(config, extra, server=True) is True
 
 
-def choice_of(extra):
+def choice_of(extra, now, config):
     """The tick shown before Add, as {label, hint, default}, or None: for Movies and shows
-    and for Music, their "Also find and download new ones"; for Steam, Big Picture."""
+    and for Music, their "Also find and download new ones"; for Steam, Big Picture. For a
+    part switched on already (`now`), the default is its saved tick, so a Try again never
+    switches on what the person turned off."""
     which = CHOICES.get(extra['id'])
+    on = now[extra['id']]
     if which == 'downloads':
         finding = explanations.FINDING_SWITCH[extra['key']]
-        return {'label': finding['title'], 'hint': finding['explanation'], 'default': finding['on_default']}
+        default = now[finding['id']] if on else finding['on_default']
+        return {'label': finding['title'], 'hint': finding['explanation'], 'default': default}
     if which == 'big_picture':
         import questions
 
         asked = questions.Q['tv_big_picture']
         # The terminal's default: Enter alone means yes.
-        return {'label': asked['title'].rstrip('?'), 'hint': asked['hint'], 'default': True}
+        default = config.get('tv', {}).get('big_picture') is True if on else True
+        return {'label': asked['title'].rstrip('?'), 'hint': asked['hint'], 'default': default}
     return None
 
 
@@ -162,7 +163,7 @@ def catalogue(config, not_here=None):
                 'why': extra.get('dashboard_why'),
                 'needs': None if offered else needs_said(extra),
                 'not_here': (not_here or {}).get(extra['id']),
-                'choice': choice_of(extra),
+                'choice': choice_of(extra, now, config),
                 'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
             }
         )
@@ -175,15 +176,32 @@ REMOVE = (
 )
 
 
-def not_here_reasons(tv_reason=None):
+def not_here_reasons(config, tv_reason=None):
     """{id: why it can't be on this PC} for the parts that depend on the PC: Steam on your
-    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way)."""
-    reason = tv_reason() if tv_reason else tv_not_here()
-    return {'tv': reason} if reason else {}
+    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way),
+    and Family Nest on Arch needs restic already installed."""
+    reasons = {'tv': tv_reason() if tv_reason else tv_not_here(config), 'family_nest': nest_not_here()}
+    return {item: reason for item, reason in reasons.items() if reason}
 
 
-def tv_not_here():
-    """Why Steam on your TV can't be set up on this PC, or None."""
+def nest_not_here():
+    """Why Family Nest can't be added on this PC, or None. Its step installs restic, and an
+    add on Arch can't install a new package (host.Arch refuses without a full update)."""
+    import host
+
+    try:
+        family = host.current()
+    except (host.Unsupported, OSError, RuntimeError):
+        return None
+    if family.name == 'arch' and not find_program('restic'):
+        # Only Family Nest's own step installs restic, so it is switched on in that setup run.
+        return f'restic is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Family Nest on.'
+    return None
+
+
+def tv_not_here(config):
+    """Why Steam on your TV can't be set up on this PC, or None. A Flatpak Steam counts as
+    Steam: the TV step uses it."""
     import host
     from modules import tv
 
@@ -194,6 +212,15 @@ def tv_not_here():
     reason = tv.unavailable_reason(family)
     if reason:
         return reason
+    if family.name == 'arch' and not tv.find_program('steam'):
+        try:
+            flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
+        except (OSError, RuntimeError):
+            flatpak = None
+        if not flatpak:
+            return (
+                f'Steam is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Steam on your TV on.'
+            )
     return None if tv.has_desktop() else tv.NO_DESKTOP
 
 
@@ -313,16 +340,15 @@ def write_report(config, row):
     upgrade.keep_report(report_path(config), row)
 
 
-def add_at_work(config):
-    """The add's report is that of an add still at work (another request's, holding the
-    lock): a refused request never replaces it."""
+def last_report(config):
+    """The add's report as it is now ({} when there is none)."""
     import json
 
     try:
         report = json.loads(safe_path(report_path(config)).read_text())
     except (OSError, ValueError, RuntimeError):
-        return False
-    return isinstance(report, dict) and report.get('status') == 'running'
+        return {}
+    return report if isinstance(report, dict) else {}
 
 
 def busy(config):
@@ -344,36 +370,14 @@ def fresh_log(config):
 
 
 def run_setup(project, settings, account, log_file, profile, run=subprocess.run):
-    """This release's setup for `profile`, with the saved settings, without questions (its
-    input is empty) and without updating the system, as an upgrade runs it. Its exit code.
+    """This release's setup for `profile`, with the saved settings, without questions and
+    without updating the system, as an upgrade runs it (upgrade.launch_setup). Its exit code.
     Setup writes each line to the log at once (PYTHONUNBUFFERED), so the page shows where
     it is, and the last lines reach the log even when the add is cut off."""
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(LOCK_SECONDS), 'PYTHONUNBUFFERED': '1'}
-    if account:
-        env['SUDO_USER'] = account
-    with open(log_file, 'ab') as log:
-        return run(
-            ['bash', str(Path(project) / 'install.sh'), '--profile', profile, '--apply', '--config', str(settings)],
-            cwd=project,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            env=env,
-            timeout=LONGEST,
-            check=False,
-        ).returncode
-
-
-def step_states(config):
-    """Each step's record from setup's state on the app SSD: {step: record}."""
-    import json
     import upgrade
 
-    try:
-        states = json.loads((upgrade.ssd(config) / 'installer/state/state.json').read_text())
-    except (OSError, ValueError, RuntimeError):
-        return {}
-    return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
+    arguments = ['--profile', profile, '--apply', '--config', str(settings)]
+    return upgrade.launch_setup(project, arguments, account, log_file, run, {'PYTHONUNBUFFERED': '1'})
 
 
 def connecting(item):
@@ -395,7 +399,9 @@ def outcome(item, plan, states, config, ran, before=None):
     (each said with its reason, and the way the dashboard or Tailscale gives it); "fail":
     one failed, or setup never got to the steps (`ran` is then what it said instead of
     True). A connecting step that waited `before` the add as it waits now (the phone's
-    setup, say) is not the add's doing and is left out."""
+    setup, say) and logins left for the same other apps before it are not the add's doing
+    and are left out; a step left for later (a USB drive for the photo copy, the TV's
+    tests) is said, and waits for nothing."""
     from wizard import title
 
     name = explanations.EXTRA_BY_ID[item]['title']
@@ -409,14 +415,20 @@ def outcome(item, plan, states, config, ran, before=None):
     for step in own_steps(item, plan):
         record = states.get(step, {})
         status = record.get('status')
-        # A step this PC can't have is no failure (Photos without a backup drive), except
-        # the item's own main step: Steam on your TV not available here was not added.
-        if status == 'success' or (status == 'unavailable' and step != main):
+        # A step this PC can't have is no failure, except the item's own main step: Steam on
+        # your TV not available here was not added.
+        if status == 'success' or (step != main and status == 'unavailable'):
             continue
-        if step in joining and status == before.get(step, {}).get('status'):
+        earlier = before.get(step, {})
+        same_logins = step == 'accounts' and record.get('reason') == earlier.get('reason')
+        if (step in joining or same_logins) and status == earlier.get('status'):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
+        # One left for later (Photos without a backup drive, the TV's tests) is said, and
+        # waits for nothing: no Try again does it.
+        if record.get('later') is True:
+            continue
         # A blocked step was skipped because a step it needs did not finish: nothing of
         # the item's own was set up. Only a connecting step may wait without failing.
         blocked = status == 'blocked' and step not in joining
@@ -511,10 +523,15 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         row.update(
             status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
         )
-        if held is None and add_at_work(config):
+        earlier = last_report(config)
+        if held is None and earlier.get('status') == 'running':
             # The page shows the add at work from its report: the refusal is said here only.
             out(f'{extra["title"]} was not added: {row["said"][0]}')
         else:
+            # An add that did not end well (or was cut off) stays its card's state behind the
+            # refusal, with its Try again (collect.rs last_add).
+            unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
+            row['earlier'] = earlier if unwell else earlier.get('earlier')
             write_report(config, row)
         return row
     with held:
@@ -540,12 +557,29 @@ def added(item, choice, files, config, row, out, setup):
     settings, also = files
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
+    row['steps'] = own_steps(item, plan)
+    # The item's steps as they were before its add, kept in the report: a Try again after
+    # this item's add did not end well compares with the first add's "before", because a
+    # problem that add left is not one that was there before it.
+    earlier = last_report(config)
+    earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
+    if (
+        earlier.get('item') == item
+        and earlier.get('status') in ('fail', 'needs_you', 'running')
+        and 'before' in earlier
+    ):
+        row['before'] = earlier['before']
+    else:
+        # Only the steps outcome() forgives when they are as they were: the connecting
+        # ones and the logins. The collector's last_add forgives the same ones by this.
+        records = upgrade.step_records(config)
+        kept = [s for s in row['steps'] if s in records and (s in connecting(item) or s == 'accounts')]
+        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
-    before = step_states(config)
     stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
@@ -556,7 +590,7 @@ def added(item, choice, files, config, row, out, setup):
         stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
-    status, said, links = outcome(item, plan, step_states(config), read_settings(settings), ran, before)
+    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, row['before'])
     row.update(status=status, said=stopped + said, links=links)
 
 

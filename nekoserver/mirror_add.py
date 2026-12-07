@@ -25,12 +25,14 @@ from pathlib import Path
 from neko_common import SHARED
 
 FACTS = SHARED['storage_jobs']
+# Each disk with its partitions inside it (/sys/class/block lists them side by side).
+SYS_BLOCK = '/sys/block'
 ARRAY = re.compile(r'(md)-([A-Za-z0-9_-]{1,64})|(btrfs)-([0-9a-fA-F-]{8,64})')
 # md's sync_action: only an idle (or frozen) array takes a new member; recover, resync,
 # repair, reshape, check, or a word not known yet, counts as at work (nothing offered).
 MD_QUIET = ('idle', 'frozen')
-# A partition table needs room beyond the partition itself (GPT's copy at the end).
-TABLE_ROOM = 1 << 20
+# GPT keeps a copy of its table in the last 33 sectors of a disk, after every partition.
+GPT_BACKUP = 33
 # mdadm metadata 0.90 and 1.0 keep their superblock at the end of a member, past the data.
 END_ROOM = 4 << 20
 END_METADATA = ('0.90', '1.0')
@@ -145,8 +147,11 @@ def md_need(sys_block, md, kname, offset, component):
     partition = Path(sys_block) / disk_of(kname) / kname
     start = number(partition / 'start') if partition.is_dir() else None
     if start is not None:
-        # A partition: the new drive gets one of the same size at the same place.
-        return (start + (number(partition / 'size') or 0)) * 512 + TABLE_ROOM
+        # A partition: the new drive gets one of the same size at the same place, and room
+        # for GPT's copy after it; never more than the member's own disk holds, so a disk of
+        # the same size always fits.
+        end = start + (number(partition / 'size') or 0) + GPT_BACKUP
+        return min(end, number(partition.parent / 'size') or end) * 512
     version = (line(md / 'metadata_version') or '').split(':')[-1]
     return offset * 512 + component * 1024 + (END_ROOM if version in END_METADATA else 0)
 
@@ -157,18 +162,20 @@ def btrfs_pool(run, uuid):
     rc, said = run(['btrfs', 'filesystem', 'show', '--raw', uuid])
     if rc != 0:
         return None
-    missing, present, sizes = None, None, [0]
+    missing, present = None, None
     for found in re.finditer(r'devid\s+(\d+)\s+size\s+(\d+)\s+used\s+\d+\s+path\s+(.*)', said):
         devid, size, path = int(found[1]), int(found[2]), found[3].strip()
         if 'MISSING' in path or path.startswith('<missing'):
             missing = missing or (devid, size)
         elif path.startswith('/dev/'):
             present = present or path
-            sizes.append(size)
     # Mounted degraded (as a replace needs it), btrfs-progs gives the missing device as
-    # "size 0": the new drive then needs the room of the largest device left.
-    if missing and missing[1] == 0:
-        missing = (missing[0], max(sizes))
+    # "size 0". btrfs replace refuses a new drive smaller than the lost one, so its real
+    # size is read from the pool's own record of its devices (the chunk tree).
+    if missing and missing[1] == 0 and present:
+        rc, tree = run(['btrfs', 'inspect-internal', 'dump-tree', '-t', 'chunk', present])
+        found = re.search(rf'devid {missing[0]} total_bytes (\d+)', tree) if rc == 0 else None
+        missing = (missing[0], int(found[1]) if found else 0)
     rc, mounted = run(['findmnt', '-n', '-o', 'TARGET', '--source', f'UUID={uuid}'])
     mount = mounted.splitlines()[0].strip() if rc == 0 and mounted.strip() else None
     # A replace at work still lists the missing device until it ends: ask Btrfs itself.
@@ -598,7 +605,7 @@ class Context:
         journal,
         progress,
         clear,
-        sys_block='/sys/block',
+        sys_block=SYS_BLOCK,
         dev='/dev',
         sleep=time.sleep,
         away=None,

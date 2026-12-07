@@ -2577,8 +2577,7 @@ body.tv {
     display: none;
   }
   .process-table,
-  .process-table tbody,
-  .process-table tr {
+  .process-table tbody {
     display: block;
   }
   .process-table tr {

@@ -95,12 +95,13 @@ pub const BY_ID_KINDS: [&str; 8] = [
     "mmc-",
     "ieee1394-",
 ];
-fn rank(name: &str) -> u8 {
-    match name.split('-').next().unwrap_or("") {
-        "ata" | "nvme" | "scsi" | "usb" if !name.starts_with("nvme-eui") => 0,
-        "wwn" => 1,
-        _ => 2,
-    }
+/// The order storage_jobs.py preferred() takes, so the page and the root tool name a disk
+/// alike (the page matches the two by this name); an NVMe's EUI comes last.
+fn rank(name: &str) -> usize {
+    const ORDER: [&str; 7] = ["nvme-", "ata-", "usb-", "scsi-", "mmc-", "virtio-", "wwn-"];
+    let kind = ORDER.iter().position(|p| name.starts_with(p));
+    kind.filter(|_| !name.starts_with("nvme-eui"))
+        .unwrap_or(ORDER.len())
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -224,7 +225,6 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
             "drive_words": drive.as_deref().and_then(drive_words),
             "drive": drive,
             "array": array,
-            "mounted_at": mounts.iter().find(|m| m.starts_with('/')),
             "fstype": shown.and_then(|n| text(&n["fstype"])),
             "label": shown.and_then(|n| text(&n["label"])),
             "used_bytes": sum("fsused"),
@@ -378,8 +378,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The rank decides, not the alphabet: a world-wide number before an other bus's
-    /// name, and an NVMe's model and serial before its EUI, whichever is read first.
+    /// The rank decides, not the alphabet, in storage_jobs.py's order: a USB disk's own
+    /// name before its SCSI one, a card's before its world-wide number, and an NVMe's model
+    /// and serial before its EUI, whichever is read first.
     #[test]
     fn the_rank_decides_before_the_alphabet() {
         let dir = std::env::temp_dir().join(format!("neko-by-id-rank-{}", std::process::id()));
@@ -396,12 +397,15 @@ mod tests {
             ("ata-Kingston_S4", "../../sde"),
             ("wwn-0x5000c500a3", "../../sde"),
             ("virtio-vd1", "../../vda"),
+            ("scsi-SWD_Elements_S5", "../../sdf"),
+            ("usb-WD_Elements_S5", "../../sdf"),
         ] {
             std::os::unix::fs::symlink(to, dir.join(name)).unwrap();
         }
         let ids = by_id(&dir);
         assert_eq!(ids["sdc"], "wwn-0x5000c500a1");
-        assert_eq!(ids["sdd"], "wwn-0x5000c500a2");
+        assert_eq!(ids["sdd"], "mmc-SD32G_0x1");
+        assert_eq!(ids["sdf"], "usb-WD_Elements_S5");
         assert_eq!(ids["nvme1n1"], "nvme-foo_980_S3");
         assert_eq!(
             ids["sde"], "ata-Kingston_S4",

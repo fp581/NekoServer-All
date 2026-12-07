@@ -1548,7 +1548,7 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     json!(tests)
 }
 /// The backup's timer as the dashboard shows it, and whether systemd could be asked.
-fn timer_of(unit: &str) -> (Value, bool) {
+pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
     let (code, s) = probe(
         &[
             "systemctl",
@@ -1926,7 +1926,7 @@ fn job_reason(
     if status == "fail" {
         Some(with_full_usb_advice(key, failure_reason(saved)))
     } else if undone {
-        Some(undone_reason(key, saved))
+        Some(undone_reason(saved))
     } else if status == "partial" {
         Some(partial_reason(&saved["missing"]))
     } else if never_succeeded && stale {
@@ -2086,36 +2086,18 @@ fn service_failure(unit: &str, show: &str) -> Option<String> {
         }
     ))
 }
-/// The stage of the monthly run that starts the updated apps (maintenance.rs). A failure
-/// there is rolled back: the apps get their previous version and data again, and are
-/// checked to answer. When putting them back failed too, the reason goes on with "; then: ".
-const UPDATED_APPS_STAGE: &str = "starting the updated apps";
-fn rolled_back(saved: &Value) -> bool {
-    // The monthly run says so itself ("rolled_back": true in its report); an older report
-    // without that flag is read by its stage and reason.
-    saved["status"] == "fail"
-        && (saved["rolled_back"] == true
-            || (saved["stage"] == UPDATED_APPS_STAGE
-                && !text(&saved["reason"]).contains("; then: ")))
-}
-/// An update the monthly run or the weekly app updates (and Update now) put back as it was.
+/// A weekly app update (or Update now) that was undone: its run says so itself
+/// ("rolled_back": true in its report). The monthly check installs nothing, so it never
+/// undoes an update.
 fn undone(key: &str, saved: &Value) -> bool {
-    ["maintenance", "updates"].contains(&key) && rolled_back(saved)
+    key == "updates" && saved["status"] == "fail" && saved["rolled_back"] == true
 }
 /// "The update was undone: …", in plain words, with why in short (the first sentence of
 /// the reason; the advice for engineers after it is left to the guide).
-fn undone_reason(key: &str, saved: &Value) -> String {
+fn undone_reason(saved: &Value) -> String {
     let said = text(&saved["reason"]);
     let why = said.split(". ").next().unwrap_or("").trim_end_matches('.');
-    // A failed run that was set to try again says when (the next night, a few nights).
-    let again = match saved["retry_at"].as_str() {
-        Some(when) if !when.trim().is_empty() => format!("{}.", capitalised(&whole(when, 200))),
-        _ if key == "updates" => "It is tried again next week.".to_string(),
-        _ => "It is tried again next month.".to_string(),
-    };
-    let mut out = format!(
-        "The update was undone: your apps are back on their previous version and work as before. {again}"
-    );
+    let mut out = "The update was undone: your apps are back on their previous version and work as before. It is tried again next week.".to_string();
     if !why.trim().is_empty() {
         out += &format!(" Why: {}.", capitalised(&whole(why, 200)));
     }
@@ -2525,18 +2507,12 @@ fn rehearsal_reports(folder: &Path) -> Vec<(f64, PathBuf)> {
         .filter_map(|p| modified_at(&p).map(|at| (at, p)))
         .collect()
 }
+/// The last restore test (only its time is shown, on the Backups page).
 fn recovery(cfg: &Value, data_ok: bool, media_ok: bool) -> Value {
-    let mut r = json!({"status":"needs_setup","reason":"Full restore acceptance still required","latest_rehearsal":null,"checkpoint":false});
-    let data = Path::new(text(&cfg["data_mount"]));
-    if data_ok {
-        r["checkpoint"] = json!(
-            common::json(&data.join("installer/host-checkpoint.json"), 2_000_000)["format"]
-                == "neko-host-checkpoint-v1"
-        );
-    }
+    let mut r = json!({"latest_rehearsal":null});
     let mut candidates = vec![];
     for (root, ok) in [
-        (data, data_ok),
+        (Path::new(text(&cfg["data_mount"])), data_ok),
         (Path::new(text(&cfg["media_mount"])), media_ok),
     ] {
         if ok {
@@ -2544,9 +2520,8 @@ fn recovery(cfg: &Value, data_ok: bool, media_ok: bool) -> Value {
         }
     }
     if let Some((at, p)) = candidates.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
-        let v = common::json(&p, 64000);
-        if v["status"] == "needs_setup" {
-            r["latest_rehearsal"] = json!({"at":at,"database_tables":num(&v["database_tables"],0.0,100000.0),"http_ready":v["http_ready"]==true});
+        if common::json(&p, 64000)["status"] == "needs_setup" {
+            r["latest_rehearsal"] = json!({"at":at});
         }
     }
     r
@@ -2718,9 +2693,10 @@ fn system_updates(path: &Path) -> Value {
         "count": saved["count"].as_u64(),
         "updates": if saved["updates"].is_array() { json!(updates) } else { Value::Null },
         "note": saved["note"].as_str().map(|n| chars(&common::sanitize(n), 300)),
+        // That this Linux version gets no more updates (null while it does).
+        "unsupported": saved["unsupported"].as_str().map(|n| chars(&common::sanitize(n), 300)),
         // Why it is not known which updates fix a security issue (null when it is).
         "security_note": saved["security_note"].as_str().map(|n| chars(&common::sanitize(n), 300)),
-        "restart_needed": saved["restart_needed"] == true,
         // "required", "not_required" or "unknown" (the check could not tell).
         "restart": saved["restart"]
             .as_str()
@@ -2733,13 +2709,16 @@ fn system_updates(path: &Path) -> Value {
 /// the security ones on the weekly update night and all of them on the monthly night,
 /// each unless switched off in setup; and whether this Linux updates only as a whole
 /// (Arch, openSUSE Tumbleweed), where security updates alone do not exist and the monthly
-/// night installs only after a snapshot of the system disk the boot menu can start.
+/// night installs only after a snapshot of the system disk the boot menu can start; and
+/// whether it is CentOS Stream, whose security updates cannot be told apart.
 fn system_installs(cfg: &Value, os_release: &str) -> Value {
     use crate::system_update::{family, wanted, Kind};
+    let family = family(os_release);
     json!({
         "security_weekly": wanted(cfg, Kind::Security),
         "all_monthly": wanted(cfg, Kind::All),
-        "rolling": family(os_release).is_some_and(|(_, rolling)| rolling),
+        "rolling": family.is_some_and(|(_, rolling)| rolling),
+        "centos": family.is_some_and(|(name, _)| name == "centos"),
     })
 }
 /// Major app updates the daily update check found but leaves for you to approve (its
@@ -2983,17 +2962,23 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
         })
         .collect()
 }
-/// An app's state while Docker, which runs every app, is stopped or failed.
+/// An app's state while Docker, which runs every app, is stopped, failed or not answering.
 const DOCKER_DOWN: &str = "docker_down";
-/// Docker is stopped or failed (its row of the startup list) and could not say how the
-/// apps are ("unknown"): none of them runs without it, so each is marked `docker_down`
-/// and held, and Docker's one alert names them instead of one "not checked yet" item
-/// per app.
+/// Seconds Docker may not answer before the apps count as down with it: a reading it
+/// misses now and then says nothing, a Docker that hangs (a full or failing disk) does.
+const DOCKER_SILENT: f64 = 300.0;
+/// Docker is stopped or failed (its row of the startup list), or has not answered for
+/// DOCKER_SILENT (`docker_silent_since`), and could not say how the apps are ("unknown"):
+/// none of them runs without it, so each is marked `docker_down` and held, and Docker's
+/// one alert names them instead of one "not checked yet" item per app.
 fn apps_without_docker(s: &mut Value) {
     let stopped = s["startup"].as_array().into_iter().flatten().any(|u| {
         u["unit"] == "docker.service" && ["failed", "inactive"].contains(&text(&u["active"]))
     });
-    if !stopped {
+    let silent = s["generated_at"].as_f64().unwrap_or(0.0)
+        - s["docker_silent_since"].as_f64().unwrap_or(f64::MAX)
+        >= DOCKER_SILENT;
+    if !stopped && !silent {
         return;
     }
     for a in s["applications"].as_array_mut().into_iter().flatten() {
@@ -3220,6 +3205,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     media_alerts(&mut out, s);
     vpn_alerts(&mut out, s);
     streaming_key_alerts(&mut out, s);
+    change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
     json!(out.0)
@@ -3312,6 +3298,26 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
             title,
             &format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe."),
         );
+    }
+    for machine in s["nest"]["machines"].as_array().into_iter().flatten() {
+        let (what, login) = (text(&machine["what"]), &machine["login"]);
+        let signed_out = (login["state"] == "NeedsLogin" && login["signed_in_before"] == true)
+            || signed_in_until_past(login);
+        let soon = login["days_left"]
+            .as_f64()
+            .is_some_and(|d| d <= EXPIRY_WARNING_DAYS);
+        if signed_out || soon {
+            out.add(
+                format!("nest:machine:{}", text(&machine["suffix"])),
+                if signed_out { "critical" } else { "warning" },
+                if signed_out {
+                    format!("{what}'s Tailscale machine is signed out")
+                } else {
+                    format!("{what}'s Tailscale sign-in runs out soon")
+                },
+                "Family members reach it through Tailscale, so their backups or streaming stop when its sign-in runs out. Sign it in again on the Family Nest page if it asks, then in the Tailscale admin console (Machines) choose Disable key expiry for it.",
+            );
+        }
     }
 }
 /// The alerts the dashboard shows, in the order they are raised.
@@ -3491,6 +3497,17 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 "critical",
                 format!("{} is not running", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or("It is stopped. If a drive is missing, connect it and restart the PC; otherwise the guide shows how to start it."),
+            );
+        } else if let Some(apps) = docker_apps {
+            // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
+            out.add(
+                format!("startup:{name}:failed"),
+                "critical",
+                "Docker is not answering, so the apps' state is not known".into(),
+                &apps.replace(
+                    "sudo systemctl start docker",
+                    "sudo systemctl restart docker",
+                ),
             );
         }
         if core && unit["enabled"] == false {
@@ -3912,7 +3929,7 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
         );
     }
     // Switched one way and set up the other once the change was done (download_vpn.rs
-    // reading): switched on, downloads still come from the home address.
+    // reading): switched on, qBittorrent is stopped or downloads from the home address.
     if s["download_vpn"]["not_applied"] == true {
         let on = s["download_vpn"]["wanted"] == true;
         out.add(
@@ -3925,7 +3942,7 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN, so it still downloads from your home address. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup that ran too long, say). Press Try again there once that is fixed."
+                "qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup that ran too long, say). Press Try again there once that is fixed."
             } else {
                 "qBittorrent still runs behind the VPN. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
             },
@@ -3950,6 +3967,73 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// A Drives page or Media folders change that did not end well in the last three days,
+/// a Drives page change left unfinished, or an add whose card still shows it did not end
+/// well: their pages may well be closed (they say so), so it is said where problems are
+/// looked for, and to the phone.
+fn change_alerts(out: &mut Alerts, s: &Value) {
+    let now = s["generated_at"].as_f64().unwrap_or(0.0);
+    let recent = |at: &Value| at.as_f64().is_some_and(|at| now - at < 3.0 * 86400.0);
+    let job = &s["storage_job"];
+    let r = &job["result"];
+    if job["unfinished"] == true {
+        out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page is not finished".into(),
+            "It was cut off part-way. Open the Drives page and choose Try again or Give it up. Until then app updates, upgrades and adds wait for it.");
+    } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
+        && recent(&r["finished_at"])
+    {
+        out.add(
+            STORAGE_CHANGE.into(),
+            "warning",
+            "A change on the Drives page did not end well".into(),
+            &format!(
+                "{} Open the Drives page to see what to do.",
+                text(&r["message"])
+            ),
+        );
+    }
+    let m = &s["media_change"];
+    if matches!(text(&m["state"]), "failed" | "partial") && recent(&m["at"]) {
+        out.add(
+            MEDIA_CHANGE.into(),
+            "warning",
+            "A change on the Media folders page did not end well".into(),
+            &format!(
+                "{} Open the Media folders page to see what to do.",
+                text(&m["message"])
+            ),
+        );
+    }
+    // The card of the last add that did not end well (last_add), which a refused Try
+    // again or a refused add of another part leaves as it was.
+    let add = &s["add_apps"];
+    let card = add["items"].as_array().into_iter().flatten().find(|i| {
+        i["id"] == add["last"] && matches!(text(&i["state"]), "unfinished" | "needs_you")
+    });
+    if let Some(card) = card {
+        let title = text(&card["title"]);
+        out.add(
+            ADD_CHANGE.into(),
+            "warning",
+            if card["state"] == "needs_you" {
+                format!("{title} was added and needs you")
+            } else {
+                format!("Adding {title} did not finish")
+            },
+            format!(
+                "{} Open the Add apps page to see what to do.",
+                card["reason"].as_str().unwrap_or("")
+            )
+            .trim_start(),
+        );
+    }
+}
+/// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
+/// gives them their phone labels).
+pub(crate) const STORAGE_CHANGE: &str = "drives:change";
+pub(crate) const MEDIA_CHANGE: &str = "media-folders:change";
+/// The alert of an add from the Add apps page that did not end well.
+pub(crate) const ADD_CHANGE: &str = "add-apps:add";
 /// The alert of streaming in Jellyfin without its TMDB key (notify.rs gives it its phone
 /// label).
 pub(crate) const STREAMING_KEY_NEEDED: &str = "jellyfin:streaming-key";
@@ -4102,20 +4186,31 @@ pub fn run(a: &Args) -> Result<()> {
     let _lock = common::lock(&parent.join("collector.lock"))?;
     let now = common::now();
     let data = Path::new(text(&cfg["data_mount"]));
-    let first = app_drive(
-        &cfg,
-        "data_ssd",
-        data,
-        Some(text(&cfg["storage"]["data_ssd"]["uuid"])),
-        text(&cfg["storage"]["data_ssd"]["fstype"]),
-    );
-    let previous = if first["status"] == "mounted" {
+    let ssd = || {
+        let drive = &cfg["storage"]["data_ssd"];
+        app_drive(
+            &cfg,
+            "data_ssd",
+            data,
+            Some(text(&drive["uuid"])),
+            text(&drive["fstype"]),
+        )
+    };
+    let previous = if ssd()["status"] == "mounted" {
         common::json(&internal.join("collector.json"), 2_000_000)
     } else {
         empty()
     };
     let mut cache = smart_kept(&previous["smart"], SMART_KEPT);
     let (disks, mounted, ok, media_ok) = storage(&cfg, &mut cache, now)?;
+    // A report on the app SSD, read only when the SSD is there (empty when not).
+    let ssd_report = |rel: &str, limit| {
+        if ok {
+            common::json(&data.join(rel), limit)
+        } else {
+            empty()
+        }
+    };
     let arrays = arrays_section(
         &mounted,
         &mut cache,
@@ -4131,13 +4226,17 @@ pub fn run(a: &Args) -> Result<()> {
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
     let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
-    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&if ok{common::json(&data.join("reports/acceptance/latest.json"),2_000_000)}else{empty()},&cfg,now)});
+    // Since when Docker has not answered (its apps "unknown"), kept across readings.
+    let silent = apps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|a| a["state"] == "unknown");
+    let silent_since = silent.then(|| previous["docker_silent_since"].as_f64().unwrap_or(now));
+    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
+    result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
-    result["setup"] = setup_unfinished(&if ok {
-        common::json(&data.join("reports/setup-unfinished.json"), 200_000)
-    } else {
-        empty()
-    });
+    result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
     result["containers"] = containers;
     result["container_services"] = services;
     result["gpu_telemetry"] = gpu_telemetry();
@@ -4197,24 +4296,11 @@ pub fn run(a: &Args) -> Result<()> {
     };
     // New recommended download sources an update found Prowlarr lacking, waiting for
     // "Add them" or "No thanks" (media-connect.py writes the list).
-    result["recommended_sources"] = if ok {
-        recommended_sources(&common::json(
-            &data.join("reports/recommended-sources.json"),
-            64000,
-        ))
-    } else {
-        json!([])
-    };
+    result["recommended_sources"] =
+        recommended_sources(&ssd_report("reports/recommended-sources.json", 64000));
     // Streaming in Jellyfin has no TMDB key yet (p2p_stream.py writes it): the Apps page
     // asks for it, and says why the key pasted last was not taken.
-    let (needed, why) = if ok {
-        streaming_key(&common::json(
-            &data.join("reports/streaming-needs-key.json"),
-            8000,
-        ))
-    } else {
-        (false, String::new())
-    };
+    let (needed, why) = streaming_key(&ssd_report("reports/streaming-needs-key.json", 8000));
     result["streaming_key_needed"] = json!(needed);
     result["streaming_key_why"] = json!(why);
     // Downloads through a VPN: whether it is on and up, and the address it shows outside
@@ -4245,6 +4331,20 @@ pub fn run(a: &Args) -> Result<()> {
         if let Ok(place) = crate::nest::Place::from_settings(&settings) {
             if place.host_enabled() {
                 result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+                // The nest's and the library's own Tailscale machines: their sign-in runs
+                // out like the server's, and family members then reach neither.
+                result["nest"]["machines"] =
+                    json!([crate::nest::machine::NEST, crate::nest::machine::LIBRARY]
+                        .iter()
+                        .filter_map(|m| {
+                            let said = m.tailscale(&["status", "--json"], 10)?;
+                            let login = login_state(
+                                &serde_json::from_str(&said).unwrap_or(Value::Null),
+                                now,
+                            );
+                            Some(json!({"suffix": m.suffix, "what": m.what, "login": login}))
+                        })
+                        .collect::<Vec<_>>());
             }
             if place.client_enabled() {
                 // This home's backups to each nest, so Needs attention and the phone say when
@@ -4285,28 +4385,30 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
+    // The Media folders page's last change (media_locations.py; a look keeps it as last_change).
+    let facts = &common::SHARED["media_folders"];
+    let mut media = common::json(
+        &Path::new(text(&facts["folder"])).join(text(&facts["result"])),
+        2_000_000,
+    );
+    if media["asked"]["change"] == "look" {
+        media = media["last_change"].take();
+    }
+    result["media_change"] =
+        json!({"state": media["state"], "message": media["message"], "at": media["at"]});
     mark_held(&mut result);
     result["alerts"] = alerts(&result);
     // The readings are published even when the SSD can't keep the collector's own state
     // (unplugged since the readings began, or remounted read-only after errors): a
     // failed private write must never freeze the page on an older, healthier reading.
     let mut kept = Ok(());
-    if ok {
-        let check = app_drive(
-            &cfg,
-            "data_ssd",
-            data,
-            Some(text(&cfg["storage"]["data_ssd"]["uuid"])),
-            text(&cfg["storage"]["data_ssd"]["fstype"]),
+    if ok && ssd()["status"] == "mounted" {
+        kept = save_state(
+            &internal,
+            &json!({"cpu":cpu,"history":result["history"],"smart":cache,"docker_silent_since":silent_since}),
         );
-        if check["status"] == "mounted" {
-            kept = save_state(
-                &internal,
-                &json!({"cpu":cpu,"history":result["history"],"smart":cache}),
-            );
-            if let Err(e) = &kept {
-                unwritable(&mut result, &e.to_string());
-            }
+        if let Err(e) = &kept {
+            unwritable(&mut result, &e.to_string());
         }
     }
     let mut b = serde_json::to_vec(&result)?;
@@ -4376,7 +4478,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     };
     let state_file = data.join("installer/state/state.json");
     let states = common::json(&state_file, 2_000_000);
-    let last = last_add(data, modified_at(&state_file));
+    let setup_ran = modified_at(&state_file);
+    let last = last_add(data, setup_ran, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4404,7 +4507,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
-    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, &states, active)})
+    json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
+        "job": add_job(data, setup_ran, &states, active)})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -4442,7 +4546,8 @@ fn add_state(
                 && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
-            (true, "needs_setup") => ("needs_you", reason),
+            // What is left for later (the TV's tests) is for the person, not for Try again.
+            (true, "needs_setup") if record["later"] != true => ("needs_you", reason),
             (true, _) => ("installed", None),
             (false, _) => ("unfinished", reason),
         };
@@ -4460,51 +4565,105 @@ type LastAdd = (String, &'static str, Option<String>);
 /// How the last add ended, when it did not end well: (its item, the state its card shows,
 /// the first thing it said). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
-/// it). It holds until a later add replaces the report, or setup runs again: its state file
-/// (`setup_ran`, when it last changed) is newer than the add's end.
-fn last_add(data: &Path, setup_ran: Option<f64>) -> Option<LastAdd> {
+/// it). It holds until a later add replaces the report, or setup runs again (its state file,
+/// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
+/// (the report's "steps") done. A refused add leaves the
+/// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
+/// off shows "unfinished" while a step of it is still left "running" in `states`: its own
+/// step may be done while its address, backup or tile is not.
+fn last_add(
+    data: &Path,
+    setup_ran: Option<f64>,
+    states: &Value,
+    active: &dyn Fn(&str) -> bool,
+) -> Option<LastAdd> {
     let facts = &common::SHARED["add_apps"];
-    let report = common::json(&data.join(text(&facts["report"])), 200_000);
+    let mut report = common::json(&data.join(text(&facts["report"])), 200_000);
+    if report["status"] == "refused" {
+        report = report["earlier"].take();
+    }
     if report["format"] != facts["format"] {
         return None;
     }
-    let state = match text(&report["status"]) {
+    let cut_off = report["status"] == "running"
+        && !add_at_work(&report, active)
+        && step_left_running(&report, states);
+    let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
+        _ if cut_off => "unfinished",
         _ => return None,
     };
-    let ended = report["finished_at"].as_f64()?;
-    if setup_ran.is_some_and(|ran| ran > ended) {
-        return None;
-    }
-    let said = report["said"]
+    let mut said = report["said"]
         .as_array()
         .and_then(|s| s.first())
         .and_then(Value::as_str);
+    if !cut_off && setup_ran.is_some_and(|ran| ran > report["finished_at"].as_f64().unwrap_or(0.0))
+    {
+        // Setup ran again since: the card keeps its state while one of the item's own
+        // steps still waits, failed or was cut off, and says that step's reason. A step
+        // that waits as it did before the add (another app's login, say) is not the add's:
+        // the report's "before" holds only the steps the add forgives (add_apps.py).
+        let before = &report["before"];
+        let open = report["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|step| (&states[text(step)], &before[text(step)]))
+            .filter(|(now, then)| {
+                now["status"] != then["status"] || now["reason"] != then["reason"]
+            })
+            .map(|(now, _)| now)
+            .find(|r| {
+                matches!(
+                    text(&r["status"]),
+                    "needs_setup" | "failed" | "blocked" | "running"
+                ) && r["later"] != true
+            })?;
+        state = if open["status"] == "needs_setup" {
+            "needs_you"
+        } else {
+            "unfinished"
+        };
+        said = open["reason"].as_str();
+    }
     Some((
         text(&report["item"]).to_string(),
         state,
         said.map(|s| chars(s, 400)),
     ))
 }
+/// Whether a step of the add's plan is still left "running" in `states`.
+fn step_left_running(report: &Value, states: &Value) -> bool {
+    report["plan"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| states[text(&row[0])]["status"] == "running")
+}
 /// The add at work, or the last one, from its report (add_apps.py): what is added and how
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
 /// runs) with the last lines setup said. `active`: whether its service is still at work;
-/// an add a restart cut off left its report saying "running", and is "stopped".
-fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value {
+/// an add a restart cut off left its report saying "running", and is "stopped". Once
+/// setup has run since (`setup_ran`) and left none of its steps "running", that stop is
+/// over and no add is shown.
+fn add_job(
+    data: &Path,
+    setup_ran: Option<f64>,
+    states: &Value,
+    active: &dyn Fn(&str) -> bool,
+) -> Value {
     let facts = &common::SHARED["add_apps"];
     let report = common::json(&data.join(text(&facts["report"])), 200_000);
     if report["format"] != facts["format"] {
         return Value::Null;
     }
-    let unit = text(&report["unit"]);
-    let own = unit.starts_with(text(&facts["unit"]))
-        && unit.ends_with(".service")
-        && unit
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_@:.".contains(&b));
     let mut status = text(&report["status"]);
-    if status == "running" && !(own && active(unit)) {
+    if status == "running" && !add_at_work(&report, active) {
+        let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
+        if setup_ran.is_some_and(|ran| ran > began) && !step_left_running(&report, states) {
+            return Value::Null;
+        }
         status = "stopped";
     }
     let plan = report["plan"]
@@ -4557,6 +4716,16 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     json!({"item": report["item"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
         "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
         "said": said, "links": links, "guide": guide, "log": log})
+}
+/// Whether the add of `report` is still at work: its service, one of the add services, is.
+fn add_at_work(report: &Value, active: &dyn Fn(&str) -> bool) -> bool {
+    let unit = text(&report["unit"]);
+    unit.starts_with(text(&common::SHARED["add_apps"]["unit"]))
+        && unit.ends_with(".service")
+        && unit
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_@:.".contains(&b))
+        && active(unit)
 }
 /// The last `lines` lines of a log, each cut short, with what looks like a secret taken
 /// out (common::sanitize); empty when it can't be read.
@@ -4652,6 +4821,10 @@ mod add_apps_tests {
         // An extra by its step's record: set up with something left for you, or not finished.
         let tv = state(&item("tv", "tv", &[], true, "add"));
         assert_eq!(tv, ("needs_you", Some("Sign in to Steam on the TV".into())));
+        // Its tests left for later (an add without a terminal) are no Try again's to do.
+        let later = json!({"tv": {"status": "needs_setup", "later": true}});
+        let tv = add_state(&item("tv", "tv", &[], true, "add"), &later, &data, None);
+        assert_eq!(tv.0, "installed");
         let nest = state(&item("family_nest", "family_nest", &[], true, "add"));
         assert_eq!(nest.0, "unfinished");
         assert_eq!(
@@ -4745,6 +4918,34 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         report("media_music", "fail", setup_ran - 60.0);
         assert_eq!(shown(0)["state"], "installed");
+        // Setup run again since leaves the add's waiting login: the card still needs you.
+        let waiting = json!({"format": "neko-add-v1", "item": "media_music", "status": "needs_you",
+            "finished_at": setup_ran - 60.0, "steps": ["media", "accounts"], "said": ["Logins: pending"]});
+        fs::write(data.join("reports/jobs/add.json"), waiting.to_string()).unwrap();
+        fs::write(&state_file, r#"{"media": {"status": "success"},
+            "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
+        assert_eq!(shown(0)["state"], "needs_you");
+        assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        // A login that waited for another app before the add is not the add's doing.
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"},
+            "accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}}"#,
+        )
+        .unwrap();
+        let mut earlier = waiting.clone();
+        earlier["before"] = json!({"accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}});
+        fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
+        // A Try again refused (a backup was running) leaves the failed add's state.
+        let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
+            "finished_at": setup_ran + 20.0, "said": ["A backup is running."],
+            "earlier": {"format": "neko-add-v1", "item": "media_music", "status": "fail",
+                "finished_at": setup_ran + 5.0, "said": ["Home addresses: it failed"]}});
+        fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        assert_eq!(shown(0)["reason"], "Home addresses: it failed");
         // Without an add: an app whose step failed after its Compose file was written.
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         fs::write(
@@ -4757,6 +4958,26 @@ mod add_apps_tests {
         // A step a power cut stopped part-way stays "running": not finished either.
         fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
+        // An add a power cut stopped in its gateway step, after its own step was done: not
+        // finished, until setup finishes that step.
+        let cut_off = json!({"format": "neko-add-v1", "item": "media_music", "status": "running",
+            "unit": "nekoserver-add@media_music.service", "started_at": 1.0, "plan": [["media", "Apps"],
+            ["gateway_lan", "Home addresses"]], "said": []});
+        fs::write(data.join("reports/jobs/add.json"), cut_off.to_string()).unwrap();
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "running"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "success"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        // Its box at the top goes too: no "press Try again" for a card that has none.
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -4810,10 +5031,10 @@ mod add_apps_tests {
         // A step left "running" by a run before this add (started at 100) is not its step.
         let left =
             json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
-        assert_eq!(add_job(&data, &left, &at_work)["step"], Value::Null);
+        assert_eq!(add_job(&data, None, &left, &at_work)["step"], Value::Null);
         let states = json!({"system": {"status": "success"},
             "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
-        let job = add_job(&data, &states, &at_work);
+        let job = add_job(&data, None, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
@@ -4826,7 +5047,7 @@ mod add_apps_tests {
         assert_eq!(job["links"], json!([]), "only https links");
         assert!(job["guide"].as_str().unwrap().ends_with("MUSIC.md"));
         // Its service gone (a restart cut it off): stopped, with no step to show.
-        let cut = add_job(&data, &states, &|_| false);
+        let cut = add_job(&data, None, &states, &|_| false);
         assert_eq!(cut["status"], "stopped");
         assert_eq!(cut["step"], Value::Null);
         assert_eq!(cut["choice"], Value::Null, "this add had no tick");
@@ -4836,7 +5057,7 @@ mod add_apps_tests {
             "said": ["Steam on your TV: Sign in to Steam on the TV"],
             "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
         fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
-        let ended = add_job(&data, &states, &|_| false);
+        let ended = add_job(&data, None, &states, &|_| false);
         assert_eq!(ended["status"], "needs_you");
         assert_eq!(ended["choice"], false);
         assert_eq!(
@@ -4848,14 +5069,14 @@ mod add_apps_tests {
         let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
             "said": ["A backup or an app update is running. Nothing was changed."]});
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
-        assert_eq!(add_job(&data, &states, &|_| false)["log"], json!([]));
+        assert_eq!(add_job(&data, None, &states, &|_| false)["log"], json!([]));
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
             r#"{"format":"x","status":"running"}"#,
         )
         .unwrap();
-        assert_eq!(add_job(&data, &states, &|_| true), Value::Null);
+        assert_eq!(add_job(&data, None, &states, &|_| true), Value::Null);
         fs::remove_dir_all(&data).unwrap();
     }
 }
@@ -4871,14 +5092,16 @@ mod system_installs_tests {
         let cachyos = "NAME=\"CachyOS Linux\"\nID=cachyos\nID_LIKE=arch\n";
         assert_eq!(
             system_installs(&json!({}), debian),
-            json!({"security_weekly": true, "all_monthly": true, "rolling": false})
+            json!({"security_weekly": true, "all_monthly": true, "rolling": false, "centos": false})
         );
         assert_eq!(system_installs(&json!({}), cachyos)["rolling"], true);
+        let centos = "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\n";
+        assert_eq!(system_installs(&json!({}), centos)["centos"], true);
         let off =
             json!({"maintenance": {"security_updates": false, "system_updates_monthly": false}});
         assert_eq!(
             system_installs(&off, debian),
-            json!({"security_weekly": false, "all_monthly": false, "rolling": false})
+            json!({"security_weekly": false, "all_monthly": false, "rolling": false, "centos": false})
         );
     }
 }
@@ -4924,6 +5147,73 @@ mod upgrade_progress_tests {
         // The file build.py and upgrade.py write is the one shared.json names.
         assert!(common::shared_text("upgrade_progress").starts_with("/run/"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod change_alert_tests {
+    use super::*;
+    /// A Drives page or Media folders change that ended badly while its page was closed
+    /// is said on Needs attention and to the phone; an old or good end is not.
+    #[test]
+    fn a_drives_or_media_change_that_ended_badly_needs_attention() {
+        let raised = |s: Value| {
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| [STORAGE_CHANGE, MEDIA_CHANGE].contains(&text(&a["id"])))
+                .map(|a| text(&a["title"]).to_string())
+                .collect::<Vec<_>>()
+        };
+        let job = |state: &str, at: f64| {
+            json!({"generated_at": 1e6, "storage_job": {"result":
+            {"state": state, "message": "The copy failed.", "finished_at": at}}})
+        };
+        assert_eq!(
+            raised(job("failed", 1e6 - 3600.0)),
+            ["A change on the Drives page did not end well"]
+        );
+        assert!(raised(job("done", 1e6 - 3600.0)).is_empty());
+        assert!(raised(job("failed", 1e6 - 5.0 * 86400.0)).is_empty());
+        let stuck = json!({"generated_at": 1e6, "storage_job": {"unfinished": true, "result": {}}});
+        assert_eq!(
+            raised(stuck),
+            ["A change on the Drives page is not finished"]
+        );
+        let media = json!({"generated_at": 1e6, "media_change": {"state": "partial", "message": "x", "at": 1e6}});
+        assert_eq!(
+            raised(media),
+            ["A change on the Media folders page did not end well"]
+        );
+        assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
+        assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
+    }
+    /// The last add that did not end well (last_add) is said too while its card shows it,
+    /// whatever add was refused since; once the card is installed, the alert goes.
+    #[test]
+    fn an_add_that_did_not_end_well_needs_attention() {
+        let raised = |last: &str, state: &str| {
+            let s = json!({"add_apps": {"last": last, "job": {"item": "media_photos", "status": "refused"},
+                "items": [{"id": "media_photos", "title": "Photos", "state": state, "reason": "Docker could not pull Immich."}]}});
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == ADD_CHANGE)
+                .map(|a| text(&a["title"]).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            raised("media_photos", "unfinished"),
+            ["Adding Photos did not finish"]
+        );
+        assert_eq!(
+            raised("media_photos", "needs_you"),
+            ["Photos was added and needs you"]
+        );
+        assert!(raised("media_photos", "installed").is_empty());
+        assert!(raised("", "unfinished").is_empty());
+        assert!(crate::notify::label_of(ADD_CHANGE).is_some());
     }
 }
 #[cfg(test)]
@@ -5050,7 +5340,10 @@ mod vpn_tests {
             "The download VPN was switched on but is not on"
         );
         let detail = on[0]["detail"].as_str().unwrap();
-        assert!(detail.contains("home address"), "{detail}");
+        assert!(
+            detail.contains("is stopped, or still downloads"),
+            "{detail}"
+        );
         assert!(detail.contains("Try again"), "{detail}");
         let off = raised(json!({"state": "up", "wanted": false, "not_applied": true}));
         assert_eq!(
@@ -6969,8 +7262,9 @@ mod user_panel_tests {
         assert!(body("fn app_drive(").contains("crate::backup::checked_drive(cfg, key, path)"));
         assert!(body("fn storage(").contains("app_drive(cfg, key, &path, expected, fs)"));
         let run = body("pub fn run(a: &Args)");
+        assert_eq!(run.matches("app_drive(").count(), 1);
         assert_eq!(
-            run.matches("app_drive(").count(),
+            run.matches("ssd()[\"status\"] == \"mounted\"").count(),
             2,
             "reading and saving the state"
         );
@@ -7160,12 +7454,26 @@ mod user_panel_tests {
         }
         // Docker running but not answering for a moment: the apps stay "unknown", and
         // nothing is said for Docker.
-        let mut s = json!({
-        "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": "active"}],
-        "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "unknown"}]});
-        mark_held(&mut s);
+        let silent = |since: f64| {
+            let mut s = json!({"generated_at": 1000.0, "docker_silent_since": since,
+            "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": "active"}],
+            "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "unknown"}]});
+            mark_held(&mut s);
+            s
+        };
+        let s = silent(900.0);
         assert_eq!(s["applications"][0]["state"], "unknown");
         assert_eq!(s["applications"][0]["held"], false);
+        assert_eq!(alerts(&s), json!([]));
+        // Not answering for five minutes (a hung Docker): Docker's one alert says so.
+        let s = silent(700.0);
+        assert_eq!(s["applications"][0]["state"], "docker_down");
+        let shown = alerts(&s);
+        assert_eq!(
+            shown[0]["title"],
+            "Docker is not answering, so the apps' state is not known"
+        );
+        assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
     }
     /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]
@@ -7201,56 +7509,8 @@ mod user_panel_tests {
         assert!(integrity(&data, true, None, "")[0]["blocked"].is_null());
         let _ = fs::remove_dir_all(data);
     }
-    /// A monthly update undone after the updated apps did not start is said in plain words
-    /// (apps back on their previous version, working), not as a failure; one whose undoing
-    /// failed too stays a failure.
-    #[test]
-    fn a_rolled_back_update_says_the_apps_are_back_and_working() {
-        let saved = json!({"status": "fail", "stage": "starting the updated apps",
-            "reason": "jellyfin was not ready after 5 minutes (Container not healthy). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"});
-        assert!(rolled_back(&saved));
-        // The monthly run's own flag decides at any stage.
-        assert!(rolled_back(
-            &json!({"status": "fail", "stage": "restoring the previous version", "rolled_back": true})
-        ));
-        assert!(!rolled_back(
-            &json!({"status": "pass", "rolled_back": true})
-        ));
-        let said = undone_reason("maintenance", &saved);
-        assert_eq!(said, "The update was undone: your apps are back on their previous version and work as before. It is tried again next month. Why: Jellyfin was not ready after 5 minutes (Container not healthy).");
-        assert!(!said.contains("health_wait_seconds"));
-        // A run set to try again the next night says so instead of "next month".
-        let mut soon = saved.clone();
-        soon["retry_at"] =
-            json!("the monthly update tries again on 2026-11-03 02:30:00 Europe/Lisbon");
-        assert!(undone_reason("maintenance", &soon).contains(
-            "work as before. The monthly update tries again on 2026-11-03 02:30:00 Europe/Lisbon. Why:"
-        ));
-        let mut worse = saved.clone();
-        worse["reason"] = json!("jellyfin was not ready; then: Rollback state incomplete");
-        assert!(!rolled_back(&worse));
-        let mut earlier = saved.clone();
-        earlier["stage"] = json!("writing the snapshot");
-        assert!(
-            !rolled_back(&earlier),
-            "no update was installed: the backup failed"
-        );
-        assert!(!rolled_back(
-            &json!({"status": "pass", "stage": UPDATED_APPS_STAGE})
-        ));
-        // Its alert is a warning that says so, not an urgent failure.
-        let shown = alerts(
-            &json!({"backups": [{"id": "maintenance", "name": "Monthly backup and updates",
-            "status": "partial", "rolled_back": true, "reason": said}]}),
-        );
-        assert_eq!(shown[0]["level"], "warning");
-        assert_eq!(
-            shown[0]["title"],
-            "Monthly backup and updates: the update was undone, your apps work"
-        );
-    }
-    /// A weekly app update (or Update now) whose app did not start is undone as the monthly
-    /// one is, and the page says so the same way: the apps work, the update is tried again
+    /// A weekly app update (or Update now) whose app did not start is undone, and the page
+    /// says so in plain words, not as a failure: the apps work, the update is tried again
     /// next week, and a reason the report cut at 300 characters still reads well.
     #[test]
     fn a_rolled_back_weekly_update_says_the_apps_are_back_and_working() {
@@ -7263,20 +7523,25 @@ mod user_panel_tests {
         ));
         let saved = json!({"status": "fail", "rolled_back": true, "reason": said});
         assert!(undone("updates", &saved));
-        assert!(undone("maintenance", &saved));
+        // The monthly check installs nothing, so it never undid an update.
+        assert!(!undone("maintenance", &saved));
         assert!(!undone("applications", &saved), "only an update is undone");
         assert!(!undone(
             "updates",
             &json!({"status": "fail", "reason": said})
         ));
+        assert!(!undone(
+            "updates",
+            &json!({"status": "pass", "rolled_back": true})
+        ));
         assert_eq!(
-            undone_reason("updates", &saved),
+            undone_reason(&saved),
             "The update was undone: your apps are back on their previous version and work as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
         let shown = alerts(
             &json!({"backups": [{"id": "updates", "name": "Weekly app updates",
-            "status": "partial", "rolled_back": true, "reason": undone_reason("updates", &saved)}]}),
+            "status": "partial", "rolled_back": true, "reason": undone_reason(&saved)}]}),
         );
         assert_eq!(shown[0]["level"], "warning");
         assert_eq!(
@@ -8148,8 +8413,8 @@ mod split_helpers {
             Some(partial_reason(&saved["missing"]))
         );
         assert_eq!(
-            job_reason("maintenance", &saved, ("partial", true), true, true),
-            Some(undone_reason("maintenance", &saved))
+            job_reason("updates", &saved, ("partial", true), true, true),
+            Some(undone_reason(&saved))
         );
         assert_eq!(
             job_reason("external", &saved, ("fail", true), true, true),
@@ -8185,7 +8450,7 @@ mod job_pins {
         );
         // An update undone after the apps did not start well.
         report(
-            "maintenance",
+            "updates",
             json!({"status": "fail", "rolled_back": true, "reason": "Jellyfin did not start", "started_at": 900.0}),
         );
         // The upgrade's own instance, from its report.
@@ -8217,9 +8482,9 @@ mod job_pins {
             archive["reason"],
             json!(with_full_usb_advice("archive", failure_reason(&saved)))
         );
-        let monthly = row("maintenance");
-        assert_eq!(monthly["rolled_back"], true);
-        assert!(monthly.get("usb_away").is_none() && monthly.get("blocked").is_none());
+        let updates = row("updates");
+        assert_eq!(updates["rolled_back"], true);
+        assert!(updates.get("usb_away").is_none() && updates.get("blocked").is_none());
         let upgrade = row("upgrade");
         assert_eq!(upgrade["unit"], "nekoserver-upgrade@v0.52.2.service");
         // The upgrade has no schedule of its own; the page is told so.
@@ -8502,6 +8767,32 @@ mod split_tests {
             crate::notify::label_of("nest:late:ab12").unwrap(),
             "Family Nest: a family member's backups have stopped"
         );
+    }
+
+    #[test]
+    fn the_nest_s_own_tailscale_machines_are_said_when_their_sign_in_runs_out() {
+        let machine = |suffix: &str, what: &str, status: Value| json!({"suffix": suffix, "what": what, "login": login_state(&status, 0.0)});
+        let gone = json!({"BackendState": "NeedsLogin", "Self": {"DNSName": "home-nest.ts.net."}});
+        let soon =
+            json!({"BackendState": "Running", "Self": {"KeyExpiry": "1970-01-05T00:00:00Z"}});
+        let never = json!({"BackendState": "NeedsLogin", "Self": {}});
+        let s = json!({"nest": {"machines": [machine("nest", "The nest", gone),
+            machine("library", "The library", soon), machine("nest", "The nest", never)]}});
+        let mut out = Alerts::default();
+        nest_alerts(&mut out, &s);
+        let said: Vec<_> = out
+            .0
+            .iter()
+            .map(|a| (text(&a["level"]), text(&a["title"])))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("critical", "The nest's Tailscale machine is signed out"),
+                ("warning", "The library's Tailscale sign-in runs out soon")
+            ]
+        );
+        assert!(crate::notify::label_of("nest:machine:library").is_some());
     }
 
     #[test]

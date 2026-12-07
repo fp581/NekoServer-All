@@ -128,6 +128,12 @@ fn plain(text: &str, longest: usize) -> String {
 }
 
 impl Invite {
+    /// Whether `other` opens the same slot and repository: a new Tailscale address or a
+    /// bigger slot is still the same pairing, with the same backups.
+    pub fn same_slot(&self, other: &Invite) -> bool {
+        (&self.user, &self.password, &self.key) == (&other.user, &other.password, &other.key)
+    }
+
     pub fn to_text(&self) -> String {
         let body = json!({
             "v": 1, "address": self.address, "host_name": self.host_name, "port": self.port,
@@ -219,10 +225,10 @@ impl Invite {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn sample() -> Invite {
+    pub(crate) fn sample() -> Invite {
         Invite {
             address: "100.101.102.103".into(),
             host_name: "grandma-nas.tail1234.ts.net".into(),

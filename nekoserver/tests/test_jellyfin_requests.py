@@ -119,6 +119,13 @@ class SearchAndRequestTests(unittest.TestCase):
             jellyfin, '/mnt/ssd', apply, wanted, log=self.said.append, clock=clock, sleep=clock.sleep
         )
 
+    def test_each_run_signs_in_to_jellyfin_as_a_device_of_its_own(self):
+        # Jellyfin signs out the user's sessions on the same device: setup and the TMDB key
+        # service, run side by side, must not throw each other out.
+        with mock.patch.object(media_libraries.os, 'getpid', side_effect=[101, 202]):
+            one, other = media_libraries.Client('jellyfin'), media_libraries.Client('jellyfin')
+        self.assertNotEqual(one.headers['Authorization'], other.headers['Authorization'])
+
     def test_every_run_that_changes_things_has_browsers_fetch_jellyfins_page_again(self):
         """Jellyfin's page is refreshed after the plugin is installed: a browser that opened
         Jellyfin before would keep the page without it (Jellyfin answers "not changed")."""

@@ -321,6 +321,31 @@ class TerminalTests(Base):
         )
         self.assertNotIn('movies_downloads', saved['media_apps'])
 
+    def test_a_switch_pressed_and_then_no_leaves_the_settings_as_they_were(self):
+        # "Nothing changes until you approve": a switch is saved at once for the window,
+        # and put back when setup stops at the review.
+        started, asked, said, saved = self.run_page('8', '', 'no')
+        self.assertFalse(started)
+        self.assertIn(' [x]  8. Send alerts to my phone', said)
+        self.assertEqual(saved, settings())
+
+    def test_the_vpn_switch_pressed_and_then_no_keeps_the_dashboard_choice(self):
+        import download_vpn
+
+        data = self.path.parent / 'data'
+        data.mkdir()
+        # Without the key, and with the very value the press writes (the file unchanged).
+        for media in (settings()['media'], {**settings()['media'], 'download_vpn': False}):
+            self.path.write_text(json.dumps(settings(data_mount=str(data), media=media)))
+            download_vpn.choose(data, True)
+            choice = download_vpn.folder(data) / download_vpn.FACTS['choice']
+            chosen = choice.read_text()
+            started, asked, said, saved = self.run_page('11', '', 'no')
+            self.assertIn(' [ ] 11. Downloads through a VPN', said)
+            self.assertFalse(started)
+            # Put back as it was, with its time: a newer one would show the card as "Changing".
+            self.assertEqual(choice.read_text(), chosen)
+
     def test_yes_approves_only_what_was_shown(self):
         """A switch changed in another window while the review waits: yes typed there
         approves nothing yet; the pages are shown again as they stand."""

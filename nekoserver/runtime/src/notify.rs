@@ -33,12 +33,24 @@ fn label(id: &str) -> Option<String> {
         "heartbeat:delivery" => {
             return Some("Outage alerts: the outside monitor is not reached".into())
         }
+        "nest:machine:nest" | "nest:machine:library" => {
+            return Some("Family Nest: a Tailscale machine needs signing in".into())
+        }
         "battery" => return Some("The server is running on its battery".into()),
         crate::collect::VPN_DOWN => {
             return Some("Downloads stopped: the download VPN is not connected".into())
         }
         crate::collect::VPN_NOT_APPLIED => {
             return Some("The download VPN switch did not take effect".into())
+        }
+        crate::collect::STORAGE_CHANGE => {
+            return Some("A change on the Drives page needs you".into())
+        }
+        crate::collect::MEDIA_CHANGE => {
+            return Some("A change on the Media folders page did not end well".into())
+        }
+        crate::collect::ADD_CHANGE => {
+            return Some("An app added from the dashboard needs you".into())
         }
         crate::collect::STREAMING_KEY_NEEDED => {
             return Some("Streaming in Jellyfin needs a free TMDB key".into())

@@ -84,7 +84,11 @@ class AddedDriveTests(unittest.TestCase):
         config = settings()
         self.assertEqual(storage.extra_specs(config), [])
         config['storage']['d3']['added'] = True
-        specs = storage.extra_specs(config)
+        # Unplugged, with nothing on it, it never stops setup.
+        with tempfile.TemporaryDirectory() as by_uuid, mock.patch.object(storage, 'BY_UUID', by_uuid + '/'):
+            self.assertEqual(storage.extra_specs(config), [])
+            (Path(by_uuid) / config['storage']['d3']['uuid']).touch()
+            specs = storage.extra_specs(config)
         self.assertEqual([(s[0], s[3]) for s in specs], [('d3', '/mnt/nekoserver-drives/d3')])
 
 

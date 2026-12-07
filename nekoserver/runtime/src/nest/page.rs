@@ -258,8 +258,8 @@ pub fn state(place: &Place) -> Value {
         // room less the 2 GB host.rs keeps spare, so the page never suggests a size the
         // nest would refuse.
         let images = &place.images;
-        let room_gb = host::room(images)
-            .or_else(|_| host::room(images.parent().unwrap_or(images)))
+        let room_gb = crate::common::room(images)
+            .or_else(|_| crate::common::room(images.parent().unwrap_or(images)))
             .map(|(_, free)| free.saturating_sub(2_000_000_000) / 1_000_000_000)
             .ok()
             .filter(|_| !host::images_drive_away(place));
@@ -466,9 +466,14 @@ fn forget(place: &Place) -> Result<Value> {
             "This is the first nest: pair with another invite to change it",
         ));
     }
-    let _lock = common::lock(&place.client_file("backup.lock")).map_err(|_| {
-        Error::new("A backup to this nest is at work; try again when it has finished")
-    })?;
+    // A backup waiting to try again holds the lock through its wait, often because this
+    // nest is gone for good: it ends at the end of the wait (client.rs try_again).
+    let lock = common::lock(&place.client_file("backup.lock"));
+    if lock.is_err() && read(&place.client_file("status.json"))["state"] != "waiting_retry" {
+        return Err(Error::new(
+            "A backup to this nest is at work; try again when it has finished",
+        ));
+    }
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
     Ok(ok("This server no longer backs up to that nest. Its backups there stay until its owner removes the slot."))
@@ -497,6 +502,19 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ));
     }
     let invite = Invite::from_text(text)?;
+    let same_slot = client::paired(place).is_some_and(|now| now.same_slot(&invite));
+    // A backup at work would write the old nest's results over the new pairing's clean
+    // state; one waiting to try again goes to the new nest instead, or ends when its nest
+    // was forgotten during the wait (client.rs try_again).
+    let lock = place.client_file("backup.lock");
+    if lock.exists()
+        && common::lock(&lock).is_err()
+        && read(&place.client_file("status.json"))["state"] != "waiting_retry"
+    {
+        return Err(Error::new(
+            "A backup to this nest is at work; pair again when it has finished",
+        ));
+    }
     common::atomic_json(&place.pairing_file(), &invite.to_value())?;
     let mut settings = read(&place.client_file("settings.json"));
     if settings["time"].is_null() {
@@ -506,13 +524,17 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     }
     write(&place.client_file("settings.json"), &settings)?;
     // A new pairing starts with a clean state: the old one's results belong to another slot.
-    for old in [
-        "status.json",
-        "check.json",
-        "snapshots.json",
-        "restore.json",
-    ] {
-        let _ = std::fs::remove_file(place.client_file(old));
+    // The same slot's invite or Recovery Kit pasted again keeps them.
+    if !same_slot {
+        for old in [
+            "status.json",
+            "check.json",
+            "snapshots.json",
+            "restore.json",
+            "kit.json",
+        ] {
+            let _ = std::fs::remove_file(place.client_file(old));
+        }
     }
     Ok(())
 }
@@ -941,6 +963,76 @@ mod tests {
         assert!(refused(json!({"slot": "nest-aa", "change": "shrink"})).contains("not supported"));
         // Nothing was asked of the slot job.
         assert!(!p.host_file("slot-request.json").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_pairing_starts_clean_and_waits_for_a_backup_at_work() {
+        // The kit saved earlier holds the old invite, which no longer reaches the backups.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-pair-kit-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        write(
+            &p.client_file("kit.json"),
+            &json!({"saved_at": "2026-12-01"}),
+        )
+        .unwrap();
+        let invite = crate::nest::invite::tests::sample().to_text();
+        // Not while a backup to the old nest is at work, except while it waits to try again.
+        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "uploading"}),
+        )
+        .unwrap();
+        assert!(paired_with(&p, &invite).is_err());
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "waiting_retry"}),
+        )
+        .unwrap();
+        paired_with(&p, &invite).unwrap();
+        drop(held);
+        assert!(!p.client_file("kit.json").exists());
+        // The same invite or Recovery Kit pasted again keeps the history and the kit.
+        write(
+            &p.client_file("kit.json"),
+            &json!({"saved_at": "2026-12-02"}),
+        )
+        .unwrap();
+        write(
+            &p.client_file("status.json"),
+            &json!({"last_success": {"at": 5}}),
+        )
+        .unwrap();
+        paired_with(&p, &invite).unwrap();
+        assert!(p.client_file("kit.json").exists());
+        assert_eq!(read(&p.client_file("status.json"))["last_success"]["at"], 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_nest_is_forgotten_while_its_backup_waits_to_try_again() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-forget-{}", std::process::id()));
+        let p = place(&root).for_nest("n2");
+        std::fs::create_dir_all(p.client()).unwrap();
+        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "uploading"}),
+        )
+        .unwrap();
+        assert!(forget(&p).is_err());
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "waiting_retry"}),
+        )
+        .unwrap();
+        forget(&p).unwrap();
+        assert!(!p.client().exists());
+        drop(held);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

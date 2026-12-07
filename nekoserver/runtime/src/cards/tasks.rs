@@ -408,17 +408,10 @@ fn check(
     if checked.damaged.is_empty() {
         return Ok(format!("Card {number} checked: all {fine} are fine."));
     }
-    let named: Vec<&str> = checked.damaged.iter().take(3).map(String::as_str).collect();
-    let more = checked.damaged.len().saturating_sub(named.len());
     let mut words = format!(
-        "Card {number} checked: {fine} fine, {} damaged ({}{}).",
+        "Card {number} checked: {fine} fine, {} damaged ({}).",
         checked.damaged.len(),
-        named.join(", "),
-        if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        }
+        common::first_few(&checked.damaged, 3)
     );
     if checked.waiting.is_empty() {
         words.push_str(" Each of those files has a good copy on the cards already.");

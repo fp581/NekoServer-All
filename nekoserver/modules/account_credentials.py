@@ -4,7 +4,6 @@ import os
 import sys
 import account_store
 from neko_common import ADMINISTRATOR, mount_path, verify_storage
-from recovery_tools import lock
 
 DEPENDENCIES = ['storage', 'recovery']
 DESCRIPTION = 'Console per-app login/password choices and private credential inventory'
@@ -53,11 +52,12 @@ def run(ctx):
             return waiting
     if 'navidrome' in missing and navidrome_is_new(ctx.config):
         administrator_is_your_music_login(ctx)
-    with lock(ctx.config):
-        if unattended:
-            account_store.made_for_you(ctx.config, sorted(missing), output=ctx.log)
-        else:
-            account_store.collect(ctx.config, apps, allow_corrections=sys.stdin.isatty())
+    # Without the shared lock: only the saved logins change (each write atomic), and the
+    # backups must not wait while a person looks up or types a login.
+    if unattended:
+        account_store.made_for_you(ctx.config, sorted(missing), output=ctx.log)
+    else:
+        account_store.collect(ctx.config, apps, allow_corrections=sys.stdin.isatty())
     ctx.log('Account choices saved under the private SSD secrets/accounts directory')
 
 

@@ -11,83 +11,14 @@
 use serde_json::{json, Value};
 use std::{
     io::{self, Read, Write},
-    net::{SocketAddr, TcpStream},
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::Path,
     time::Duration,
 };
 
 /// The Unix socket that leads to OpenRGB (only root may use it).
 pub const SOCKET: &str = "/run/nekoserver-openrgb/openrgb.sock";
 
-/// Where OpenRGB is reached: the Unix socket in normal use, or a port on 127.0.0.1
-/// (the stand-in servers of the tests).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Address {
-    Tcp(u16),
-    Unix(PathBuf),
-}
-impl From<u16> for Address {
-    fn from(port: u16) -> Self {
-        Address::Tcp(port)
-    }
-}
-impl From<PathBuf> for Address {
-    fn from(path: PathBuf) -> Self {
-        Address::Unix(path)
-    }
-}
-
-/// The connection to OpenRGB, over either kind of socket.
-enum Stream {
-    Tcp(TcpStream),
-    Unix(UnixStream),
-}
-impl Read for Stream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Stream::Tcp(s) => s.read(buf),
-            Stream::Unix(s) => s.read(buf),
-        }
-    }
-}
-impl Write for Stream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self {
-            Stream::Tcp(s) => s.write(buf),
-            Stream::Unix(s) => s.write(buf),
-        }
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Stream::Tcp(s) => s.flush(),
-            Stream::Unix(s) => s.flush(),
-        }
-    }
-}
-impl Stream {
-    fn open(address: &Address) -> io::Result<Self> {
-        let (read, write) = (Some(Duration::from_secs(3)), Some(Duration::from_secs(2)));
-        match address {
-            Address::Tcp(port) => {
-                let at = SocketAddr::from(([127, 0, 0, 1], *port));
-                let s = TcpStream::connect_timeout(&at, Duration::from_millis(300))?;
-                s.set_read_timeout(read)?;
-                s.set_write_timeout(write)?;
-                Ok(Stream::Tcp(s))
-            }
-            // A Unix socket connects at once (systemd holds it open and starts the
-            // proxy on the first connection); a missing OpenRGB shows as a closed
-            // connection instead, within the read timeout.
-            Address::Unix(path) => {
-                let s = UnixStream::connect(path)?;
-                s.set_read_timeout(read)?;
-                s.set_write_timeout(write)?;
-                Ok(Stream::Unix(s))
-            }
-        }
-    }
-}
 const REQUEST_CONTROLLER_COUNT: u32 = 0;
 const REQUEST_CONTROLLER_DATA: u32 = 1;
 const SET_CLIENT_NAME: u32 = 50;
@@ -441,11 +372,16 @@ pub fn mode_packet(device: &Device, mode: usize, color: Option<[u8; 3]>) -> Opti
 }
 
 pub struct Client {
-    stream: Stream,
+    stream: UnixStream,
 }
 impl Client {
-    pub fn connect(address: impl Into<Address>) -> io::Result<Self> {
-        let stream = Stream::open(&address.into())?;
+    /// Connects through the Unix socket at `path`. It connects at once (systemd holds it
+    /// open and starts the proxy on the first connection); a missing OpenRGB shows as a
+    /// closed connection instead, within the read timeout.
+    pub fn connect(path: &Path) -> io::Result<Self> {
+        let stream = UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let mut client = Client { stream };
         client.send(&packet(0, SET_CLIENT_NAME, b"NekoServer\0"))?;
         Ok(client)
@@ -502,6 +438,7 @@ impl Client {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::path::PathBuf;
     pub fn text(s: &str) -> Vec<u8> {
         let mut b = vec![];
         put_text(&mut b, s);
@@ -611,12 +548,11 @@ pub mod tests {
             }
         }
     }
-    /// A stand-in OpenRGB server: answers with `devices` and records every request as
-    /// (device, request id). `delay` makes it slow, like a busy or hung OpenRGB.
-    pub fn fake_server(devices: Vec<Vec<u8>>, delay: Duration) -> (u16, Requests) {
-        use std::net::TcpListener;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+    /// A stand-in OpenRGB server behind a Unix socket at `path` (as the proxy to OpenRGB
+    /// is): answers with `devices` and records every request as (device, request id).
+    /// `delay` makes it slow, like a busy or hung OpenRGB.
+    pub fn fake_server_at(devices: Vec<Vec<u8>>, path: &Path, delay: Duration) -> Requests {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
         let seen = Requests::default();
         let log = seen.clone();
         std::thread::spawn(move || {
@@ -625,20 +561,21 @@ pub mod tests {
                 std::thread::spawn(move || answer(s, &devices, &log, delay));
             }
         });
-        (port, seen)
-    }
-    /// The same stand-in, behind a Unix socket at `path` (as the proxy to OpenRGB is).
-    pub fn fake_unix_server(devices: Vec<Vec<u8>>, path: &std::path::Path) -> Requests {
-        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
-        let seen = Requests::default();
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for s in listener.incoming().flatten() {
-                let (devices, log) = (devices.clone(), log.clone());
-                std::thread::spawn(move || answer(s, &devices, &log, Duration::ZERO));
-            }
-        });
         seen
+    }
+    /// The same stand-in at a socket of its own in the temporary folder.
+    pub fn fake_server(devices: Vec<Vec<u8>>, delay: Duration) -> (PathBuf, Requests) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("neko-openrgb-{}-{n}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let seen = fake_server_at(devices, &path, delay);
+        (path, seen)
+    }
+    /// A socket path with nothing behind it (OpenRGB's link switched off).
+    pub fn nowhere() -> PathBuf {
+        PathBuf::from("/nonexistent/nekoserver-openrgb/openrgb.sock")
     }
 
     #[test]
@@ -648,8 +585,8 @@ pub mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("openrgb.sock");
         let body = device_bytes("Strip", &[("Direct", 0)], 2, false);
-        let seen = fake_unix_server(vec![body], &path);
-        let mut client = Client::connect(path.clone()).unwrap();
+        let seen = fake_server_at(vec![body], &path, Duration::ZERO);
+        let mut client = Client::connect(&path).unwrap();
         let devices = client.devices().unwrap();
         assert_eq!(devices[0].name, "Strip");
         client.set_color(&devices[0], [1, 2, 3]).unwrap();
@@ -663,11 +600,7 @@ pub mod tests {
         );
         // No socket there (OpenRGB's link switched off): a plain error, not a hang.
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(Client::connect(path).is_err());
-        assert_eq!(
-            Address::from(PathBuf::from(SOCKET)),
-            Address::Unix(SOCKET.into())
-        );
+        assert!(Client::connect(&path).is_err());
     }
 
     /// A mode that says it needs billions of colours must not make a list that size.

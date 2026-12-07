@@ -24,12 +24,12 @@ import questions
 from neko_common import (
     SHARED,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     atomic_write,
     check_units,
     compose_up,
     ensure_directory,
+    json_object,
     mount_path,
     nest_enabled,
     safe_path,
@@ -169,11 +169,7 @@ def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, sys
 
 def address_kept(path=SETTINGS):
     """(address, name) of the nest's last settings, when it kept family backups, or None."""
-    try:
-        saved = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    host = saved.get('host') if isinstance(saved, dict) else None
+    host = json_object(path).get('host')
     if isinstance(host, dict) and host.get('enabled') and host.get('address'):
         return str(host['address']), str(host.get('host_name') or '')
     return None
@@ -312,8 +308,6 @@ def stop_service(ctx, manifest):
 def switched_off(ctx):
     """Family Nest is off: its schedule and backup service are retired (their data kept)."""
     if ctx.apply:
-        if os.geteuid() != 0:
-            raise RuntimeError('Root required')
         retire_all(ctx)
     ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
 
@@ -341,18 +335,12 @@ def run(ctx):
     if not ctx.apply:
         ctx.log(f'{TITLE}: ' + planned(host, client) + '; set it up on the dashboard\'s Family Nest page')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     verify_storage(ctx.config)
     import host as host_os
 
     host_os.current().install(['restic', 'openssl'])
     restic = restic_program(ctx.log)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     address, name = tailscale_address() if host else (None, None)
     kept = None if address or not host else address_kept(SETTINGS)
     project, auth = folders(ctx.config)
@@ -384,7 +372,10 @@ def run(ctx):
     subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
     if client and guided_setup.interactive(ctx):
-        if paired(ctx.config):
+        # A restore setup started that did not finish, or a nest that did not answer, sets
+        # restore_offered to false: the paired server is asked again, so the folders can go
+        # back into their own places.
+        if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
             wait_for_running_restore(ctx)
         else:
             offer_restore(ctx, binary)
@@ -412,14 +403,6 @@ def job(name, wait=True):
     unit = f'{NEST["unit"]}{name}.service'
     command = ['systemctl', 'start', *([] if wait else ['--no-block']), unit]
     return subprocess.run(command, capture_output=True, timeout=3600, check=False).returncode == 0
-
-
-def read_json(path):
-    try:
-        found = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
 
 
 def found_kits(binary, run=subprocess.run):
@@ -532,39 +515,45 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
         mark_restore_offered(ctx)
-        return
-    # Marked once the restore has started (start_restore below), not at "yes": after Ctrl+C
-    # at the kit, or a pairing that failed, setup must ask again.
-    try:
-        text = invite_from_kit(ctx, binary, prompt, ask)
-    finally:
-        forget_kits()
-    if not text:
-        ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores from a kit later too.')
+        # An earlier restore that did not finish is not asked about again either.
+        for name in ('restore.json', 'restore-original.json'):
+            (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
-    ensure_directory(folder / 'private', 0o700)
-    atomic_write(folder / 'private' / 'pair-request.txt', text, 0o600)
-    if not job('pair') or not paired(ctx.config):
-        ctx.log(f'{TITLE}: the Recovery Kit could not be used. Try it again on the dashboard\'s Family Nest page.')
-        return
+    # Setup's restore into the folders' own places started and did not finish (the job keeps
+    # restore-original.json until it completes): setup does not go on to start the apps on
+    # half-restored folders.
+    retry = unfinished_restore(folder) and paired(ctx.config)
+    # Marked once the restore has started (start_restore below), not at "yes": after Ctrl+C
+    # at the kit, or a pairing that failed, setup must ask again. A server paired already
+    # (the nest did not answer at an earlier run) uses its pairing.
+    if not paired(ctx.config):
+        try:
+            text = invite_from_kit(ctx, binary, prompt, ask)
+        finally:
+            forget_kits()
+        if not text:
+            ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores from a kit later too.')
+            return
+        ensure_directory(folder / 'private', 0o700)
+        atomic_write(folder / 'private' / 'pair-request.txt', text, 0o600)
+        if not job('pair') or not paired(ctx.config):
+            ctx.log(f'{TITLE}: the Recovery Kit could not be used. Try it again on the dashboard\'s Family Nest page.')
+            return
     ctx.log(f'{TITLE}: testing the connection to the family nest...')
     job('check')
-    check = read_json(folder / 'client' / 'check.json')
+    check = json_object(folder / 'client' / 'check.json')
     if check.get('result') != 'ok':
-        ctx.log(f'{TITLE}: {check.get("message") or "the family nest did not answer"}')
-        ctx.log('This server is paired with it: restore from the dashboard\'s Family Nest page once it answers.')
-        return
+        return not_restored(ctx, retry, check.get('message') or 'the family nest did not answer')
     job('snapshots')
-    listed = read_json(folder / 'client' / 'snapshots.json')
+    listed = json_object(folder / 'client' / 'snapshots.json')
     points = listed.get('snapshots') or []
     # A failed listing (a slow relay, a lock on the nest) is said as such, never as "no
     # backup of this home yet", which would make the person think their backups are gone.
     if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
-        ctx.log(f'{TITLE}: the restore points could not be listed ({listed["error"]}).')
-        ctx.log('This server is paired with the nest: restore from the dashboard\'s Family Nest page once it answers.')
-        return
+        return not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
     if not points:
+        mark_restore_offered(ctx)
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
@@ -581,10 +570,18 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
             break
         ctx.log('Type one of the numbers listed, or s to skip the restore.')
     if answer not in chosen:
+        if retry:
+            return not_restored(ctx, retry, 'no restore point was chosen')
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
     point = chosen[answer]
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
+    # One restore runs at a time: setup would otherwise wait for the dashboard's restore
+    # into a new folder, take its end as its own, and start the apps on its folders.
+    if restore_running():
+        return not_restored(
+            ctx, retry, 'a restore from the dashboard\'s Family Nest page is at work; it must end first'
+        )
     start_restore(folder, point)
     mark_restore_offered(ctx)
     ctx.log(
@@ -595,13 +592,44 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     said_how_it_ended(ctx, waited_for_restore(ctx, folder))
 
 
+def not_restored(ctx, retry, reason):
+    """The nest did not answer, said, and the restore is offered again at the next setup run.
+    On a `retry` of setup's restore into the folders' own places, setup stops as Ctrl+C stops
+    it, before the apps start."""
+    ctx.log(f'{TITLE}: {reason}.')
+    if retry:
+        ctx.log(
+            'Setup stops here, so the apps do not start on half-restored folders. Run  sudo bash install.sh  '
+            'again once the family nest answers.'
+        )
+        raise KeyboardInterrupt
+    mark_restore_offered(ctx, False)
+    ctx.log(
+        'The apps start with empty folders now. Run  sudo bash install.sh  again once the family nest answers: '
+        'it offers the restore into the folders\' own places again.'
+    )
+
+
 def wait_for_running_restore(ctx):
     """Setup stopped with Ctrl+C while the restore ran, and is run again on the paired
-    server: the apps start only once the restore has ended."""
+    server: the apps start only once the restore has ended. Setup's restore that ended
+    without finishing meanwhile (a power cut, the connection lost) is said as such."""
     folder = nest_folder(ctx.config)
-    if read_json(folder / 'client' / 'restore.json').get('state') == 'running' and restore_running():
+    if not unfinished_restore(folder):
+        return
+    # restore.json says the last restore, which may be one from the dashboard's Family Nest page.
+    found = json_object(folder / 'client' / 'restore.json')
+    mine = found.get('original') is True
+    if mine and found.get('state') == 'running' and restore_running():
         ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
         said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+    else:
+        said_how_it_ended(ctx, found if mine and found.get('state') == 'failed' else {'message': 'it was cut off'})
+
+
+def unfinished_restore(folder):
+    """Setup's restore into the folders' own places has started and not completed yet."""
+    return (folder / 'client' / 'restore-original.json').exists()
 
 
 def waited_for_restore(ctx, folder):
@@ -625,15 +653,21 @@ def said_how_it_ended(ctx, ended):
             f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
         )
     else:
+        # Stopped as Ctrl+C stops setup: the apps must not start on half-restored folders.
+        mark_restore_offered(ctx, False)
         ctx.log(
-            f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). '
-            'Try it again on the dashboard\'s Family Nest page; nothing is backed up over your backups meanwhile.'
+            f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). Setup stops here, '
+            'so the apps do not start on half-restored folders. Run  sudo bash install.sh  again to restore into '
+            'the same places once more: the files restored so far are kept, and in a folder that was empty before, '
+            'a file cut off part-way is written again.'
         )
+        raise KeyboardInterrupt
 
 
-def mark_restore_offered(ctx):
-    """Setup asks about a restore no more: answered no, or the restore has started."""
-    ctx.config.setdefault('family_nest', {})['restore_offered'] = True
+def mark_restore_offered(ctx, offered=True):
+    """Setup asks about a restore no more (answered no, or the restore has started), or
+    again (`offered` false: its restore did not finish)."""
+    ctx.config.setdefault('family_nest', {})['restore_offered'] = offered
     guided_setup.save_settings(ctx)
 
 
@@ -664,11 +698,11 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
     said = started
     sleep(5)  # the job writes "running" first
     while True:
-        found = read_json(result)
+        found = json_object(result)
         if found.get('state') in ('completed', 'failed'):
             return found
         if not running():
-            found = read_json(result)  # it may have ended just now
+            found = json_object(result)  # it may have ended just now
             if found.get('state') in ('completed', 'failed'):
                 return found
             return {'state': 'failed', 'message': 'the restore job stopped before it finished'}

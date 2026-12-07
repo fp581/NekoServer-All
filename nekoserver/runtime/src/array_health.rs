@@ -250,9 +250,9 @@ pub(crate) fn btrfs_pool(uuid: &str, stats: Option<&str>, missing: &[String]) ->
     } else {
         ("healthy", "No errors counted".to_string())
     };
-    let short = uuid.get(..8).unwrap_or(uuid);
     json!({
-        "id": format!("btrfs-{short}"),
+        // The whole UUID: the Drives page's replacement job opens the pool by it.
+        "id": format!("btrfs-{uuid}"),
         "kind": "btrfs",
         "name": "Btrfs drives",
         "status": status,
@@ -412,7 +412,7 @@ pub(crate) mod tests {
         let pool = btrfs_pool("aabbccdd-1111", Some(stats), &[]);
         assert_eq!(
             (pool["id"].as_str(), pool["status"].as_str()),
-            (Some("btrfs-aabbccdd"), Some("warning"))
+            (Some("btrfs-aabbccdd-1111"), Some("warning"))
         );
         assert!(pool["reason"]
             .as_str()

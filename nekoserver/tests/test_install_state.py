@@ -337,3 +337,28 @@ class JudgeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReadObjectTests(unittest.TestCase):
+    """install_state.read_object, which the finish page reads its reports with too: only a
+    .json object on the real path, and nothing for a missing, odd or refused file."""
+
+    def test_what_is_read_and_what_is_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder).resolve()
+            report = data / 'reports' / 'r.json'
+            report.parent.mkdir()
+            self.assertEqual(install_state.read_object(install_state.below(data, 'reports', 'r.json')), {})
+            report.write_text('{"status": "ok"}')
+            self.assertEqual(
+                install_state.read_object(install_state.below(data, 'reports', 'r.json')), {'status': 'ok'}
+            )
+            self.assertIsNone(install_state.below(data, '..', 'elsewhere.json'))
+            self.assertEqual(install_state.read_object(None), {})
+            for text in ('', '{cut', '[1]'):
+                report.write_text(text)
+                self.assertEqual(install_state.read_object(report), {}, text)
+            (data / 'r.txt').write_text('{"status": "ok"}')
+            self.assertEqual(install_state.read_object(data / 'r.txt'), {})
+            (data / 'link.json').symlink_to(report)
+            self.assertEqual(install_state.read_object(data / 'link.json'), {})

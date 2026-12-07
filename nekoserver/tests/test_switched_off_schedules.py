@@ -64,6 +64,23 @@ class SwitchedOffTests(unittest.TestCase):
             self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
         self.assertIn(f'/installer/runtime/v{VERSION}/nekoserver-runtime music-backup', unit.read_text())
 
+    def test_the_hdd_unit_switched_off_is_deleted_and_passes_the_upgrades_check(self):
+        from modules import server_os
+
+        unit = self.units / server_os.HDD_UNIT
+        unit.write_text(
+            '[Unit]\nDescription=NekoServer verified media HDD standby policy\n[Service]\n'
+            'ExecStart=/usr/local/lib/nekoserver-os/v1.1.0/nekoserver-runtime hdd-policy\n'
+        )
+        with (
+            mock.patch.object(server_os, 'SYSTEMD_UNITS', self.units),
+            mock.patch('subprocess.run', lambda argv, **how: self.ran.append(argv)),
+        ):
+            server_os.hdd_policy_off(mock.Mock())
+        self.assertFalse(unit.exists())
+        self.assertNotIn(server_os.HDD_UNIT, upgrade.services_behind(VERSION, self.units))
+        self.assertEqual(self.ran[-1], ['systemctl', 'daemon-reload'])
+
     def test_a_schedule_that_is_not_there_is_left_alone(self):
         (self.units / 'nekoserver-music-backup.service').unlink()
         (self.units / 'nekoserver-music-backup.timer').unlink()

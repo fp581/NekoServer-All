@@ -633,6 +633,63 @@ def system_free_gb():
     return shutil.disk_usage('/').free // 10**9
 
 
+# ---- snapshots of the disk Linux runs from (1.0.1, seen on CachyOS) ----------------------
+# Linux on Btrfs often comes with a tool that keeps snapshots of "/": snapper with a
+# snapshot around every package update (CachyOS, Garuda), Timeshift in its Btrfs mode
+# (Linux Mint). A role kept on that disk is a folder of the snapshotted tree, so every
+# snapshot keeps the apps' data and the media too: files deleted later go on taking room,
+# and going back to a snapshot takes NekoServer's side back with Linux. Setup changes
+# nothing about the snapshots; the drive list says it before that disk is chosen.
+# openSUSE keeps /var in a subvolume of its own, outside its snapshots: nothing is said there.
+SYSTEM_HOME = '/var/lib/nekoserver'  # the folder both of SYSTEM_FOLDERS are in
+SNAPPER_CONFIGS = 'etc/snapper/configs'
+TIMESHIFT_SETTINGS = 'etc/timeshift/timeshift.json'
+SNAPPER_ROOT = re.compile(r'^\s*SUBVOLUME\s*=\s*(["\']?)/\1\s*$', re.MULTILINE)
+
+
+def snapshot_tools(root='/'):
+    """The tools set up to keep snapshots of the tree Linux runs from, by the names people
+    know them by: snapper with a configuration for "/", Timeshift in its Btrfs mode. Read
+    from their settings, which every account may read; one that cannot be read, or says
+    something else, counts as not there."""
+    found = []
+    try:
+        configs = sorted(p for p in (Path(root) / SNAPPER_CONFIGS).iterdir() if p.is_file())
+        if any(SNAPPER_ROOT.search(p.read_text(errors='replace')) for p in configs):
+            found.append('snapper')
+    except OSError:
+        pass
+    try:
+        settings = json.loads((Path(root) / TIMESHIFT_SETTINGS).read_text(errors='replace'))
+        if isinstance(settings, dict) and str(settings.get('btrfs_mode')).lower() == 'true':
+            found.append('Timeshift')
+    except (OSError, ValueError):
+        pass
+    return found
+
+
+def kept_with_linux(root='/'):
+    """NekoServer's folder on the disk Linux runs from is part of the tree "/" is (Btrfs
+    gives every subvolume a device number of its own): what a snapshot of "/" holds. The
+    folder that is there counts, or the nearest one above it while it is not made yet."""
+    folder = Path(root) / SYSTEM_HOME.lstrip('/')
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return folder.stat().st_dev == Path(root).stat().st_dev
+
+
+def system_snapshots(root='/'):
+    """The snapshot tools whose snapshots would hold a role kept on the disk Linux runs
+    from; [] when there are none, when Linux is not on Btrfs, or when NekoServer's folder
+    is in a subvolume of its own (snapshots stop at one)."""
+    try:
+        if system_filesystem()[1] != 'btrfs' or not kept_with_linux(root):
+            return []
+    except (OSError, RuntimeError):
+        return []
+    return snapshot_tools(root)
+
+
 def on_one_drive_both(config, row):
     """Both roles placed on the drive in this row of the list (the media role chosen on
     the drive the apps were just given): each a folder of it."""
@@ -705,7 +762,19 @@ def bind_line_index(lines, mountpoint, entry, connected=None, notes=None):
     disk), None when its place has no line yet. NekoServer's own line there is replaced:
     its bind line, or its line for a drive that is not connected any more (the drive given
     up for the system disk). Any other line for the place stops setup."""
+    folder = f'the folder {entry.split()[0]}'
     connected = connected or drive_connected
+    return replaceable_line(
+        lines, mountpoint, own_bind_line, connected, notes, folder + ' on the disk Linux runs from', folder
+    )
+
+
+def replaceable_line(lines, mountpoint, mine, connected, notes, replaced_by, written_for, why=''):
+    """The index of the one fstab line for `mountpoint`'s folder that NekoServer may
+    replace, None when the folder has no line yet: its own line of this kind (`mine`), or
+    its line for a drive that is not connected any more, said through `notes` as
+    `replaced_by`. Any other line for the folder stops setup, saying what NekoServer did
+    not write it for (`written_for`) and `why` it mounts the folder itself."""
     folder = fstab_folder(mountpoint)
     matches = [
         (i, s.split())
@@ -715,20 +784,20 @@ def bind_line_index(lines, mountpoint, entry, connected=None, notes=None):
     if not matches:
         return None
     index, found = matches[0]
-    if len(matches) == 1 and own_bind_line(found):
+    if len(matches) == 1 and mine(found):
         return index
     if len(matches) == 1 and own_line(found) and not connected(found[0][len(BY_UUID_WORD) :]):
         if notes is not None:
             notes.append(
                 f'{mountpoint}: the earlier drive ({found[0]}) is not connected; its line in /etc/fstab '
-                f'is replaced by one for the folder {entry.split()[0]} on the disk Linux runs from'
+                f'is replaced by one for {replaced_by}'
             )
         return index
     theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
     raise RuntimeError(
-        f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for the folder '
-        f'{entry.split()[0]}:\n{theirs}\nTake that line out of /etc/fstab, unmount what is mounted there '
-        '(sudo umount <folder>), and run  sudo bash install.sh  again.'
+        f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for {written_for}:\n'
+        f'{theirs}\n{why}Take that line out of /etc/fstab, unmount what is mounted there (sudo umount <folder>), '
+        'and run  sudo bash install.sh  again.'
     )
 
 
@@ -986,11 +1055,16 @@ def extra_specs(config):
     # An extra drive added from the dashboard's Drives page ("added": true) is mounted
     # before anything is put on it; any other drive only once something is placed on it.
     added = {name for name, record in extra_drives(config).items() if record.get('added') is True}
-    for name in sorted(set(drives_in_use(config)) | added):
+    in_use = set(drives_in_use(config))
+    for name in sorted(in_use | added):
         record = extra_drives(config)[name]
         uuid, fstype = str(record.get('uuid', '')).strip(), str(record.get('fstype', '')).strip()
         if not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
             raise RuntimeError(f'storage.{name}.uuid must be explicitly configured from lsblk -f')
+        if name not in in_use and not Path(BY_UUID + uuid).exists():
+            # Added with nothing on it yet, and unplugged (a USB disk): setup, upgrades and
+            # Add go on without it. Its fstab line stays, so it is used once plugged in.
+            continue
         if not shared_folder(record, name) and fstype not in ('ext4', 'xfs', 'btrfs'):
             raise RuntimeError(f'storage.{name}.fstype must be ext4, xfs or btrfs')
         specs.append((name, uuid, fstype, str(EXTRA_MOUNTS / name), subvolume_of(record)))
@@ -1270,31 +1344,12 @@ def shared_folder_line(lines, mountpoint, entry, connected=drive_connected, note
     for the NAS). Any other line for the folder stops setup, as for a drive."""
     import nfs_exports
 
-    folder = fstab_folder(mountpoint)
-    matches = [
-        (i, s.split())
-        for i, s in enumerate(lines)
-        if s.strip() and not s.lstrip().startswith('#') and len(s.split()) >= 2 and fstab_folder(s.split()[1]) == folder
-    ]
-    if not matches:
-        return None
-    index, found = matches[0]
-    if len(matches) == 1 and nfs_exports.own_line(found):
-        return index
-    if len(matches) == 1 and own_line(found) and not connected(found[0][len(BY_UUID_WORD) :]):
-        if notes is not None:
-            notes.append(
-                f'{mountpoint}: the earlier drive ({found[0]}) is not connected; its line in /etc/fstab '
-                f'is replaced by one for the shared folder {entry.split()[0]}'
-            )
-        return index
-    theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
-    raise RuntimeError(
-        f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for the shared folder '
-        f'{entry.split()[0]}:\n{theirs}\nNekoServer mounts the shared folder itself at {mountpoint} (with options '
-        'that let the PC start even when the NAS is off). Take that line out of /etc/fstab, unmount what is '
-        'mounted there (sudo umount <folder>), and run  sudo bash install.sh  again.'
+    shared = f'the shared folder {entry.split()[0]}'
+    why = (
+        f'NekoServer mounts the shared folder itself at {mountpoint} (with options that let the PC start even '
+        'when the NAS is off). '
     )
+    return replaceable_line(lines, mountpoint, nfs_exports.own_line, connected, notes, shared, shared, why)
 
 
 def line_for(spec, lines, kinds, notes):

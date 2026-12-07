@@ -149,7 +149,7 @@ class Md(unittest.TestCase):
         self.assertTrue(array['degraded'])
         self.assertEqual(array['like'], '/dev/sdb1')
         # A partition member: the same partition, where it is, and the table's room.
-        self.assertEqual(array['min_bytes'], (2048 + 8 * GIB // 512 + 4096) * 512 + (1 << 20))
+        self.assertEqual(array['min_bytes'], (2048 + 8 * GIB // 512 + 4096 + 33) * 512)
         whole = mirror_add.md_array(md_sys(self.root / 'w', partition=False), 'md0')
         self.assertEqual(whole['like'], '/dev/sdb')
         self.assertEqual(whole['min_bytes'], 264192 * 512 + 8 * GIB, "the array's used size, not the old disk's")
@@ -383,18 +383,25 @@ class Btrfs(unittest.TestCase):
 
     def test_a_pool_open_degraded_names_no_size_for_its_missing_device(self):
         """Mounted degraded, as a replace needs it, btrfs-progs lists the missing device as
-        "size 0 used 0 path  MISSING". The room the new drive needs is
-        then the largest device left (a raid1 member's), never 0 ("no drive left")."""
+        "size 0 used 0 path  MISSING". The room the new drive needs is the lost drive's own
+        size, from the pool's record of its devices, never the size of a drive left."""
         opened = (
             "Label: none  uuid: 1b2c3d4e-0000-4000-8000-000000000001\n"
             '\tTotal devices 2 FS bytes used 163840\n'
             '\tdevid    1 size 332398592 used 109051904 path /dev/loop0p2\n'
             '\tdevid    2 size 0 used 0 path  MISSING\n'
         )
-        said = {f'btrfs filesystem show --raw {UUID}': (0, opened), 'btrfs filesystem show --raw': (0, opened)}
+        tree = (
+            '\t\tdevid 1 total_bytes 332398592 bytes_used 109051904\n\t\tdevid 2 total_bytes 664797184 bytes_used 0\n'
+        )
+        said = {
+            f'btrfs filesystem show --raw {UUID}': (0, opened),
+            'btrfs filesystem show --raw': (0, opened),
+            'btrfs inspect-internal dump-tree -t chunk /dev/loop0p2': (0, tree),
+        }
         stand = Stand('/nonexistent', self.dev, answers=self.answers(**said))
         pool = mirror_add.btrfs_pool(stand.run, UUID)
-        self.assertEqual((pool['devid'], pool['min_bytes'], pool['like']), (2, 332398592, '/dev/loop0p2'))
+        self.assertEqual((pool['devid'], pool['min_bytes'], pool['like']), (2, 664797184, '/dev/loop0p2'))
         self.assertIsNone(mirror_add.why_not(pool))
 
     def test_a_pool_with_a_replace_at_work_is_refused(self):

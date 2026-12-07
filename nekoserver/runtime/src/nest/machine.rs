@@ -81,7 +81,7 @@ impl Pass {
 impl Machine {
     /// The machine's state, for the page: "on" (signed in: its name and address),
     /// "sign_in" (waiting for the owner, with the link once there is one), "starting",
-    /// or "off" (no container: setup has not started it).
+    /// or "off" (its container did not answer: not running, or Docker is slow).
     pub fn status(&self) -> Value {
         match self.tailscale(&["status", "--json"], 20) {
             Some(said) => serde_json::from_str(&said)
@@ -158,7 +158,7 @@ impl Machine {
 
     /// `tailscale <words>` in the machine's container: what it said, or None when it
     /// failed (no container, or Tailscale refused).
-    fn tailscale(&self, words: &[&str], seconds: u64) -> Option<String> {
+    pub fn tailscale(&self, words: &[&str], seconds: u64) -> Option<String> {
         let mut command = vec!["docker", "exec", self.container, "tailscale"];
         command.extend_from_slice(words);
         match common::probe(&command, seconds) {

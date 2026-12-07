@@ -33,6 +33,7 @@ from installer import validate_config
 from modules import docker as docker_module
 import native_runtime
 import selinux_policy
+import setup_progress
 from neko_common import mounted_here
 
 # The settings file, next to the installer and in its preserved copy on the SSD.
@@ -177,12 +178,13 @@ def mounts(config):
 
 
 @contextmanager
-def lock(config, changes_apps=True, patient=None, limit=1800):
+def lock(config, changes_apps=True, patient=None, limit=1800, asking=False):
     """The shared lock that backups and monthly updates hold too. A monthly update can
     start (and fail, keeping its journal) while this waits, so whatever changes or starts
     apps checks for an unfinished update again once the lock is held, right before it
     begins. Docker re-attachment and backup repair (changes_apps=False) stay allowed:
-    they may be what lets a stuck update finish."""
+    they may be what lets a stuck update finish. `asking`: the run asks the person
+    things on the way, and lets the lock go while each question waits (set_aside)."""
     # The SSD folder comes from the settings file, so it is checked first (a plain absolute
     # path, no symlinks, not a system folder) and only the checked path is looked at.
     mount = neko_common.plain_folder(config['data_mount'])
@@ -197,14 +199,56 @@ def lock(config, changes_apps=True, patient=None, limit=1800):
         patient, limit = how_patient(limit)
     with path.open('a') as stream:
         os.fchmod(stream.fileno(), 0o600)
-        wait_for(stream, patient, limit)
-        if changes_apps:
-            blocked = neko_common.pending_maintenance(
-                neko_common.MAINTENANCE_JOURNAL, 'Setup stopped before changing anything else.'
-            )
-            if blocked:
-                raise RuntimeError(blocked)
+        taken(stream, patient, limit, changes_apps)
+        if asking:
+            HELD.append((stream, changes_apps))
+        try:
+            yield
+        finally:
+            if asking:
+                HELD.remove((stream, changes_apps))
+
+
+# The shared lock while a run that asks the person holds it (lock with asking): let go
+# while a question waits for its answer (set_aside).
+HELD = []
+
+
+def taken(stream, patient, limit, changes_apps):
+    """The shared lock taken, and with changes_apps no unfinished monthly update left."""
+    wait_for(stream, patient, limit)
+    if changes_apps:
+        blocked = neko_common.pending_maintenance(
+            neko_common.MAINTENANCE_JOURNAL, 'Setup stopped before changing anything else.'
+        )
+        if blocked:
+            raise RuntimeError(blocked)
+
+
+@contextmanager
+def set_aside():
+    """While a question waits for the person, the lock taken with asking is let go: a
+    nightly backup is not held up by a question left open overnight. It is taken again
+    before the run goes on, after a backup or monthly update that started meanwhile
+    however long that takes, so the step is not failed half-way; Ctrl+C ends the run
+    without waiting for it. Not taken back (an unfinished monthly update found once it
+    is held), the whole run ends (setup_progress.RunEnds, which no step's own error
+    handling and no program run inside setup catches) rather than going on without
+    the lock."""
+    held = list(HELD)
+    for stream, _ in held:
+        fcntl.flock(stream, fcntl.LOCK_UN)
+    try:
         yield
+    except KeyboardInterrupt:
+        held = []
+        raise
+    finally:
+        for stream, changes_apps in held:
+            try:
+                taken(stream, True, None, changes_apps)
+            except RuntimeError as error:
+                raise setup_progress.RunEnds(str(error)) from None
 
 
 def guarded(context, step):
@@ -240,7 +284,8 @@ BUSY = (
 
 def wait_for(stream, patient, limit=1800, sleep=None):
     """Take the shared lock. Night-time backups hold it too: an interactive run waits
-    for them (up to 30 minutes, saying so) instead of failing with a puzzling error."""
+    for them (up to `limit` seconds, or with None as long as they take, saying so)
+    instead of failing with a puzzling error."""
     import time
 
     sleep = sleep or time.sleep
@@ -250,12 +295,12 @@ def wait_for(stream, patient, limit=1800, sleep=None):
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            if not patient or waited >= limit:
+            if not patient or (limit is not None and waited >= limit):
                 raise RuntimeError(BUSY) from None
             if waited == 0:
                 print(
-                    'Waiting for a NekoServer backup that is running right now to finish '
-                    f'(up to {limit // 60} minutes)...',
+                    'Waiting for a NekoServer backup or monthly update that is running right now to finish '
+                    + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
                     flush=True,
                 )
             sleep(5)

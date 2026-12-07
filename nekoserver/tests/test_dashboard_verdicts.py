@@ -158,6 +158,26 @@ class ServerCheckIssueTests(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, 'node is not installed')
+class AppIssueTests(unittest.TestCase):
+    def test_an_unanswered_reading_or_a_starting_app_needs_no_look(self):
+        code = pieces(consts=('APP_OK',), functions=('appState', 'heldByDrive', 'appIssues'))
+        stubs = (
+            "const text = (v, d) => v || d; const LABELS = {}; const severity = c => c;\n"
+            'const serverApps = s => s.apps; const appSpec = (id, app) => ({name: app.name});\n'
+        )
+        apps = [
+            {'id': 'immich', 'name': 'Immich', 'state': 'unknown'},
+            {'id': 'jellyfin', 'name': 'Jellyfin', 'state': 'running', 'health': 'starting'},
+            {'id': 'seerr', 'name': 'Seerr', 'state': 'exited'},
+        ]
+        rows = run(
+            stubs + code + f'\nconst rows = []; appIssues({{apps: {json.dumps(apps)}}}, id => rows.push(id));'
+            '\nconsole.log(JSON.stringify(rows));'
+        )
+        self.assertEqual(rows, ['app:seerr'])
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
 class FanSliderTests(unittest.TestCase):
     def test_a_fixed_speed_is_never_shown_below_the_floor(self):
         code = pieces(

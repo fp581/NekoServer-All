@@ -33,7 +33,7 @@ const TIMED_OUT: i32 = 124;
 
 /// Packages whose update needs a restart of the computer to take effect.
 static REBOOT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(linux|linux-(lts|zen|hardened)|linux-image-\S+|kernel(-core|-default)?|systemd|glibc|libc6|intel-ucode|amd-ucode|linux-firmware)$")
+    Regex::new(r"^(linux(-(lts|zen|hardened|rt|rt-lts))?|linux-cachyos(-(lts|bore|eevdf|bmq|rc|rt-bore|server|hardened|deckify))?|linux-image-\S+|kernel(-core|-default)?|systemd|glibc|libc6|intel-ucode|amd-ucode|linux-firmware)$")
         .expect("the restart pattern is valid")
 });
 /// Packages whose update restarts a service NekoServer's apps depend on: Docker stops and
@@ -293,7 +293,7 @@ fn update_query(family: &str) -> Option<Query<Vec<Value>>> {
             &[0],
             apt_updates,
         )),
-        "fedora" | "rhel" => Some(query(
+        "fedora" | "rhel" | "centos" => Some(query(
             &["dnf", "-q", "check-update"],
             &[0, 100],
             dnf_updates,
@@ -339,9 +339,13 @@ fn security_query(family: &str) -> Option<Query<HashSet<String>>> {
 }
 
 /// Why it is not known on a family without a security query: openSUSE's list of security
-/// patches names patches, not the packages in them.
+/// patches names patches, not the packages in them, and CentOS Stream publishes none.
 fn security_unknown(family: &str) -> Option<&'static str> {
-    (family == "suse").then_some("openSUSE lists security patches, not the packages in them")
+    match family {
+        "suse" => Some("openSUSE lists security patches, not the packages in them"),
+        "centos" => Some("CentOS Stream publishes no security notices"),
+        _ => None,
+    }
 }
 
 /// Runs a read-only query: (exit code, output).
@@ -434,7 +438,7 @@ impl RestartCheck {
 /// only with the verdict printed.
 fn restart_check(family: &str) -> Option<RestartCheck> {
     match family {
-        "fedora" | "rhel" => Some(RestartCheck {
+        "fedora" | "rhel" | "centos" => Some(RestartCheck {
             argv: &["dnf", "needs-restarting", "-r"],
             yes: 1,
             no: 0,
@@ -504,8 +508,8 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
     let (mut needed, mut unknown, mut partly) = (Vec::new(), Vec::new(), Vec::new());
     let check = restart_check(family);
     let own = check.as_ref().map(|check| asked_restart(check, call));
-    let compared =
-        family == "debian" || (matches!(family, "fedora" | "rhel") && matches!(own, Some(Err(_))));
+    let compared = family == "debian"
+        || (matches!(family, "fedora" | "rhel" | "centos") && matches!(own, Some(Err(_))));
     let running = kernels.running;
     let mut kernels_answer = false;
     if !kernels.modules.is_dir() {
@@ -617,6 +621,16 @@ fn release_field(os_release: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Said once the end of support this Linux version names (os-release's SUPPORT_END, as
+/// Fedora sets it) is past: its updates then simply stop, which looks like nothing waiting.
+pub(crate) fn unsupported(os_release: &str, now: f64) -> Option<String> {
+    let end =
+        chrono::NaiveDate::parse_from_str(&release_field(os_release, "SUPPORT_END"), "%Y-%m-%d")
+            .ok()?;
+    let today = chrono::DateTime::from_timestamp(now as i64, 0)?.date_naive();
+    (end < today).then(|| format!("This Linux version is no longer supported since {end}, so it gets no more security fixes: upgrade it to a newer version"))
+}
+
 /// Everything the System tab shows.
 fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     let family = system_update::family(os_release).map(|(name, _)| name);
@@ -627,8 +641,8 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     .into_iter()
     .find(|v| !v.is_empty())
     .unwrap_or_else(|| "unknown".to_string());
-    let mut result =
-        json!({"format": FORMAT, "checked_at": now, "system": system, "family": family});
+    let mut result = json!({"format": FORMAT, "checked_at": now, "system": system, "family": family,
+        "unsupported": unsupported(os_release, now)});
     let Some(query) = family.and_then(update_query) else {
         result["note"] =
             json!("This system has no NekoServer package support, so its updates are not listed");
@@ -641,7 +655,7 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     };
     let (found, why) = match refreshed {
         Ok(mut found) => {
-            if matches!(family, "fedora" | "rhel") {
+            if matches!(family, "fedora" | "rhel" | "centos") {
                 dnf_installed(&mut found, call);
             }
             if let Some(note) = mark_security(family, &mut found, call) {
@@ -711,6 +725,21 @@ pub(crate) fn restart_required(family: &str) -> bool {
     restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
 }
 
+/// A package an install upgraded, as apt ("Setting up libc6:amd64 (...)") or pacman
+/// ("upgrading glibc...") says it, whose update needs a restart (REBOOT): Debian and Arch
+/// have no check of their own that sees a new glibc or systemd.
+pub(crate) fn restart_package(said: &str) -> Option<&str> {
+    said.lines()
+        .filter_map(|line| {
+            let (_, rest) = line
+                .split_once("Setting up ")
+                .or_else(|| line.split_once("upgrading "))?;
+            rest.split([' ', ':']).next()
+        })
+        .map(|name| name.trim_end_matches('.'))
+        .find(|name| REBOOT.is_match(name))
+}
+
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -723,6 +752,10 @@ pub fn run(a: &Args) -> Result<()> {
     let held = common::expect_drive(&data)?;
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    system_update::wait_for_lock(
+        Path::new(system_update::APT_LISTS_LOCK),
+        system_update::LISTS_WAIT,
+    );
     let result = status(&os_release, &call, &this_pc(&running), common::now());
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;
@@ -766,6 +799,23 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         }
     }
 
+    #[test]
+    fn a_linux_version_past_its_end_of_support_is_said() {
+        let fedora = "ID=fedora\nSUPPORT_END=2026-05-13\n";
+        let may_14 = 1_778_716_800.0;
+        assert!(unsupported(fedora, may_14)
+            .unwrap()
+            .contains("since 2026-05-13"));
+        assert_eq!(unsupported(fedora, may_14 - 2.0 * 86400.0), None);
+        assert_eq!(unsupported(&os("debian"), may_14), None);
+        let found = status(
+            fedora,
+            &|_: &[&str], _| (MISSING, String::new()),
+            &no_kernels(),
+            may_14,
+        );
+        assert!(found["unsupported"].is_string());
+    }
     #[test]
     fn each_family_is_read_without_changing_anything() {
         let found = apt_updates(APT);
@@ -866,6 +916,18 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             [("openssl-libs", json!(true)), ("bash", json!(false))]
         );
         assert!(found.get("security_note").is_none());
+        // CentOS Stream publishes no security notices: "not known", never "no".
+        let found = status(
+            "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\n",
+            &dnf,
+            &no_kernels(),
+            0.0,
+        );
+        assert!(found["updates"][0]["security"].is_null());
+        assert!(found["security_note"]
+            .as_str()
+            .unwrap()
+            .contains("CentOS Stream"));
         // Arch without arch-audit, and openSUSE: "not known", never "no".
         let arch = |argv: &[&str], _: u64| match argv[0] {
             "checkupdates" => (0, "openssl 3.4.0-1 -> 3.4.1-1\n".into()),
@@ -1001,6 +1063,18 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         );
         // systemd-dev is not systemd, and needs no restart.
         assert!(!REBOOT.is_match("systemd-dev") && REBOOT.is_match("systemd"));
+        // The CachyOS kernels need a restart too, their headers do not.
+        assert!(REBOOT.is_match("linux-cachyos") && REBOOT.is_match("linux-cachyos-lts"));
+        assert!(!REBOOT.is_match("linux-cachyos-headers") && !REBOOT.is_match("linux-api-headers"));
+        // An install that upgraded one, as apt and pacman say it.
+        let apt =
+            "Setting up docker.io (26.1.5) ...\nSetting up libc6:amd64 (2.36-9+deb12u9) ...\n";
+        assert_eq!(restart_package(apt), Some("libc6"));
+        assert_eq!(restart_package("(2/3) upgrading glibc...\n"), Some("glibc"));
+        assert_eq!(
+            restart_package("Setting up systemd-dev (252.33-1) ...\n"),
+            None
+        );
         // Arch without pacman-contrib: said how to see them.
         let why = pending(&update_query("arch").unwrap(), &|_: &[&str], _: u64| {
             (MISSING, String::new())

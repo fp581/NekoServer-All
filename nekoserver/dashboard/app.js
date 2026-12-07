@@ -688,8 +688,15 @@ const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
 const STORAGE_ISSUE = /^(mount|space|smart|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
- * daily check, a NekoServer upgrade): their guide is about updates, not backups. */
-const UPDATE_JOBS = new Set(['job:maintenance', 'job:updates', 'job:update_check', 'job:upgrade']);
+ * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
+ * not backups. */
+const UPDATE_JOBS = new Set([
+  'job:maintenance',
+  'job:updates',
+  'job:update_check',
+  'job:upgrade',
+  'job:system_updates'
+]);
 /* Which guide explains an alert, by its id. A step of setup that did not finish, a
  * shared folder that does not answer and Tailscale have guides of their own: the general
  * one (missing drives, stopped apps) did not help with those. */
@@ -732,20 +739,26 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade']);
+const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade', 'system_updates']);
 function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
    * weekly update night (each app is stopped while its new version goes in) and a
-   * NekoServer upgrade (its setup restarts the apps). While one
-   * runs, an app's alert says this may be expected. */
-  const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
+   * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
+   * package restarts every app). A drive move, an add (its setup restarts apps) and a
+   * Media folders change pause them too. While one runs, an app's alert says this may be
+   * expected. */
+  const busy =
+    s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
+    object(s.storage_job).working === true ||
+    s.add_apps?.job?.status === 'running' ||
+    object(MEDIA.answer).working === true;
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
     const note =
       id.startsWith('app:') && busy
-        ? ' A backup, an app update or an upgrade is running, so this may be expected.'
+        ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
         : '';
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
@@ -768,7 +781,9 @@ function appIssues(s, add) {
     notSetUp = apps.filter(a => appState(a) === 'not_set_up');
   for (const app of apps) {
     const st = appState(app);
-    if (!APP_OK.has(st) && st !== 'not_set_up' && !heldByDrive(app)) {
+    // As the collector does, a reading Docker did not answer in time ("unknown") and a
+    // health check still starting (an app restarted by a backup or an update) raise nothing.
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
       add(
         'app:' + app.id,
         appSpec(app.id, app).name + ' · ' + (LABELS[st] || 'Status unknown'),
@@ -1278,9 +1293,9 @@ function jobName(job) {
   return text(job?.name, text(job?.id, 'A backup'));
 }
 /* The jobs in the readings that are not backups: their finishing is no copy to celebrate. */
-const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade']);
+const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade', 'system_updates']);
 /* Those of them that make no copy at all (the monthly run makes its snapshot). */
-const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade']);
+const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates']);
 /* A backup whose last good copy moved on since the page last looked, or that has its first
  * one; never on the page's first look (opening the page does not celebrate an old copy),
  * never twice for the same copy. */
@@ -1790,7 +1805,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched on yet',
-          'Switched on, but qBittorrent is not behind the VPN: it still downloads from your home address. The message below says why. Press Try again once that is fixed.'
+          'Switched on, but qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address. The message below says why. Press Try again once that is fixed.'
         ]
       ],
       [
@@ -1812,6 +1827,14 @@ function vpnState(v) {
         ]
       ],
       [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
+      [
+        v.state === 'no_answer',
+        [
+          'unknown',
+          'Not known',
+          'Docker did not answer just now, so whether the VPN is connected is looked at again shortly.'
+        ]
+      ],
       [
         v.state === 'down',
         [
@@ -2508,7 +2531,8 @@ function backupBadge(job, fresh) {
   if (!fresh) {
     return badge('unknown', 'Old reading');
   }
-  const notSetUp = !job.timer?.installed && !numeric(job.last_success);
+  // Only a job that has never run says so: a first upgrade running or failed shows that.
+  const notSetUp = job.status === 'unknown' && !job.timer?.installed && !numeric(job.last_success);
   if (job.status === 'disabled') {
     return badge('disabled', 'Switched off');
   }
@@ -2733,7 +2757,7 @@ function cardsInside(inside, total) {
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
-function cardsSummary(set, now = Date.now() / 1000) {
+function cardsSummary(set) {
   const cards = list(set.cards);
   if (!cards.length) {
     return ['No card is set up yet. Plug in an empty SD card or USB stick and choose it on the Backup cards page.'];
@@ -3056,7 +3080,7 @@ const NEST = {
   invite: null, // {slot, text}: a new slot's invite, shown once
   kit: null, // the Recovery Kit as text, once "Show" was pressed
   keys: null, // the USB keys plugged in, once looked for
-  restorePick: '', // the restore point chosen
+  restorePick: {}, // nest: the restore point chosen there
   previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
   // Until when (ms) the page keeps looking after a button that starts a job. The job
   // writes "uploading" a moment after it starts, so a single look right after the press
@@ -3188,8 +3212,9 @@ function askFor(c, op, body = {}, after = null) {
 async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
-  // Each nest this home backs up to has its own: Back up now on a second nest still goes.
-  const key = op + ' ' + text(body.nest);
+  // Each nest this home backs up to has its own, and each family member: Back up now on
+  // a second nest, or Save for a second member, still goes.
+  const key = op + ' ' + text(body.nest ?? body.member);
   if (NEST.asking.has(key)) {
     return false;
   }
@@ -3534,7 +3559,8 @@ function nestRestoreCard(c) {
     option.value = p.id;
     pick.append(option);
   }
-  pick.value = NEST.restorePick || points[0].id;
+  // One chosen before stays chosen while that nest still lists it.
+  pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
   const chosen = () => points.find(p => p.id === pick.value) || points[0];
   const target = inputOf('text', restoreTarget(chosen()));
   const only = el('div', 'checks');
@@ -3551,7 +3577,7 @@ function nestRestoreCard(c) {
   };
   drawFolders();
   pick.addEventListener('change', () => {
-    NEST.restorePick = pick.value;
+    NEST.restorePick[text(c.id)] = pick.value;
     target.value = restoreTarget(chosen());
     drawFolders();
   });
@@ -3886,15 +3912,27 @@ function nestLastBackup(h, slot) {
 }
 function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
+  const away = usage.mounted === false;
   const card = el('article', 'card');
   card.append(
     cardHeading(
       text(slot.name, slot.id),
-      badge(usage.nearly_full ? 'warning' : 'pass', usage.nearly_full ? 'Nearly full' : 'In use')
+      badge(
+        away || usage.nearly_full ? 'warning' : 'pass',
+        away ? 'Not mounted' : usage.nearly_full ? 'Nearly full' : 'In use'
+      )
     )
   );
-  if (usage.mounted === false) {
-    card.append(el('p', 'reason', 'This slot is not mounted. Restart the server, or check the media drive.'));
+  if (away) {
+    card.append(
+      el(
+        'p',
+        'reason',
+        'This slot is not mounted, so no backup from ' +
+          text(slot.name, 'the family member') +
+          ' can arrive. Restart the server, or check the media drive.'
+      )
+    );
   }
   card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
   card.append(...nestLastBackup(h, slot));
@@ -3967,7 +4005,10 @@ function machineCard(m, w) {
   card.append(cardHeading(w.title, badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
   if (on) {
     card.append(
-      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : '')))
+      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : ''))),
+      hint(
+        'In the Tailscale admin console (Machines), open its menu and choose Disable key expiry, so it stays signed in.'
+      )
     );
     return card;
   }
@@ -3979,7 +4020,7 @@ function machineCard(m, w) {
         m.state === 'off'
           ? 'The ' +
               w.short +
-              '’s Tailscale machine is not running: run setup again (sudo bash install.sh) to start it.'
+              '’s Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Look again in a minute. If this lasts, run setup again (sudo bash install.sh).'
           : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
       )
     );
@@ -4057,7 +4098,8 @@ function nestMachineShareHelp(slot, machine) {
         ' runs only the backup service, so nothing else of this server is shared.'
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
-    rule
+    // The rule names the machine's address, known only while it is on.
+    machine.state === 'on' ? rule : ''
   );
   return box;
 }
@@ -4077,7 +4119,9 @@ function outsideLink(label, address) {
    its Copy button). Open until backups have come in, then folded away. */
 function nestReachHelp(h, slot) {
   const machine = object(h.machine);
-  if (slot.own_machine === true && machine.state === 'on') {
+  // A slot invited at the nest machine keeps its one step while that machine is not on for
+  // a moment: sharing this whole server instead would not reach it anyway.
+  if (slot.own_machine === true) {
     return nestMachineShareHelp(slot, machine);
   }
   const who = text(slot.name, 'the family member');
@@ -4500,8 +4544,7 @@ function libraryPicker(m) {
     NEST.found[id] = answer;
     renderNest();
   };
-  const mark = (items, on) =>
-    void libraryAsk('nest-library-mark', { member: id, items, mark: on }, () => void look(NEST.filters[id]));
+  const mark = (items, on) => void libraryMark(id, items, on, () => void look(NEST.filters[id]));
   const box = el('details');
   box.open = Boolean(NEST.found[id]);
   box.append(
@@ -4521,6 +4564,17 @@ function libraryPicker(m) {
     box.append(...libraryPickerResults(items, found, picked, mark));
   }
   return box;
+}
+/* Titles marked for a family member, or unmarked, twenty a request (each request must
+   fit the web server's body limit). Each request sends the rest once it is answered, also
+   when it is sent again after the PIN; `after` follows the last one. A refusal stops it,
+   and `after` then reads the picker again, so its ticks show what was changed. */
+async function libraryMark(member, items, on, after) {
+  const rest = items.slice(20);
+  const next = () => (rest.length ? libraryMark(member, rest, on, after) : after());
+  if (!(await libraryAsk('nest-library-mark', { member, items: items.slice(0, 20), mark: on }, next))) {
+    after();
+  }
 }
 /* The titles found for the picker: how many, a button for all of them each way, and a
    tick for each one. */
@@ -4721,10 +4775,13 @@ function renderNest() {
   }
   // Not while someone types on the page: during an upload the state changes every few
   // seconds, and every redraw wiped the Folders box, the restore folder and the kit's
-  // passphrase. The page is drawn again once the box is left.
+  // passphrase. The page is drawn again once the box is left and the pointer let go: a
+  // press on Save leaves the box at mouse-down and clicks at mouse-up, and a redraw in
+  // between would replace the button and lose the press.
   const typing = nestTypingIn();
   if (typing) {
-    typing.addEventListener('blur', () => setTimeout(renderNest, 0), { once: true });
+    const later = () => document.addEventListener('pointerup', () => setTimeout(renderNest, 0), { once: true });
+    typing.addEventListener('blur', later, { once: true });
     return;
   }
   NEST.drawn = drawn;
@@ -5070,7 +5127,9 @@ function tokenHeader() {
 }
 async function postControl(op, body = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000); // longer than the server waits for the control service (15 s)
+  // Longer than the server waits for the control service (serve.rs CONTROL_WAIT, NEST_WAIT).
+  const wait = op.startsWith('nest-library') || ['nest-machine-sign-in', 'nest-state'].includes(op) ? 200000 : 20000;
+  const timer = setTimeout(() => controller.abort(), wait);
   try {
     const response = await fetch('/api/control/' + op, {
       method: 'POST',
@@ -7676,7 +7735,8 @@ function systemUpdateRow(u) {
 /* What NekoServer installs of the system's own updates by itself (setup's
  * "security_updates" and "system_updates_monthly", both on unless switched off). A Linux
  * that updates only as a whole (Arch, openSUSE Tumbleweed: "rolling") has no security
- * updates alone, and its monthly night installs only after a startable snapshot. */
+ * updates alone, and its monthly night installs only after a startable snapshot. CentOS
+ * Stream ("centos") publishes no security notices, so its weekly night installs nothing. */
 function systemUpdatesNote(sys) {
   const weekly = sys?.security_weekly !== false,
     monthly = sys?.all_monthly !== false;
@@ -7688,13 +7748,17 @@ function systemUpdatesNote(sys) {
         ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs or limine-snapper-sync, or openSUSE’s own). Without one, it leaves them for you.'
       : rolling +
         ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
-    : weekly && monthly
-      ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.'
-      : weekly
-        ? 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
-        : monthly
-          ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
-          : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+    : sys?.centos
+      ? monthly
+        ? 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.'
+        : 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.'
+      : weekly && monthly
+        ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.'
+        : weekly
+          ? 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
+          : monthly
+            ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
+            : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
   return (
     installs +
     ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.'
@@ -7721,6 +7785,9 @@ function systemTab(s) {
     nodes.push(el('p', 'section-note', 'Whether the computer needs a restart is not known: ' + reasons + '.'));
   } else if (sys.restart === 'not_required' && reasons) {
     nodes.push(el('p', 'section-note', 'No restart needed, as far as could be checked: ' + reasons + '.'));
+  }
+  if (sys.unsupported) {
+    nodes.push(el('p', 'callout', text(sys.unsupported) + '.'));
   }
   if (sys.security_note) {
     nodes.push(el('p', 'section-note', text(sys.security_note) + '.'));
@@ -9002,9 +9069,14 @@ function mediaKindCard(kind) {
   return card;
 }
 function mediaOutcomeNodes(answer) {
+  // A look that went well says nothing more than the folders below it, except how the
+  // change before it ended when that was not well (a copy that failed overnight).
+  const result = object(object(answer).result);
+  const look = object(result.asked).change === 'look' && mediaOutcome(answer)?.[0] === 'pass';
+  if (look) {
+    answer = { result: result.last_change };
+  }
   const said = mediaOutcome(answer);
-  // A look that went well says nothing more than the folders below it.
-  const look = object(object(object(answer).result).asked).change === 'look';
   if (!said || (look && said[0] === 'pass')) {
     return [];
   }
@@ -10575,20 +10647,6 @@ function renderDrives() {
  * with the tick its last add had); `asked` is the reading an
  * add was started on, so its buttons stay off until a reading shows it at work. */
 const ADD = { choices: {}, asked: null };
-/* The only parts an Add or Try again button is ever offered for: the ones the control
- * service starts an add for (shared.json add_apps.items). Every other part has its own
- * way: a terminal at the server, or a card on Your apps. */
-const ADD_ITEMS = new Set([
-  'media_photos',
-  'media_movies',
-  'movies_downloads',
-  'media_music',
-  'music_downloads',
-  'nextcloud',
-  'tv',
-  'family_nest',
-  'backup_cards'
-]);
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Needs you'],
@@ -10615,7 +10673,10 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
   let action = null;
-  const added = ADD_ITEMS.has(text(item.id)) && text(item.way) === 'add';
+  // Only the parts the control service adds come with way "add" (shared.json
+  // add_apps.items; the collector gives every other part its own way): only they get an
+  // Add or Try again button.
+  const added = text(item.way) === 'add';
   const add = (words, again = false) =>
     added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };

@@ -35,6 +35,8 @@ const ARCHIVE: &str = "settings.tar.enc";
 const ARCHIVE_KEY: &str = "archive-key.cms";
 /// The nightly app backups on the HDD.
 const NIGHTLY: &str = "backups/media-applications";
+/// The nightly app backup's settings, with the media apps it backs up (app_backup.py).
+const APP_GUARD: &str = "/etc/nekoserver-backups/applications.json";
 /// Room kept free on the drive beyond the archive (its size is the snapshot's files and
 /// tar's headers; encryption adds a few bytes).
 const SPARE: u128 = 64 << 20;
@@ -53,13 +55,22 @@ pub(crate) fn copy_newest(
     scratch: &Path,
 ) -> Result<Option<String>> {
     let problem = copy_newest_with(media, usb, key_dir, scratch, &common::free_bytes)?;
-    Ok(problem.or(stale(&media.join(NIGHTLY), common::now())?))
+    Ok(problem.or(stale(
+        &media.join(NIGHTLY),
+        Path::new(APP_GUARD),
+        common::now(),
+    )?))
 }
 
 /// Some(words) when the newest nightly app backup in `nightly` is older than
-/// `backup::DUMP_STALE_DAYS`, so the drive holds app settings that old.
-fn stale(nightly: &Path, now: f64) -> Result<Option<String>> {
-    let Some(name) = newest(nightly)? else {
+/// `backup::DUMP_STALE_DAYS`, so the drive holds app settings that old. Never once the
+/// nightly app backup's settings (`guard`) list no media apps: the apps were switched
+/// off, so no new backups come and the old ones stay by design.
+fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
+    let apps = common::json(guard, 64000)["media"]["services"]
+        .as_array()
+        .is_some_and(|apps| !apps.is_empty());
+    let Some(name) = newest(nightly)?.filter(|_| apps) else {
         return Ok(None);
     };
     let days = (now - micros(&name).unwrap_or(0) as f64 / 1e6) / 86400.0;
@@ -213,9 +224,7 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
     common::atomic(&into.join(crate::maintenance::SECRETS_CERT), &cert, 0o600)?;
     // The archive's password: 32 random bytes, written as hex for openssl, kept on the SSD
     // only while it is used.
-    let mut random = [0u8; 32];
-    fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let password: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let password = crate::control::random_hex(32)?;
     common::directory(scratch, 0o700)?;
     let pass_file = scratch.join(format!("usb-app-settings-{}.pass", std::process::id()));
     common::atomic(&pass_file, password.as_bytes(), 0o600)?;
@@ -615,12 +624,21 @@ mod tests {
         let media = root.join("hdd");
         nightly(&media, "snapshot-1700000000000000-1", "secret");
         let made = 1_700_000_000.0;
-        assert_eq!(stale(&media.join(NIGHTLY), made + 86400.0).unwrap(), None);
-        let said = stale(&media.join(NIGHTLY), made + 9.5 * 86400.0)
+        let guard = root.join("applications.json");
+        fs::write(&guard, r#"{"media": {"services": ["sonarr"]}}"#).unwrap();
+        assert_eq!(
+            stale(&media.join(NIGHTLY), &guard, made + 86400.0).unwrap(),
+            None
+        );
+        let said = stale(&media.join(NIGHTLY), &guard, made + 9.5 * 86400.0)
             .unwrap()
             .unwrap();
         assert!(said.contains("(2023-11-14) is 9 days old"), "{said}");
-        assert_eq!(stale(&root.join("empty"), made).unwrap(), None);
+        assert_eq!(stale(&root.join("empty"), &guard, made).unwrap(), None);
+        // The media apps switched off (Nextcloud alone left): an old one is no fault.
+        fs::write(&guard, r#"{"media": {"services": []}, "nextcloud": true}"#).unwrap();
+        let later = made + 30.0 * 86400.0;
+        assert_eq!(stale(&media.join(NIGHTLY), &guard, later).unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 }

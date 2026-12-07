@@ -1,6 +1,5 @@
 """Install Rust snapshots of media application state on the separate HDD."""
 
-import os
 from pathlib import Path
 import subprocess
 
@@ -9,7 +8,6 @@ from neko_common import (
     RESUME_TIMEOUT,
     media_services,
     nextcloud_enabled,
-    VERSION,
     atomic_json,
     host_timezone,
     nightly_timer,
@@ -144,8 +142,6 @@ def run(context):
     if not context.apply:
         context.log('Application snapshots available with --apply; scheduled worker requires Rust')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     config = context.config
     if not media_services(config) and not nextcloud_enabled(config):
         # None of its apps on this server (the media apps, and Nextcloud): its
@@ -161,8 +157,7 @@ def run(context):
     # Validate calendar and native payload before touching installed files.
     definitions(config, '/placeholder/runtime', '/placeholder/config')
     verify_storage(config)
-    project = Path(__file__).resolve().parents[1]
-    binary = native_runtime.deploy(project, config, Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION))
+    binary = native_runtime.deploy_on_ssd(config)
     guard = safe_path(GUARD)
     options = guard_config(config)
     units = definitions(config, binary, guard)

@@ -6,6 +6,7 @@ goes through the same steps, and the monthly run is a check of every backup copy
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -75,8 +76,11 @@ class ScheduleTests(unittest.TestCase):
         # Docker's package restarts Docker while it is installed: that must not stop this job.
         self.assertIn('Wants=docker.service', unit)
         self.assertNotIn('Requires=docker.service', unit)
-        # zypper waits for another zypper or PackageKit instead of failing at once.
+        # zypper waits for another zypper or PackageKit instead of failing at once, also in
+        # the System tab's daily check.
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)
+        check = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-check.service']
+        self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=300\n', check)
         # The System tab looks again after the restart that finished the updates, and the
         # job asks it to look when no restart follows.
         self.assertIn('OnBootSec=10min\n', maintenance.definitions(config(), BIN, GUARD)[maintenance.SYSTEM_TIMER])
@@ -137,11 +141,15 @@ class SignInTests(unittest.TestCase):
             account_setup.NotAnswering(0, 60),
             account_setup.NotRunning('not running'),
             account_setup.HTTPFailure(503),
+            subprocess.TimeoutExpired('docker', 60),
         ):
             with self.subTest(failure=failure), mock.patch.object(account_setup, 'signs_in', side_effect=failure):
                 self.assertEqual(self.signin(), self.tool.NOT_CHECKED)
         with mock.patch.object(account_setup, 'signs_in', side_effect=account_setup.HTTPFailure(401)):
             self.assertEqual(self.signin(), self.tool.REFUSED)
+        # A media manager that has not written its API key yet (it is starting) refused nothing either.
+        with self.assertRaises(account_setup.NotRunning):
+            account_setup.arr(None, {}, {'data_mount': str(self.settings.parent)}, 'radarr')
         self.assertEqual(self.signin('not-an-app'), self.tool.NO_LOGIN)
         # The exit codes are the ones the runtime reads (maintenance.rs signs_in).
         source = (ROOT / 'runtime/src/maintenance.rs').read_text()

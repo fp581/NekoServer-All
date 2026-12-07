@@ -5,12 +5,12 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
 import account_store
 import account_setup
+from guided_setup import terminal_qr
 from modules.accounts import finish_pending, where_saved
 from types import SimpleNamespace
 from neko_common import (
@@ -84,25 +84,6 @@ def saved_logins(settings):
     config = json.loads(settings_path(settings).read_text())
     verify_storage(config, keys=('data_ssd',))
     return account_store.load(config)['apps']
-
-
-def terminal_qr(text):
-    """`text` as a QR code drawn in the terminal, or '' without qrencode. The text goes in
-    on qrencode's input, not on its command line, where other accounts could read it."""
-    if not shutil.which('qrencode'):
-        return ''
-    try:
-        result = subprocess.run(
-            ['qrencode', '-t', 'ANSIUTF8', '-m', '2'],
-            input=text,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    return result.stdout if result.returncode == 0 else ''
 
 
 def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
@@ -212,9 +193,7 @@ def signin(settings, app, output=print):
             return NO_LOGIN
         answer = account_setup.signs_in(config, app)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        if isinstance(exc, (account_setup.NotRunning, account_setup.NotAnswering)) or (
-            isinstance(exc, account_setup.HTTPFailure) and exc.code in account_setup.NO_ANSWER
-        ):
+        if not account_setup.answered(exc):
             output(app + ': its login could not be checked now (' + (str(exc) or type(exc).__name__) + ')')
             return NOT_CHECKED
         output(app + ': the saved login was not accepted (' + (str(exc) or type(exc).__name__) + ')')
@@ -306,8 +285,8 @@ def main():
             file=sys.stderr,
         )
         return 2
+    account_store.collect(config, apps)  # asked without the lock the backups wait for
     with lock(config):
-        account_store.collect(config, apps)
         pending = account_setup.provision(config, apps)
     pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending)
     passed_on = pass_on_qbittorrent(args.config, config, apps, before)

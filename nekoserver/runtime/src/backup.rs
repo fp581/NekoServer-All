@@ -386,15 +386,7 @@ fn path_fits(target: &Path) -> bool {
 /// What the job says about files left out by `path_fits` (`what`: "photo or video",
 /// "photos and videos"), with the grammar right for a single file.
 fn too_long_said((one, many): (&str, &str), files: &[String]) -> String {
-    let mut shown = files
-        .iter()
-        .take(10)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if files.len() > 10 {
-        shown += &format!(" and {} more", files.len() - 10);
-    }
+    let shown = common::first_few(files, 10);
     let (were, folders, they, them) = if files.len() == 1 {
         ("was", "the folder it is in has", "its", "it")
     } else {
@@ -801,6 +793,8 @@ pub struct Integrity {
     pub unstorable: Vec<String>,
     /// Left out because their path in the backup would be too long (`path_fits`).
     pub too_long: Vec<String>,
+    /// Left out because the USB drive has too little room left for them.
+    pub no_room: Vec<String>,
 }
 impl Integrity {
     /// Text for a failed job when a copy is damaged, with how to settle it; None when
@@ -810,13 +804,7 @@ impl Integrity {
     }
     /// What was found, without the advice (several trees' findings share one).
     fn findings(&self, what: &str) -> Option<String> {
-        let list = |rows: &Vec<String>| {
-            let mut text = rows.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
-            if rows.len() > 10 {
-                text += &format!(" and {} more", rows.len() - 10);
-            }
-            text
-        };
+        let list = |rows: &Vec<String>| common::first_few(rows, 10);
         let mut parts = vec![];
         if !self.damaged.is_empty() {
             parts.push(format!(
@@ -1597,7 +1585,7 @@ fn exfat_refuses(key: &str, seen: &mut std::collections::HashMap<String, String>
 /// checksum list and lists of files still name them, as the HDD's do, so without this
 /// list a restore from the drive would call them missing copies and offer to repair
 /// them, though they are safe on the HDD. On any other drive there is such a list only
-/// for photos whose path would be too long there (`path_fits`).
+/// for photos whose path would be too long there (`path_fits`), or that it has no room for.
 fn note_left_out(dest: &Path, exfat: bool, left: &[String]) -> Result<()> {
     let path = dest.join(common::shared("left_out", "file"));
     if !exfat {
@@ -1633,6 +1621,7 @@ fn mirror_on(
     apply: bool,
     check: Check,
     exfat: bool,
+    free: fn(&Path) -> Result<u128>,
 ) -> Result<(u64, Integrity)> {
     let (source, dest) = separate(source, dest)?;
     let mut ledger = if apply {
@@ -1696,6 +1685,7 @@ fn mirror_on(
         conflicting,
         noted,
         copied: 0,
+        free,
     };
     for (key, path) in &files {
         if exfat && exfat_refuses(key, &mut seen) {
@@ -1821,6 +1811,8 @@ struct UsbMirror {
     /// Files a current-version note names: always checked by checksum.
     noted: std::collections::BTreeSet<String>,
     copied: u64,
+    /// The room left on a drive (common::free_bytes; tests give a full one).
+    free: fn(&Path) -> Result<u128>,
 }
 impl UsbMirror {
     /// One file of the HDD archive.
@@ -1886,8 +1878,20 @@ impl UsbMirror {
         } else {
             self.report.unverified += 1;
         }
-        verified_copy(path, target, self.apply, 0o644)?;
-        self.copied += 1;
+        // A new file bigger than the room left is not begun; one that runs out of room
+        // part-way is left out the same way, and the smaller backups after it go on.
+        let full = (self.free)(&self.dest)
+            .is_ok_and(|free| no_room_for(fs::metadata(path).map_or(0, |m| m.len()), free));
+        let copied = if full {
+            Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into())
+        } else {
+            verified_copy(path, target, self.apply, 0o644)
+        };
+        match copied {
+            Ok(_) => self.copied += 1,
+            Err(e) if common::drive_full(&e) => self.report.no_room.push(key.to_string()),
+            Err(e) => return Err(e),
+        }
         Ok(())
     }
     /// Checks both copies of a file against its record: repairs a damaged USB copy, and
@@ -1975,16 +1979,17 @@ impl UsbMirror {
         self.ledger.save()?;
         self.ledger
             .publish_copy(&self.dest, self.usb_ledger.as_ref())?;
-        // Photos too deep for this drive are left out the same way: a restore from it
-        // must not take them for lost copies.
+        // Photos too deep for this drive, or without room on it, are left out the same
+        // way: a restore from it must not take them for lost copies.
         let left: Vec<String> = self
             .report
             .unstorable
             .iter()
             .chain(&self.report.too_long)
+            .chain(&self.report.no_room)
             .cloned()
             .collect();
-        note_left_out(&self.dest, exfat || !self.report.too_long.is_empty(), &left)?;
+        note_left_out(&self.dest, exfat || !left.is_empty(), &left)?;
         // Only now is this copy's run complete (see inventory::begin).
         if self.report.list_problem.is_none() {
             inventory::finish_mirror(&self.source, &self.dest)?;
@@ -2323,27 +2328,22 @@ pub fn copy_cloud(
         &common::free_bytes,
     )
 }
-/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left.
+/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left. The
+/// reserve keeps room for the checksum lists, database copies and password list written
+/// after the photos and Nextcloud files; without it a full drive fails the weekly copy.
 fn no_room_for(size: u64, free: u128) -> bool {
-    u128::from(size) > free
+    u128::from(size) + common::RESERVE > free
 }
 /// What the job says about the files in `files` that the USB drive has no room for.
 fn no_room_said(files: &[String], free: Option<u128>) -> String {
-    let mut shown = files
-        .iter()
-        .take(10)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if files.len() > 10 {
-        shown += &format!(" and {} more", files.len() - 10);
-    }
+    let shown = common::first_few(files, 10);
     let left = free.map_or(String::new(), |bytes| {
-        if bytes < 1_000_000_000 {
-            format!(" ({} MB is free there)", bytes / 1_000_000)
+        let amount = if bytes < 1_000_000_000 {
+            format!("{} MB", bytes / 1_000_000)
         } else {
-            format!(" ({:.1} GB is free there)", bytes as f64 / 1e9)
-        }
+            format!("{:.1} GB", bytes as f64 / 1e9)
+        };
+        format!(" ({amount} is free there, and 2 GB is kept for the database copies and lists)")
     });
     format!(
         "{} not copied because the USB drive has too little room left{left}; every other file was copied. Make room on the drive or use a bigger one, and the next run copies {}: {shown}",
@@ -2990,8 +2990,18 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     if target.exists() && damaged(&target) {
         fs::remove_file(common::safe(&target)?)?; // a damaged copy is replaced
     }
-    if !target.exists() {
-        verified_copy(&source, &target, true, 0o600)?;
+    // On a full drive the older copies go but one good one; a new copy that still does
+    // not fit is left out, and the password list and app settings after it are copied.
+    let fits = target.exists()
+        || copied_making_room(
+            || verified_copy(&source, &target, true, 0o600),
+            || prune_dumps_of(kind.app, &folder, 1, Some(&name)),
+        )?;
+    if !fits {
+        problems.push(format!(
+            "the newest {label} database copy ({name}) did not fit on the USB drive; make room on it or use a bigger one"
+        ));
+        return Ok(Some(problems.join("; ")));
     }
     if expected.is_some() {
         common::atomic(
@@ -3011,6 +3021,21 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     prune_dumps_of(kind.app, &folder, *USB_DUMPS, Some(&name))?;
     println!("USB: {label} database copy {name} ({label} {version})");
     Ok((!problems.is_empty()).then(|| problems.join("; ")))
+}
+/// Runs `copy`; when the drive is full, runs `free_up` and tries once more. False when
+/// the copy still does not fit.
+fn copied_making_room(
+    copy: impl Fn() -> Result<bool>,
+    free_up: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<bool> {
+    match copy() {
+        Err(e) if common::drive_full(&e) => free_up()?,
+        other => return other.map(|_| true),
+    };
+    match copy() {
+        Err(e) if common::drive_full(&e) => Ok(false),
+        other => other.map(|_| true),
+    }
 }
 /// When a database copy was made, from its name (0 when the name cannot say).
 fn dump_time(name: &str) -> f64 {
@@ -4234,15 +4259,18 @@ fn usb_spec(cfg: &Value) -> Value {
     json!({"storage": {"usb": {"uuid": photos["external_backup_uuid"], "fstype": fstype,
         "network": photos["external_backup_network"]}}})
 }
+/// Seconds findmnt may take to read a drive's identity before the kernel's mount table
+/// answers instead: short, as the dashboard's buttons wait for this check.
+pub(crate) const FINDMNT_WAIT: u64 = 3;
 /// The drive the settings (`c`) name under `key` is the one mounted at `path`: its UUID,
 /// filesystem type and Btrfs subvolume. Returns its UUID.
 pub(crate) fn checked_drive(c: &Value, key: &str, path: &Path) -> Result<String> {
     if let Some(why) = no_writes(key, path, true) {
         return Err(Error::new(&why));
     }
-    let found = match common::drive_at(path, 10) {
+    let found = match common::drive_at(path, FINDMNT_WAIT) {
         Ok(found) => found.unwrap_or_default(),
-        // findmnt killed after its 10 s on a drive a copy keeps busy (it reads the
+        // findmnt killed after FINDMNT_WAIT on a drive a copy keeps busy (it reads the
         // filesystem's label block): the kernel's mount table knows without the read.
         Err(_) => common::mount_table_entry(path).unwrap_or_default(),
     };
@@ -5880,7 +5908,17 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     let mut photos = None;
     if let Some(source) = &run.source {
         common::stage("copying photos and videos to the USB drive");
-        photos = Some(mirror_on(source, dest, true, run.check, run.fstype == "exfat")?.1);
+        photos = Some(
+            mirror_on(
+                source,
+                dest,
+                true,
+                run.check,
+                run.fstype == "exfat",
+                common::free_bytes,
+            )?
+            .1,
+        );
         run.still()?;
     }
     let mut database_problem: Option<String> = None;
@@ -5958,11 +5996,16 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         .as_ref()
         .filter(|p| !p.too_long.is_empty())
         .map(|p| too_long_said(PHOTOS, &p.too_long));
+    let no_room = photos
+        .as_ref()
+        .filter(|p| !p.no_room.is_empty())
+        .map(|p| no_room_said(&p.no_room, common::free_bytes(dest).ok()));
     // A list of files that could not be written makes the backup incomplete too.
     let source_problem = joined(
         [
             cloud.problem,
             too_long,
+            no_room,
             photos.and_then(|p| p.list_problem),
             cloud_copy
                 .as_ref()
@@ -6245,7 +6288,7 @@ mod tests {
     }
     /// The USB mirror of the archive onto a drive that is not exFAT.
     fn mirror(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<(u64, Integrity)> {
-        mirror_on(source, dest, apply, check, false)
+        mirror_on(source, dest, apply, check, false, common::free_bytes)
     }
     /// The USB mirror of the archive, failing on any problem its checks found.
     fn copy_tree(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<u64> {
@@ -6999,6 +7042,19 @@ mod tests {
             "the cut-off one goes, not a good one"
         );
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_full_drive_makes_room_for_a_database_copy_or_leaves_it_out() {
+        let full = || Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into());
+        // Room made by removing older copies: the copy is tried again and lands.
+        let made = std::cell::Cell::new(false);
+        let copy = || if made.get() { Ok(true) } else { full() };
+        assert!(copied_making_room(copy, || Ok(vec![made.replace(true).to_string()])).unwrap());
+        // Still no room: the copy is left out, and the job goes on.
+        assert!(!copied_making_room(full, || Ok(vec![])).unwrap());
+        // Any other failure still stops the job.
+        let broken = || Err(Error::new("Copy verification failed"));
+        assert!(copied_making_room(broken, || Ok(vec![])).is_err());
     }
     fn dump_name(days_ago: f64) -> String {
         let t = chrono::DateTime::from_timestamp((common::now() - days_ago * 86400.0) as i64, 0)
@@ -7838,8 +7894,9 @@ mod tests {
         write(&cloud.join("alice/files/a-notes.txt"), b"notes");
         write(&cloud.join("alice/files/film.mkv"), &[7u8; 5000]);
         write(&cloud.join("alice/files/z-letter.txt"), b"letter");
-        // A drive with 1000 bytes left: the film can't go there, the two texts can.
-        let nearly_full = |_: &Path| -> Result<u128> { Ok(1000) };
+        // A drive with 1000 bytes left beside the reserve: the film can't go there, the
+        // two texts can.
+        let nearly_full = |_: &Path| -> Result<u128> { Ok(common::RESERVE + 1000) };
         let run = || {
             copy_cloud_with(&cloud, &usb, true, false, Check::Quick, None, &nearly_full).unwrap()
         };
@@ -7856,7 +7913,7 @@ mod tests {
         // Said every week until there is room, never as a failure of the whole copy.
         assert_eq!(run().no_room, ["alice/film.mkv"]);
         let said = no_room_said(&copy.no_room, Some(1_500_000_000));
-        assert!(said.starts_with("1 file was not copied because the USB drive has too little room left (1.5 GB is free there)"), "{said}");
+        assert!(said.starts_with("1 file was not copied because the USB drive has too little room left (1.5 GB is free there, and 2 GB is kept"), "{said}");
         assert!(
             said.contains("every other file was copied") && said.ends_with("alice/film.mkv"),
             "{said}"
@@ -7871,16 +7928,14 @@ mod tests {
             let free = common::free_bytes(&drive).unwrap() as usize;
             write(&cloud.join("alice/files/huge.bin"), &vec![1u8; free + 4096]);
             let copy = copy_cloud(&cloud, &drive, true, false, Check::Quick, None).unwrap();
-            assert_eq!(copy.no_room, ["alice/huge.bin"]);
-            assert_eq!(copy.copied, 3, "the files before and after it are copied");
-            let there = drive.join("nextcloud/alice/files");
-            assert!(there.join("z-letter.txt").is_file() && !there.join("huge.bin").exists());
+            assert!(copy.no_room.contains(&"alice/huge.bin".to_string()));
+            assert!(!drive.join("nextcloud/alice/files/huge.bin").exists());
         }
         // The drive filling up while a file is written (the system's own error) leaves
         // that file out too.
         let full = Error::from(std::io::Error::from_raw_os_error(libc::ENOSPC));
         assert!(common::drive_full(&full), "{full}");
-        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains("(3 MB is free there)"));
+        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains("(3 MB is free there,"));
         assert!(!common::drive_full(&Error::new(
             "Source changed during the copy"
         )));
@@ -8550,6 +8605,29 @@ mod tests {
         assert!(usb.join("nextcloud/bob/files/todo.txt").exists());
         fs::remove_dir_all(root).unwrap();
     }
+    /// A USB drive with no room left for a new photo must not stop the weekly copy: the
+    /// photo is left out and listed, and room stays free for the smaller backups after it.
+    #[test]
+    fn a_photo_the_usb_drive_has_no_room_for_is_left_out_and_listed() {
+        let root = scratch("usb-full-photos");
+        let (src, hdd, usb) = (root.join("src"), root.join("hdd"), root.join("usb"));
+        write(&src.join("photo"), b"jpg");
+        keep(&src.join("photo"), &hdd, "library/u1/a.jpg");
+        fs::create_dir_all(&usb).unwrap();
+        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, false, |_| {
+            Ok(common::RESERVE)
+        })
+        .unwrap();
+        assert_eq!(
+            (copied, report.no_room.as_slice()),
+            (0, ["library/u1/a.jpg".to_string()].as_slice())
+        );
+        assert!(!usb.join("library/u1/a.jpg").exists());
+        let note: Value =
+            serde_json::from_slice(&fs::read(usb.join(".neko-left-out.json")).unwrap()).unwrap();
+        assert_eq!(note["files"], json!(["library/u1/a.jpg"]));
+        fs::remove_dir_all(root).unwrap();
+    }
     /// On an exFAT drive a photo named `colon:a.jpg` must not stop the whole copy ("No such
     /// file or directory"), and of `IMG_0001.JPG` and `img_0001.jpg` neither may be lost
     /// silently (same size: reported as fine) or "repaired" over the other into
@@ -8573,7 +8651,8 @@ mod tests {
         write(&src.join("old"), b"old");
         keep(&src.join("old"), &hdd, "library/u1/Old.jpg");
         write(&usb.join("library/u1/old.jpg"), b"old");
-        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, true).unwrap();
+        let (copied, report) =
+            mirror_on(&hdd, &usb, true, Check::Quick, true, common::free_bytes).unwrap();
         assert_eq!(copied, 2);
         assert_eq!(
             report.unstorable,

@@ -18,6 +18,8 @@ spec = importlib.util.spec_from_file_location('account_setup_show', ROOT / 'acco
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 
+import guided_setup  # noqa: E402  (setup.terminal_qr is its own)
+
 LOGINS = {
     'jellyfin': {'username': 'neko_ab12cd', 'password': 'Pw-Jelly-0123456789abcdefghijk', 'state': 'verified'},
     'navidrome_listener': {'username': 'neko_listen', 'password': 'Pw-Music-0123456789abcdefghijk', 'state': 'planned'},
@@ -157,7 +159,7 @@ class ShowLoginTests(unittest.TestCase):
         """Every account can read another program's command line (/proc/PID/cmdline)."""
         result = subprocess.CompletedProcess([], 0, stdout='QR-DRAWING')
         with (
-            mock.patch.object(setup.shutil, 'which', return_value='/usr/bin/qrencode'),
+            mock.patch.object(guided_setup.shutil, 'which', return_value='/usr/bin/qrencode'),
             mock.patch.object(setup.subprocess, 'run', return_value=result) as run,
         ):
             self.assertEqual(setup.terminal_qr('Pw-Jelly'), 'QR-DRAWING')

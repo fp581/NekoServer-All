@@ -220,12 +220,14 @@ def failure_reason(exc):
     return type(exc).__name__
 
 
-def stopped_by_hand(states, name, state_path, log):
-    """Stopped with Ctrl+C: recorded as such (not "running"), so the next run starts this
-    step again; the setup then ends without a traceback."""
-    states[name] = {'status': 'failed', 'reason': 'Stopped with Ctrl+C'}
+def step_stopped(states, name, state_path, log, reason):
+    """Stopped with Ctrl+C, or the whole run ended (SystemExit: recovery_tools.set_aside
+    found an unfinished monthly update): recorded as such, not "running", which would say
+    a power cut, so the next run starts this step again; the setup then ends without a
+    traceback."""
+    states[name] = {'status': 'failed', 'reason': reason}
     atomic_json_write(state_path, states)
-    log(f'STOPPED {name}: Ctrl+C')
+    log(f'STOPPED {name}: {reason}')
 
 
 # Every setup run adds to its log (each upgrade and "Run setup again" too), so it grew for
@@ -670,8 +672,8 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
         setup_progress.step(name, 'running')
         try:
             return modules[name]['object'].run(ctx)
-        except KeyboardInterrupt:
-            stopped_by_hand(states, name, state_path, log)
+        except (KeyboardInterrupt, SystemExit) as stop:
+            step_stopped(states, name, state_path, log, str(stop) or 'Stopped with Ctrl+C')
             raise
         except Exception as exc:
             reason = code_error_reason(exc, log.path) if isinstance(exc, CODE_ERRORS) else failure_reason(exc)
@@ -925,8 +927,14 @@ def _execute(args, root=ROOT):
         setup_progress.event('plan', steps=list(plan), needs={name: list(modules[name]['deps']) for name in plan})
     setup_progress.event('log', path=str(log.path))  # where the window's details say the full log is
     run = Run(args, config, modules, ctx, dict(previous) if args.apply else {}, state_path)
-    for name in plan:
-        run.step(name, plan, log)
+    try:
+        for name in plan:
+            run.step(name, plan, log)
+    except BaseException:
+        # Stopped part-way (Ctrl+C, a hangup): the dashboard is told which step did not finish.
+        if args.apply:
+            note_unfinished(config, run.states, log)
+        raise
     refresh_settings(args, run.states, run.complete_status, modules, config, log)
     after_the_steps(args, config, run.states, log)
     return finished(plan, run.tally, log)
@@ -956,7 +964,9 @@ def note_unfinished(config, states, log):
             'fix': known_fixes.fix_for(record.get('reason')),
         }
         for name, record in states.items()
-        if record.get('status') == 'failed'
+        # A step only a newer release has (its upgrade failed and was put back) is not said:
+        # this release cannot run it, so its fix could never work.
+        if record.get('status') == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
     ]
     try:
         ensure_directory(Path(reports), 0o700)

@@ -784,7 +784,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
         self.still_at = ''  # where findmnt finds the drive mounted after the unmount
 
     def run_(self, argv, **kwargs):
-        if argv[:2] == ['systemctl', 'list-units']:
+        if argv[:2] == ['systemctl', 'list-unit-files']:
             # No timer is on here, and the question changes nothing, so it is left out of
             # the order (test_recovery_sections has the timers).
             return mock.Mock(returncode=0, stdout='', stderr='')

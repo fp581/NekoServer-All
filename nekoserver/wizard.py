@@ -13,9 +13,11 @@ from pathlib import Path
 import pwd
 import re
 import select
+import signal
 import sys
 import termios
 
+import download_vpn
 import explanations
 import guided_setup
 import neko_common
@@ -623,23 +625,42 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     (`storage`: choose_storage; nothing is asked without it), then the review and the
     one approval. Back on the review starts over at the first page. True when setup is
     to start: the switches are then saved as they stand, each with an answer, and the
-    drives as chosen, so no step asks about them again."""
+    drives as chosen, so no step asks about them again. Stopped before the approval, the
+    settings file is put back as it was: the first page saves each switch at once (the
+    window reads them from the file), and nothing is to change until the approval."""
     asking = (prompt, output, window, stdin)
-    while True:
-        if not first_page(path, asking):
-            return False
-        show_stage(window, 'storage', output=output if storage else None)
-        chosen = storage(path, output) if storage else NOTHING_AHEAD
-        if chosen is None:
-            return False
-        answer = review_page(path, chosen, asking)
-        if storage:
-            remember_drives_for_back(answer, chosen)
-        if answer == APPROVED:
-            keep_storage(path, chosen)
-            return True
-        if answer == STOPPED:
-            return False
+    before, approved = read_json(path), False
+    # Pressing the VPN switch takes the dashboard's choice away (setup_gui.save_choices):
+    # stopped, it is put back with the settings, unchanged: a newer time would make the
+    # dashboard's VPN card say "Changing" until setup next applies the VPN.
+    data = before.get('data_mount') if before else None
+    choice = download_vpn.folder(data) / download_vpn.FACTS['choice'] if data else None
+    kept_choice = read_json(choice) if choice else {}
+    try:
+        while True:
+            if not first_page(path, asking):
+                return False
+            show_stage(window, 'storage', output=output if storage else None)
+            chosen = storage(path, output) if storage else NOTHING_AHEAD
+            if chosen is None:
+                return False
+            answer = review_page(path, chosen, asking)
+            if storage:
+                remember_drives_for_back(answer, chosen)
+            if answer == APPROVED:
+                keep_storage(path, chosen)
+                approved = True
+                return True
+            if answer == STOPPED:
+                return False
+    finally:
+        # Stopped (Ctrl+C too): the switches saved meanwhile are put back, and the
+        # dashboard's VPN choice too, even when the presses left the file as it was.
+        if not approved and before:
+            if read_json(path) != before:
+                setup_gui.save_choices(path, before, {})
+            if kept_choice and download_vpn.dashboard_choice(data) is None:
+                atomic_json(choice, kept_choice)
 
 
 def checked_path(value):
@@ -1501,8 +1522,9 @@ def after_setup(code, path, default_state, output, window, retry=None):
     ran = setup_progress.last('plan')
     steps = ran['steps'] if ran else ()
     since = ran['at'] if ran else None
+    checked = {}  # the first checkup's verdict: it runs once per setup, not after each retry
     while True:
-        result, again = finish_once(code, path, default_state, output, window, (steps, since))
+        result, again = finish_once(code, path, default_state, output, window, (steps, since), checked)
         if not (again and retry):
             return result
         # The window goes back to the steps while that one runs (setup_gui.state).
@@ -1514,16 +1536,19 @@ def after_setup(code, path, default_state, output, window, retry=None):
         code = 0 if settled(states, steps or list(states)) else 1
 
 
-def finish_once(code, path, default_state, output, window, ran):
+def finish_once(code, path, default_state, output, window, ran, checked):
     """The first checkup (when every step finished), the finishing screen and the window's
     finishing page. Returns (the exit code, the step the window asked to try again or None).
-    `ran`: (the run's steps, when it began)."""
+    `ran`: (the run's steps, when it began). `checked`: the first checkup's verdict once it
+    ran in this setup ({'verdict': ...}), so a step tried again does not run it again."""
     steps, since = ran
     config = read_json(path)
     states = read_json(state_file(config, default_state))
     # The optional assistant needing a look is not "a step did not finish".
     finished_all = code == 0 or (bool(config) and only_optional_left(config, states, steps))
-    checkup = first_checkup_now(config, output) if finished_all and config else None
+    if finished_all and config and 'verdict' not in checked:
+        checked['verdict'] = first_checkup_now(config, output)
+    checkup = checked.get('verdict') if finished_all else None
     try:
         import phone_guide
 
@@ -1594,27 +1619,43 @@ def window_finish_page(config, summary, judged=None, run=None):
 
 
 # Said under the finishing screen while the window is open for its buttons.
-STAY_SAID = 'The setup window stays open for its buttons. Press Enter here when you are done with it.'
+STAY_SAID = (
+    'The setup window stays open for its buttons for an hour at most; until then upgrades, Add apps '
+    'and drive returns wait for setup. Press Enter here when you are done with it.'
+)
+FINISH_WAIT = 3600  # seconds setup waits for the finishing page's buttons, holding setup's lock
 
 
 def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
-    Enter in the terminal ends it. With nobody at the terminal it ends at once.
-    `retries`: the steps the page offers to try again; returns the one its button chose
-    (the window answers the same question as the terminal), else None."""
+    Enter in the terminal ends it, and so does FINISH_WAIT passing, since setup's lock
+    holds up upgrades and drive returns meanwhile. With nobody at the terminal it ends
+    at once. `retries`: the steps the page offers to try again; returns the one its
+    button chose (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
+
+    def waited_enough(*_):
+        raise EOFError  # as Ctrl+D does: the window's question passes it on (an OSError it would not)
+
+    before = None
     try:
         if not stdin.isatty():
             return None
         output('')
         output(STAY_SAID)
+        before = signal.signal(signal.SIGALRM, waited_enough)
+        signal.alarm(FINISH_WAIT)
         if not retries:
             stdin.readline()
             return None
         answer = (ask or asked_in_window)('')
     except (OSError, ValueError, KeyboardInterrupt, EOFError):
         return None
+    finally:
+        if before is not None:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
     return answer if answer in retries else None
 
 
@@ -1644,7 +1685,6 @@ def goes_straight_on(found, choice):
     on a server whose last run finished with steps waiting for the person (the Tailscale
     sign-in, say). A run that was cut off goes the usual way: the steps after the cut have
     no state yet, and a cut-off update or drive move has a way of its own."""
-    found = found or {}
     return choice == 'continue' and bool(found.get('waiting')) and not found.get('job')
 
 
@@ -1688,7 +1728,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         output('Run it with sudo:  sudo bash install.sh')
         return 2
     # Something of NekoServer on this PC already: said first, with the choices that apply.
-    found = what_is_here(root, config, default_state)
+    found = what_is_here(root, config, default_state) or {}  # not found out: as on a new PC
     choice = chosen_here(found, prompt, output)
     if choice in (None, 'restore'):
         return 0

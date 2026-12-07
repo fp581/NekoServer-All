@@ -21,6 +21,7 @@ use crate::{
     app_snapshot, backup,
     collect::APPS,
     common::{self, Error, Result},
+    control::refuse,
     host_snapshot,
     live::{self, PROTECTED_SERVICES},
     maintenance, media,
@@ -114,10 +115,6 @@ impl Actions {
         json!(map.values().cloned().collect::<Vec<_>>())
     }
 }
-
-fn refused(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": code, "message": message})
-}
 fn started(key: &str) -> Value {
     json!({"ok": true, "key": key})
 }
@@ -154,14 +151,15 @@ pub(crate) fn app_name(app: &str) -> &'static str {
     APPS.iter().find(|a| a.0 == app).map_or("The app", |a| a.1)
 }
 
-/// An interrupted backup, snapshot or update that still has to be finished: until it
-/// is, it may start or stop these same apps.
+/// A backup, snapshot or update at work, or cut off and still to be finished: until it is
+/// over, it may start or stop these same apps. Each job writes its journal as it runs, so
+/// the words never call it interrupted.
 pub fn unfinished_job(journals: &[&Path]) -> Option<&'static str> {
     const WHAT: [&str; 7] = [
-        "An interrupted monthly update",
-        "An interrupted app backup",
-        "An interrupted host backup",
-        "An interrupted Immich snapshot",
+        "An app update (the update night, Update now or the monthly check)",
+        "An app backup",
+        "A host backup",
+        "An Immich snapshot",
         "A NekoServer upgrade",
         "A move to a new drive",
         "A change on the Drives page",
@@ -212,16 +210,16 @@ impl Restart<'_> {
     pub fn start(self) -> Value {
         let cfg = common::json(self.config, 64000);
         let Some(app) = installed(&cfg).into_iter().find(|a| *a == self.app) else {
-            return refused("E42", "That app isn't installed on this server");
+            return refuse("E42", "That app isn't installed on this server");
         };
         let name = app_name(app);
         let key = format!("app:{app}");
         if let Some(job) = unfinished_job(&journals()) {
-            return refused("E47", &format!("{job} is still waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own (or at the next restart of the computer); try again after that."));
+            return refuse("E47", &format!("{job} is at work or waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own; try again after that."));
         }
         let lock = match shared_lock(self.config) {
             Ok(path) => path,
-            Err(_) => return refused("E47", DRIVE_NOT_THERE),
+            Err(_) => return refuse("E47", DRIVE_NOT_THERE),
         };
         // Recorded first, so two requests at once can't both take the lock.
         if !self.actions.begin(
@@ -231,14 +229,14 @@ impl Restart<'_> {
             "message": format!("Restarting {name}…"), "began": common::now(), "at": common::now()}),
             true,
         ) {
-            return refused(
+            return refuse(
                 "E47",
                 "An app is already restarting. Wait for it to finish, then try again.",
             );
         }
         let Ok(held) = common::lock(&lock) else {
             self.actions.forget(&key);
-            return refused("E47", &format!("A backup or the monthly update is running right now. Restarting {name} could disturb it, so wait for it to finish (Backups shows which one), then try again."));
+            return refuse("E47", &format!("A backup or the monthly update is running right now. Restarting {name} could disturb it, so wait for it to finish (Backups shows which one), then try again."));
         };
         let (actions, key2, app) = (self.actions.clone(), key.clone(), app.to_string());
         thread::spawn(move || {
@@ -269,9 +267,10 @@ fn restart_record(dir: &Path, app: &str) -> PathBuf {
     dir.join(format!("restarting-{app}.json"))
 }
 /// Start again what a restart cut off part-way had stopped (see RESTART_RECORDS). A
-/// record whose containers all start is removed; the others are tried next time.
+/// record whose containers all start is removed; the others are tried next time: how
+/// many are left.
 pub fn finish_restarts(dir: &Path, start: impl Fn(&str) -> bool) -> usize {
-    let mut finished = 0;
+    let mut left = 0;
     for &(app, ..) in APPS.iter() {
         let record = restart_record(dir, app);
         if !record.is_file() {
@@ -291,10 +290,11 @@ pub fn finish_restarts(dir: &Path, start: impl Fn(&str) -> bool) -> usize {
         let refused = ids.iter().filter(|id| !start(id)).count();
         if refused == 0 {
             let _ = fs::remove_file(&record);
-            finished += 1;
+        } else {
+            left += 1;
         }
     }
-    finished
+    left
 }
 /// Finish cut-off restarts the way a restart from the dashboard is allowed to run: no
 /// backup or monthly update left unfinished, the drives the settings name, and the
@@ -314,23 +314,26 @@ pub fn finish_if_free<L>(
     Some(finish_restarts(dir, start))
 }
 /// At start: finish cut-off restarts in the background, trying every 30 s until a
-/// backup or update that is running (or unfinished) is over.
+/// backup or update that is running (or unfinished) is over, and while containers do
+/// not start yet (Docker still starting them at boot), for up to an hour of tries.
 pub fn finish_restarts_when_free(config: PathBuf, dir: PathBuf) {
-    thread::spawn(move || loop {
-        let take = || {
-            if unfinished_job(&journals()).is_some() {
-                return None;
+    thread::spawn(move || {
+        let mut tries = 0;
+        while tries < 120 {
+            let take = || {
+                if unfinished_job(&journals()).is_some() {
+                    return None;
+                }
+                common::lock(&shared_lock(&config).ok()?).ok()
+            };
+            match finish_if_free(&dir, take, start_container) {
+                Some(0) => return,
+                Some(_) => tries += 1,
+                None => {}
             }
-            common::lock(&shared_lock(&config).ok()?).ok()
-        };
-        match finish_if_free(&dir, take, start_container) {
-            Some(0) => return,
-            Some(n) => {
-                println!("Apps: finished {n} restart(s) cut off earlier");
-                return;
-            }
-            None => thread::sleep(Duration::from_secs(30)),
+            thread::sleep(Duration::from_secs(30));
         }
+        println!("Apps: a restart cut off earlier could not start its app again; restart it on the dashboard's Your apps page");
     });
 }
 pub fn start_container(id: &str) -> bool {
@@ -597,13 +600,13 @@ pub struct Close<'a> {
 impl Close<'_> {
     pub fn start(self) -> Value {
         if self.host.start_of(self.pid) != Some(self.start) {
-            return refused(
+            return refuse(
                 "E42",
                 "That program has already ended. The list updates in a moment.",
             );
         }
         let Some(app) = self.host.desktop(self.pid) else {
-            return refused("E48", "This is part of the server or the desktop itself, so it can't be closed from here. Only apps you opened on the desktop can.");
+            return refuse("E48", "This is part of the server or the desktop itself, so it can't be closed from here. Only apps you opened on the desktop can.");
         };
         let key = format!("desktop:{}", app.path);
         let (verb, doing) = if self.force {
@@ -616,7 +619,7 @@ impl Close<'_> {
             "label": label, "verb": verb, "state": "running", "message": format!("{doing} {label}…"),
             "began": common::now(), "at": common::now()}), false)
         {
-            return refused("E47", &format!("{label} is already being closed."));
+            return refuse("E47", &format!("{label} is already being closed."));
         }
         let signal = if self.force {
             libc::SIGKILL
@@ -714,8 +717,11 @@ mod tests {
         assert_eq!(finish_if_free(&dir, || None::<()>, start), None);
         assert_eq!(*started.lock().unwrap(), 0);
         assert!(restart_record(&dir, "jellyfin").exists());
-        // Free: finished.
-        assert_eq!(finish_if_free(&dir, || Some(()), start), Some(1));
+        // Free, but Docker does not start it yet: left for the next try.
+        assert_eq!(finish_if_free(&dir, || Some(()), |_| false), Some(1));
+        assert!(restart_record(&dir, "jellyfin").exists());
+        // Started: finished.
+        assert_eq!(finish_if_free(&dir, || Some(()), start), Some(0));
         assert_eq!(*started.lock().unwrap(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -731,7 +737,7 @@ mod tests {
         )
         .unwrap();
         // Docker isn't answering yet: the record stays for the next try.
-        assert_eq!(finish_restarts(&dir, |_| false), 0);
+        assert_eq!(finish_restarts(&dir, |_| false), 1);
         assert!(record.exists());
         let started = std::sync::Mutex::new(vec![]);
         assert_eq!(
@@ -739,7 +745,7 @@ mod tests {
                 started.lock().unwrap().push(id.to_string());
                 true
             }),
-            1
+            0
         );
         assert_eq!(*started.lock().unwrap(), ["abc123"]);
         assert!(!record.exists());
@@ -810,14 +816,11 @@ mod tests {
         fs::write(&files[6], "{}").unwrap();
         assert_eq!(unfinished_job(&paths), Some("A change on the Drives page"));
         fs::write(&files[3], "{}").unwrap();
-        assert_eq!(
-            unfinished_job(&paths),
-            Some("An interrupted Immich snapshot")
-        );
+        assert_eq!(unfinished_job(&paths), Some("An Immich snapshot"));
         fs::write(&files[0], "{}").unwrap();
         assert_eq!(
             unfinished_job(&paths),
-            Some("An interrupted monthly update")
+            Some("An app update (the update night, Update now or the monthly check)")
         );
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.
@@ -1109,7 +1112,7 @@ mod tests {
     fn a_restart_refused_for_a_drive_names_any_drive() {
         let source = include_str!("apps.rs");
         let start = &source[source.find("pub fn start(self) -> Value {").unwrap()..];
-        assert!(start.contains("Err(_) => return refused(\"E47\", DRIVE_NOT_THERE),"));
+        assert!(start.contains("Err(_) => return refuse(\"E47\", DRIVE_NOT_THERE),"));
         assert!(!DRIVE_NOT_THERE.contains("media drive"));
     }
 }

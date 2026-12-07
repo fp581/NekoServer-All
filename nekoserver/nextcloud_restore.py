@@ -32,7 +32,7 @@ import tarfile
 import time
 
 import guided_setup
-from neko_common import checked_run, cloud_files, compose_up, safe_path
+from neko_common import checked_run, cloud_files, compose_up, json_object, safe_path
 
 MONTHLY_DIR = 'backups/monthly'  # on the HDD (recovery_wizard.MONTHLY_DIR)
 # The nightly backup of Nextcloud (made by the nightly app backup, app_snapshot.rs):
@@ -175,11 +175,8 @@ class Hashing:
 def snapshot_manifest(path):
     """A monthly snapshot's or a nightly backup's manifest when it keeps Nextcloud whole,
     else None."""
-    try:
-        manifest = json.loads((path / 'manifest.json').read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(manifest, dict) or manifest.get('format') != 'neko-maintenance-v1':
+    manifest = json_object(path / 'manifest.json')
+    if manifest.get('format') != 'neko-maintenance-v1':
         return None
     sums = manifest.get('sha256') if isinstance(manifest.get('sha256'), dict) else {}
     if not isinstance(sums.get('data'), str) or not isinstance(manifest.get('created_at'), (int, float)):

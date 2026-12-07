@@ -395,16 +395,20 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.resume(), 0)
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
 
-    def test_a_cut_release_takes_the_drives_line_out_at_the_start(self):
+    def test_a_cut_release_is_finished_after_docker_with_setup_run_again(self):
         dropped = []
         change = [['storage', 'd3', None]]
         self.committed('release', phase='release', drive='d3', change=change)
         with mock.patch.object(storage_jobs, 'drop_fstab_line', dropped.append):
             self.assertEqual(self.resume(), 0)
+            self.assertEqual(self.tools.call_args.args[0][0], 'systemd-run')
+            self.assertEqual(self.finish(), 0)
         self.assertEqual(dropped, [self.root / 'drives/d3'])
         self.assertNotIn('d3', self.saved(0)['storage'])
+        # Setup runs again without the drive, so the dashboard and the backups forget it too.
+        self.assertEqual(['d3' in setup['storage'] for setup in self.setups], [False])
+        self.assertFalse((self.root / 'drives/d3').exists())
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('resumed', True))
-        self.tools.assert_not_called()
 
     def test_an_erase_cut_after_the_format_adds_an_ext4_drive_with_the_erases_id(self):
         asked = []
@@ -548,6 +552,27 @@ class FinishedAtTheStartTests(Marked):
         self.assertIn('Give it up', last_result(self.root)['advice'])
         self.assertIsNotNone(saved_journal(self.root))
 
+    def test_a_finish_whose_setup_fails_on_a_step_without_the_drive_ends_the_job(self):
+        """As the live job: a drive added (and mounted) or given up is done, and a setup step
+        that does not use it failing is a problem to fix, not a stuck job."""
+        log = self.root / 'state' / f'setup-{ID}.log'
+
+        def setup(job):
+            log.write_text('PASS storage\nPASS capacity\nFAILED tailscale\nFinished: 30 of 32 steps done\n')
+            raise RuntimeError('the Tailscale sign-in has expired')
+
+        for action, change in (('use', {'uuid': 'u'}), ('release', None)):
+            self.committed(action, phase='mount', drive='d4', change=[['storage', 'd4', change]])
+            with (
+                mock.patch.object(storage_jobs, 'setup_again', setup),
+                mock.patch.object(storage_jobs, 'drop_fstab_line'),
+                mock.patch.object(storage_jobs.os.path, 'ismount', return_value=True),
+            ):
+                self.assertEqual(self.finish(), 1)
+            self.assertEqual(last_result(self.root)['state'], 'problem', action)
+            self.assertIn('the Tailscale sign-in has expired', last_result(self.root)['message'])
+            self.assertIsNone(saved_journal(self.root))
+
 
 class OldCopiesTests(Marked):
     def test_only_real_folders_with_an_old_copys_name_are_offered_or_deleted(self):
@@ -611,11 +636,23 @@ class UseAndReleaseTests(Marked):
     def test_a_drive_given_up_is_unmounted_by_its_place(self):
         mounted = self.root / 'drives/d3'
         with (
-            mock.patch.object(storage_jobs.os.path, 'ismount', lambda path: Path(path) == mounted),
+            # Mounted until the job's umount.
+            mock.patch.object(
+                storage_jobs.os.path, 'ismount', lambda path: Path(path) == mounted and not self.tools.called
+            ),
             mock.patch.object(storage_jobs, 'drop_fstab_line', return_value=None),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 0)
-        self.tools.assert_called_once_with(['umount', str(mounted)])
+        self.assertEqual(self.tools.call_args_list[0], mock.call(['umount', str(mounted)]))
+        self.assertNotIn('umount', [c.args[0][0] for c in self.tools.call_args_list[1:]])
+
+    def test_a_drive_name_leading_out_of_the_drives_folder_is_never_touched(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        with mock.patch.object(storage_jobs, 'drop_fstab_line') as dropped:
+            storage_jobs.drive_let_go(storage_jobs.extra_mount_root() / '../outside')
+        dropped.assert_not_called()
+        self.assertTrue(outside.is_dir())
 
     def test_only_the_drives_own_line_leaves_fstab(self):
         fstab = self.root / 'fstab'

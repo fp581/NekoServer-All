@@ -117,6 +117,15 @@ class LastBackupTests(unittest.TestCase):
         [lines] = page(('nestLast', {'host': {}, 'slot': {'usage': {'mounted': False}, 'created': 1}}))
         self.assertEqual(lines, [])
 
+    def test_a_slot_not_mounted_is_never_shown_in_use(self):
+        # Backups to it fail while it is not mounted: its badge says so, not a green In use.
+        [card] = page(
+            ('nestSlot', {'host': {}, 'slot': {'id': 's1', 'name': 'Amy', 'usage': {'mounted': False}, 'created': 1}})
+        )
+        self.assertIn('Not mounted', card)
+        self.assertNotIn('In use', card)
+        self.assertIn('no backup from Amy can arrive', card)
+
 
 class GuideNamesTests(unittest.TestCase):
     """The guides call the two sides by their role (the nest, the family member), never by
@@ -180,6 +189,13 @@ class NestMachineTests(unittest.TestCase):
         self.assertIn('nothing else of this server is shared', words)
         self.assertNotIn('2. ', words)  # no second step
         self.assertIn('Only if your Tailscale policy is strict', words)
+
+    def test_a_slot_invited_at_the_nest_machine_keeps_its_step_while_the_machine_is_not_on(self):
+        slot = {'name': 'Amy', 'login': 'amy@example.org', 'policy': RULE, 'own_machine': True, 'usage': {}}
+        [help_] = page(('nestReach', {'host': {'machine': {'state': 'off'}, 'host_name': 'nekotest'}, 'slot': slot}))
+        self.assertIn('Share the nest machine with Amy', help_['words'])
+        self.assertNotIn('Share this server', help_['words'])
+        self.assertNotIn('policy is strict', help_['words'])  # its rule would name this server
 
     def test_a_slot_invited_before_keeps_the_two_steps(self):
         slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
@@ -273,3 +289,15 @@ class EachNestTests(unittest.TestCase):
             ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'completed'}}]}),
         )
         self.assertEqual((busy, idle), (True, False))
+
+    def test_a_save_pressed_right_after_typing_is_not_lost_to_a_redraw(self):
+        # Drawn again only once the pointer is let go, after Save's click.
+        [drawn] = page(('nestTypedSave', {}))
+        self.assertEqual(drawn, [False, True])
+
+    def test_a_restore_point_chosen_on_one_nest_is_not_taken_to_another(self):
+        def nest(id_, *points):
+            return {'id': id_, 'snapshots': {'snapshots': [{'id': p, 'time': 0, 'paths': ['/srv']} for p in points]}}
+
+        [shown] = page(('nestRestorePick', {'first': nest('', 'a1', 'a2'), 'second': nest('n2', 'b1'), 'choose': 'a2'}))
+        self.assertEqual(shown, ['a2', 'b1'])

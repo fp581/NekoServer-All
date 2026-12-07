@@ -824,8 +824,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Nextcloud: private localhost:8088, SSD database/application, HDD cloud files')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     config = ctx.config
     verify_storage(config)
     with lock(config):

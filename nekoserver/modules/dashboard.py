@@ -358,9 +358,7 @@ def add_unit(data, settings=None):
     run from too, which it switches the item on in and runs setup with. Never cut off by a
     time limit: it ends when setup ends."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    also = ' --also ' + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
+    also = settings_word(bundle, settings)
     return (
         '[Unit]\nDescription=NekoServer add %i (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
@@ -378,19 +376,33 @@ def setup_file(data, settings, units=SYSTEMD_UNITS):
     """The settings file setup was run from, which the dashboard's services save into too.
     A setup run from NekoServer's own folders on the SSD (an upgrade's download, which goes
     once the upgrade has passed, or a kept release) keeps the file the installed add service
-    names instead, so the person's own file stays the one kept up to date."""
+    names instead, so the person's own file stays the one kept up to date. Before 2.0 there
+    is no add service: the Media folders service, which 1.x also gave the file, names it
+    then. A file under installer/ is never the person's own (a 1.x upgrade's download)."""
     if not data or not isinstance(settings, (str, Path)) or Path(data) / 'installer' not in Path(settings).parents:
         return settings
-    try:
-        found = re.search(r' --also "([^"]*)"', (Path(units) / ADD_UNIT).read_text())
-    except OSError:
-        return None
-    return found.group(1).replace('%%', '%') if found else None
+    for unit in (ADD_UNIT, MEDIA_FOLDERS):
+        try:
+            found = re.search(r' --also "([^"]*)"', (Path(units) / unit).read_text())
+        except OSError:
+            continue
+        if found and Path(data) / 'installer' not in Path(found.group(1)).parents:
+            return found.group(1).replace('%%', '%')
+    return None
 
 
 def unit_word(value):
     """A path as one word of a unit's ExecStart (quoted; systemd's % doubled)."""
     return '"' + str(value).replace('%', '%%') + '"'
+
+
+def settings_word(bundle, settings, flag=' --also '):
+    """`flag` and the settings file setup was run from, as one word of a unit's ExecStart;
+    '' when it is the release's own config.json, or when its name can't be one word of a
+    unit (a quote, a backslash or a control character in it)."""
+    settings = settings if isinstance(settings, (str, Path)) else None
+    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
+    return flag + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
 
 
 def media_folders_command(data, settings=None):
@@ -400,11 +412,7 @@ def media_folders_command(data, settings=None):
     next setup run has the same folders (left out when its name can't be one word of a
     unit: a quote, a backslash or a control character in it)."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    also = ''
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    if plain and Path(settings) != bundle / 'config.json':
-        also = ' --also ' + unit_word(settings)
+    also = settings_word(bundle, settings)
     return f'/usr/bin/python3 -Es {bundle}/media_locations.py', f'--config {bundle}/config.json', also
 
 
@@ -454,11 +462,7 @@ def storage_units(data, settings=None):
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
     facts = SHARED['storage_jobs']
     request = Path(facts['folder']) / facts['request']
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    configs = f'--config {bundle}/config.json' + (
-        CONFIG_FLAG + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
-    )
+    configs = f'--config {bundle}/config.json' + settings_word(bundle, settings, CONFIG_FLAG)
     run = f'ExecStart=/usr/bin/python3 -Es {bundle}/storage_jobs.py'
     return {
         facts['unit']: '[Unit]\nDescription=NekoServer change your drives (from the dashboard)\n'
@@ -934,7 +938,7 @@ def refresh(cfg, log, target=None):
     _port, interval, smart = options(cfg)
     import add_apps
 
-    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons())
+    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons(cfg))
     try:
         current = json.loads(target.read_text())
     except (OSError, ValueError):
@@ -1288,7 +1292,7 @@ def run(ctx):
     write_files(folders, payloads, definitions)
     import add_apps
 
-    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons()))
+    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons(cfg)))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
     make_control_folders(data, cards, nest)
     start_services(definitions, code, True, ctx.log, fans=control)

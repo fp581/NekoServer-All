@@ -7,4 +7,4 @@ Requires=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=90min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.7/download_vpn.py apply --config /srv/nekoserver/installer/releases/v2.0.0-rc.7/config.json
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.8/download_vpn.py apply --config /srv/nekoserver/installer/releases/v2.0.0-rc.8/config.json

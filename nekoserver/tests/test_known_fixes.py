@@ -244,6 +244,14 @@ class RetryNowTests(unittest.TestCase):
             {name: record['status'] for name, record in states.items()}, {'recovery': 'success', 'media': 'success'}
         )
 
+    def test_a_run_stopped_part_way_tells_the_dashboard(self):
+        steps = {'system': Step(), 'recovery': Step(), 'samba': Step()}
+        steps['recovery'].run = mock.Mock(side_effect=KeyboardInterrupt)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(installer, 'note_unfinished') as noted, self.assertRaises(KeyboardInterrupt):
+                self.run_plan(steps, [], tmp)
+        self.assertEqual(noted.call_args.args[1]['recovery']['status'], 'failed')
+
     def test_a_retry_that_fails_again_is_asked_again_up_to_three_times(self):
         steps = {'recovery': Step(fails=9), 'media': Step(needs=['recovery'])}
         with tempfile.TemporaryDirectory() as tmp:
@@ -394,6 +402,8 @@ class DashboardNoteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             states = {
                 'docker': {'status': 'failed', 'reason': 'Docker is not running'},
+                # Left by a newer release whose upgrade was put back: this release has no such step.
+                'step_of_a_newer_release': {'status': 'failed', 'reason': 'It failed'},
                 'tailscale': {'status': 'needs_setup', 'reason': 'Sign in'},  # yours to do: not a failure
                 'media': {'status': 'blocked', 'waiting_for': ['docker']},
                 'system': {'status': 'success'},

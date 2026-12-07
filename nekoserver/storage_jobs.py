@@ -20,7 +20,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from neko_common import LOCK_WAIT, SHARED
+from neko_common import SHARED
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -366,7 +366,9 @@ class Refused(RuntimeError):
 def run(argv, stdin=None, timeout=600):
     import subprocess
 
-    done = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+    # Always a list of arguments and never a shell: each caller names the program itself,
+    # and a path it passes is one it has checked.
+    done = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)  # NOSONAR
     if done.returncode != 0:
         said = (done.stderr or done.stdout).strip().splitlines()
         raise RuntimeError(f'{argv[0]} failed: {said[-1] if said else f"exit code {done.returncode}"}')
@@ -980,22 +982,6 @@ def drives_away(config, disks, copies):
     return away
 
 
-def degraded_arrays(sys_block=SYS_BLOCK):
-    """{"md-<name>": the size each member needs, in bytes} of every md array that lost a
-    drive and is not rebuilding."""
-    found = {}
-    for md in sorted(Path(sys_block).glob('md*/md')):
-        try:
-            degraded = int((md / 'degraded').read_text().strip() or 0)
-            action = (md / 'sync_action').read_text().strip()
-            size = int((md / 'component_size').read_text().strip()) * 1024
-        except (OSError, ValueError):
-            continue
-        if degraded and action == 'idle':
-            found[f'md-{md.parent.name}'] = size
-    return found
-
-
 def offer_of(why, fs):
     """What the page offers for a disk: nothing when it is refused, else take it over as it
     is (one filesystem NekoServer can use) or erase it."""
@@ -1016,19 +1002,16 @@ def look(config, world=None, measure=du, arrays=None):
         size = measure([root / folder for folder in kind_folders(kind)])
         sizes[kind] = {'bytes': size, 'at': time.time()}
         kinds_targets[kind] = targets(config, kind, size)
-    mirrors = {
-        array: [
-            {'by_id': d['by_id'], 'ok': refusal(d, size) is None, 'words': (refusal(d, size) or {}).get('words')}
-            for d in disks
-        ]
-        for array, size in (degraded_arrays() if arrays is None else arrays).items()
-    }
+    import mirror_add
+
+    if arrays is None:
+        arrays = mirror_add.degraded(ran, mirror_add.SYS_BLOCK)
     minimum = FACTS['min_bytes']
     return {
         'at': time.time(),
         'disks': [disk_entry(config, d, minimum, copies) for d in disks],
         'away': drives_away(config, disks, copies),
-        'mirror_offers': mirrors,
+        'mirror_offers': mirror_add.offers(disks, arrays, refusal),
         'sizes': sizes,
         'targets': kinds_targets,
         'old_copies': copies,
@@ -1328,22 +1311,58 @@ def use(job):
     if not os.path.ismount(extra_mount_root() / name):
         # Unplugged while setup ran: never say "ready to use" for a disk that is no longer
         # there.
-        return (
-            f'{place_words(name)} was set up, but it is not connected now. Plug it in again and it is '
-            'used; if you no longer have it, press Stop using this drive.'
-        )
+        return NOT_CONNECTED.format(drive=place_words(name))
     return f'{place_words(name)} is ready to use: {row["model"] or "the disk"}, {size_words(row["size_bytes"])}.'
+
+
+NOT_CONNECTED = (
+    '{drive} was set up, but it is not connected now. Plug it in again and it is used; '
+    'if you no longer have it, press Stop using this drive.'
+)
 
 
 def add_drive(job, name, uuid, fstype):
     """The commit point of "use": the settings name the drive; setup run again mounts it."""
     add_settings(job, name, uuid, fstype)
     job.progress('mount')
-    setup_again(job)
+    drive_setup(job, name)
+
+
+def drive_setup(job, name):
+    """Setup run again for the drive `name` added, live or at the start after a power cut."""
+    try:
+        setup_again(job)
+    except RuntimeError as error:
+        # The drive steps passed and the drive is mounted: another step failed (an image
+        # download), and the drive is added all the same.
+        if refused_place(job, None) or not os.path.ismount(extra_mount_root() / name):
+            raise
+        raise Stop(
+            f'{place_words(name)} is added and mounted, but setup, run again for it, ended with a step that does '
+            f'not use it failing: {error}',
+            'Run setup again (sudo bash install.sh) once that is fixed.',
+        ) from error
 
 
 def add_settings(job, name, uuid, fstype):
     job.commit('mount', [['storage', name, {'uuid': uuid, 'fstype': fstype, 'added': True}]], drive=name)
+
+
+def drive_let_go(folder):
+    """A drive given up: its own fstab line taken out, unmounted, and its empty mount
+    folder removed."""
+    # The drive's name comes from the job's journal: only a folder inside the drives'
+    # mount folder is touched.
+    root = os.path.realpath(extra_mount_root())
+    real = os.path.realpath(folder)
+    if not real.startswith(root + os.sep):
+        return
+    drop_fstab_line(folder)
+    if os.path.ismount(real):
+        # A resolved path inside the drives' folder: it starts with "/", so umount can
+        # never read it as an option.
+        run(['umount', real])
+    mount_folder_gone(Path(real))
 
 
 def mount_folder_gone(folder):
@@ -1351,7 +1370,7 @@ def mount_folder_gone(folder):
     name (otherwise every drive given up uses up a name). Only an empty folder with
     nothing mounted on it is removed. Setup locked the folder (chattr +i) so nothing is
     written in it while its drive is away: it is unlocked first, or it cannot be removed."""
-    if not folder.is_dir() or folder.is_symlink() or os.path.ismount(folder):
+    if not folder.is_dir() or os.path.ismount(folder):
         return
     if shutil_which('chattr'):
         with contextlib.suppress(RuntimeError, OSError):
@@ -1377,15 +1396,20 @@ def release(job):
         # Before the commit point: a drive something still has open is refused as it is.
         run(['umount', str(folder)])
     job.commit('release', [['storage', name, None]], drive=name)
-    drop_fstab_line(folder)
-    mount_folder_gone(folder)
+    drive_let_go(folder)
     # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
     done = f'{place_words(name)} is no longer used. ' + (
         'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
     )
-    # The dashboard, the backups and the checks each keep their own copy of the drives, and
-    # setup writes them (as it does when a drive is added). Without it they keep the drive
-    # until setup next runs, and the Drives page goes on showing a drive given up as in use.
+    told_every_service(job, done)
+    return done
+
+
+def told_every_service(job, done):
+    """Setup run again for a drive given up, live or at the start after a power cut. The
+    dashboard, the backups and the checks each keep their own copy of the drives, and setup
+    writes them (as it does when a drive is added). Without it they keep the drive until
+    setup next runs, and the Drives page goes on showing a drive given up as in use."""
     try:
         setup_again(job)
     except RuntimeError as problem:
@@ -1394,7 +1418,6 @@ def release(job):
             'page may still show the drive as in use.',
             'Run  sudo bash install.sh  on the server.',
         ) from problem
-    return done
 
 
 def extra_mount_root():  # read when used: tests point it elsewhere
@@ -1424,31 +1447,18 @@ def drop_fstab_line(mountpoint, fstab=None):
         run(['systemctl', 'daemon-reload'])
 
 
-# How long the setup a job runs again waits for the backups' lock: a nightly job
-# takes it for a moment before it sees the job and gives way.
-SETUP_LOCK_WAIT = 600
-
-
 def setup_again(job):
     """Setup without questions, so every service and backup knows the new place
     (migrate.setup_again: the way an upgrade and a drive move run it). It waits for the
-    backups' lock instead of refusing its steps."""
+    backups' lock instead of refusing its steps (upgrade.launch_setup)."""
     import migrate
 
     log = job.state / f'setup-{job.id}.log'
-    # The job's unit keeps its own files private (UMask=0077); setup makes folders others
-    # use (the drives' mount folders, the apps' folders), so it runs with the system's
-    # umask, the one it has when started by hand, not this one.
-    wanted = system_umask()
-    before = None if wanted is None else os.umask(wanted)
-    os.environ[LOCK_WAIT] = str(SETUP_LOCK_WAIT)
     try:
-        migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
+        with system_umask_held():
+            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
     finally:
-        os.environ.pop(LOCK_WAIT, None)
         old_setup_logs_gone(job.state)
-        if before is not None:
-            os.umask(before)
 
 
 SETUP_LOGS_KEPT = 20
@@ -1471,6 +1481,21 @@ def old_setup_logs_gone(folder, kept=SETUP_LOGS_KEPT):
 # started by hand (022 on Debian, Ubuntu, Fedora, openSUSE and Arch). Not PID 1's: that is
 # 0000 (systemd's own; its services get DefaultUMask). openSUSE keeps only the vendor copy.
 LOGIN_DEFS = (Path('/etc/login.defs'), Path('/usr/etc/login.defs'))
+
+
+@contextlib.contextmanager
+def system_umask_held():
+    """Inside it, the system's umask (system_umask) instead of this job's own. The job's
+    unit keeps its own files private (UMask=0077); setup makes folders others use (the
+    drives' mount folders, the apps' folders; made 0700 they lock the apps out), so it runs
+    with the umask it has when started by hand."""
+    wanted = system_umask()
+    before = None if wanted is None else os.umask(wanted)
+    try:
+        yield
+    finally:
+        if before is not None:
+            os.umask(before)
 
 
 def system_umask():
@@ -2002,8 +2027,8 @@ BACKUP_STEPS = ('photo_backup', 'music_backup', 'backup_cards', 'app_backup', 'h
 
 
 def refused_place(job, kind):
-    """Whether the failed setup run of this move (its log, setup-<id>.log) refused the new
-    place: True unless it ran to its end and every one of the kind's and the drives' steps
+    """Whether the failed setup run of this move or added drive (its log, setup-<id>.log)
+    refused the new place: True unless it ran to its end and every one of the kind's and the drives' steps
     it had ended PASS (a step it did not have is not in its plan)."""
     try:
         text = (job.state / f'setup-{job.id}.log').read_text(errors='replace')
@@ -2174,6 +2199,14 @@ def back(job):
     here, to = place_of(job.config, kind), found['place']
     need(job, to)
     lost = away(job.config, here)
+    size = 0 if lost else du(paths(job.config, kind, here))
+    # The old copy takes in what changed since the move: its drive needs the room for that.
+    room, free = int(size * MARGIN) - du([found['path']]), free_bytes(root_of(job.config, to))
+    if free < room:
+        raise Stop(
+            f'Not enough room on {place_words(to)}: needs {size_words(room)} more, {size_words(free)} free. '
+            'Nothing was changed.'
+        )
     staging = root_of(job.config, to) / NEW_COPY.format(kind=kind, id=job.id)
     job.journal(
         'copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config), here_away=bool(lost)
@@ -2189,7 +2222,6 @@ def back(job):
             f'it stays on {place_words(here)} if that drive '
             'comes back.'
         )
-    size = du(paths(job.config, kind, here))
     switch_data(job, kind, here, to, paths(job.config, kind, here), paths(job.config, kind, to, staging), size)
     return (
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} back on {place_words(to)}. The copy on {place_words(here)} '
@@ -2221,14 +2253,19 @@ WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old'
 # ---- D: a mirror's replacement drive (mirror_add.py, with this file's erase) ---------------
 
 
+def ran(argv, timeout=None):
+    """(exit code, what it said) of a command, for mirror_add: a missing tool says so."""
+    import subprocess
+
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    except OSError as error:
+        return 127, str(error)
+    return done.returncode, done.stdout + done.stderr
+
+
 def mirror_context(job):
     import mirror_add
-
-    def ran(argv, timeout=None):
-        import subprocess
-
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-        return done.returncode, done.stdout + done.stderr
 
     named = {
         'run': ran,
@@ -2488,9 +2525,7 @@ def give_up_drive(job, drive):
         return f'The job was given up. {place_words(drive)} holds your data now, so it stays in the settings.'
     (job.config.get('storage') or {}).pop(drive, None)
     job.save_settings()
-    drop_fstab_line(extra_mount_root() / drive)
-    if os.path.ismount(extra_mount_root() / drive):
-        run(['umount', str(extra_mount_root() / drive)])
+    drive_let_go(extra_mount_root() / drive)
     return (
         f'The job was given up: {place_words(drive)} was not added. Its disk is left as it is; '
         'add it again from the Drives page.'
@@ -2595,7 +2630,7 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         job.done()
         return 0
     saved = committed_before_docker(job, saved)
-    if job.action in ('move', 'back', 'use', 'mirror_add'):
+    if job.action in ('move', 'back', 'use', 'release', 'mirror_add'):
         if hand_off:
             hand_to_finish(settings_files)
         return 0
@@ -2775,8 +2810,6 @@ def finish_cut_off(job, saved):
         original = gone.with_name(gone.name.replace('nekoserver-deleting-', 'nekoserver-old-', 1))
         if original.name.startswith('nekoserver-old-') and original.exists():
             shutil.rmtree(original)
-    elif job.action == 'release':
-        drop_fstab_line(extra_mount_root() / saved['undo']['drive'])
     words, power_cut = finished_words(saved)
     job.result('resumed', words, power_cut=power_cut)
     job.done()
@@ -2825,9 +2858,10 @@ FINISH_LOCK_TRIES = 60
 
 
 def finish(config, settings_files, state=None, folder=None, out=print, sleep=time.sleep):
-    """After Docker, at the start: a cut-off move or added drive finished (setup run again,
-    then the old folders retired and the apps started), under the operation lock as the
-    job itself was, so the control service's app buttons wait for it too (control.rs)."""
+    """After Docker, at the start: a cut-off move, added drive or drive given up finished
+    (setup run again, then the old folders retired and the apps started), under the
+    operation lock as the job itself was, so the control service's app buttons wait for it
+    too (control.rs)."""
     from neko_common import OPERATION_LOCK, hold_operation
 
     saved = read_state(JOURNAL, state)
@@ -2849,8 +2883,12 @@ def finish_held(job, saved):
     try:
         if job.action == 'mirror_add':
             return finish_mirror(job, saved)
-        if job.action == 'use':
-            setup_again(job)
+        name = (saved.get('undo') or {}).get('drive')
+        if job.action == 'release':
+            drive_let_go(extra_mount_root() / name)
+            told_every_service(job, f'{place_words(name)} is no longer used.')
+        elif job.action == 'use':
+            drive_setup(job, name)
         else:
             finish_cut_move(job, saved)
     except Stop as stop:
@@ -2863,6 +2901,8 @@ def finish_held(job, saved):
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
+    if job.action == 'use' and name and not os.path.ismount(extra_mount_root() / name):
+        words = f'{words} {NOT_CONNECTED.format(drive=place_words(name))}'
     looked_again(job)
     job.result('resumed', words, power_cut=power_cut)
     job.done()

@@ -6,6 +6,7 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import json
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -381,6 +382,14 @@ class SetupQuestionTests(unittest.TestCase):
         # Said where the person answers: the time zone, what runs when, and the default.
         self.assertTrue(any('(UTC)' in line for line in printed))
         self.assertTrue(any('30 minutes before it' in line and 'an hour after it' in line for line in printed))
+
+    def test_times_typed_before_the_approval_are_not_remembered_yet(self):
+        # The page before the approval works on a copy of the settings and saves nothing:
+        # a setup stopped there must not leave the new times on the SSD as "chosen last time".
+        ahead = types.SimpleNamespace(config=self.config(), log=lambda line: None)
+        self.ask(ahead, '05:30', '', '', '', first='change')
+        self.assertEqual(ahead.config['backup_times']['daily'], '05:30')
+        self.assertEqual(neko_common.optional_answers(self.dir.name), {})
 
     def test_answers_are_checked_and_asked_again(self):
         ctx = Ctx(self.config())

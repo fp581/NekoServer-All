@@ -39,6 +39,33 @@ class BindLinesTests(unittest.TestCase):
         self.assertEqual(storage.bind_line_index(lines, '/srv/nekoserver', entry), 1)
         self.assertTrue(storage.own_bind_line(entry.split()))
 
+    def test_the_place_line_rules_as_said_to_the_person(self):
+        """bind_line_index shares its rules with the shared folders' (storage.replaceable_line):
+        no line, a commented one, a disconnected drive's line and someone else's line."""
+        entry = storage.bind_line(APPS, '/srv/nekoserver')
+        self.assertIsNone(storage.bind_line_index([], '/srv/nekoserver', entry))
+        self.assertIsNone(storage.bind_line_index(['# ' + OLD_LINE, ''], '/srv/nekoserver', entry))
+        gone = storage.fstab_line('dead', 'ext4', '/srv/nekoserver', network=False)
+        notes = []
+        index = storage.bind_line_index([gone], '/srv/nekoserver', entry, connected=lambda u: False, notes=notes)
+        self.assertEqual(index, 0)
+        self.assertEqual(
+            notes,
+            [
+                '/srv/nekoserver: the earlier drive (UUID=dead) is not connected; its line in /etc/fstab is '
+                f'replaced by one for the folder {APPS} on the disk Linux runs from'
+            ],
+        )
+        theirs = '/home/me /srv/nekoserver none bind 0 0'
+        with self.assertRaises(RuntimeError) as refused:
+            storage.bind_line_index([theirs], '/srv/nekoserver', entry, connected=lambda u: True)
+        self.assertEqual(
+            str(refused.exception),
+            f'/etc/fstab already has a line for /srv/nekoserver, which NekoServer did not write for the folder '
+            f'{APPS}:\n    {theirs}\nTake that line out of /etc/fstab, unmount what is mounted there '
+            '(sudo umount <folder>), and run  sudo bash install.sh  again.',
+        )
+
 
 class MirrorStartTests(unittest.TestCase):
     def setUp(self):

@@ -7,8 +7,11 @@ have the address with its QR code and Show login."""
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
+import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -176,6 +179,23 @@ class StayOpenTests(unittest.TestCase):
         wizard.keep_window_open(said.append, nobody)  # not a terminal: returns at once
         self.assertEqual(len(said), 2)
 
+    def test_setup_stops_waiting_after_a_while_so_its_lock_is_let_go(self):
+        left_open = mock.Mock(isatty=lambda: True, readline=lambda *_: time.sleep(10))
+        window_side, terminal_side = os.openpty()
+        late_enter = threading.Timer(8, os.write, (window_side, b'\n'))  # ends a wait the limit missed
+        late_enter.start()
+        started = time.monotonic()
+        try:
+            with open(terminal_side) as terminal, mock.patch.object(sys, 'stdin', terminal):
+                with mock.patch.object(wizard, 'FINISH_WAIT', 1):
+                    self.assertIsNone(wizard.keep_window_open([].append, left_open))
+                    # The window's question watches the terminal too: the limit ends that wait.
+                    self.assertIsNone(wizard.keep_window_open([].append, terminal, {'docker'}))
+        finally:
+            late_enter.cancel()
+            os.close(window_side)
+        self.assertLess(time.monotonic() - started, 5)
+
 
 def state(word, reason=None, **action):
     return {'state': word, 'reason': reason, 'action': action or None}
@@ -330,6 +350,24 @@ class TryAgainTests(unittest.TestCase):
         self.assertEqual(once.call_count, 2)
         self.assertEqual(once.call_args.args[0], 0, 'every step settled after the retry')
 
+    def test_the_first_checkup_runs_once_however_often_a_step_is_tried_again(self):
+        checked = {}
+        with mock.patch.multiple(
+            wizard,
+            read_json=mock.Mock(return_value={'data_mount': '/x'}),
+            state_file=mock.Mock(),
+            first_checkup_now=mock.Mock(return_value={'verdict': 'ok'}),
+            read_states=mock.Mock(),
+            planned=mock.Mock(return_value=([],)),
+            finishing_screen=mock.Mock(return_value=True),
+        ):
+            for _ in range(2):
+                wizard.finish_once(
+                    0, Path('/x/my-config.json'), Path('/x'), lambda line='': None, None, ((), None), checked
+                )
+            wizard.first_checkup_now.assert_called_once()
+            self.assertEqual(wizard.finishing_screen.call_args.args[4], {'verdict': 'ok'})
+
     def test_the_window_goes_back_to_the_steps_while_it_runs(self):
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
@@ -423,7 +461,9 @@ class TunnelWindowTests(unittest.TestCase):
             mock.patch.object(wizard.setup_progress, 'has_window', return_value=False),
             mock.patch.object(wizard.setup_progress, 'event'),
         ):
-            wizard.finish_once(0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None))
+            wizard.finish_once(
+                0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None), {}
+            )
             wizard.keep_window_open.assert_called_once()
 
 

@@ -70,7 +70,16 @@ class MdMembersTests(Folders):
         self.assertEqual(mirror_add.md_array(whole, 'md0')['min_bytes'], 8 * GIB)
         part = md_sys(self.root / 'p')
         (part / 'sdb' / 'sdb1' / 'size').unlink()
-        self.assertEqual(mirror_add.md_array(part, 'md0')['min_bytes'], 2048 * 512 + (1 << 20))
+        self.assertEqual(mirror_add.md_array(part, 'md0')['min_bytes'], (2048 + 33) * 512)
+
+    def test_a_disk_the_same_size_as_the_member_s_own_is_enough(self):
+        # The partition runs to the end of its disk, as fdisk and parted make it by default.
+        part = md_sys(self.root / 'p')
+        disk_sectors = 2048 + 8 * GIB // 512 + 4096 + 33
+        (part / 'sdb' / 'size').write_text(f'{disk_sectors}\n')
+        self.assertEqual(mirror_add.md_array(part, 'md0')['min_bytes'], disk_sectors * 512)
+        (part / 'sdb' / 'size').write_text(f'{disk_sectors - 30}\n')
+        self.assertEqual(mirror_add.md_array(part, 'md0')['min_bytes'], (disk_sectors - 30) * 512)
 
     def test_metadata_0_90_needs_room_past_the_data_too(self):
         end = mirror_add.md_array(md_sys(self.root / 'e', partition=False, metadata='0.90'), 'md0')

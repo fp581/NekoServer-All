@@ -204,6 +204,29 @@ class SeerrAnswersFromBeforeTests(unittest.TestCase):
         self.assertEqual(seerr.saved[0]['activeDirectory'], OWN)
         self.assertEqual((len(asked), waited), (2, [sp.SEERR_WAIT]))
 
+    def test_a_profile_just_added_to_the_app_is_waited_for(self):
+        seerr = Seerr([made('/data/movies')], roots=('/data/movies',))
+        answer, asked = seerr.call, []
+
+        def call(endpoint, method='GET', payload=None):
+            found = answer(endpoint, method, payload)
+            if endpoint.startswith('/service/'):
+                asked.append(endpoint)
+                if len(asked) > 1:
+                    found['profiles'].append({'id': 2, 'name': 'UHD'})
+            return found
+
+        seerr.call = call
+        app = radarr(('/data/movies',))
+        listed = app.call.side_effect
+        app.call.side_effect = lambda endpoint, *more: (
+            [{'id': 1, 'name': 'HD'}, {'id': 2, 'name': 'UHD'}] if endpoint == '/qualityprofile' else listed(endpoint)
+        )
+        with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):
+            row = sp.provider(seerr, app, '/srv', 'radarr', False, True)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(len(asked), 2)
+
     def test_a_folder_seerr_never_sees_is_still_said_and_the_tries_end(self):
         seerr, asked = self.stale_then_fresh(stale_answers=99)
         with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):

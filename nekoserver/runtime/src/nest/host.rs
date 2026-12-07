@@ -23,9 +23,7 @@ use super::restic::{self, Restic};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
-use std::ffi::CString;
 use std::fs::{self, OpenOptions};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -175,31 +173,10 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
     }
 }
 
-/// (total, free) bytes of the filesystem at `path`.
-pub fn room(path: &Path) -> Result<(u64, u64)> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
-    if unsafe { libc::statvfs(c.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    // SAFETY: statvfs returned 0, so it filled the buffer.
-    let stat = unsafe { stat.assume_init() };
-    let unit = stat.f_frsize.max(1);
-    Ok((
-        stat.f_blocks.saturating_mul(unit),
-        stat.f_bavail.saturating_mul(unit),
-    ))
-}
-
 /// Where family members reach the backup service, for a new invite: the nest's own
 /// Tailscale machine once it is signed in (sharing it lets them reach the backup service
 /// only), else this server's own address. (address, Tailscale name, whether
 /// it is the nest's own machine.)
-pub fn reached_at(place: &Place) -> (String, String, bool) {
-    reached_from(&super::machine::NEST.status(), &place.settings["host"])
-}
-
 fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     match (machine["state"].as_str(), machine["address"].as_str()) {
@@ -214,7 +191,7 @@ pub fn usage(place: &Place, slot: &str) -> Value {
     if !common::mounted(&mount) {
         return json!({"mounted": false});
     }
-    match room(&mount) {
+    match common::room(&mount) {
         Ok((total, free)) => {
             let used = total.saturating_sub(free);
             let share = if total == 0 {
@@ -284,7 +261,8 @@ pub fn slot_requested(place: &Place) -> Result<()> {
     )?;
     let wanted = request["slot"].as_str().unwrap_or("");
     let done = match request["change"].as_str() {
-        None => SlotRequest::from_value(&request).and_then(|r| create(place, &r)),
+        None => SlotRequest::from_value(&request)
+            .and_then(|r| create(place, &r, &super::machine::NEST.status())),
         Some("grow") => grow(place, wanted, request["quota_gb"].as_u64().unwrap_or(0)),
         Some("remove") => remove(place, wanted),
         Some(_) => Err(Error::new("Unknown change to a slot")),
@@ -325,7 +303,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
         ));
     }
     let extra = (quota_gb - now_gb) * 1_000_000_000;
-    let (_, free) = room(&place.images)?;
+    let (_, free) = common::room(&place.images)?;
     if free < extra + 2_000_000_000 {
         return Err(Error::new(&format!(
             "The drive has {} free, not enough for {} GB more and some room to spare",
@@ -457,8 +435,8 @@ pub fn images_drive_away(place: &Place) -> bool {
     !common::mounted(place.images.parent().unwrap_or(&place.images))
 }
 
-/// Make a slot; its ID on success.
-pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
+/// Make a slot; its ID on success. `machine` is the nest machine's state (machine::status).
+pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
             "This server does not keep family backups: switch Family Nest on in setup",
@@ -476,7 +454,7 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     }
     common::directory(&place.images, 0o700)?;
     let bytes = request.quota_gb * 1_000_000_000;
-    let (_, free) = room(&place.images)?;
+    let (_, free) = common::room(&place.images)?;
     if free < bytes + 2_000_000_000 {
         return Err(Error::new(&format!(
             "The drive has {} free, not enough for a {} GB slot and some room to spare. Choose a smaller size",
@@ -484,12 +462,17 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
             request.quota_gb
         )));
     }
+    // A machine that did not answer, or is still starting, is asked again later rather than
+    // the invite quietly naming this whole server instead of it.
+    if matches!(machine["state"].as_str(), Some("off" | "starting")) {
+        return Err(Error::new("The nest's Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Nothing was made. Make the slot again in a minute"));
+    }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
     // Kept while the slot is being made: a restart part-way leaves it, and the next start
     // takes away what was made (forget_unfinished).
     let making = place.host_file(&format!("{slot}.making"));
     common::atomic(&making, b"", 0o600)?;
-    let made = make(place, &slot, request, bytes);
+    let made = make(place, &slot, request, bytes, machine);
     if made.is_err() {
         undo(place, &slot);
     }
@@ -497,7 +480,13 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     made.map(|()| slot)
 }
 
-fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<()> {
+fn make(
+    place: &Place,
+    slot: &str,
+    request: &SlotRequest,
+    bytes: u64,
+    machine: &Value,
+) -> Result<()> {
     let image = image_of(place, slot);
     common::stage("setting the slot's room aside");
     reserve(&image, bytes)?;
@@ -565,7 +554,7 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
     htpasswd.push(slot.to_string());
     tool(&htpasswd, &format!("{password}\n"), 120)?;
     start_service(place)?;
-    let (address, host_name, own_machine) = reached_at(place);
+    let (address, host_name, own_machine) = reached_from(machine, host);
     let invite = Invite {
         address,
         host_name,
@@ -934,7 +923,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             )));
         }
     }
-    let (total, free) = room(&mount)?;
+    let (total, free) = common::room(&mount)?;
     let (pruned, low_space, message) = match prune_plan(total, free) {
         Some(extra) => {
             let mut prune = restic::args(&["prune"]);
@@ -1109,7 +1098,9 @@ mod tests {
             "media_mount": media.display().to_string(), "host": {"enabled": true}}))
         .unwrap();
         let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
-        let refused = create(&place, &request).unwrap_err().to_string();
+        let refused = create(&place, &request, &json!({"state": "on"}))
+            .unwrap_err()
+            .to_string();
         assert!(
             refused.starts_with("The media drive is not connected"),
             "{refused}"
@@ -1230,6 +1221,13 @@ mod tests {
                 "nekotest-nest-1.tail4772a4.ts.net".into(),
                 true
             )
+        );
+        // A machine that did not answer or is starting stops the slot before anything is made.
+        let source = include_str!("host.rs");
+        let create = &source[source.find("pub fn create(").unwrap()..];
+        assert!(
+            create.find("Some(\"off\" | \"starting\")").unwrap()
+                < create.find("let slot = ").unwrap()
         );
         // Not signed in yet (or no container): this server's own address.
         for machine in [json!({"state": "sign_in"}), json!({"state": "off"})] {

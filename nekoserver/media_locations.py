@@ -55,6 +55,7 @@ from neko_common import (
     files_root,
     findmnt,
     held_lock_reason,
+    hold_operation,
     media_group,
     media_services,
     music_library,
@@ -803,8 +804,8 @@ class Context:
 
 
 COPYING = (
-    'Copying {source} into the library. Backups and monthly updates wait until the copy is done; this page shows '
-    'how far it is.'
+    'Copying {source} into the library. Backups and monthly updates wait for the copy, or run at their next time '
+    'when it takes longer than three hours; this page shows how far it is.'
 )
 
 
@@ -1076,17 +1077,19 @@ def music_schedule(config, log, on=timer_on, setup_step=None):
     log('Music backup: ' + ('switched on, each night' if music_backed_up(config) else 'switched off'))
 
 
-def tell_apps(ctx, kinds, settings, out, steps=None):
+def tell_apps(ctx, kinds, settings, out, steps=None, copies=True):
     """After the settings changed: the folders bound as they say, the apps restarted
     when a folder was connected, taken away or switched between read-only and not, the
     copy made, and each app given its library and folders. A step that does not finish is said
-    with why and what to do (failed), and never stops the next one; nothing is undone."""
+    with why and what to do (failed), and never stops the next one; nothing is undone.
+    `copies`: False for the extra-room timer's switch, which nobody watches: a copy waiting
+    from before stays waiting for a setup run in a terminal."""
     config, apps = ctx.config, set(media_services(ctx.config))
     steps = steps or STEPS
     bind_folders(ctx, steps, out)
     if getattr(ctx, 'existing_mounts_changed', False):
         restart_apps(ctx, steps, out)
-    if config.get(existing_page.COPIES):
+    if copies and config.get(existing_page.COPIES):
         copy_waiting(ctx, steps, out)
     tell_each_app(config, kinds, settings, out, steps, apps)
 
@@ -1188,6 +1191,22 @@ def write_result(folder, answer):
     atomic_json(Path(folder) / FACTS['result'], {'format': FORMAT, 'at': time.time(), **answer})
 
 
+def last_change(folder):
+    """How the last change ended, from the answer a look is about to replace, so the page
+    still says it (a copy that failed overnight); one left "working" was cut off. None
+    when there was no change."""
+    try:
+        earlier = json.loads((Path(folder) / FACTS['result']).read_text())
+    except (OSError, ValueError):
+        return None
+    if earlier.get('asked', {}).get('change') == 'look':
+        return earlier.get('last_change')
+    if earlier.get('state') == 'working':
+        earlier.update(state='failed', message='The change stopped before it had finished (the server restarted).')
+    earlier.pop('kinds', None)
+    return earlier
+
+
 @contextlib.contextmanager
 def one_at_a_time(folder):
     """This page's own lock: one change at a time (the control service starts one too,
@@ -1199,11 +1218,6 @@ def one_at_a_time(folder):
         except BlockingIOError:
             raise Refusal(BUSY) from None
         yield
-
-
-def not_now():
-    """Why no change may be made now: setup, an upgrade or a drive move at work."""
-    return held_lock_reason([(SETUP_LOCK, SETUP_RUNNING), (OPERATION_LOCK, OPERATION_RUNNING)])
 
 
 def apps_lock(config):
@@ -1296,14 +1310,14 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
         )
         ctx = Context(config, lambda line: out['log'].append(str(line)), settings.save, progress)
         try:
-            tell_apps(ctx, kinds, settings.path, out, steps)
+            tell_apps(ctx, kinds, settings.path, out, steps, copies=not asked.get('full'))
         finally:
             progress.done()
         if asked.get('full') and {'mount', ROOT_FOLDERS, 'seerr'} & set(out['failed']):
             # The extra-room timer's switch, with an app not told where new downloads go: put
             # back as it was, so its next run, ten minutes on, makes it again until every app
-            # is told. Nobody watches the page for it. Any other step (a copy waiting from
-            # before, a library) would hold the switch back for good, so it does not count.
+            # is told. Nobody watches the page for it. Any other step (a library) would hold
+            # the switch back for good, so it does not count.
             config.clear()
             config.update(before)
             settings.save()
@@ -1346,16 +1360,24 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         with one_at_a_time(folder):
             asked = read_request(request)
             out['id'], out['asked'] = asked['id'], asked
+            if asked['change'] == 'look':
+                out['last_change'] = last_change(folder)
             if not quiet:
                 write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(request)  # taken: the control service may accept the next one once this ends
-            reason = not_now()
-            if reason and asked['change'] != 'look':
-                raise Refusal(reason)
-            settings = Settings(settings_path, also)
-            change_or_refuse(settings, asked, folder, out, steps, lock)
-            out['kinds'] = page_state(settings.config, available)
+            # A change holds the operation lock: never at the same time as an upgrade or a
+            # drive move, and the nightly jobs waiting for it are postponed, never failed,
+            # however many hours a copy into the library takes.
+            look = asked['change'] == 'look'
+            held = None if look else hold_operation(OPERATION_LOCK)
+            with held or contextlib.nullcontext():
+                reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (None if held else OPERATION_RUNNING)
+                if reason and not look:
+                    raise Refusal(reason)
+                settings = Settings(settings_path, also)
+                change_or_refuse(settings, asked, folder, out, steps, lock)
+                out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
         out.update(state='refused', message=str(refused))
         if str(refused) == BUSY or quiet:

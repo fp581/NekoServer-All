@@ -1,12 +1,9 @@
 """Install nightly, versioned SSD music backups on the verified HDD."""
 
-import os
-from pathlib import Path
 import subprocess
 
 import native_runtime
 from neko_common import (
-    VERSION,
     verify_storage,
     host_timezone,
     check_units,
@@ -53,8 +50,6 @@ def run(ctx):
 
     if not music_backed_up(ctx.config):
         if ctx.apply:
-            if os.geteuid() != 0:
-                raise RuntimeError('Root required')
             from modules._schedules import retire
 
             retire(
@@ -71,14 +66,8 @@ def run(ctx):
             + ' backup to HDD; older versions retained, no automatic deletions'
         )
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     verify_storage(ctx.config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     units = definitions(ctx.config, binary, '/etc/nekoserver-backups/storage.json')
     check_units(units, 'music backup')
     native_runtime.backup_guard(ctx.config)

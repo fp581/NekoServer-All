@@ -234,7 +234,7 @@ def finish_monthly_update(tag, work, log_file, get=fetch, run=subprocess.run, ma
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
-            timeout=6 * 3600,
+            timeout=SETUP_LONGEST,
             check=False,
         ).returncode
     if code or Path(maintenance or MAINTENANCE_JOURNAL).exists():
@@ -258,15 +258,18 @@ def kept_release(config, folder):
     return path
 
 
-def step_states(config):
-    """Each setup step's recorded status (the record on the SSD): {name: status}."""
+def step_records(config):
+    """Each setup step's record on the SSD: {name: record}; {} when there is none to read."""
     try:
         states = json.loads((ssd(config) / 'installer/state/state.json').read_text())
     except (OSError, ValueError, KeyError, RuntimeError):
         return {}
-    if not isinstance(states, dict):
-        return {}
-    return {name: state.get('status') for name, state in states.items() if isinstance(state, dict)}
+    return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
+
+
+def step_states(config):
+    """Each setup step's recorded status: {name: status}."""
+    return {name: record.get('status') for name, record in step_records(config).items()}
 
 
 def steps_done(config):
@@ -282,6 +285,12 @@ UNFINISHED = ('failed', 'running')
 def steps_unfinished(config):
     """The setup steps that failed or were cut off in the last run, sorted."""
     return sorted(name for name, status in step_states(config).items() if status in UNFINISHED)
+
+
+def steps_failed(config):
+    """The setup steps whose last run failed, sorted. A step only cut off (left "running")
+    worked as far as anyone knows, so it failing in the next run counts."""
+    return sorted(name for name, status in step_states(config).items() if status == 'failed')
 
 
 def setup_profile(config, modules=None):
@@ -315,8 +324,10 @@ def setup_profile(config, modules=None):
     return min(fits)[2] if fits else 'full'
 
 
-# How long the upgrade's setup waits for the backups' lock (as storage_jobs.SETUP_LOCK_WAIT).
+# How long setup waits for the backups' lock (an upgrade's, a Drives job's), and the
+# longest it may run before it is stopped: an upgrade's, a way back's and an add's.
 SETUP_LOCK_WAIT = 600
+SETUP_LONGEST = 6 * 3600
 
 
 def run_setup(project, settings, account, log_file, run=subprocess.run):
@@ -327,27 +338,36 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
     profile = setup_profile(json.loads(settings_path(settings).read_text()))
     chosen = ['--profile', profile] if profile else []
     atomic_write(project / 'my-config.json', Path(settings).read_bytes(), 0o600)
-    # Waits for the backups' lock as a Drives job does (storage_jobs SETUP_LOCK_WAIT).
-    # Without a terminal, setup would not wait at all: a nightly job holding the lock for
-    # a moment would fail a step and the release would be put back (or, on the way back,
-    # the server left needing you).
-    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT)}
+    return launch_setup(project, [*chosen, '--apply'], account, log_file, run)
+
+
+def launch_setup(project, arguments, account, log_file, run=subprocess.run, env=None):
+    """Runs <project>/install.sh with `arguments` as `account` (SUDO_USER), with empty
+    input and without updating the system, appending what it says to `log_file`. Its
+    exit code; a run past SETUP_LONGEST, or one that cannot start, raises. `env` holds
+    the caller's own extra variables for setup.
+
+    It waits for the backups' lock as a Drives job does (SETUP_LOCK_WAIT). Without a
+    terminal, setup would not wait at all: a nightly job holding the lock for a moment
+    would fail a step and the release would be put back (or, on the way back, the server
+    left needing you)."""
+    env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT), **(env or {})}
     if account:
         env['SUDO_USER'] = account
     with open(log_file, 'ab') as log:
         return run(
-            ['bash', str(project / 'install.sh'), *chosen, '--apply'],
+            ['bash', str(Path(project) / 'install.sh'), *arguments],
             cwd=project,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
-            timeout=6 * 3600,
+            timeout=SETUP_LONGEST,
             check=False,
         ).returncode
 
 
-def setup_problem(setup, project, settings, account, log_file):
+def setup_problem(setup, project, settings, account, log_file, failing=()):
     """Why a release's setup did not work, or None. Setup that could not be started or
     that ran past its time (six hours) is a failure like any other, never an exception
     that would skip putting the previous release back. Exit code 1 alone says little:
@@ -357,7 +377,9 @@ def setup_problem(setup, project, settings, account, log_file):
     setup lock held by another run, its preflight, a missing prerequisite). So what the
     run wrote to the log decides: a FAILED line is a failed step (even one new in the
     release, which the check never looks at), and without any START or Finished line of
-    the installer the steps never ran (a refusal with any exit code, which changed nothing)."""
+    the installer the steps never ran (a refusal with any exit code, which changed nothing).
+    A step in `failing` already failed before the upgrade: it failing again is not the
+    release's doing and does not count."""
     import installer
 
     log_file = Path(log_file)
@@ -374,9 +396,10 @@ def setup_problem(setup, project, settings, account, log_file):
         return None
     said = log_since(log_file, written)
     failed = FAILED_LINE.findall(said)
-    if code == installer.STEP_FAILED or failed:
-        return f'its setup ended with a failed step ({"; ".join(failed) or f"exit code {code}"}; the log: {log_file})'
-    if code == installer.WAITING and FINISHED_LINE.search(said):
+    new = [line for line in failed if line[len('FAILED ') :].split(':')[0] not in failing]
+    if new or (code == installer.STEP_FAILED and not failed):
+        return f'its setup ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
+    if code in (installer.WAITING, installer.STEP_FAILED) and FINISHED_LINE.search(said):
         return None
     if not STARTED_LINE.search(said):
         last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
@@ -701,7 +724,7 @@ def upgrade_held(
             return 2
         out('The monthly update is finished; the upgrade goes on.')
     account = owner(config)
-    before = steps_done(config)
+    before, failing = steps_done(config), steps_failed(config)
     log_file = upgrade_log(work, tag)
     record(
         'downloading',
@@ -710,6 +733,7 @@ def upgrade_held(
         previous=str(previous),
         log=str(log_file),
         before=sorted(before),
+        failing=failing,
         units=[unit.name for unit in installed_units()],
     )
     try:
@@ -724,7 +748,7 @@ def upgrade_held(
     # ready-built one, taken in seconds (seen on a real server: 2 minutes 41 in all).
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
-    problem = setup_problem(setup, project, settings, account, log_file)
+    problem = setup_problem(setup, project, settings, account, log_file, failing)
     if problem and problem.startswith(REFUSED):
         # Nothing was changed, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
@@ -737,8 +761,8 @@ def upgrade_held(
         journal.unlink(missing_ok=True)
         out(f'NekoServer {tag} is installed and checked')
         out(
-            'The NekoServer-All folder you downloaded still has the old release: run  git pull  there '
-            'before you run  sudo bash install.sh  from it again.'
+            f'The NekoServer-All folder you downloaded still has the old release: run  git fetch --tags && git checkout {tag}  '
+            'there before you run  sudo bash install.sh  from it again.'
         )
         return 0
     record('failed', journal, problem=problem)
@@ -802,7 +826,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    problem = setup_problem(setup, previous, settings, account, log_file)
+    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing', ()))
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
@@ -920,12 +944,17 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
         # those services gone, so the way back is finished instead. Set up again by hand,
         # the newer release has them back.
         return False
-    if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
+    if (
+        not by_hand
+        and saved.get('phase') != 'verifying'
+        and set(steps_unfinished(config)) - set(saved.get('failing', ()))
+    ):
         # At a start, the release running this may be the failed one itself: the way back
         # cut off (a power cut) before the older setup rewrote the resume service. A step
         # new in it that failed is not among those checked, so the check alone could pass
         # a release that failed. A person's setup that ended whole leaves no such step; one
-        # that did not finish is put back like the upgrade. Cut off while it was checked,
+        # that did not finish is put back like the upgrade. A step that already failed
+        # before the upgrade does not count. Cut off while it was checked,
         # setup had ended whole: a step that failed then failed before the upgrade too, and
         # the check decides.
         return False

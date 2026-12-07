@@ -45,6 +45,7 @@ from neko_common import (
     OPERATION_LOCK,
     SHARED,
     hold_operation,
+    nest_slots,
     cloud_files,
     media_group,
     location,
@@ -65,6 +66,7 @@ from neko_common import (
     ensure_room,
     findmnt,
     identity_matches,
+    json_object,
     is_mount_point,
     mounted_identity,
     read_ledger,
@@ -2029,13 +2031,9 @@ def encryption_header(name, folder_fd):
 def plain_password_list(run):
     """A monthly snapshot made without a backup key keeps the password list in data.tar
     (its manifest says "unencrypted_in_data_tar")."""
-    try:
-        manifest = json.loads((Path(run) / MANIFEST).read_text())
-    except (OSError, ValueError):
-        return False
+    manifest = json_object(Path(run) / MANIFEST)
     return (
-        isinstance(manifest, dict)
-        and manifest.get('password_files') == 'unencrypted_in_data_tar'
+        manifest.get('password_files') == 'unencrypted_in_data_tar'
         and 'secrets/accounts' in (manifest.get('paths') or {}).get('data', [])
         and (Path(run) / 'data.tar').is_file()
     )
@@ -2602,11 +2600,8 @@ PROBLEM_LISTS = (DAMAGED, 'both_damaged', 'disagree', MISSING)
 
 def integrity_sections(config):
     """What the last checksum checks found, per backup tree (reports/integrity.json)."""
-    try:
-        value = json.loads((Path(config['data_mount']) / INTEGRITY_REPORT).read_text())
-    except (OSError, ValueError):
-        return {}
-    return value.get('sections', {}) if isinstance(value, dict) and value.get('format') == INTEGRITY_FORMAT else {}
+    value = json_object(Path(config['data_mount']) / INTEGRITY_REPORT)
+    return value.get('sections', {}) if value.get('format') == INTEGRITY_FORMAT else {}
 
 
 def listed(section):
@@ -3363,13 +3358,14 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
 
 
 def stopped_timers(run):
-    """NekoServer's timers that are on, stopped, and returned to be started again after a
-    check that found nothing: a job one of them starts meanwhile needs the drive, and systemd
-    would mount it again in the middle of the check (which then reads a drive in use and
-    reports damage that is not there). Stopped they stay after damage or an error, until
-    sudo bash install.sh starts everything again."""
+    """NekoServer's timers that are switched on, stopped, and returned to be started again
+    after a check that found nothing: a job one of them starts meanwhile needs the drive, and
+    systemd would mount it again in the middle of the check (which then reads a drive in use
+    and reports damage that is not there). Stopped they stay after damage or an error, until
+    a later check or repair ends well or sudo bash install.sh starts everything again; each
+    is listed by being switched on, so one an earlier check stopped is started again too."""
     listed = run(
-        ['systemctl', 'list-units', '--plain', '--no-legend', '--type=timer', '--state=active', 'nekoserver-*'],
+        ['systemctl', 'list-unit-files', '--plain', '--no-legend', '--type=timer', '--state=enabled', 'nekoserver-*'],
         capture_output=True,
         text=True,
         timeout=30,
@@ -3444,17 +3440,18 @@ def also_connected(uuid, folder, run):
     """Why the drive can not be disconnected at `folder` alone, or None: it is also connected
     elsewhere (a second folder of a drive that holds both the apps and the media, or the
     disk Linux runs from), or another drive is mounted inside it (a media folder of the
-    person's, backups on an extra drive, apps on another drive), which Linux will not
-    unmount it under. Asked before anything is stopped, so a check that could never go on
-    leaves the apps running. Docker's own mounts in its folder on the drive (overlay,
-    tmpfs) are left out: they go when the apps stop."""
+    person's, backups on an extra drive, apps on another drive) or from it (Family Nest's
+    slots, whose disk images are on it), which Linux will not unmount it under. Asked
+    before anything is stopped, so a check that could never go on leaves the apps running.
+    Docker's own mounts in its folder on the drive (overlay, tmpfs) are left out: they go
+    when the apps stop."""
     found = []
     for where in (['-S', f'UUID={uuid}'], ['-R', str(folder)]):
         said = run(
             ['findmnt', '-rno', 'TARGET,FSTYPE', *where], capture_output=True, text=True, timeout=30, check=False
         ).stdout
         found += [row[0] for row in map(str.split, (said or '').splitlines()) if row[-1] not in ('overlay', 'tmpfs')]
-    others = [t for t in dict.fromkeys(found) if t != str(folder)]
+    others = [t for t in dict.fromkeys(found + nest_slots(folder)) if t != str(folder)]
     if not others:
         return None
     return (
@@ -3626,11 +3623,7 @@ def start_apps(run, output, config=None):
 
 def nas_watch_state():
     """What the NAS check wrote last ({} when nothing, or it can't be read)."""
-    try:
-        saved = json.loads(NAS_WATCH_STATE.read_text())
-    except (OSError, ValueError):
-        return {}
-    return saved if isinstance(saved, dict) else {}
+    return json_object(NAS_WATCH_STATE)
 
 
 def repair_backups(config, prompt, output):

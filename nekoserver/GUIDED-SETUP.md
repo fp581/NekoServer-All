@@ -153,7 +153,7 @@ What setup tells you as you choose:
 
 - **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Nothing on it is changed by choosing it.`
 - **A drive that cannot have a role is still in the list, with the reason** ("not this one: it is too small ..."). In the terminal, choosing it anyway says why and asks again. In the window it cannot be chosen.
-- **The disk Linux runs from can be chosen** (a PC with one drive). Setup then keeps that part in a folder of it and says what that means: if that disk fails, both go together, and a full disk stops Linux too.
+- **The disk Linux runs from can be chosen** (a PC with one drive). Setup then keeps that part in a folder of it and says what that means: if that disk fails, both go together, and a full disk stops Linux too. On a PC that keeps snapshots of that disk (Linux on Btrfs with snapper, as CachyOS has it, or Timeshift in its Btrfs mode) it says that too: the snapshots would hold what NekoServer keeps there, so files deleted later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day as well. A drive of its own has neither problem.
 - **Photos or music kept on the backups' drive** are told that their backup copy is then on the same drive. That protects against a mistake, not against losing that drive.
 - **The apps themselves** (their settings and databases) are installed together, on the apps drive. A drive of their own for one group's apps is not offered yet.
 - **A drive with less free space than recommended** is said as soon as the drives are chosen, with the question `Continue with this drive?` ([step 5](#5-drive-space)).
@@ -246,7 +246,7 @@ In the setup window the phone is **one page**: a card for each app, with a QR co
 3. **Signing in.** The terminal shows the app's username. To see its password, open a **second terminal** on the PC (Ctrl+Alt+T) and run the command the step shows, for example:
 
    ```bash
-   sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.7/account-setup.py show jellyfin
+   sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.8/account-setup.py show jellyfin
    ```
 
    It shows the username and password on the PC's screen, with a QR code you can scan with the phone to copy the password. Press Enter to hide it again. (Your server may keep its files somewhere other than `/srv/nekoserver`: copy the command exactly as the step shows it.)
@@ -307,7 +307,7 @@ The screen says "ready" only when every needed step finished and its checks pass
 
 **Setup stopped, or you closed the terminal.** Run `sudo bash install.sh` again in the same folder. It continues where it stopped. Steps you already confirmed (Tailscale, the phone, the TV tests) are not asked again, and the optional questions (download sources, indexers, the playback test) are asked again only if you say so.
 
-**You upgraded from the dashboard.** The server then runs a newer release than the folder you downloaded. `sudo bash install.sh` in that folder stops and says so. Run `git pull` in `NekoServer-All` first, then `sudo bash install.sh` again.
+**You upgraded from the dashboard.** The server then runs a newer release than the folder you downloaded. `sudo bash install.sh` in that folder stops and says so. Run `git fetch --tags && git checkout <release>` in `NekoServer-All` first, with the release the dashboard shows (`v2.0.0`, say), then `sudo bash install.sh` again. `git pull` alone cannot bring a beta into a clone of main.
 
 **You answered `yes` too early.** If setup can check the result, it shows the step again. If not, the finishing screen lists what is still untested.
 
@@ -330,7 +330,7 @@ Your app passwords are saved on the server, and only the administrator can read 
 **Any time later**, to see one app's login on the screen (with a QR code for your phone), run this in a terminal:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.7/account-setup.py show
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.8/account-setup.py show
 ```
 
 It lists the saved logins. Type a number to show one. Press Enter to hide it again (the screen is cleared), and press Enter on the list to stop. To go straight to one app, add its name: `show jellyfin`, `show immich`, `show seerr`, `show nextcloud`, or `show navidrome` for music (on a server set up before 0.50.0 the phones' music login is `show navidrome_listener`; the tool says which is which). Check that nobody else can see your screen first.

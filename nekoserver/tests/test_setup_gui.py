@@ -776,6 +776,21 @@ class WindowTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             setup_progress.run_program(program)
 
+    def test_a_lock_not_taken_back_ends_the_whole_run_not_only_the_program(self):
+        import recovery_tools
+
+        program = Path(self.tmp.name) / 'program.py'
+        program.write_text('import recovery_tools\nwith recovery_tools.set_aside():\n    pass\n')
+        unfinished = RuntimeError('An unfinished monthly update')
+        with (
+            open(program) as held,
+            mock.patch.object(recovery_tools, 'HELD', [(held, True)]),
+            mock.patch.object(recovery_tools, 'taken', side_effect=unfinished),
+            self.assertRaises(setup_progress.RunEnds) as ended,
+        ):
+            setup_progress.run_program(program)
+        self.assertEqual(ended.exception.code, 'An unfinished monthly update')
+
     def test_the_steps_run_their_programs_inside_setup(self):
         from modules import music, onboarding
 
@@ -802,7 +817,6 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(Path(script), release / 'onboard.py')
         self.assertIn('--configure', options)
         with (
-            mock.patch.object(music.os, 'geteuid', return_value=0),
             mock.patch('neko_common.verify_storage'),
             mock.patch.object(music.music_client, 'check', return_value={'status': 'needs_setup'}),
             mock.patch.object(music.sys.stdin, 'isatty', return_value=True),

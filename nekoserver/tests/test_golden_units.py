@@ -237,7 +237,6 @@ def photo_jobs(cfg, runtime, tmp):
     units = Path(tmp) / 'photo-units'
     units.mkdir()
     with (
-        mock.patch.object(photo_preservation.os, 'geteuid', return_value=0),
         mock.patch.object(photo_preservation, 'require_mounts'),
         mock.patch.object(photo_preservation, 'forget_last_run'),
         mock.patch.object(photo_preservation, 'SYSTEMD_UNITS', units),

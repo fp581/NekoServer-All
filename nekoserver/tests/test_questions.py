@@ -3,14 +3,19 @@ they do) and the terminal asks the same question in the same words, with one lin
 answer (questions.py)."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import fcntl
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import questions  # noqa: E402
+import recovery_tools  # noqa: E402
 import setup_progress  # noqa: E402
 
 
@@ -101,6 +106,63 @@ class WordsTests(unittest.TestCase):
         record = setup_progress.question(questions.terminal('tailscale_connected'))
         setup_progress.answered()
         self.assertEqual(record['context'], ['A list of drives.'])
+
+    def test_a_lock_taken_with_asking_is_let_go_while_the_person_answers(self):
+        def free(path):
+            with open(path, 'a') as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return True
+                except BlockingIOError:
+                    return False
+
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.object(recovery_tools.neko_common, 'pending_maintenance', return_value=None),
+        ):
+            held = Path(data, 'installer/recovery.lock')
+            held.parent.mkdir()
+            seen = []
+            with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
+                questions.ask('login_retry', lambda prompt: seen.append(free(held)) or '', app='Jellyfin')
+                seen.append(free(held))
+                with setup_progress.page('confirm_step', {'answer': ''}):  # a site account's checkpoint
+                    seen.append(free(held))
+                seen.append(free(held))
+        self.assertEqual(seen, [True, False, True, False])
+
+    def test_a_lock_not_taken_back_after_a_question_ends_the_whole_run(self):
+        # The lock is waited for as long as it takes, but a monthly update left unfinished
+        # meanwhile still refuses it. Steps catch RuntimeError and go on to the next one:
+        # without the lock they must not.
+        unfinished = 'A monthly update started by NekoServer v1 did not finish'
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.object(recovery_tools.neko_common, 'pending_maintenance', side_effect=[None, unfinished]),
+        ):
+            Path(data, 'installer').mkdir()
+            with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
+                with self.assertRaises(SystemExit) as stopped:
+                    try:
+                        with setup_progress.page('confirm_step', {'answer': ''}):
+                            pass
+                    except RuntimeError:
+                        self.fail('caught like any step error')
+        self.assertEqual(str(stopped.exception), unfinished)
+
+    def test_a_page_leaves_input_as_it_was(self):
+        """lab/real_sources.py answers the download sources step with its own input(): a
+        page that loaded installer.py (own_prompts) put the real one back, read at EOF."""
+        script = (
+            'import builtins, setup_progress\n'
+            "builtins.input = lambda prompt='': 'typed'\n"
+            "with setup_progress.page('fields', {'baseUrl': ''}):\n"
+            "    print(setup_progress.page_field('baseUrl', input, ''))\n"
+        )
+        run = subprocess.run(
+            [sys.executable, '-c', script], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        )
+        self.assertEqual((run.stdout, run.stderr), ('typed\n', ''))
 
     def test_every_question_is_asked_somewhere(self):
         """A text nobody asks would be reviewed for nothing."""

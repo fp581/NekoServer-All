@@ -266,11 +266,8 @@ def install_storage_guard(config):
         )
     override = DOCKER_STORAGE_DROPIN
     desired = guard_contents(config, runtime)
-    if override.exists():
-        old = safe_path(override).read_text()
-        legacy = f'[Unit]\nRequiresMountsFor={root}\n'
-        if old != legacy and not old.startswith('# Managed by NekoServer\n'):
-            raise RuntimeError('Unmanaged Docker storage override; refusing overwrite')
+    if override.exists() and not safe_path(override).read_text().startswith('# Managed by NekoServer\n'):
+        raise RuntimeError('Unmanaged Docker storage override; refusing overwrite')
     write_atomic(override, desired)
     call(['systemctl', 'daemon-reload'])
 

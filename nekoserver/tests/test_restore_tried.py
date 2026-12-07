@@ -151,6 +151,33 @@ console.log(JSON.stringify(rows));'''
             ],
         )
 
+    def test_the_system_updates_are_no_backup(self):
+        """The system updates copy nothing: their failure is no backup to look at, their guide
+        is the updates one, and while they run an app that stops may be expected."""
+        app = (ROOT / 'dashboard/app.js').read_text()
+        pieces = [
+            re.search(rf'^const {name} = .*?;$', app, re.MULTILINE | re.DOTALL).group(0)
+            for name in (
+                'STORAGE_ISSUE',
+                'UPDATE_JOBS',
+                'ALERT_GUIDES',
+                'APP_STOPPING_JOBS',
+                'NOT_BACKUPS',
+                'COPIES_NOTHING',
+            )
+        ]
+        for name in ('guideFor', 'copyJobs'):
+            pieces.append(re.search(rf'^function {name}\(.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0))
+        script = (
+            '\n'.join(pieces)
+            + """
+const job = {id: 'system_updates', status: 'fail'};
+console.log(JSON.stringify([guideFor('job:system_updates'), copyJobs([job]).length,
+  NOT_BACKUPS.has(job.id), APP_STOPPING_JOBS.has(job.id)]));"""
+        )
+        out = subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), ['updates', 0, True, True])
+
 
 def backup_badge(job):
     """Run the dashboard's own backupBadge on one backup row (badge and the label stubbed)."""
@@ -173,6 +200,11 @@ class UsbAwayCardTests(unittest.TestCase):
         self.assertEqual(backup_badge(away), ['warning', 'USB drive not plugged in'])
         other = {'id': 'external', 'status': 'fail', 'timer': {'installed': True}}
         self.assertEqual(backup_badge(other), ['fail', 'Failed'])
+
+    def test_a_job_without_a_timer_says_how_its_first_run_went(self):
+        # An upgrade has no timer and no success yet: running or failed is said, not "Not set up".
+        self.assertEqual(backup_badge({'id': 'upgrade', 'status': 'fail'}), ['fail', 'Failed'])
+        self.assertEqual(backup_badge({'id': 'upgrade', 'status': 'unknown'}), ['unknown', 'Not set up'])
 
 
 if __name__ == '__main__':

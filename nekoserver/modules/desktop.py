@@ -373,8 +373,6 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('Desktop shortcuts for the dashboard, browser, Steam and apps are added with --apply')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     if not tv.has_desktop():
         ctx.log(
             'Desktop shortcuts: this PC has no desktop (a server install); every app opens in a browser on your other devices'

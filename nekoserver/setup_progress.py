@@ -276,8 +276,12 @@ def page(form, fields, **options):
     which, "backup_times"): the window shows every field with its current value and
     may answer all of them at once, while the terminal is still asked one at a time.
     Before each prompt, page_asks names the field; page_answer gives what the window
-    sent for a field, so that prompt is not asked."""
+    sent for a field, so that prompt is not asked. While the page waits for the person,
+    the shared lock taken with asking is let go (recovery_tools.set_aside)."""
     global _page
+    # Only when recovery_tools is loaded can a lock be held: loading it here would load
+    # installer.py too, which swaps input() for setup's own mid-run (own_prompts).
+    held = sys.modules.get('recovery_tools')
     # A password or the backup times begin the access stage: its heading, in the terminal
     # alone (in no question's context in the window, which shows the stage at its top).
     setup_stages.page_opened(form, lambda line: screen_only(line + '\n'))
@@ -292,7 +296,8 @@ def page(form, fields, **options):
             'looking_again': False,
         }
     try:
-        yield
+        with held.set_aside() if held else contextlib.nullcontext():
+            yield
     finally:
         with _lock:
             _page = None
@@ -393,6 +398,11 @@ def password_page(what, **rules):
         yield
 
 
+class RunEnds(SystemExit):
+    """The whole setup run ends here: a program run inside setup (run_program) does not
+    end with it alone, so setup does not go on with that program's step."""
+
+
 def run_program(script, args=()):
     """One of NekoServer's own programs (onboard.py, media-connect.py, music-setup.py)
     run inside this process, as `python3 script args` would run it. What it prints is
@@ -408,6 +418,8 @@ def run_program(script, args=()):
     try:
         runpy.run_path(str(script), run_name='__main__')
         return 0
+    except RunEnds:
+        raise
     # The program's own end (sys.exit), run inside setup: that program ends, setup goes on.
     except SystemExit as stop:  # NOSONAR
         if stop.code is None or isinstance(stop.code, int):

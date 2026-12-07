@@ -1,7 +1,7 @@
 """Pure checks for selected modules, before any installer module can mutate OS state."""
 
 import re
-from neko_common import DASHBOARD_DEFAULT_PORT, host_timezone, whole_number
+from neko_common import DASHBOARD_DEFAULT_PORT, host_timezone, valid_time, whole_number
 from modules import (
     app_backup,
     dashboard,
@@ -257,8 +257,7 @@ def unknown_inside(key, value, known, where):
 
 
 def _time(value):
-    # ASCII: \d alone would also take other scripts' digits, which systemd's times do not.
-    if not isinstance(value, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', value, re.ASCII):
+    if not valid_time(value):
         raise RuntimeError('Invalid job time; use HH:MM')
 
 

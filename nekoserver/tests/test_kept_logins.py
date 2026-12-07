@@ -218,6 +218,49 @@ class KeptSettingsTests(unittest.TestCase):
             )
         update.assert_called_once_with(self.config, 'jellyfin', state='needs_setup')
 
+    def test_a_busy_music_check_after_the_listener_signed_in_refuses_nothing(self):
+        import music_client
+
+        entry = {'username': 'listener', 'password': 'x', 'state': 'verified', 'allow_create': False}
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value={'username': 'neko-admin'}),
+            mock.patch.object(account_setup, 'listener'),
+            mock.patch.object(
+                music_client, 'inspect', side_effect=RuntimeError('Music authentication or API check failed')
+            ),
+            self.assertRaises(account_setup.HTTPFailure) as raised,
+        ):
+            account_setup.account_step(self.config, 'navidrome_listener', None, entry, mock.Mock(), [])
+        self.assertFalse(account_setup.answered(raised.exception))
+
+    def test_a_login_that_waits_for_another_apps_slow_check_refuses_nothing(self):
+        entry = {'username': 'listener', 'password': 'x', 'state': 'planned', 'allow_create': True}
+        client = mock.Mock(call=mock.Mock(return_value={}))
+        for app in ('navidrome_listener', 'seerr'):
+            with (
+                self.subTest(app=app),
+                mock.patch.object(account_setup.store, 'get', return_value=None),
+                self.assertRaises(account_setup.NotRunning) as raised,
+            ):
+                account_setup.account_step(self.config, app, client, entry, mock.Mock(), [])
+            self.assertFalse(account_setup.answered(raised.exception))
+            self.assertIn('administrator login to be checked first', str(raised.exception))
+
+    def test_a_listener_navidrome_lacks_is_made_also_on_a_navidrome_with_data(self):
+        """Logins switched on for a server whose Navidrome has data: the listener's entry
+        is saved as an existing login (allow_create False), yet the account was never made."""
+        entry = {'username': 'listener', 'password': KEPT, 'state': 'planned', 'allow_create': False}
+        signed = {'username': 'listener', 'isAdmin': False, 'token': 't', 'id': 'u1'}
+        client = mock.Mock()
+        client.call.side_effect = [account_setup.HTTPFailure(401), signed]
+        administrator = mock.Mock()
+        administrator.call.side_effect = [[{'userName': 'neko-admin'}], [{'id': 1}], None, [{'id': 1}], None]
+        with mock.patch.object(account_setup, 'navidrome'):
+            self.assertEqual(account_setup.listener(client, entry, administrator, {}), signed)
+        calls = [call.args[:2] for call in administrator.call.call_args_list]
+        self.assertIn((account_setup.NAVIDROME_USERS, 'POST'), calls)
+        self.assertIn((account_setup.NAVIDROME_USERS + 'u1/library/', 'PUT'), calls)
+
     def test_only_a_container_docker_could_not_show_counts_as_not_running(self):
         """A failed `docker inspect` asked no app; a failed occ in Nextcloud (an unknown
         user, say) is Nextcloud's answer, so it is not taken for an app not running."""
@@ -257,6 +300,20 @@ class KeptSettingsTests(unittest.TestCase):
         account_store.collect(self.config, ['navidrome'], prompt=lambda q='': '', output=lines.append)
         self.assertIn('Choose c only if it already had an account', ' '.join(lines))
         self.assertEqual(saved['apps']['navidrome']['state'], 'needs_setup')  # kept, never replaced unasked
+
+
+class CutOffCheckTests(unittest.TestCase):
+    def test_a_verified_login_stays_verified_when_its_check_is_cut_off(self):
+        written = []
+        with (
+            mock.patch.object(account_setup, 'verify_project'),
+            mock.patch.object(account_setup, 'wait'),
+            mock.patch.object(account_setup.store, 'update', lambda config, app, **kw: written.append(kw)),
+            mock.patch.object(account_setup, 'account_step', side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            account_setup.one_check({}, 'jellyfin', {'state': 'verified'}, print, lambda app: mock.Mock())
+        self.assertEqual(written, [])
 
 
 if __name__ == '__main__':

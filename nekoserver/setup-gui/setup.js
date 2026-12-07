@@ -23,15 +23,9 @@
     blocked: 'waiting',
     pending: 'waiting'
   };
-  // A group's status as a class, for its mark and colour.
-  const GROUP_CLASS = {
-    completed: 'success',
-    running: 'running',
-    'needs you': 'needs_setup',
-    failed: 'failed',
-    waiting: 'pending',
-    'not on this PC': 'unavailable'
-  };
+  // A group's status as a class, for its mark and colour: WORDS turned round ('waiting'
+  // is 'pending', the last of its two).
+  const GROUP_CLASS = Object.fromEntries(Object.entries(WORDS).map(([key, word]) => [word, key]));
   const HEADERS = { 'Content-Type': 'application/json' };
   const chosen = {}; // the switches pressed here that are not saved yet
   let switches = {}; // every switch as it stands: {id: on}
@@ -525,7 +519,7 @@
   }
 
   function nightEnd(page) {
-    return String(page.night_end ?? 6).padStart(2, '0') + ':00';
+    return String(page.night_end).padStart(2, '0') + ':00';
   }
 
   function timeInput(key, value, label) {
@@ -553,10 +547,7 @@
      its inputs keep their times. */
   function weeklyRow(page, day) {
     if (page.weekly_copy === false) return null;
-    const said = page.weekly_words
-      ? capital(page.weekly_words) + ', onto the USB drive.'
-      : "Your photos and Nextcloud files onto the USB drive, with Immich's database copy 45 minutes before it.";
-    return row('Weekly USB copy', [day, pageInputs.weekly], said);
+    return row('Weekly USB copy', [day, pageInputs.weekly], capital(page.weekly_words) + ', onto the USB drive.');
   }
 
   function buildBackupTimes(page) {
@@ -615,13 +606,7 @@
         )
       );
     $('ask-page').replaceChildren(
-      row(
-        'Daily backups',
-        [pageInputs.daily],
-        page.daily_words
-          ? capital(page.daily_words) + '.'
-          : "The media apps' snapshot at this time, the music copy 30 minutes before it and the copy of this PC's own settings an hour after it."
-      ),
+      row('Daily backups', [pageInputs.daily], capital(page.daily_words) + '.'),
       weeklyRow(page, day),
       row(
         'Monthly check and updates',
@@ -638,7 +623,7 @@
   function backupTimesProblem(page, values) {
     for (const key of ['daily', 'weekly', 'monthly'])
       if (!/^\d\d:\d\d$/.test(values[key])) return 'Every time needs hours and minutes, as HH:MM.';
-    if (Number(values.monthly.slice(0, 2)) >= (page.night_end ?? 6))
+    if (Number(values.monthly.slice(0, 2)) >= page.night_end)
       return 'The monthly check must start at night, before ' + nightEnd(page) + '.';
     for (const count of page.counts || []) {
       const kept = (values['keep_' + count.group] ?? '').trim();

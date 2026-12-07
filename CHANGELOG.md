@@ -4,6 +4,157 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.8
+
+Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.
+
+### Changed
+- **Leaner code, same behaviour:** about 480 fewer lines of code (SlimJim), with nothing changed in what NekoServer does.
+- **Choosing the disk Linux runs from says when that disk is kept in snapshots.** Seen on a real PC with CachyOS: Linux on Btrfs, with snapper taking a snapshot around every package update (Timeshift in its Btrfs mode does the same). The apps' part and the media's part are then folders inside what is snapshotted (`/var/lib/nekoserver`), so every snapshot would hold them too: files deleted later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day with Linux. The drive list, in the terminal and in the setup window, now says so with that disk, before it is chosen, and names the tool. Nothing is said where the folder is outside the snapshots (openSUSE, which keeps `/var` in a subvolume of its own, or a `/var/lib/nekoserver` made as a subvolume beforehand). Setup changes nothing about the snapshots themselves.
+
+### Bug hunt fixes, round 5
+
+#### Add apps and the dashboard
+- **Try again stays after a failed add** when a later add is refused, an add cut off in its connecting steps shows **Not finished**, and Try again's tick starts from the saved choice.
+- An add no longer says it still needs you for waits shared by every app; a running update is no longer called "interrupted".
+- Check for updates, Join the beta and Neko's backup run are refused during a drive move or while a drive is away; the system updates count as an update job, not a backup.
+- Share all shown works with hundreds of titles; Save on the Family Nest page works right after typing; Media folders shows the last result; each nest keeps its own restore point; a new PIN starts with no old lockouts; the Drives page and its jobs name a disk the same way.
+
+#### Setup, logins and media
+- **Setup stopped before approval puts the first page's switches back**, and remembers backup times only once they are approved.
+- The first checkup runs once per setup; the backup count and the TMDB key are asked once.
+- A Docker timeout during a login check is "not checked", never "refused"; a verified login stays verified; Seerr is given time to see a new quality profile.
+- The nightly jobs wait, then postpone themselves, during a long Media folders copy; the extra-room timer leaves a waiting copy alone.
+
+#### Download VPN
+- Changing the VPN's kind sets qBittorrent up once, and a VPN that did not switch on says qBittorrent may be stopped.
+
+#### Upgrades
+- **A refused upgrade no longer stops the weekly security updates:** the update night runs them first, then tries the release again.
+- Changes keep being saved into your own my-config.json after an upgrade from 1.x; Steam on your TV is offered on Arch and CachyOS once Steam is installed.
+
+#### Backups
+- The nightly app backup leaves out picture caches that apps rebuild, and names the app when it is still too big; the settings backup leaves Steam out when its folders are too big.
+- The weekly USB copy goes on when a photo does not fit, and no longer calls app settings stale once the media apps are off; an app slow to stop gets the time it needs.
+
+#### Monthly check and system updates
+- **An app update checks the room it really uses,** on the app's own drive too, and an installed update whose apps reopen late is no longer called failed.
+- Debian and Ubuntu: a cut-off dpkg is finished first and keeps changed settings files, apt's own list refresh is waited for, and lists that could not be downloaded are said.
+- A needed restart is still said on a night with nothing to install; a night that ended during the wait is recorded; CentOS Stream and openSUSE Slowroll are handled as what they are.
+- The waiting Immich version is kept when its release cannot be looked up; the media apps' connections are checked only after a media app update.
+
+#### Family Nest
+- **Setup stops and asks again when its Family Nest restore did not finish**, so the apps never start on a half restore.
+- A warning when the nest's or library's Tailscale sign-in runs out; a waiting backup takes a newly pasted invite; the saved Recovery Kit is forgotten after pairing with a new invite; Seerr counts as gone once taken out.
+
+#### Drives and recovery
+- A mirror can take a replacement drive the same size as the lost one, and a Btrfs mirror that lost a drive is offered one.
+- A drive move from another release's folder is refused; every switched-on timer starts again after a drive check; an added drive that is unplugged is never called finished.
+
+### Bug hunt fixes, round 6
+
+#### Add apps and the dashboard
+- **Try again is never said to have added an app that still needs you**, and a Needs you card stays Needs you after a later setup run.
+- Media folders shows fresh folders each time it opens; an alert is raised when a Drives or Media folders change ends badly, and an app alert during a move, add or media change says it may be expected.
+- Family Nest: Save for a second member is not dropped, Share all shown sends every title, a slot that is not mounted says Not mounted, and adding a member waits long enough for the library and the sign-ins.
+- Check for updates and Update now are refused while a drive is plugged in but not mounted; Steam on your TV is offered on Arch when Steam comes from Flatpak.
+
+#### Setup, logins and media
+- **Setup lets the backups' lock go while it waits for you** at any question or page, and the app logins step no longer holds it.
+- A setup run stopped part-way is listed on the dashboard, and the dashboard's VPN choice is kept when setup stops before the approval.
+- A busy Navidrome no longer marks the music listener's login refused.
+
+#### Download VPN
+- A VPN file given on the dashboard while another is being set up is kept, and slow Docker no longer hides the VPN card's buttons.
+
+#### Upgrades
+- An HDD setting changed to "unchanged" removes its unit; a newer release's failed steps stay off the old release's dashboard; an upgrade or add from the dashboard opens no "Setup stopped" window.
+
+#### Backups
+- **The weekly USB copy keeps 2 GB free** for the database copies and lists written after the photos.
+- The settings backup leaves Steam out when everything together passes the file limit, and says Steam is too big rather than open; the app backup leaves out Jellyfin's downloaded pictures and names the app that is too big, stopping its count at the limit.
+
+#### Monthly check and system updates
+- **A server without apps gets its update nights and monthly check**, the backup copies included.
+- A login that could not be checked no longer undoes a good update; an update stopped before its install says nothing changed; an app's own drive needs room only for its rollback copy.
+- A glibc or systemd update restarts Debian and Arch; an app Docker keeps restarting counts as not back; a failed step after the system install is reported without a restart too.
+- A Linux version past its end of support is said; the System tab says CentOS Stream gets its security fixes monthly; package lists are refreshed only on a night that may install.
+
+#### Family Nest
+- **A retried restore that cannot start yet stops setup**, and setup leaves a dashboard restore alone.
+- A new pairing starts without the old nest's backup results; a member can be changed after Jellyfin or Navidrome is taken out.
+
+#### Drives and recovery
+- Move back checks for room first; a drive that Family Nest slots are mounted from is not checked; a Btrfs mirror is offered only disks as big as the one it lost.
+
+### Bug hunt fixes, round 7
+
+#### Add apps and the dashboard
+- **An add from the Add apps page that ends badly raises an alert**, and its card and box agree once setup has run again.
+- Family Nest is not offered on Arch until restic is installed; a backup card that never passed says Running or Failed; no Home item is raised for an app Docker did not answer for or that is still starting.
+- With the one shared drive away, jobs that need it and the backup card's buttons are refused; Join the beta says it waits while a job holds the jobs' lock.
+- Family Nest: the nest machine's help and invites stay while that machine is not on, and the page waits long enough for its state; a TMDB key pasted again while Jellyfin was busy is the one given.
+
+#### Setup, logins and media
+- **Setup waits as long as it takes for the lock it let go at a question**, and ends the run, rather than going on without the lock, when a monthly update is left unfinished.
+- A TMDB key typed at the terminal is checked before it is saved; logins another run saved meanwhile are kept; two Jellyfin sign-ins no longer throw each other out.
+- The music listener is made whenever Navidrome lacks it; a local media drive is known by its place, not its device name; a copy tried again reads whole files only when it copies.
+
+#### Download VPN
+- The dashboard's VPN choice is put back whenever setup stops; Prowlarr's proxy is set even when the connecting step does not run; the OpenVPN login is kept while an OpenVPN file waits to be set up.
+
+#### Upgrades
+- **A step that already failed before an upgrade no longer fails it**, nor the way back; a folder without the release is told to check its tag out, not to pull.
+
+#### Backups
+- **A database copy that does not fit on the USB drive is left out** after the older ones are pruned, and the rest of the weekly copy goes on.
+- Flatpak Steam's folders are backed up; Jellyfin's pictures stay in app backups unless there are too many files.
+
+#### Monthly check and system updates
+- **The update restart waits for a Family Nest restore**, and the system updates have time to wait behind the night's backups.
+- Another apt or dpkg run is waited for before repairing dpkg; zypper's failed package script counts as an install that finished; the System tab's zypper waits for PackageKit's lock.
+
+#### Family Nest
+- **Setup's restore is offered again when the nest did not answer at first**, writes files again when run after being cut off, and stops setup when a retry skips the restore point.
+- Restores have no time limit; the backup history is kept when the same invite is pasted again or only the nest's address changes; "Stop backing up" works while a backup waits to try again.
+
+#### Drives and recovery
+- A cut-off "Stop using this drive" is finished by setup run again; an added drive is finished when setup fails on a step that is not the drive's.
+
+### Bug hunt fixes, round 8
+
+#### Add apps and the dashboard
+- **Home says "Docker is not answering" after five minutes** instead of "Everything looks good", and sends one alert with the command that restarts it.
+- Steam on your TV no longer stays on "Needs you": the tests it cannot run from the dashboard are left for setup; an add's alert follows the card of the last add, and a step that was failing stays failing after the next setup run.
+- On Arch, adding Movies or Photos goes on without new video drivers, and the advice to run setup says which switch to turn on.
+- "Install at the next update night" names the real date and time; a cut-off app restart is tried again until its containers start; the SSD check is short enough for every dashboard button and for Ask Neko; Join the beta says the job at work must end within 3 hours.
+
+#### Setup, logins and media
+- **Setup ends the whole run when it cannot take its lock back after a question**, and the finishing page's wait ends after an hour, in the window's question too.
+- Logins are kept when the admin check was slow; the TMDB key is given again when another job took its file meanwhile; "Nothing was changed" is said when this PC could not be looked at.
+- The media step goes on when the library drive drops during a copy.
+
+#### Download VPN
+- The dashboard's VPN choice is put back exactly as it was when setup stops; Prowlarr stays on the VPN while qBittorrent still runs behind it; a server that never had the VPN is not told Prowlarr's searches fail.
+
+#### Upgrades
+- **A drive move or home address change passes a step that was failing before it**, and a step that was only cut off before an upgrade counts against it if it fails; setup brings the release folder up to date with a checkout of the release, not a pull.
+
+#### Backups
+- **Every Steam folder in the home is backed up**, Flatpak beside an old native one, and a Steam folder moved to another disk with a link; when the settings backup holds too many files, the bigger part is named.
+
+#### Monthly check and system updates
+- **The monthly check is never reported as an undone update**, and neither is an app's update while it runs or when it changed nothing, nor a night where a later app failed untouched.
+- A due NekoServer release starts even when an app's update failed; a night that waited past its end for another job is recorded, not failed; the restart waits for a restore from any Family Nest.
+- The system updates start only with an hour of the night left, record why they waited, and say they wait for the next update night; images an app's pins name are kept when cleaning downloads; CachyOS and realtime kernel updates say they need a restart.
+
+#### Family Nest
+- **A restore of setup's that was cut off keeps newer files when tried again**, and setup refuses its restore while the dashboard's restore runs; setup tells a restore that never reached the nest from an unfinished one.
+- A backup waiting to try again ends when its nest was forgotten during the wait, and does not send the old nest's folders to another family member paired in its place.
+
+#### Drives and recovery
+- A cut-off drive add or release is finished as the live job does; setup goes on without an unplugged extra drive that holds nothing; a step ended by an unfinished update is recorded as failed.
+
 ## v2.0.0-rc.7
 
 Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
