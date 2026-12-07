@@ -542,11 +542,15 @@ impl<'a> Backup<'a> {
             }
             std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
         }
-        // A new invite pasted during the wait is the nest the next try goes to, with its
-        // own tries and none of the old nest's results.
-        if let Some(invite) = paired_now(self.place).filter(|now| *now != self.invite) {
+        // A new slot's invite pasted during the wait is the nest the next try goes to, with
+        // its own tries and none of the old slot's results; the same slot at a new address,
+        // or with a bigger size, keeps them.
+        if let Some(invite) = paired_now(self.place) {
+            if !invite.same_slot(&self.invite) {
+                self.status =
+                    json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
+            }
             self.invite = invite;
-            self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
         Ok(true)
     }
@@ -1259,6 +1263,35 @@ mod tests {
             (new, json!(0))
         );
         assert!(backup.status["last_success"].is_null());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_backup_waiting_to_try_again_keeps_its_history_when_the_nest_moves() {
+        let (root, place, invite) = paired_place("nest-moved");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let history = json!({"attempt": 3, "last_success": {"at": 5}, "last_scheduled_day": 9});
+        let mut backup = Backup::new(&place, invite.clone(), json!({}), history, lock);
+        let moved = Invite {
+            address: "100.64.0.9".into(),
+            quota_gb: 900,
+            ..invite
+        };
+        common::atomic_json(&place.pairing_file(), &moved.to_value()).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        let lost = Ended {
+            kind: Kind::Network,
+            snapshot: String::new(),
+            reason: "connection lost".into(),
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        };
+        assert!(backup.try_again(&lost).unwrap());
+        assert_eq!(backup.invite, moved);
+        assert_eq!(backup.status["last_success"]["at"], 5);
+        assert_eq!(backup.status["last_scheduled_day"], 9);
         let _ = std::fs::remove_dir_all(&root);
     }
 
