@@ -4474,7 +4474,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     };
     let state_file = data.join("installer/state/state.json");
     let states = common::json(&state_file, 2_000_000);
-    let last = last_add(data, modified_at(&state_file), &states, active);
+    let setup_ran = modified_at(&state_file);
+    let last = last_add(data, setup_ran, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4502,7 +4503,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
-    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, &states, active)})
+    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, setup_ran, &states, active)})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -4580,11 +4581,7 @@ fn last_add(
     }
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
-        && report["plan"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|row| states[text(&row[0])]["status"] == "running");
+        && step_left_running(&report, states);
     let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
@@ -4629,11 +4626,26 @@ fn last_add(
         said.map(|s| chars(s, 400)),
     ))
 }
+/// Whether a step of the add's plan is still left "running" in `states`.
+fn step_left_running(report: &Value, states: &Value) -> bool {
+    report["plan"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| states[text(&row[0])]["status"] == "running")
+}
 /// The add at work, or the last one, from its report (add_apps.py): what is added and how
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
 /// runs) with the last lines setup said. `active`: whether its service is still at work;
-/// an add a restart cut off left its report saying "running", and is "stopped".
-fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value {
+/// an add a restart cut off left its report saying "running", and is "stopped". Once
+/// setup has run since (`setup_ran`) and left none of its steps "running", that stop is
+/// over and no add is shown.
+fn add_job(
+    data: &Path,
+    setup_ran: Option<f64>,
+    states: &Value,
+    active: &dyn Fn(&str) -> bool,
+) -> Value {
     let facts = &common::SHARED["add_apps"];
     let report = common::json(&data.join(text(&facts["report"])), 200_000);
     if report["format"] != facts["format"] {
@@ -4641,6 +4653,10 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     }
     let mut status = text(&report["status"]);
     if status == "running" && !add_at_work(&report, active) {
+        let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
+        if setup_ran.is_some_and(|ran| ran > began) && !step_left_running(&report, states) {
+            return Value::Null;
+        }
         status = "stopped";
     }
     let plan = report["plan"]
@@ -4949,6 +4965,8 @@ mod add_apps_tests {
         )
         .unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // Its box at the top goes too: no "press Try again" for a card that has none.
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -5002,10 +5020,10 @@ mod add_apps_tests {
         // A step left "running" by a run before this add (started at 100) is not its step.
         let left =
             json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
-        assert_eq!(add_job(&data, &left, &at_work)["step"], Value::Null);
+        assert_eq!(add_job(&data, None, &left, &at_work)["step"], Value::Null);
         let states = json!({"system": {"status": "success"},
             "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
-        let job = add_job(&data, &states, &at_work);
+        let job = add_job(&data, None, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
@@ -5018,7 +5036,7 @@ mod add_apps_tests {
         assert_eq!(job["links"], json!([]), "only https links");
         assert!(job["guide"].as_str().unwrap().ends_with("MUSIC.md"));
         // Its service gone (a restart cut it off): stopped, with no step to show.
-        let cut = add_job(&data, &states, &|_| false);
+        let cut = add_job(&data, None, &states, &|_| false);
         assert_eq!(cut["status"], "stopped");
         assert_eq!(cut["step"], Value::Null);
         assert_eq!(cut["choice"], Value::Null, "this add had no tick");
@@ -5028,7 +5046,7 @@ mod add_apps_tests {
             "said": ["Steam on your TV: Sign in to Steam on the TV"],
             "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
         fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
-        let ended = add_job(&data, &states, &|_| false);
+        let ended = add_job(&data, None, &states, &|_| false);
         assert_eq!(ended["status"], "needs_you");
         assert_eq!(ended["choice"], false);
         assert_eq!(
@@ -5040,14 +5058,14 @@ mod add_apps_tests {
         let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
             "said": ["A backup or an app update is running. Nothing was changed."]});
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
-        assert_eq!(add_job(&data, &states, &|_| false)["log"], json!([]));
+        assert_eq!(add_job(&data, None, &states, &|_| false)["log"], json!([]));
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
             r#"{"format":"x","status":"running"}"#,
         )
         .unwrap();
-        assert_eq!(add_job(&data, &states, &|_| true), Value::Null);
+        assert_eq!(add_job(&data, None, &states, &|_| true), Value::Null);
         fs::remove_dir_all(&data).unwrap();
     }
 }
