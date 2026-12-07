@@ -2328,19 +2328,22 @@ pub fn copy_cloud(
         &common::free_bytes,
     )
 }
-/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left.
+/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left. The
+/// reserve keeps room for the checksum lists, database copies and password list written
+/// after the photos and Nextcloud files; without it a full drive fails the weekly copy.
 fn no_room_for(size: u64, free: u128) -> bool {
-    u128::from(size) > free
+    u128::from(size) + common::RESERVE > free
 }
 /// What the job says about the files in `files` that the USB drive has no room for.
 fn no_room_said(files: &[String], free: Option<u128>) -> String {
     let shown = common::first_few(files, 10);
     let left = free.map_or(String::new(), |bytes| {
-        if bytes < 1_000_000_000 {
-            format!(" ({} MB is free there)", bytes / 1_000_000)
+        let amount = if bytes < 1_000_000_000 {
+            format!("{} MB", bytes / 1_000_000)
         } else {
-            format!(" ({:.1} GB is free there)", bytes as f64 / 1e9)
-        }
+            format!("{:.1} GB", bytes as f64 / 1e9)
+        };
+        format!(" ({amount} is free there, and 2 GB is kept for the database copies and lists)")
     });
     format!(
         "{} not copied because the USB drive has too little room left{left}; every other file was copied. Make room on the drive or use a bigger one, and the next run copies {}: {shown}",
@@ -7850,8 +7853,9 @@ mod tests {
         write(&cloud.join("alice/files/a-notes.txt"), b"notes");
         write(&cloud.join("alice/files/film.mkv"), &[7u8; 5000]);
         write(&cloud.join("alice/files/z-letter.txt"), b"letter");
-        // A drive with 1000 bytes left: the film can't go there, the two texts can.
-        let nearly_full = |_: &Path| -> Result<u128> { Ok(1000) };
+        // A drive with 1000 bytes left beside the reserve: the film can't go there, the
+        // two texts can.
+        let nearly_full = |_: &Path| -> Result<u128> { Ok(common::RESERVE + 1000) };
         let run = || {
             copy_cloud_with(&cloud, &usb, true, false, Check::Quick, None, &nearly_full).unwrap()
         };
@@ -7868,7 +7872,7 @@ mod tests {
         // Said every week until there is room, never as a failure of the whole copy.
         assert_eq!(run().no_room, ["alice/film.mkv"]);
         let said = no_room_said(&copy.no_room, Some(1_500_000_000));
-        assert!(said.starts_with("1 file was not copied because the USB drive has too little room left (1.5 GB is free there)"), "{said}");
+        assert!(said.starts_with("1 file was not copied because the USB drive has too little room left (1.5 GB is free there, and 2 GB is kept"), "{said}");
         assert!(
             said.contains("every other file was copied") && said.ends_with("alice/film.mkv"),
             "{said}"
@@ -7883,16 +7887,14 @@ mod tests {
             let free = common::free_bytes(&drive).unwrap() as usize;
             write(&cloud.join("alice/files/huge.bin"), &vec![1u8; free + 4096]);
             let copy = copy_cloud(&cloud, &drive, true, false, Check::Quick, None).unwrap();
-            assert_eq!(copy.no_room, ["alice/huge.bin"]);
-            assert_eq!(copy.copied, 3, "the files before and after it are copied");
-            let there = drive.join("nextcloud/alice/files");
-            assert!(there.join("z-letter.txt").is_file() && !there.join("huge.bin").exists());
+            assert!(copy.no_room.contains(&"alice/huge.bin".to_string()));
+            assert!(!drive.join("nextcloud/alice/files/huge.bin").exists());
         }
         // The drive filling up while a file is written (the system's own error) leaves
         // that file out too.
         let full = Error::from(std::io::Error::from_raw_os_error(libc::ENOSPC));
         assert!(common::drive_full(&full), "{full}");
-        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains("(3 MB is free there)"));
+        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains("(3 MB is free there,"));
         assert!(!common::drive_full(&Error::new(
             "Source changed during the copy"
         )));
@@ -8563,7 +8565,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     /// A USB drive with no room left for a new photo must not stop the weekly copy: the
-    /// photo is left out and listed, and the smaller backups after it still follow.
+    /// photo is left out and listed, and room stays free for the smaller backups after it.
     #[test]
     fn a_photo_the_usb_drive_has_no_room_for_is_left_out_and_listed() {
         let root = scratch("usb-full-photos");
@@ -8571,7 +8573,10 @@ mod tests {
         write(&src.join("photo"), b"jpg");
         keep(&src.join("photo"), &hdd, "library/u1/a.jpg");
         fs::create_dir_all(&usb).unwrap();
-        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, false, |_| Ok(0)).unwrap();
+        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, false, |_| {
+            Ok(common::RESERVE)
+        })
+        .unwrap();
         assert_eq!(
             (copied, report.no_room.as_slice()),
             (0, ["library/u1/a.jpg".to_string()].as_slice())

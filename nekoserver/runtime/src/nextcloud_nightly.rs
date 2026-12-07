@@ -41,8 +41,6 @@ pub(crate) const SEALED: [&str; 2] = [
     "appdata/nextcloud/html/config/config.php",
 ];
 const DUMP: &str = "nextcloud.sql";
-/// Space kept free on the HDD after it, as the nightly app backup keeps.
-const RESERVE: u128 = 2 << 30;
 
 /// One night's Nextcloud backup that was made.
 #[derive(Debug)]
@@ -144,7 +142,7 @@ fn needed(data: &Path, root: &Path) -> u128 {
         .and_then(|found| found.last().map(|(_, name)| root.join(name).join(DUMP)))
         .and_then(|p| fs::metadata(p).ok())
         .map_or(0, |m| m.len() as u128);
-    tree + last_dump + RESERVE
+    tree + last_dump + common::RESERVE
 }
 
 fn short_of_space(media: &Path, have: u128, needed: u128) -> String {

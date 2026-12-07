@@ -931,6 +931,9 @@ pub fn room(path: &Path) -> Result<(u64, u64)> {
         stat.f_bavail.saturating_mul(unit),
     ))
 }
+/// Room a backup leaves free on the drive it writes to (2 GB), for what is written there
+/// after it: the other backups, the database copies and the checksum lists.
+pub const RESERVE: u128 = 2 << 30;
 /// Bytes free for this program on the filesystem holding `path`.
 pub fn free_bytes(path: &Path) -> Result<u128> {
     Ok(room(path)?.1 as u128)
