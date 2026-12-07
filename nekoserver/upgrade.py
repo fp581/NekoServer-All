@@ -498,9 +498,15 @@ def dashboard_version(config, version, timeout=10):
 def services_behind(version, units=UNITS):
     """NekoServer's installed services and timers whose definition names another
     release's files (each release has its own folder: /v<version>/): every backup worker,
-    the dashboard and the rest must run `version`."""
+    the dashboard and the rest must run `version`. Not the services that finish a monthly
+    update: a newer release's finish points them at its runtime before it tries, and they
+    stay so when the finish or its upgrade stops."""
+    from modules.maintenance import FINISHING
+
     behind = []
     for unit in installed_units(units):
+        if unit.name in FINISHING:
+            continue
         try:
             text = unit.read_text(errors='replace') if unit.is_file() else ''
         except OSError:
@@ -716,16 +722,11 @@ def upgrade_held(
             f'This release\'s files are not kept on the SSD ({previous}), so there would be no way back; run  sudo bash install.sh  first'
         )
         return 2
-    downloaded, finishing = None, {}
+    downloaded = None
     # Asked of the monthly record itself: asking nothing_at_work again and comparing its
     # words skipped the finish (and went on with the upgrade over the unfinished update)
     # whenever something else, a lock taken meanwhile, came first in its answer.
     if Path(MAINTENANCE_JOURNAL).exists():
-        from modules.maintenance import FINISHING
-
-        # The services that finish it, as this release wrote them: the newer release points
-        # them at its own runtime, and its setup refused afterwards puts them back.
-        finishing = {name: (UNITS / name).read_bytes() for name in FINISHING if (UNITS / name).is_file()}
         out(f'A monthly update is not finished; {tag} finishes it first (this can take a while)...')
         downloaded, problem = finish_monthly_update(tag, work, upgrade_log(work, tag), get, run=finish_run)
         if problem:
@@ -762,10 +763,6 @@ def upgrade_held(
     if problem and problem.startswith(REFUSED):
         # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
-        for name, text in finishing.items():
-            atomic_write(UNITS / name, text, 0o644)
-        if finishing:
-            finish_run(['systemctl', 'daemon-reload'], capture_output=True, timeout=120, check=False)
         changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
         out(f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}')
         return 2
