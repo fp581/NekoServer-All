@@ -157,6 +157,11 @@ class CheckTests(unittest.TestCase):
         self.assertEqual((result, self.asked), (0, []))
         self.assertIn(release_folder.PAGE, said)
 
+    def test_the_copy_kept_on_the_ssd_is_never_offered_a_newer_release(self):
+        (self.root / 'release-manifest.json').write_text('{}')
+        result, said = self.check([release(bumped())])
+        self.assertEqual((result, self.asked, said), (0, [], ''))
+
     def test_up_to_date_asks_nothing_and_says_nothing(self):
         result, said = self.check([release(f'v{VERSION}')])
         self.assertEqual((result, self.asked, said), (0, [], ''))
