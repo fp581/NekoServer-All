@@ -5886,7 +5886,7 @@ fn finish_report(
         value["last_success"] = json!(now);
     } else {
         let (reason, undone) = failed_run(
-            Error::new(&cut_off_reason(cut_in)),
+            Error::new(&cut_off_reason(cut_in, undoes)),
             cut_in,
             unwell.map(str::to_string),
         );
@@ -6222,19 +6222,26 @@ fn nothing_to_finish(data: &Path) -> bool {
                 .map_or(true, |r| r["status"] != "running")
         })
 }
-/// What the dashboard says about a monthly check or an app update that was cut off (a
-/// power cut, a restart) before its update was installed, once the resume service has
-/// put things right.
-fn cut_off_reason(phase: Option<&str>) -> String {
-    let when = match phase {
-        Some("snapshot") => "while it was taking the snapshot, with the apps stopped",
-        Some("backed_up") => "while it was testing the snapshot",
-        Some("updating") => "while it was installing the updates",
-        Some(_) => "part-way",
-        None => "before it took the snapshot",
+/// What the dashboard says about a monthly check or an app update (`update`) that was
+/// cut off (a power cut, a restart) before its update was installed, once the resume
+/// service has put things right.
+fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
+    let when = match (phase, update) {
+        (Some("snapshot"), _) => "while it was taking the snapshot, with the apps stopped",
+        (Some("backed_up"), false) => "while it was testing the snapshot",
+        (Some("backed_up"), true) => "just before installing the update",
+        (Some("updating"), false) => "while it was starting the apps again",
+        (Some("updating"), true) => "while it was installing the updates",
+        (Some(_), _) => "part-way",
+        (None, _) => "before it took the snapshot",
+    };
+    let kept = if update {
+        " (apps it had already updated keep their new versions)"
+    } else {
+        ""
     };
     format!(
-        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them (apps it had already updated keep their new versions); it is tried again at its next time"
+        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them{kept}; it is tried again at its next time"
     )
 }
 /// The update was installed (the journal says so): finishing it never rolls back.
@@ -8911,17 +8918,31 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_cut_off_run_says_when_it_was_cut_off() {
+        assert!(cut_off_reason(Some("snapshot"), true)
+            .contains("taking the snapshot, with the apps stopped"));
+        assert!(cut_off_reason(Some("backed_up"), false).contains("testing the snapshot"));
+        assert!(cut_off_reason(None, true).contains("before it took the snapshot"));
+        assert!(cut_off_reason(Some("odd"), true).contains("time limit) part-way"));
         assert!(
-            cut_off_reason(Some("snapshot")).contains("taking the snapshot, with the apps stopped")
+            cut_off_reason(Some("updating"), true).contains("it is tried again at its next time")
         );
-        assert!(cut_off_reason(Some("backed_up")).contains("testing the snapshot"));
-        assert!(cut_off_reason(None).contains("before it took the snapshot"));
-        assert!(cut_off_reason(Some("odd")).contains("time limit) part-way"));
-        assert!(cut_off_reason(Some("updating")).contains("it is tried again at its next time"));
         // Never that every app runs its old version: those updated earlier that night keep
         // the new one.
-        assert!(!cut_off_reason(None).contains("versions from before the run"));
-        assert!(cut_off_reason(None).contains("already updated keep their new versions"));
+        assert!(!cut_off_reason(None, true).contains("versions from before the run"));
+        assert!(cut_off_reason(None, true).contains("already updated keep their new versions"));
+        // The monthly check installs nothing, and an app update tests no snapshot.
+        let audit = cut_off_reason(Some("updating"), false);
+        assert!(
+            audit.contains("while it was starting the apps again"),
+            "{audit}"
+        );
+        assert!(
+            !audit.contains("install") && !audit.contains("updated"),
+            "{audit}"
+        );
+        assert!(
+            cut_off_reason(Some("backed_up"), true).contains("just before installing the update")
+        );
     }
     /// A failed run is tried again the next night, three nights running, then left to
     /// next month: the count carries over through the report of the failed run only
