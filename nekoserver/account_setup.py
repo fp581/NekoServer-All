@@ -478,7 +478,8 @@ def seerr(client, entry, jellyfin_entry):
         # Seerr may be initialized already: its own first-run page, finished by hand, signs
         # in with Jellyfin and leaves user 1 without a password. The checks below still
         # prove user 1 has the saved email and no password before one is set.
-        check(jellyfin_entry and jellyfin_entry['state'] == 'verified')
+        if jellyfin_entry is None:  # Jellyfin slow or refused: Seerr's login is tried again after it
+            raise NotRunning("Seerr waits for Jellyfin's administrator login to be checked first")
         sign_in = {
             'username': jellyfin_entry['username'],
             'password': jellyfin_entry['password'],
@@ -879,7 +880,8 @@ def account_step(config, app, client, entry, client_factory, opened):
         return None
     if app == 'navidrome_listener':
         admin = store.get(config, 'navidrome', verified=True)
-        check(admin is not None)
+        if admin is None:  # Navidrome slow or refused: the listener's login is tried again after it
+            raise NotRunning("The music listener waits for Navidrome's administrator login to be checked first")
         extra = client_factory('navidrome')
         opened.append(extra)
         listener(client, entry, extra, admin)

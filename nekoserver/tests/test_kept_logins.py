@@ -233,6 +233,19 @@ class KeptSettingsTests(unittest.TestCase):
             account_setup.account_step(self.config, 'navidrome_listener', None, entry, mock.Mock(), [])
         self.assertFalse(account_setup.answered(raised.exception))
 
+    def test_a_login_that_waits_for_another_apps_slow_check_refuses_nothing(self):
+        entry = {'username': 'listener', 'password': 'x', 'state': 'planned', 'allow_create': True}
+        client = mock.Mock(call=mock.Mock(return_value={}))
+        for app in ('navidrome_listener', 'seerr'):
+            with (
+                self.subTest(app=app),
+                mock.patch.object(account_setup.store, 'get', return_value=None),
+                self.assertRaises(account_setup.NotRunning) as raised,
+            ):
+                account_setup.account_step(self.config, app, client, entry, mock.Mock(), [])
+            self.assertFalse(account_setup.answered(raised.exception))
+            self.assertIn('administrator login to be checked first', str(raised.exception))
+
     def test_a_listener_navidrome_lacks_is_made_also_on_a_navidrome_with_data(self):
         """Logins switched on for a server whose Navidrome has data: the listener's entry
         is saved as an existing login (allow_create False), yet the account was never made."""
