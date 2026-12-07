@@ -412,10 +412,9 @@ def outcome(item, plan, states, config, ran, before=None):
     for step in own_steps(item, plan):
         record = states.get(step, {})
         status = record.get('status')
-        # A step this PC can't have, or one left for later, is no failure (Photos without a
-        # backup drive), except the item's own main step: Steam on your TV not available
-        # here was not added.
-        if status == 'success' or (step != main and (status == 'unavailable' or record.get('later') is True)):
+        # A step this PC can't have is no failure, except the item's own main step: Steam on
+        # your TV not available here was not added.
+        if status == 'success' or (step != main and status == 'unavailable'):
             continue
         earlier = before.get(step, {})
         same_logins = step == 'accounts' and record.get('reason') == earlier.get('reason')
@@ -423,6 +422,10 @@ def outcome(item, plan, states, config, ran, before=None):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
+        # One left for later (Photos without a backup drive, the TV's tests) is said, and
+        # waits for nothing: no Try again does it.
+        if record.get('later') is True:
+            continue
         # A blocked step was skipped because a step it needs did not finish: nothing of
         # the item's own was set up. Only a connecting step may wait without failing.
         blocked = status == 'blocked' and step not in joining

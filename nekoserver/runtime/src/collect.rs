@@ -4542,7 +4542,8 @@ fn add_state(
                 && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
-            (true, "needs_setup") => ("needs_you", reason),
+            // What is left for later (the TV's tests) is for the person, not for Try again.
+            (true, "needs_setup") if record["later"] != true => ("needs_you", reason),
             (true, _) => ("installed", None),
             (false, _) => ("unfinished", reason),
         };
@@ -4815,6 +4816,10 @@ mod add_apps_tests {
         // An extra by its step's record: set up with something left for you, or not finished.
         let tv = state(&item("tv", "tv", &[], true, "add"));
         assert_eq!(tv, ("needs_you", Some("Sign in to Steam on the TV".into())));
+        // Its tests left for later (an add without a terminal) are no Try again's to do.
+        let later = json!({"tv": {"status": "needs_setup", "later": true}});
+        let tv = add_state(&item("tv", "tv", &[], true, "add"), &later, &data, None);
+        assert_eq!(tv.0, "installed");
         let nest = state(&item("family_nest", "family_nest", &[], true, "add"));
         assert_eq!(nest.0, "unfinished");
         assert_eq!(

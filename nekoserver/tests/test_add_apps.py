@@ -272,6 +272,11 @@ class StepsTests(unittest.TestCase):
         status, said, _ = add_apps.outcome('tv', plan, waiting, config, True)
         self.assertEqual(status, 'needs_you')
         self.assertIn('Steam on your TV: Sign in to Steam on the TV', said)
+        # Its tests left for later (an add has no terminal to confirm them in): added, and said.
+        later = {**done, 'tv': {**waiting['tv'], 'later': True}}
+        status, said, _ = add_apps.outcome('tv', plan, later, config, True)
+        self.assertEqual(status, 'pass')
+        self.assertIn('Steam on your TV: Sign in to Steam on the TV', said)
         failed = {**done, 'music': {'status': 'failed', 'reason': 'Navidrome did not start'}}
         status, said, _ = add_apps.outcome('media_music', plan, failed, config, True)
         self.assertEqual(status, 'fail')
