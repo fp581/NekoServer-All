@@ -472,8 +472,13 @@ class SetupSaysTests(unittest.TestCase):
         ctx = mock.Mock(config=config, apply=True)
         # The media step failed on another app: the connecting step is blocked.
         quiet = [
-            'checked_host', 'files_root', 'refuse_linked_folders',
-            'library_folders', 'app_folders', 'media_network', 'stop_unselected',
+            'checked_host',
+            'files_root',
+            'refuse_linked_folders',
+            'library_folders',
+            'app_folders',
+            'media_network',
+            'stop_unselected',
         ]
         with contextlib.ExitStack() as stack:
             for name in quiet:
