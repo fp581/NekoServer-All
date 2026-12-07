@@ -1423,10 +1423,10 @@ fn lock_wait_giving_way(
         thread::sleep(Duration::from_secs(5).min(limit));
     }
 }
-/// Whether a process other than this one and those that started it holds the operation
-/// lock at `op` (read-only, as held_by: the kernel's list of locks, confirmed through the
-/// holder's own open file and its lock on it).
-fn operation_elsewhere(op: &Path) -> bool {
+/// Whether a process other than this one and those that started it holds the lock at
+/// `op` (the operation lock, apt's lock on its lists): read-only, as held_by, from the
+/// kernel's list of locks, confirmed through the holder's own open file and its lock on it.
+pub(crate) fn operation_elsewhere(op: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = fs::metadata(op) else {
         return false;

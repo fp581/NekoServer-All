@@ -727,6 +727,10 @@ pub fn run(a: &Args) -> Result<()> {
     let held = common::expect_drive(&data)?;
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    system_update::wait_for_lists(
+        Path::new(system_update::APT_LISTS_LOCK),
+        system_update::LISTS_WAIT,
+    );
     let result = status(&os_release, &call, &this_pc(&running), common::now());
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;

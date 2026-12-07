@@ -298,6 +298,8 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
 // part-way through an install, which would leave half-installed packages behind.
 /// The longest wait for another job's lock; after it the updates wait for the next night.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The longest wait for another refresh of the package lists to finish.
+pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// Seconds the package lists may take to refresh.
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
@@ -350,6 +352,7 @@ pub fn run(a: &Args) -> Result<()> {
         };
         let mut not_fetched = None;
         if !refresh.is_empty() {
+            wait_for_lists(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
             if code != 0 {
@@ -537,6 +540,20 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
             "The package lists could not be refreshed, so the updates waiting are not known: {failed}"
         ))),
         None => Ok(why),
+    }
+}
+
+/// apt's lock on its package lists, held while it refreshes them.
+pub(crate) const APT_LISTS_LOCK: &str = "/var/lib/apt/lists/lock";
+
+/// Waits, up to `max`, while another program refreshes apt's package lists (Ubuntu's own
+/// apt-daily, at random times, also at night): apt-get waits for dpkg's lock only
+/// (DPkg::Lock::Timeout) and fails at once on this one. Without apt there is no such lock.
+pub(crate) fn wait_for_lists(lock: &Path, max: std::time::Duration) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < max && common::operation_elsewhere(lock) {
+        common::stage("waiting for the system's own refresh of the package lists");
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
 
@@ -955,7 +972,7 @@ mod tests {
     }
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
-        // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
+        // The lock wait, the wait for another refresh, the refresh, the simulated upgrade (10 minutes), the snapshot
         // (10 minutes), one install, the minute of checks, the wait for a Family Nest
         // backup and the wait for the restart,
         // against the unit's limit.
@@ -963,6 +980,7 @@ mod tests {
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
         assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
         let longest = LOCK_WAIT.as_secs()
+            + LISTS_WAIT.as_secs()
             + REFRESH_LIMIT
             + 600
             + 600
@@ -1026,6 +1044,28 @@ mod tests {
         let report = &run[run.find("let mut left = left_over(").unwrap()..];
         assert!(report[..report.find("Ok(backup::Outcome").unwrap()]
             .contains("left.extend(not_fetched.map("));
+    }
+    #[test]
+    fn a_refresh_of_the_lists_at_work_is_waited_for() {
+        let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
+        std::fs::write(&lock, "").unwrap();
+        let free = std::time::Instant::now();
+        wait_for_lists(&lock, std::time::Duration::from_secs(5));
+        assert!(free.elapsed().as_secs() < 2);
+        let mut holder = std::process::Command::new("flock")
+            .arg(&lock)
+            .args(["sleep", "30"])
+            .spawn()
+            .unwrap();
+        while !common::operation_elsewhere(&lock) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let held = std::time::Instant::now();
+        wait_for_lists(&lock, std::time::Duration::from_secs(2));
+        assert!(held.elapsed().as_secs() >= 2);
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        std::fs::remove_file(&lock).unwrap();
     }
     #[test]
     fn zyppers_restart_and_run_again_answers_are_not_failures() {
