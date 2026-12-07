@@ -5351,6 +5351,7 @@ fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) 
     for name in names {
         stay.extend(last_replaced(media, "", name));
     }
+    stay.extend(pinned_images(data));
     let older: std::collections::BTreeSet<String> = noted.difference(&stay).cloned().collect();
     let own = own_repositories(models, &image_tags);
     let removed = prune_images(&older, models, &json!({}), &|id| {
@@ -5363,6 +5364,20 @@ fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) 
         println!("Update check: could not note the downloaded images for the next clean-up ({e})");
     }
     removed
+}
+/// Every image the apps' pins name (compose/<app>/maintenance-images.json), also those of
+/// an app switched off: setup starts it from them when it is added back.
+fn pinned_images(data: &Path) -> std::collections::BTreeSet<String> {
+    let pins = fs::read_dir(data.join("compose"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|app| {
+            let pins = common::json(&app.path().join("maintenance-images.json"), 64_000);
+            (app.file_name().to_string_lossy().into_owned(), pins)
+        })
+        .collect();
+    model_images(&Value::Object(pins))
 }
 /// The release a new Immich candidate's files name (IMMICH_VERSION in its .env).
 fn immich_release(folder: &Path) -> Result<String> {
@@ -7107,6 +7122,19 @@ pub(crate) mod tests {
             check.find("no_download_room(").unwrap() < check.find("download_updates(").unwrap()
         );
         assert!(check.contains("clean_downloads(data, media, &models, &names)"));
+        // An image an app's pins name stays, also for an app switched off.
+        let root = scratch("pinned-images");
+        let pinned = format!("sha256:{}", "a".repeat(64));
+        fs::create_dir_all(root.join("compose/radarr")).unwrap();
+        fs::create_dir_all(root.join("compose/lidarr")).unwrap();
+        let pins = json!({"services": {"lidarr": {"image": pinned}}});
+        common::atomic_json(&root.join("compose/lidarr/maintenance-images.json"), &pins).unwrap();
+        assert_eq!(pinned_images(&root), [pinned].into());
+        let clean = &source[source.find("fn clean_downloads(").unwrap()..];
+        assert!(
+            clean[..clean.find("let older").unwrap()].contains("stay.extend(pinned_images(data));")
+        );
+        let _ = fs::remove_dir_all(root);
         // An update's clean-up keeps noting the images still waiting, for that clean-up.
         let clean = &source[source.find("fn clean_images(").unwrap()..];
         assert!(clean[..clean.find("\n}\n").unwrap()].contains("recorded.extend(waiting);"));
