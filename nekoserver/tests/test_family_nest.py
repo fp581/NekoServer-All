@@ -109,7 +109,6 @@ class RestorePointTests(unittest.TestCase):
                 folders=mock.Mock(return_value=(folder / 'p', folder)),
                 nest_folder=mock.Mock(return_value=folder),
                 restore_running=mock.Mock(return_value=True),
-                **patched,
                 **dict.fromkeys(
                     (
                         'verify_storage',
@@ -122,7 +121,8 @@ class RestorePointTests(unittest.TestCase):
                         'write_units',
                     ),
                     mock.DEFAULT,
-                ),
+                )
+                | patched,
             ),
             mock.patch.object(family_nest.os, 'geteuid', return_value=0),
             mock.patch.dict(sys.modules, {'host': mock.Mock()}),
@@ -176,6 +176,11 @@ class RestorePointTests(unittest.TestCase):
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
             self.setup_run(ctx, folder, offer_restore=offered, **new_linux)
             offered.assert_called_once()
+            # A run cut off after the nest's settings are written still asks the next time.
+            config['family_nest']['restore_offered'] = True
+            with self.assertRaises(OSError):
+                self.setup_run(ctx, folder, write_units=mock.Mock(side_effect=OSError), **new_linux)
+            self.assertIs(config['family_nest']['restore_offered'], False)
 
     def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
         """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for

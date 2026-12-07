@@ -367,9 +367,12 @@ def run(ctx):
         ctx.log(f'{TITLE}: Tailscale is not connected now; the nest keeps its address {address} and its backup service')
     else:
         backup_service(ctx, host, address, manifest, auth)
-    # Linux is new on this server (a new system disk, the app SSD kept) when the nest's
-    # settings in /etc are not there yet.
-    new_linux = not SETTINGS.exists()
+    # Backed-up folders missing on a Linux new on this server (a new system disk, the app
+    # SSD kept: the nest's settings in /etc are not there yet) ask the restore question
+    # again. Saved before those settings are written, so a run cut off on the way still asks;
+    # a folder renamed or a USB disk unplugged later is not a new server.
+    if not SETTINGS.exists() and folders_missing(ctx.config) and not unfinished_restore(nest_folder(ctx.config)):
+        mark_restore_offered(ctx, False)
     ensure_directory(SETTINGS.parent, 0o700)
     atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth, restic))
     units = definitions(ctx.config, binary, SETTINGS)
@@ -381,11 +384,7 @@ def run(ctx):
     if client and guided_setup.interactive(ctx):
         # A restore setup started that did not finish, or a nest that did not answer, sets
         # restore_offered to false: the paired server is asked again, so the folders can go
-        # back into their own places. So is one whose backed-up folders are missing on a
-        # Linux new on it, once: a folder renamed or a USB disk unplugged later is not a new
-        # server, and a "no" is not asked again.
-        if new_linux and folders_missing(ctx.config) and not unfinished_restore(nest_folder(ctx.config)):
-            mark_restore_offered(ctx, False)
+        # back into their own places, as is a new Linux whose backed-up folders are missing.
         if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
             wait_for_running_restore(ctx)
         else:
