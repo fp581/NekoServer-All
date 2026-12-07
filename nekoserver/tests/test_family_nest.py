@@ -231,6 +231,23 @@ class RestorePointTests(unittest.TestCase):
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
         self.assertIn('the restore did not finish (connection lost). Setup stops here', said[-1])
 
+    def test_no_to_the_restore_keeps_the_result_of_a_restore_at_work(self):
+        """A restore from the dashboard's Family Nest page runs while setup asks: a "no"
+        leaves its result, so its card still shows it and a second Restore is refused."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'restore.json').write_text('{"state": "running"}')
+            ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'restore_running', return_value=True),
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=False),
+                mock.patch.object(family_nest.guided_setup, 'save_settings'),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            self.assertTrue((folder / 'client' / 'restore.json').exists())
+
     def test_a_retried_restore_reuses_the_pairing_and_stops_setup_while_the_nest_is_away(self):
         import json
 

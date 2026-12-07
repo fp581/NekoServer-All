@@ -543,9 +543,11 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
         mark_restore_offered(ctx)
-        # An earlier restore that did not finish is not asked about again either.
-        for name in ('restore.json', 'restore-original.json'):
-            (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
+        # An earlier restore that did not finish is not asked about again either. One at
+        # work (from the dashboard's Family Nest page) keeps its result, which its card shows.
+        if not restore_running():
+            for name in ('restore.json', 'restore-original.json'):
+                (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
     # Setup's restore into the folders' own places started and did not finish (the job keeps
@@ -634,7 +636,7 @@ def not_restored(ctx, retry, reason):
         raise KeyboardInterrupt
     mark_restore_offered(ctx, False)
     ctx.log(
-        'The apps start with empty folders now. Run  sudo bash install.sh  again once the family nest answers: '
+        'The apps start now, without the restore. Run  sudo bash install.sh  again once the family nest answers: '
         'it offers the restore into the folders\' own places again.'
     )
 
