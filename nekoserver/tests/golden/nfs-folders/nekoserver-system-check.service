@@ -1,8 +1,6 @@
 [Unit]
 Description=NekoServer daily look at the system updates waiting
-RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
-After=docker.service
-Requires=docker.service
+RequiresMountsFor=/srv/nekoserver
 [Service]
 Type=oneshot
 UMask=0022

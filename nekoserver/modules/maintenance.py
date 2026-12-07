@@ -239,8 +239,10 @@ def definitions(config, binary, guard):
         # is needed: it refreshes the package lists only, and never installs a package.
         # The system's usual file mode (UMask 0022), so the lists it refreshes stay
         # readable to the package tools run by a person; its own answer is written private.
+        # It needs only the SSD it writes to: it looks also when Docker cannot start after
+        # the night's updates or the media drive is away, when the System tab is read most.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
-        + shared
+        + f'RequiresMountsFor={config["data_mount"]}\n'
         + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         # zypper waits up to 5 minutes for PackageKit or YaST, within the 10 minutes each of
         # its queries may take (system_check.rs QUERY_TIMEOUT).
