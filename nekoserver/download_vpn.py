@@ -35,12 +35,14 @@ import urllib.request
 from pathlib import Path
 
 from neko_common import (
+    SETUP_LOCK,
     SHARED,
     app_port,
     atomic_json,
     checked_settings,
     json_object,
     default_settings,
+    held_lock_reason,
     local_opener,
     media_group,
     media_services,
@@ -452,9 +454,12 @@ def apply_once(config, log):
                     if path.is_file() and path.stat().st_mtime_ns <= used:
                         path.unlink()
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
+        # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
+        holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
         said = (
-            f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '
-            'minutes (the Backups page shows it). Switch it again once that has finished.'
+            f'Nothing was changed yet: {holder or "a backup or monthly update"} was still running after '
+            f'{LOCK_WAIT_SECONDS // 60} minutes{"" if holder else " (the Backups page shows it)"}. '
+            'Switch it again once that has finished.'
             if str(exc) == BUSY
             else f'Nothing was changed: {exc}'
         )

@@ -719,15 +719,21 @@ class ApplyTests(unittest.TestCase):
         with (
             mock.patch.object(media, 'redeploy') as redeploy,
             mock.patch('recovery_tools.lock', return_value=held) as lock,
+            mock.patch.object(download_vpn, 'held_lock_reason', return_value=None) as setup,
         ):
             self.assertEqual(download_vpn.apply(self.config, said.append), 1)
-        redeploy.assert_not_called()
-        self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
-        written = self.written()
-        self.assertEqual((written['on'], written['wanted']), (False, True))
-        self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-        self.assertIn('Switch it again', written['message'])
-        self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            redeploy.assert_not_called()
+            self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
+            written = self.written()
+            self.assertEqual((written['on'], written['wanted']), (False, True))
+            self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
+            self.assertIn('Switch it again', written['message'])
+            self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            # Setup holding the lock is named, not a backup the Backups page does not show.
+            setup.side_effect = lambda locks: locks[0][1]
+            download_vpn.apply(self.config, said.append)
+            self.assertIn('Nothing was changed yet: setup (an app being added', self.written()['message'])
+            self.assertNotIn('Backups page', self.written()['message'])
 
 
 class LoginCheckTests(unittest.TestCase):
