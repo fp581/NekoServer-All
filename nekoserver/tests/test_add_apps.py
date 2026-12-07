@@ -262,6 +262,16 @@ class StepsTests(unittest.TestCase):
         phone = {**done, 'gateway_tailnet': {'status': 'needs_setup', 'reason': 'phone'}}
         self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, phone)[0], 'pass')
         self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, done)[0], 'needs_you')
+        # Logins left for Seerr before the add, as now, are not its doing; one for it is.
+        seerr = {**done, 'accounts': {'status': 'needs_setup', 'reason': 'Account setup pending for: seerr'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, seerr, config, True, seerr)[0], 'pass')
+        more = {**done, 'accounts': {'status': 'needs_setup', 'reason': 'Account setup pending for: nextcloud'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, more, config, True, seerr)[0], 'needs_you')
+        # No USB drive chosen for the weekly photo copy: left for later, not waiting for you.
+        (Path(folder) / 'compose/immich').mkdir()
+        (Path(folder) / 'compose/immich/compose.yaml').write_text('services: {}\n')
+        no_drive = {**done, 'photo_backup': {'status': 'needs_setup', 'reason': 'No drive yet', 'later': True}}
+        self.assertEqual(add_apps.outcome('media_photos', plan, no_drive, config, True, done)[0], 'pass')
         # Setup never got to the steps: what it said instead.
         status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
         self.assertEqual(status, 'fail')

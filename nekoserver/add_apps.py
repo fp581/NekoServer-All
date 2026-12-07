@@ -372,7 +372,9 @@ def outcome(item, plan, states, config, ran, before=None):
     (each said with its reason, and the way the dashboard or Tailscale gives it); "fail":
     one failed, or setup never got to the steps (`ran` is then what it said instead of
     True). A connecting step that waited `before` the add as it waits now (the phone's
-    setup, say) is not the add's doing and is left out."""
+    setup, say), logins left for the same other apps before it, and a step left for later
+    (a USB drive for the photo copy, as setup's own finishing screen says) are not the
+    add's doing and are left out."""
     from wizard import title
 
     name = explanations.EXTRA_BY_ID[item]['title']
@@ -386,11 +388,14 @@ def outcome(item, plan, states, config, ran, before=None):
     for step in own_steps(item, plan):
         record = states.get(step, {})
         status = record.get('status')
-        # A step this PC can't have is no failure (Photos without a backup drive), except
-        # the item's own main step: Steam on your TV not available here was not added.
-        if status == 'success' or (status == 'unavailable' and step != main):
+        # A step this PC can't have, or one left for later, is no failure (Photos without a
+        # backup drive), except the item's own main step: Steam on your TV not available
+        # here was not added.
+        if status == 'success' or (step != main and (status == 'unavailable' or record.get('later') is True)):
             continue
-        if step in joining and status == before.get(step, {}).get('status'):
+        earlier = before.get(step, {})
+        same_logins = step == 'accounts' and record.get('reason') == earlier.get('reason')
+        if (step in joining or same_logins) and status == earlier.get('status'):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
