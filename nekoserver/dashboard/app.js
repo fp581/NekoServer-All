@@ -4508,8 +4508,7 @@ function libraryPicker(m) {
     NEST.found[id] = answer;
     renderNest();
   };
-  const mark = (items, on) =>
-    void libraryAsk('nest-library-mark', { member: id, items, mark: on }, () => void look(NEST.filters[id]));
+  const mark = (items, on) => void libraryMark(id, items, on, () => void look(NEST.filters[id]));
   const box = el('details');
   box.open = Boolean(NEST.found[id]);
   box.append(
@@ -4529,6 +4528,17 @@ function libraryPicker(m) {
     box.append(...libraryPickerResults(items, found, picked, mark));
   }
   return box;
+}
+/* Titles marked for a family member, or unmarked, twenty a request: each title takes
+   Jellyfin three calls, and each request must fit the web server's body limit and its
+   15-second wait. It stops at the first refusal; `after` follows the last one. */
+async function libraryMark(member, items, on, after) {
+  for (let at = 0; at < items.length; at += 20) {
+    const body = { member, items: items.slice(at, at + 20), mark: on };
+    if (!(await libraryAsk('nest-library-mark', body, at + 20 >= items.length ? after : null))) {
+      return;
+    }
+  }
 }
 /* The titles found for the picker: how many, a button for all of them each way, and a
    tick for each one. */
