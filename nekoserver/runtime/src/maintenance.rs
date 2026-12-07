@@ -4926,11 +4926,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         // The system's own updates, all within this Linux version (system_update.rs):
         // after the month's snapshot and restore test went well, while the night lasts,
-        // as their own job; not while its apps wait to be opened again (its journal kept).
+        // as their own job; not while its apps wait to be opened again (system_update::start).
         Ok(()) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
-                && !Path::new(*JOURNAL).exists()
-            {
+            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
             }
             Ok(())
@@ -5638,8 +5636,8 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // their own job: not on a night that upgrades NekoServer itself (that one restarts
     // every service already), unless that release's last try was refused.
     // An app left broken keeps its journal, and the service's stop step tries its way
-    // back now: an upgrade started beside it would be refused, so that night installs
-    // the security updates and the release waits a week.
+    // back now: an upgrade started beside it would be refused, and the security updates
+    // wait for it (system_update::start), so both wait a week.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
     let release = (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists())
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
@@ -7042,6 +7040,11 @@ pub(crate) mod tests {
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
         // But not beside the way back of an app left broken (the stop step's resume).
         assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
+        // Nor the system's own updates, whichever job starts them.
+        let start = include_str!("system_update.rs");
+        let start = &start[start.find("pub fn start(").unwrap()..];
+        assert!(start[..start.find("systemctl").unwrap()]
+            .contains("if Path::new(*crate::maintenance::JOURNAL).exists() {"));
         // Past the night they are not started, and that is said (system_update::start).
         assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
         assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));

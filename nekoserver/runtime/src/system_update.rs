@@ -829,6 +829,13 @@ pub fn start(kind: Kind, in_night: bool) {
         println!("System updates: not started, because the night's own work ran past the end of the night; the next night that runs them starts them");
         return;
     }
+    // An app's update left broken keeps the maintenance journal, and its way back runs
+    // now or at the hourly retry: these updates would take the jobs' lock first and keep
+    // that app down for hours.
+    if Path::new(*crate::maintenance::JOURNAL).exists() {
+        println!("System updates: not started, because an app's update is being put back first; the next night that runs them starts them");
+        return;
+    }
     let unit = format!(
         "nekoserver-system-update@{}.service",
         if kind == Kind::Security {
