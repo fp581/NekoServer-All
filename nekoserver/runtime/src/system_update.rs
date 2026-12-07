@@ -362,8 +362,14 @@ pub fn run(a: &Args) -> Result<()> {
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
         };
+        // Only Debian's plan depends on the lists: a night that installs nothing whatever
+        // they say (a rolling Linux's security night, CentOS Stream's) never refreshes them,
+        // so a mirror that is down for a moment does not fail it.
+        let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
+        let skips = family != "debian"
+            && matches!(plan(family, rolling, kind, &[], snapshot_ok), Plan::Skip(_));
         let mut not_fetched = None;
-        if !refresh.is_empty() {
+        if !refresh.is_empty() && !skips {
             wait_for_lists(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
@@ -394,7 +400,6 @@ pub fn run(a: &Args) -> Result<()> {
         } else {
             vec![]
         };
-        let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
@@ -1066,6 +1071,24 @@ mod tests {
         let report = &run[run.find("let mut left = left_over(").unwrap()..];
         assert!(report[..report.find("Ok(backup::Outcome").unwrap()]
             .contains("left.extend(not_fetched.map("));
+    }
+    #[test]
+    fn a_night_that_installs_nothing_does_not_refresh_the_lists() {
+        let skips = |family, rolling| {
+            matches!(
+                plan(family, rolling, Kind::Security, &[], false),
+                Plan::Skip(_)
+            )
+        };
+        assert!(skips("suse", true) && skips("centos", false));
+        assert!(!skips("fedora", false) && !skips("suse", false));
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(
+            run.find("let skips = family != \"debian\"").unwrap()
+                < run.find("REFRESH_LIMIT").unwrap()
+        );
+        assert!(run.contains("if !refresh.is_empty() && !skips {"));
     }
     #[test]
     fn a_refresh_of_the_lists_at_work_is_waited_for() {
