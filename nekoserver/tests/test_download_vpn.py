@@ -508,6 +508,18 @@ class SetupSaysTests(unittest.TestCase):
                 media._run(ctx)
             proxy.assert_called_once_with(config, False, ctx.log)
             report.assert_called_once_with(config, False, 'said')
+            # qBittorrent not set up again with the VPN as it was: it still runs behind it.
+            stack.enter_context(
+                mock.patch.object(media, 'deploy_manifests', return_value=['qbittorrent: pull refused'])
+            )
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
+            stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
+            proxy.reset_mock()
+            report.reset_mock()
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            proxy.assert_called_once_with(config, True, ctx.log)
+            report.assert_called_once_with(config, True, 'said')
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
