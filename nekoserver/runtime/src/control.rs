@@ -1618,6 +1618,9 @@ fn run_repair(
                     &format!("Not now: {why}. Try again once it has finished."),
                 );
             }
+            if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
+                return refused;
+            }
             match common::probe(&["systemctl", "start", "--no-block", unit], 30) {
                 (0, _) => {
                     json!({"ok": true, "job": job, "message": "Started. This page and the Backups page show how it ends."})
@@ -1919,12 +1922,12 @@ fn start_add(config: &Path, request: &Value) -> Value {
 }
 /// The drive a background job needs that is not connected, as the page names it, if any.
 /// The services the dashboard's buttons start (an upgrade, Update now, Check for updates,
-/// the recommended download sources, the TMDB key, the download VPN) need the SSD and the
-/// HDD mounted (RequiresMountsFor): with one unplugged, systemd never starts the service
-/// while `systemctl start --no-block` still succeeds, and the page would say "started"
-/// and then nothing, so the button is refused first (joining the beta keeps the choice
-/// and leaves the release check to a later daily one). A folder a NAS shares, or a folder
-/// of the system disk, has no disk to look for.
+/// the recommended download sources, the TMDB key, the download VPN, Neko's backup run)
+/// need the SSD and the HDD mounted (RequiresMountsFor): with one unplugged, systemd never
+/// starts the service while `systemctl start --no-block` still succeeds, and the page
+/// would say "started" and then nothing, so the button is refused first (joining the beta
+/// keeps the choice and leaves the release check to a later daily one). A folder a NAS
+/// shares, or a folder of the system disk, has no disk to look for.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
         .into_iter()
@@ -2531,6 +2534,7 @@ mod tests {
             "fn start_streaming_key(",
             "fn download_vpn(",
             "fn choose_channel(",
+            "\"run_job\" => {",
         ] {
             let start = &source[source.find(button).unwrap()..];
             let asked = start.find("drive_missing(").unwrap();
