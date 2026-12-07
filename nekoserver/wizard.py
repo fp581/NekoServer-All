@@ -630,9 +630,11 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     asking = (prompt, output, window, stdin)
     before, approved = read_json(path), False
     # Pressing the VPN switch takes the dashboard's choice away (setup_gui.save_choices):
-    # stopped, it is put back with the settings.
+    # stopped, it is put back with the settings, unchanged: a newer time would make the
+    # dashboard's VPN card say "Changing" until setup next applies the VPN.
     data = before.get('data_mount') if before else None
-    vpn = download_vpn.dashboard_choice(data) if data else None
+    choice = download_vpn.folder(data) / download_vpn.FACTS['choice'] if data else None
+    kept_choice = read_json(choice) if choice else {}
     try:
         while True:
             if not first_page(path, asking):
@@ -656,8 +658,8 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
         if not approved and before:
             if read_json(path) != before:
                 setup_gui.save_choices(path, before, {})
-            if vpn is not None and download_vpn.dashboard_choice(data) is None:
-                download_vpn.choose(data, vpn)
+            if kept_choice and download_vpn.dashboard_choice(data) is None:
+                atomic_json(choice, kept_choice)
 
 
 def checked_path(value):

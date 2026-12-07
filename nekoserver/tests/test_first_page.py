@@ -338,10 +338,13 @@ class TerminalTests(Base):
         for media in (settings()['media'], {**settings()['media'], 'download_vpn': False}):
             self.path.write_text(json.dumps(settings(data_mount=str(data), media=media)))
             download_vpn.choose(data, True)
+            choice = download_vpn.folder(data) / download_vpn.FACTS['choice']
+            chosen = choice.read_text()
             started, asked, said, saved = self.run_page('11', '', 'no')
             self.assertIn(' [ ] 11. Downloads through a VPN', said)
             self.assertFalse(started)
-            self.assertIs(download_vpn.dashboard_choice(data), True)
+            # Put back as it was, with its time: a newer one would show the card as "Changing".
+            self.assertEqual(choice.read_text(), chosen)
 
     def test_yes_approves_only_what_was_shown(self):
         """A switch changed in another window while the review waits: yes typed there
