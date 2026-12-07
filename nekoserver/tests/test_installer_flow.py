@@ -709,7 +709,7 @@ class SteamLeftOpenTests(unittest.TestCase):
 
     def test_the_runtime_leaves_steam_out_instead_of_failing(self):
         source = (ROOT / 'runtime/src/host_snapshot.rs').read_text()
-        self.assertIn('copied_now(all, steam_open(cfg)?)', source)
+        self.assertIn('copied_now(all, steam_out.is_some())', source)
         self.assertNotIn('fn idle(', source)
 
 
