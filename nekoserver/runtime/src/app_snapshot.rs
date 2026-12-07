@@ -19,11 +19,20 @@ use crate::common::MEDIA_APPS as SERVICES;
 fn docker(args: &[&str]) -> Result<String> {
     let mut command = vec!["docker", "--host", "unix:///var/run/docker.sock"];
     command.extend_from_slice(args);
-    let (code, output) = common::command(&command, 120)?;
+    let (code, output) = common::command(&command, time_limit(args))?;
     if code != 0 {
         return Err(Error::new(&docker_failed(&common::last_stderr())));
     }
     Ok(output)
+}
+/// Seconds a Docker command may take: two minutes, and for `docker stop --time N`, which
+/// itself waits up to N seconds for the app, a minute more than N, so an app slow to stop
+/// is told by its exit code, not by the command being cut off.
+fn time_limit(args: &[&str]) -> u64 {
+    args.windows(2)
+        .find(|pair| pair[0] == "--time")
+        .and_then(|pair| pair[1].parse::<u64>().ok())
+        .map_or(120, |grace| grace + 60)
 }
 /// Why a Docker command of the backup failed, from what Docker said (`said`, its error
 /// output), so a night with Docker stopped says so and what to do, not only "Application
@@ -1265,6 +1274,11 @@ mod tests {
         unchanged_since_listing(&data, &names, &Devices::plain(device), &files, &skipped).unwrap();
         verify_staged(&payload, &files).unwrap();
         let _ = fs::remove_dir_all(data);
+    }
+    #[test]
+    fn docker_stop_gets_more_time_than_the_app_has_to_stop() {
+        assert_eq!(time_limit(&["stop", "--time", "120", "abc"]), 180);
+        assert_eq!(time_limit(&["inspect", "abc"]), 120);
     }
     #[test]
     fn unusual_entries_are_skipped_not_fatal() {
