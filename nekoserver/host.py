@@ -714,6 +714,12 @@ class Family:
             self._reconcile()
 
 
+ARCH_NEW_PACKAGES = (
+    'On Arch new packages come only with a full system update, which the dashboard never does. '
+    'Run  sudo bash install.sh  in a terminal: it updates the system first.'
+)
+
+
 class Arch(Family):
     name = 'arch'
     label = 'Arch Linux / Nyarch'
@@ -782,13 +788,13 @@ class Arch(Family):
 
     def _install(self, names, timeout):
         if os.environ.get('NEKOSERVER_KEEP_SYSTEM'):
-            # A NekoServer upgrade from the dashboard never updates the system, and Arch
+            # An upgrade or an add from the dashboard never updates the system, and Arch
             # installs new packages safely only with a full update (install.sh says the same).
             raise RuntimeError(
-                'This release needs packages this system does not have yet ('
+                'NekoServer needs packages this system does not have yet ('
                 + ', '.join(names)
-                + '). On Arch they come only with a full system update, which a NekoServer upgrade from the '
-                'dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first.'
+                + '). '
+                + ARCH_NEW_PACKAGES
             )
         self.wait_until_idle()
         return self._call(['pacman', '-S', '--needed', '--noconfirm', *names], timeout)
