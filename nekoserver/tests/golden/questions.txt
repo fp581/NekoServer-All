@@ -81,7 +81,7 @@ recovery_wizard.py
     repair_drive
     Only files whose folder or name holds this word (press Enter for every file on the card):
 release_folder.py
-    Get {tag} now and update with it (git pull in this folder)? [Y/n]
+    Get {tag} now and update with it (git checkout {tag} in this folder)? [Y/n]
 source-wizard.py
     Category (movies/tv/music)
     Type (local/remote/indexer)

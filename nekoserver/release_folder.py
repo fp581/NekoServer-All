@@ -4,12 +4,12 @@
 
 A server is updated by running  sudo bash install.sh  in its NekoServer-All folder, and
 setup offers "Review this update" when the folder holds a newer release than the server
-runs. A folder that was never brought up to date (git pull) still holds the release it
+runs. A folder that was never brought up to date still holds the release it
 was downloaded as, so setup would find nothing to update and only offer to change
 settings. This looks first: when GitHub has a newer
 release than the folder on the server's channel, it says so and, for a folder made with
-git clone, offers to get it (git pull, as the folder's owner). install.sh then starts
-again with the new files.
+git clone, offers to get it (git checkout of the release, as the folder's owner).
+install.sh then starts again with the new files.
 
   python3 release_folder.py
 
@@ -129,18 +129,19 @@ def folder_version(root=ROOT):
 
 
 def brought_up_to_date(root, tag, run=subprocess.run):
-    """git pull in the folder (fast-forward only: the person's own changes are never
-    overwritten). True when the folder now holds `tag` or newer; what went wrong is said."""
+    """The release's tag fetched and checked out in the folder, as the folder's owner
+    (git refuses when that would overwrite the person's own changes). This works whether
+    the folder follows a branch or was left on an earlier release by the same advice.
+    True when the folder now holds `tag` or newer; what went wrong is said."""
     user = owner(root)
-    pulled = git(root, 'pull', '--ff-only', '--quiet', run=run, user=user)
+    got = git(root, 'fetch', '--tags', '--quiet', run=run, user=user)
+    if got.returncode == 0:
+        got = git(root, 'checkout', '--quiet', tag, run=run, user=user)
     now = folder_version(root)
-    if pulled.returncode == 0 and now is not None and tag_rank(now) >= tag_rank(tag):
+    if got.returncode == 0 and now is not None and tag_rank(now) >= tag_rank(tag):
         print(f'This folder now holds NekoServer {now}.')
         return True
-    said = (pulled.stderr or pulled.stdout or '').strip().splitlines() or ['git did not say why']
-    # A pull that worked and brought no newer release: the folder follows a branch without
-    # it, as a clone of main does for a beta. Checking out the tag gets it either way.
-    why = f'{tag} is not on the branch it follows' if pulled.returncode == 0 else said[-1]
+    why = ((got.stderr or got.stdout or '').strip().splitlines() or ['git did not say why'])[-1]
     print(
         f'The folder could not be brought up to date ({why}). '
         f'Setup goes on with {VERSION}. To get {tag} by hand: run  git fetch --tags && git checkout {tag}  in {root} '
@@ -166,7 +167,7 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
         )
         return 0
     try:
-        answer = ask(f'Get {tag} now and update with it (git pull in this folder)? [Y/n] ').strip().lower()
+        answer = ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? [Y/n] ').strip().lower()
     except EOFError:
         answer = 'n'
     if answer not in ('', 'y', 'yes'):
