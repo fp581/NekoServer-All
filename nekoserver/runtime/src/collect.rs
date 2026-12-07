@@ -3904,7 +3904,7 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
         );
     }
     // Switched one way and set up the other once the change was done (download_vpn.rs
-    // reading): switched on, downloads still come from the home address.
+    // reading): switched on, qBittorrent is stopped or downloads from the home address.
     if s["download_vpn"]["not_applied"] == true {
         let on = s["download_vpn"]["wanted"] == true;
         out.add(
@@ -3917,7 +3917,7 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN, so it still downloads from your home address. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup that ran too long, say). Press Try again there once that is fixed."
+                "qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup that ran too long, say). Press Try again there once that is fixed."
             } else {
                 "qBittorrent still runs behind the VPN. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
             },
@@ -5078,7 +5078,10 @@ mod vpn_tests {
             "The download VPN was switched on but is not on"
         );
         let detail = on[0]["detail"].as_str().unwrap();
-        assert!(detail.contains("home address"), "{detail}");
+        assert!(
+            detail.contains("is stopped, or still downloads"),
+            "{detail}"
+        );
         assert!(detail.contains("Try again"), "{detail}");
         let off = raised(json!({"state": "up", "wanted": false, "not_applied": true}));
         assert_eq!(

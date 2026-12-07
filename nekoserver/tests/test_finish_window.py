@@ -330,6 +330,24 @@ class TryAgainTests(unittest.TestCase):
         self.assertEqual(once.call_count, 2)
         self.assertEqual(once.call_args.args[0], 0, 'every step settled after the retry')
 
+    def test_the_first_checkup_runs_once_however_often_a_step_is_tried_again(self):
+        checked = {}
+        with mock.patch.multiple(
+            wizard,
+            read_json=mock.Mock(return_value={'data_mount': '/x'}),
+            state_file=mock.Mock(),
+            first_checkup_now=mock.Mock(return_value={'verdict': 'ok'}),
+            read_states=mock.Mock(),
+            planned=mock.Mock(return_value=([],)),
+            finishing_screen=mock.Mock(return_value=True),
+        ):
+            for _ in range(2):
+                wizard.finish_once(
+                    0, Path('/x/my-config.json'), Path('/x'), lambda line='': None, None, ((), None), checked
+                )
+            wizard.first_checkup_now.assert_called_once()
+            self.assertEqual(wizard.finishing_screen.call_args.args[4], {'verdict': 'ok'})
+
     def test_the_window_goes_back_to_the_steps_while_it_runs(self):
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
@@ -423,7 +441,9 @@ class TunnelWindowTests(unittest.TestCase):
             mock.patch.object(wizard.setup_progress, 'has_window', return_value=False),
             mock.patch.object(wizard.setup_progress, 'event'),
         ):
-            wizard.finish_once(0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None))
+            wizard.finish_once(
+                0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None), {}
+            )
             wizard.keep_window_open.assert_called_once()
 
 

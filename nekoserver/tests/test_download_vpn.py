@@ -597,10 +597,12 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(old.exists())
         with (
             locked,
-            mock.patch.object(media, 'redeploy'),
+            mock.patch.object(media, 'redeploy') as redeploy,
             mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
         ):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 0)
+        # The clean-up is no second press: qBittorrent is set up once.
+        redeploy.assert_called_once()
         self.assertFalse(old.exists())
         self.assertTrue((files / download_vpn.KINDS['wireguard']).exists())
 

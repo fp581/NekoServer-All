@@ -274,6 +274,24 @@ class RefreshTests(unittest.TestCase):
                 p2p_stream.refresh_sources(config, said.append, factory=lambda app: jellyfin)
             self.assertIn('could not be set up yet', said[-1])
 
+    def test_the_tmdb_key_left_for_later_is_not_asked_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'appdata/prowlarr').mkdir(parents=True)
+            (Path(d) / 'appdata/jellyfin').mkdir(parents=True)
+            (Path(d) / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
+            jellyfin = Jellyfin(settings=dict(FRESH))
+            config = {'data_mount': d, 'media': {'services': ['jellyfin', 'prowlarr']}}
+            with (
+                mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+                mock.patch.object(media_libraries, 'sign_in'),
+                mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+                mock.patch.object(p2p_stream, 'own_tmdb_key', return_value=None),
+                mock.patch('sys.stdin.isatty', return_value=True),
+                mock.patch('questions.ask', side_effect=AssertionError('asked again')),
+            ):
+                p2p_stream.refresh_sources(config, [].append, factory=lambda app: jellyfin)
+            self.assertEqual(len(jellyfin.settings['Indexers']), 2)
+
 
 class LibrarySyncUnitTests(unittest.TestCase):
     """What search adds reaches Jellyfin's libraries: the runtime's check starts whenever

@@ -1359,7 +1359,12 @@ def keep_counts(ctx, chosen, output):
     succeeds."""
     import backup_plan
 
-    changed = False
+    # Every earlier count (outside 1 to 7) was shown on this page with its review, so the
+    # run after the approval does not ask about it again (installer.review_backup_counts).
+    earlier = set(backup_plan.earlier_groups(ctx.config))
+    changed = bool(earlier) and earlier <= set(chosen) and ctx.config.get(backup_plan.REVIEWED) is not True
+    if changed:
+        ctx.config[backup_plan.REVIEWED] = True
     for group, answer in chosen.items():
         if not answer:
             continue
@@ -1380,7 +1385,10 @@ def times_settled(ctx, output, how):
     from neko_common import BACKUP_TIMES, backup_times_said, remember_answer
 
     said = backup_times_said(ctx.config)
-    remember_answer(ctx.config['data_mount'], BACKUP_TIMES, said)
+    # Remembered only where the settings are saved too: before the approval nothing is
+    # kept, and the run remembers the times then (modules/storage.py choose_backup_times).
+    if hasattr(ctx, 'persist_config'):
+        remember_answer(ctx.config['data_mount'], BACKUP_TIMES, said)
     output(f'Backups run {said}. To change this later, run  sudo bash install.sh  again and say yes to asking again.')
     ctx.log(f'Backup times {how}: {said}')
 

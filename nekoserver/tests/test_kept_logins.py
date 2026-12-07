@@ -259,5 +259,19 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertEqual(saved['apps']['navidrome']['state'], 'needs_setup')  # kept, never replaced unasked
 
 
+class CutOffCheckTests(unittest.TestCase):
+    def test_a_verified_login_stays_verified_when_its_check_is_cut_off(self):
+        written = []
+        with (
+            mock.patch.object(account_setup, 'verify_project'),
+            mock.patch.object(account_setup, 'wait'),
+            mock.patch.object(account_setup.store, 'update', lambda config, app, **kw: written.append(kw)),
+            mock.patch.object(account_setup, 'account_step', side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            account_setup.one_check({}, 'jellyfin', {'state': 'verified'}, print, lambda app: mock.Mock())
+        self.assertEqual(written, [])
+
+
 if __name__ == '__main__':
     unittest.main()

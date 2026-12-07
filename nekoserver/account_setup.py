@@ -151,8 +151,9 @@ def check(condition):
 
 
 class NotRunning(RuntimeError):
-    """The app is not running at all: its step did not start it (a download that failed,
-    a port another program holds), or Docker could not show it running. Nothing about its
+    """The app is not running at all, or not ready yet: its step did not start it (a
+    download that failed, a port another program holds), Docker could not show it running,
+    or a media manager has not written its API key yet. Nothing about its
     login is known, and nothing in the browser can finish it: it is tried again once its
     app runs."""
 
@@ -296,7 +297,7 @@ def arr(client, entry, config, app):
     try:
         key = ET.parse(key_file).findtext('ApiKey')
     except (OSError, ET.ParseError):
-        raise RuntimeError('Media manager API key is not ready') from None
+        raise NotRunning('Media manager API key is not ready') from None
     check(isinstance(key, str) and bool(key.strip()))
     client.headers['X-Api-Key'] = key
     endpoint = arr_endpoint(app, '/config/host')
@@ -841,7 +842,10 @@ def one_check(config, app, entry, output, client_factory, restarting=False):
         else:
             verify_project(config, app)
         wait('navidrome' if app == 'navidrome_listener' else app, client, seconds)
-        store.update(config, app, state='started')
+        # A login still being made is marked as started; a verified one keeps its state
+        # while it is checked, so a check cut off part-way never unverifies it.
+        if entry['state'] != 'verified':
+            store.update(config, app, state='started')
         note = account_step(config, app, client, entry, client_factory, opened)
         store.update(config, app, state='verified', allow_create=False)
         output(store.APPS[app][0] + ': ' + (note or 'verified'))
@@ -886,15 +890,24 @@ def account_step(config, app, client, entry, client_factory, opened):
     return steps[app](client, entry)
 
 
+def answered(exc):
+    """Whether the app answered before `exc`: False when it never ran, gave no answer in
+    time, or Docker itself failed or was too slow. Only an answered failure says anything
+    about the login."""
+    return not (
+        stopped_answering(exc) or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
+    )
+
+
 def not_verified(config, app, entry, exc, output, pending):
     """An account step that failed with `exc`: added to `pending`, and said with its
     reason and what to do."""
     silent = stopped_answering(exc)
-    answered = not (silent or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError)))
+    login_refused = answered(exc)
     # Only a login the app answered and refused needs setting up again. An app that never
     # ran, or did not answer in time, refused nothing: its login keeps the state it had, so
     # a slow PC never turns a good login into one the next run asks to be typed again.
-    store.update(config, app, state='needs_setup' if answered else entry['state'])
+    store.update(config, app, state='needs_setup' if login_refused else entry['state'])
     pending.append(app)
     # The reason, never the password: the checks' own messages name no values.
     # (A reply of another shape, a list where a record was expected, reaches here
@@ -907,7 +920,7 @@ def not_verified(config, app, entry, exc, output, pending):
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
-    advice = what_to_do(app, entry, answered=answered)
+    advice = what_to_do(app, entry, answered=login_refused)
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')
