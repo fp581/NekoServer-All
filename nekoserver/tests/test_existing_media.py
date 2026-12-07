@@ -741,6 +741,16 @@ class MountTests(unittest.TestCase):
             existing_media.guard(config, 'movies', **how)
         existing_media.guard(config, 'tv', **self.pc.how())  # no existing folder for shows
 
+    def test_a_local_drive_given_another_device_name_is_still_there(self):
+        # /etc/fstab mounts it by UUID; the next start may call /dev/sdd1 /dev/sde1.
+        self.pc.fstab.write_text(f'UUID=1 / ext4 defaults 0 1\nUUID=2 {self.pc.nas} ext4 nofail 0 0\n')
+        self.pc.mounts[str(self.pc.nas)] = ('/dev/sdd1', 'ext4')
+        config = self.pc.chosen()
+        self.pc.mounts[str(self.pc.nas)] = ('/dev/sde1', 'ext4')
+        self.assertIs(self.use(config)[0]['mounted'], True)
+        (state,) = existing_media.available(config, **self.pc.how())
+        self.assertTrue(state['ready'], state.get('reason'))
+
     def test_a_share_that_does_not_answer_is_away_and_never_looked_at_here(self):
         config = self.pc.chosen()
         self.use(config)

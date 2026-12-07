@@ -253,11 +253,16 @@ def listener(client, entry, administrator, admin_entry):
     navidrome(administrator, admin_entry)
     body = {'username': entry['username'], 'password': entry['password']}
     value = attempt(lambda: client.call(NAVIDROME_LOGIN, 'POST', body))
-    if not value:
-        allowed(entry)
+    made = not value
+    if made:
         users = administrator.call(NAVIDROME_USERS)
         check(isinstance(users, list))
-        check(not any(user.get('userName') == entry['username'] for user in users))
+        # The listener is NekoServer's own account: made whenever Navidrome lacks it, also
+        # on a Navidrome with data (logins switched on later, or restored without them).
+        taken = any(user.get('userName') == entry['username'] for user in users)
+        if taken:
+            allowed(entry)
+        check(not taken)
         libraries = administrator.call('/api/library/')
         check(isinstance(libraries, list) and libraries)
         administrator.call(
@@ -272,7 +277,7 @@ def listener(client, entry, administrator, admin_entry):
         and value.get('token')
         and value.get('id')
     )
-    if entry['allow_create'] and entry['state'] != 'verified':
+    if made or (entry['allow_create'] and entry['state'] != 'verified'):
         libraries = administrator.call('/api/library/')
         check(isinstance(libraries, list) and bool(libraries))
         identity = urllib.parse.quote(str(value['id']), safe='')

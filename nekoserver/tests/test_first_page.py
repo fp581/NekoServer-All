@@ -334,12 +334,14 @@ class TerminalTests(Base):
 
         data = self.path.parent / 'data'
         data.mkdir()
-        self.path.write_text(json.dumps(settings(data_mount=str(data))))
-        download_vpn.choose(data, True)
-        started, asked, said, saved = self.run_page('11', '', 'no')
-        self.assertIn(' [ ] 11. Downloads through a VPN', said)
-        self.assertFalse(started)
-        self.assertIs(download_vpn.dashboard_choice(data), True)
+        # Without the key, and with the very value the press writes (the file unchanged).
+        for media in (settings()['media'], {**settings()['media'], 'download_vpn': False}):
+            self.path.write_text(json.dumps(settings(data_mount=str(data), media=media)))
+            download_vpn.choose(data, True)
+            started, asked, said, saved = self.run_page('11', '', 'no')
+            self.assertIn(' [ ] 11. Downloads through a VPN', said)
+            self.assertFalse(started)
+            self.assertIs(download_vpn.dashboard_choice(data), True)
 
     def test_yes_approves_only_what_was_shown(self):
         """A switch changed in another window while the review waits: yes typed there

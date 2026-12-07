@@ -406,7 +406,7 @@ class AlreadyCopiedTests(unittest.TestCase):
                 edited.seek(2_000_000)  # outside the start, middle and end pieces
                 edited.write(b'b')
             os.utime(film, ns=(date, date))
-            self.assertFalse(source_import.already_copied(film, copy))
+            self.assertFalse(source_import.already_copied(film, copy, apply=True))
 
     def test_a_copy_damaged_outside_the_compared_pieces_is_not_already_imported(self):
         """A copy damaged on the library drive (a failing disk, a flipped bit) is copied again
@@ -423,7 +423,10 @@ class AlreadyCopiedTests(unittest.TestCase):
             # looks untouched since.
             self.assertGreater(copy.stat().st_ctime_ns, film.stat().st_ctime_ns)
             self.assertTrue(source_import.same_samples(film, copy, 9_000_000))
-            self.assertFalse(source_import.already_copied(film, copy))
+            self.assertFalse(source_import.already_copied(film, copy, apply=True))
+            # A preview (a terabyte over a home network, three times before a copy is tried
+            # again) takes the quick look alone; the copy itself reads both whole.
+            self.assertTrue(source_import.already_copied(film, copy))
 
 
 class RehearsalSqlTests(unittest.TestCase):

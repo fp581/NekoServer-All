@@ -484,8 +484,10 @@ def _run(context):
     failed = deploy_manifests(context, manifests, migrations, new_definitions)
     stop_unselected(compose_dir, selected, context.log)
     if 'qbittorrent' in selected:
-        started = not any(reason.startswith('qbittorrent') for reason in failed)
-        download_vpn.report(context.config, vpn is not None and started)
+        on = vpn is not None and not any(reason.startswith('qbittorrent') for reason in failed)
+        # Failed, the connecting step that sets Prowlarr's proxy does not run: it is set here.
+        said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
+        download_vpn.report(context.config, on, said)
     if failed:
         raise RuntimeError(not_started(failed))
     context.log(

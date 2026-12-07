@@ -913,13 +913,15 @@ FSTAB_UNENDED = (
 
 def still_there(entry, find=findmnt, kind=source_import.share_type):
     """The folder is on what it was on when it was chosen: the same drive or share,
-    mounted at the same place (not the empty folder left when a share is away). Looked
+    mounted at the same place (not the empty folder left when a share is away). A local
+    drive is known by its place alone: /etc/fstab mounts it there by UUID, and its device
+    name (/dev/sdb1) may change at the next start. Looked
     at with a time limit first: a share mounted hard that is away holds any look in this
     process for ever (setup, the checkup and every write ask this)."""
     if not folder_answers(entry['path']) or kind(entry['path']) == 'autofs':
         return False
     return find('TARGET', entry['path'], '--target') == entry['mount'] and (
-        not entry['share'] or find('SOURCE', entry['path'], '--target') == entry['share']
+        entry['fstype'] not in NETWORK or find('SOURCE', entry['path'], '--target') == entry['share']
     )
 
 

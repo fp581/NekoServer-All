@@ -278,6 +278,9 @@ def save(config, value):
         if (root / name).exists():
             private(root / name)
         safe_path(root / name)
+    # A login another run saved since `value` was read (an app added on the dashboard, an
+    # upgrade, while account-setup.py waits on a question) is kept, not written over.
+    value['apps'] = {**load(config)['apps'], **value['apps']}
     atomic_json(root / CREDENTIALS, value)
     lines = [
         'NEKOSERVER APP CREDENTIALS',

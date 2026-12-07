@@ -97,9 +97,12 @@ class StreamingTests(unittest.TestCase):
         (self.root / 'appdata' / 'prowlarr' / 'config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
         self.said = []
 
-    def connect(self, jellyfin, apply=True, sources=SOURCES, typed=None, **more):
+    def connect(self, jellyfin, apply=True, sources=SOURCES, typed=None, checked=None, **more):
         ask = (lambda prompt: typed) if typed is not None else (lambda prompt: '')
-        with mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=sources) as listed:
+        with (
+            mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=sources) as listed,
+            mock.patch.object(p2p_stream, 'tmdb_check', return_value=checked or p2p_stream.ACCEPTED),
+        ):
             rows = p2p_stream.connect(
                 jellyfin, self.root, apply, ask=ask, log=self.said.append, clock=lambda: 0, sleep=lambda s: None, **more
             )
@@ -137,6 +140,15 @@ class StreamingTests(unittest.TestCase):
         [row] = self.connect(jellyfin, typed='typed-key')
         self.assertEqual(row['status'], 'pass')
         self.assertEqual(jellyfin.settings['TmdbApiKey'], 'typed-key')
+
+    def test_a_typed_key_tmdb_refuses_is_not_saved_and_the_dashboard_keeps_asking(self):
+        jellyfin = Jellyfin()
+        jellyfin.tmdb_plugin = None
+        with mock.patch('builtins.print') as said:
+            [row] = self.connect(jellyfin, typed='cut-short', checked=p2p_stream.REFUSED)
+        said.assert_called_once_with(p2p_stream.NOT_ACCEPTED)
+        self.assertEqual(row['status'], 'needs_setup')
+        self.assertFalse(jellyfin.settings.get('TmdbApiKey'))
 
     def test_it_is_installed_and_finds_releases_through_every_prowlarr_source(self):
         jellyfin = Jellyfin(installed=False)

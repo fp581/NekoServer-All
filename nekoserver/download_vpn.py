@@ -435,9 +435,9 @@ def apply_once(config, log):
             if vpn:
                 # Set up with the new file: the other kind's, and the OpenVPN login once
                 # WireGuard is used, are bound no more. One kept on the dashboard after
-                # that file is the next change (apply sets it up): it stays.
+                # that file is the next change (apply sets it up): it stays, with its login.
                 used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
-                login = [FACTS['user'], FACTS['password']] if vpn == 'wireguard' else []
+                login = [FACTS['user'], FACTS['password']] if kept(data) == vpn == 'wireguard' else []
                 for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
                     path = folder(data) / name
                     if path.is_file() and path.stat().st_mtime_ns <= used:

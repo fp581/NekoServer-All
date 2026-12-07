@@ -229,7 +229,8 @@ def set_aside():
     """While a question waits for the person, the lock taken with asking is let go: a
     nightly backup is not held up by a question left open overnight. It is taken again
     (after a backup that started meanwhile) before the run goes on; Ctrl+C ends the run
-    without waiting for it."""
+    without waiting for it. Not taken back, the whole run ends (SystemExit, which no
+    step's own error handling catches) rather than going on without the lock."""
     held = list(HELD)
     for stream, _ in held:
         fcntl.flock(stream, fcntl.LOCK_UN)
@@ -240,7 +241,12 @@ def set_aside():
         raise
     finally:
         for stream, changes_apps in held:
-            taken(stream, True, 1800, changes_apps)
+            try:
+                taken(stream, True, 1800, changes_apps)
+            except RuntimeError as error:
+                raise SystemExit(
+                    f'Stopped before connecting anything else: a backup or update started while the question waited. {error}'
+                ) from None
 
 
 def guarded(context, step):
