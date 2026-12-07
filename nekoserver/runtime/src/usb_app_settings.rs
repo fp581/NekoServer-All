@@ -65,7 +65,9 @@ pub(crate) fn copy_newest(
 /// Some(words) when the newest nightly app backup in `nightly` is older than
 /// `backup::DUMP_STALE_DAYS`, so the drive holds app settings that old. Never once the
 /// nightly app backup's settings (`guard`) list no media apps: the apps were switched
-/// off, so no new backups come and the old ones stay by design.
+/// off, so no new backups come and the old ones stay by design. Nor while those settings
+/// changed less than as long ago (the apps added back): the nightly backup has had no
+/// time to make a new one yet.
 fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
     let apps = common::json(guard, 64000)["media"]["services"]
         .as_array()
@@ -74,7 +76,9 @@ fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
         return Ok(None);
     };
     let days = (now - micros(&name).unwrap_or(0) as f64 / 1e6) / 86400.0;
-    Ok((days > crate::backup::DUMP_STALE_DAYS).then(|| {
+    let listed = (now - crate::collect::modified_at(guard).unwrap_or(0.0)) / 86400.0;
+    let stale = crate::backup::DUMP_STALE_DAYS;
+    Ok((days > stale && listed > stale).then(|| {
         format!(
             "the newest nightly app backup ({}) is {} days old, so the USB drive holds app settings that old; the nightly app backup has not succeeded since",
             day(&name),
@@ -688,7 +692,17 @@ mod tests {
         nightly(&media, "snapshot-1700000000000000-1", "secret");
         let made = 1_700_000_000.0;
         let guard = root.join("applications.json");
-        fs::write(&guard, r#"{"media": {"services": ["sonarr"]}}"#).unwrap();
+        let listed = |at: f64| {
+            fs::write(&guard, r#"{"media": {"services": ["sonarr"]}}"#).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(at);
+            fs::File::options()
+                .write(true)
+                .open(&guard)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        listed(made);
         assert_eq!(
             stale(&media.join(NIGHTLY), &guard, made + 86400.0).unwrap(),
             None
@@ -698,6 +712,13 @@ mod tests {
             .unwrap();
         assert!(said.contains("(2023-11-14) is 9 days old"), "{said}");
         assert_eq!(stale(&root.join("empty"), &guard, made).unwrap(), None);
+        // The apps added back five days ago after a while switched off: the old backup is
+        // no fault until the nightly backup has had its days to make a new one.
+        listed(made + 5.0 * 86400.0);
+        let soon = stale(&media.join(NIGHTLY), &guard, made + 9.5 * 86400.0);
+        assert_eq!(soon.unwrap(), None);
+        let later = stale(&media.join(NIGHTLY), &guard, made + 14.0 * 86400.0);
+        assert!(later.unwrap().is_some());
         // The media apps switched off (Nextcloud alone left): an old one is no fault.
         fs::write(&guard, r#"{"media": {"services": []}, "nextcloud": true}"#).unwrap();
         let later = made + 30.0 * 86400.0;

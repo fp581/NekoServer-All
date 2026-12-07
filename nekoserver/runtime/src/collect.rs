@@ -2483,7 +2483,7 @@ fn media(report: Option<&MediaReport>) -> Value {
     r
 }
 /// When a file was last changed, in seconds since 1970; None when that can't be read.
-fn modified_at(path: &Path) -> Option<f64> {
+pub(crate) fn modified_at(path: &Path) -> Option<f64> {
     let time = fs::metadata(path).ok()?.modified().ok()?;
     Some(
         time.duration_since(std::time::UNIX_EPOCH)
