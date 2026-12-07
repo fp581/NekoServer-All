@@ -998,11 +998,16 @@ def extra_specs(config):
     # An extra drive added from the dashboard's Drives page ("added": true) is mounted
     # before anything is put on it; any other drive only once something is placed on it.
     added = {name for name, record in extra_drives(config).items() if record.get('added') is True}
-    for name in sorted(set(drives_in_use(config)) | added):
+    in_use = set(drives_in_use(config))
+    for name in sorted(in_use | added):
         record = extra_drives(config)[name]
         uuid, fstype = str(record.get('uuid', '')).strip(), str(record.get('fstype', '')).strip()
         if not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
             raise RuntimeError(f'storage.{name}.uuid must be explicitly configured from lsblk -f')
+        if name not in in_use and not Path(BY_UUID + uuid).exists():
+            # Added with nothing on it yet, and unplugged (a USB disk): setup, upgrades and
+            # Add go on without it. Its fstab line stays, so it is used once plugged in.
+            continue
         if not shared_folder(record, name) and fstype not in ('ext4', 'xfs', 'btrfs'):
             raise RuntimeError(f'storage.{name}.fstype must be ext4, xfs or btrfs')
         specs.append((name, uuid, fstype, str(EXTRA_MOUNTS / name), subvolume_of(record)))
