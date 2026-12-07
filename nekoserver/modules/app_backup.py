@@ -162,7 +162,11 @@ def run(context):
     options = guard_config(config)
     units = definitions(config, binary, guard)
     check_units(units, 'application backup')
-    atomic_json(guard, options)
+    # Written only when it changes: the weekly USB copy reads its change time as when the
+    # apps last changed (usb_app_settings::stale).
+    if not guard.is_file():
+        atomic_json(guard, options)
+    refresh_settings(guard, options, context.log, 'Nightly app backup')
     write_units(units)
     for command in (
         ['systemctl', 'daemon-reload'],
