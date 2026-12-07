@@ -1077,17 +1077,19 @@ def music_schedule(config, log, on=timer_on, setup_step=None):
     log('Music backup: ' + ('switched on, each night' if music_backed_up(config) else 'switched off'))
 
 
-def tell_apps(ctx, kinds, settings, out, steps=None):
+def tell_apps(ctx, kinds, settings, out, steps=None, copies=True):
     """After the settings changed: the folders bound as they say, the apps restarted
     when a folder was connected, taken away or switched between read-only and not, the
     copy made, and each app given its library and folders. A step that does not finish is said
-    with why and what to do (failed), and never stops the next one; nothing is undone."""
+    with why and what to do (failed), and never stops the next one; nothing is undone.
+    `copies`: False for the extra-room timer's switch, which nobody watches: a copy waiting
+    from before stays waiting for a setup run in a terminal."""
     config, apps = ctx.config, set(media_services(ctx.config))
     steps = steps or STEPS
     bind_folders(ctx, steps, out)
     if getattr(ctx, 'existing_mounts_changed', False):
         restart_apps(ctx, steps, out)
-    if config.get(existing_page.COPIES):
+    if copies and config.get(existing_page.COPIES):
         copy_waiting(ctx, steps, out)
     tell_each_app(config, kinds, settings, out, steps, apps)
 
@@ -1297,14 +1299,14 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
         )
         ctx = Context(config, lambda line: out['log'].append(str(line)), settings.save, progress)
         try:
-            tell_apps(ctx, kinds, settings.path, out, steps)
+            tell_apps(ctx, kinds, settings.path, out, steps, copies=not asked.get('full'))
         finally:
             progress.done()
         if asked.get('full') and {'mount', ROOT_FOLDERS, 'seerr'} & set(out['failed']):
             # The extra-room timer's switch, with an app not told where new downloads go: put
             # back as it was, so its next run, ten minutes on, makes it again until every app
-            # is told. Nobody watches the page for it. Any other step (a copy waiting from
-            # before, a library) would hold the switch back for good, so it does not count.
+            # is told. Nobody watches the page for it. Any other step (a library) would hold
+            # the switch back for good, so it does not count.
             config.clear()
             config.update(before)
             settings.save()

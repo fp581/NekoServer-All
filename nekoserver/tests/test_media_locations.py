@@ -892,6 +892,20 @@ class MediaFoldersTests(unittest.TestCase):
         same = self.pc.ask(change='target', kind='movies', target='movies')
         self.assertIn('already go there', same['message'])
 
+    def test_the_extra_room_timer_leaves_a_waiting_copy_for_a_setup_someone_watches(self):
+        self.add(downloads=True)
+        self.pc.ask(change='target', kind='movies', target='library')
+        waiting = [{'holds': 'tv', 'path': str(self.pc.shows)}]
+        for path in (self.pc.kept, self.pc.own):
+            path.write_text(json.dumps({**self.pc.settings(path), existing_page.COPIES: waiting}))
+        copied = []
+        with mock.patch.object(existing_media, 'copy_now', lambda *a, **k: copied.append(a)):
+            switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
+        self.assertEqual(switched['state'], 'done', switched)
+        self.assertEqual(copied, [])
+        self.assertEqual(self.pc.settings()[existing_page.COPIES], waiting)
+        self.assertEqual(self.pc.told[-1][0], 'seerr')
+
     def test_downloads_sent_elsewhere_say_what_the_apps_already_have_keeps_its_folder(self):
         # Downloads moved to a new drive (the old one is full): Sonarr must be told too, or
         # it goes on saving each new episode of a show it has into the show's old folder.
