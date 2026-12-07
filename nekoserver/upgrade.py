@@ -718,7 +718,10 @@ def upgrade_held(
             return 2
         out('The monthly update is finished; the upgrade goes on.')
     account = owner(config)
-    before, failing = steps_done(config), steps_unfinished(config)
+    # A step only cut off in the last run (left "running") worked as far as anyone knows:
+    # it failing in the new release is the release's doing.
+    before = steps_done(config)
+    failing = sorted(name for name, status in step_states(config).items() if status == 'failed')
     log_file = upgrade_log(work, tag)
     record(
         'downloading',
