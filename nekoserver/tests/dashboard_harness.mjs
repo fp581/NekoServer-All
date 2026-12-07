@@ -176,8 +176,9 @@ const ASK_PAGE = [
   // All the lights at once (lightsInTurn below).
   'cooling',
   'allOff',
-  // Back up now on two nests (nestTwoAsks below).
+  // Back up now on two nests, and Save for two family members (nestTwoAsks below).
   'askFor',
+  'nestAsk',
   // A nest's Restore card (nestRestorePick below).
   'nestRestoreCard',
   // The Family Nest page drawn while someone types (nestTypedSave below).
@@ -838,11 +839,13 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
 SPECIAL.nestTwoAsks = async () => {
   const sent = [];
   globalThis.fetch = async (path, options) => {
-    sent.push(JSON.parse(options.body).nest);
+    const body = JSON.parse(options.body);
+    sent.push(body.nest ?? body.member);
     return { json: async () => ({ ok: false, error: 'E47', message: 'Not now.' }) };
   };
   // Each press is taken (or dropped) before any answer can come.
   await Promise.all(['grandma', 'grandma', 'uncle'].map(id => app.askFor({ id }, 'nest-backup')));
+  await Promise.all(['amy', 'amy', 'ben'].map(member => app.nestAsk('nest-library-change', { member })));
   return sent;
 };
 

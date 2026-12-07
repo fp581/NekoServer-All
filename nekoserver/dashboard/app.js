@@ -3196,8 +3196,9 @@ function askFor(c, op, body = {}, after = null) {
 async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
-  // Each nest this home backs up to has its own: Back up now on a second nest still goes.
-  const key = op + ' ' + text(body.nest);
+  // Each nest this home backs up to has its own, and each family member: Back up now on
+  // a second nest, or Save for a second member, still goes.
+  const key = op + ' ' + text(body.nest ?? body.member);
   if (NEST.asking.has(key)) {
     return false;
   }
