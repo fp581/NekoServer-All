@@ -239,6 +239,18 @@ class RestorePointTests(unittest.TestCase):
             started.assert_not_called()
         self.assertIn('Setup stops here', said[-1])
 
+    def test_switching_off_stops_the_jobs_at_work(self):
+        with (
+            tempfile.TemporaryDirectory() as units,
+            mock.patch.object(family_nest, 'SYSTEMD_UNITS', Path(units)),
+            mock.patch('modules._schedules.retire'),
+            mock.patch.object(family_nest, 'folders', return_value=[Path(units)]),
+            mock.patch.object(family_nest, 'unmount_slots'),
+            mock.patch.object(family_nest.subprocess, 'run') as run,
+        ):
+            family_nest.retire_all(SimpleNamespace(config={}))
+        self.assertIn(['systemctl', 'stop', 'nekoserver-nest@*.service'], [call.args[0] for call in run.call_args_list])
+
     def test_a_nest_with_nothing_to_restore_ends_the_unfinished_restore(self):
         """A retry against a nest with no backups yet ends setup's old restore, so later
         setup runs do not stop at it."""

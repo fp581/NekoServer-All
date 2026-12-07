@@ -237,6 +237,8 @@ def retire_all(ctx):
     from modules._schedules import retire
 
     retire([SYSTEMD_UNITS / name for name in (TICK_TIMER, MOUNTS)], subprocess.run)
+    # A job at work or waiting to try again (for hours) would otherwise go on uploading.
+    subprocess.run(['systemctl', 'stop', NEST['unit'] + '*.service'], capture_output=True, timeout=300, check=False)
     job = safe_path(SYSTEMD_UNITS / JOB)
     if job.exists():
         job.unlink()
