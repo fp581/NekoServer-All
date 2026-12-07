@@ -159,17 +159,28 @@ fn newest_complete(root: &Path) -> Option<String> {
 /// What the dashboard and the job report say when Steam's files were left out.
 const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time; everything else was. They are backed up on a night Steam is closed (it is never closed for you)";
 /// What they say when Steam's folders and the other settings together hold more than one
-/// snapshot holds.
+/// snapshot holds, and Steam's are the bigger part.
 const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Proton game) hold so many files that the settings backup cannot hold them as well, so Steam's settings and saves were not backed up; everything else was. Uninstall the games you no longer play, or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
+/// What they say when the other folders (mostly "extra_paths") are the bigger part.
+const EXTRAS_TOO_BIG: &str = "The folders under \"extra_paths\" in \"host_backup\" in my-config.json hold so many files that the settings backup cannot hold Steam's as well, so Steam's settings and saves were not backed up; everything else was. Take very big folders out of \"extra_paths\"";
 /// Most files, folders and links one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
 const TOO_MANY: &str = "The folders the settings backup copies hold more files than one backup holds; take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
 /// Why Steam's sources are left out tonight, if they are. Too many files comes first,
-/// because it holds on the nights Steam is closed as well.
+/// because it holds on the nights Steam is closed as well; it blames whichever part,
+/// Steam's or the rest, holds more files.
 fn steam_left_out(all: &[Source], steam_open: bool) -> Option<&'static str> {
+    let entries = |steam: bool| {
+        let part: Vec<Source> = all.iter().filter(|s| s.3 == steam).cloned().collect();
+        inventory(&part).map_or(usize::MAX, |i| i.0.len())
+    };
     if all.iter().any(|s| s.3) && inventory(all).is_err_and(|e| e.to_string() == TOO_MANY) {
-        Some(STEAM_TOO_BIG)
+        Some(if entries(true) >= entries(false) {
+            STEAM_TOO_BIG
+        } else {
+            EXTRAS_TOO_BIG
+        })
     } else if steam_open {
         Some(STEAM_LEFT_OUT)
     } else {
@@ -766,6 +777,11 @@ mod tests {
         assert_eq!(steam_left_out(&all, false), Some(STEAM_TOO_BIG));
         assert_eq!(steam_left_out(&all, true), Some(STEAM_TOO_BIG));
         assert!(inventory(&all[..1]).is_ok());
+        // The other folders holding more files are the ones named.
+        for n in 0..MOST_ENTRIES / 5 {
+            fs::write(etc.join(format!("more{n}")), b"").unwrap();
+        }
+        assert_eq!(steam_left_out(&all, false), Some(EXTRAS_TOO_BIG));
         let _ = fs::remove_dir_all(&root);
     }
     #[test]

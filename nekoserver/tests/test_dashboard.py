@@ -901,9 +901,28 @@ class HostBackupUserTests(unittest.TestCase):
             flatpak = home / '.var/app/com.valvesoftware.Steam/.local/share/Steam'
             flatpak.mkdir(parents=True)
             self.assertEqual(host_backup.steam_paths(home)[0], flatpak / 'config')
-            # Native Steam beside it stays the one backed up.
+            # An old native Steam left beside it is backed up too, and its usual link once.
             (home / '.local/share/Steam').mkdir(parents=True)
-            self.assertEqual(host_backup.steam_paths(home)[0], home / '.local/share/Steam/config')
+            (home / '.steam').mkdir()
+            (home / '.steam/steam').symlink_to(home / '.local/share/Steam')
+            paths = host_backup.steam_paths(home)
+            self.assertEqual(len(paths), 6)
+            self.assertIn(flatpak / 'config', paths)
+            self.assertIn(home / '.local/share/Steam/config', paths)
+
+    def test_steam_moved_to_another_disk_with_a_link_is_backed_up_there(self):
+        from modules import host_backup
+
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as games:
+            home = Path(d).resolve()
+            (home / '.local/share').mkdir(parents=True)
+            (home / '.local/share/Steam').symlink_to(games)
+            self.assertEqual(host_backup.steam_paths(home)[0], Path(games).resolve() / 'config')
+            # A link to a folder the desktop user does not own is refused, with the way out.
+            (home / '.local/share/Steam').unlink()
+            (home / '.local/share/Steam').symlink_to('/usr')
+            with self.assertRaisesRegex(RuntimeError, 'set "steam" to false'):
+                host_backup.steam_paths(home)
 
 
 class RemoteAccessLaterTests(unittest.TestCase):
