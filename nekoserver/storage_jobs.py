@@ -366,7 +366,9 @@ class Refused(RuntimeError):
 def run(argv, stdin=None, timeout=600):
     import subprocess
 
-    done = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+    # Always a list of arguments and never a shell: each caller names the program itself,
+    # and a path it passes is one it has checked.
+    done = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)  # NOSONAR
     if done.returncode != 0:
         said = (done.stderr or done.stdout).strip().splitlines()
         raise RuntimeError(f'{argv[0]} failed: {said[-1] if said else f"exit code {done.returncode}"}')
@@ -1354,7 +1356,7 @@ def drive_let_go(folder):
     if os.path.ismount(real):
         # A resolved path inside the drives' folder: it starts with "/", so umount can
         # never read it as an option.
-        run(['umount', real])  # NOSONAR
+        run(['umount', real])
     mount_folder_gone(Path(real))
 
 
