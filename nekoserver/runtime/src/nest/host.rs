@@ -261,7 +261,8 @@ pub fn slot_requested(place: &Place) -> Result<()> {
     )?;
     let wanted = request["slot"].as_str().unwrap_or("");
     let done = match request["change"].as_str() {
-        None => SlotRequest::from_value(&request).and_then(|r| create(place, &r)),
+        None => SlotRequest::from_value(&request)
+            .and_then(|r| create(place, &r, &super::machine::NEST.status())),
         Some("grow") => grow(place, wanted, request["quota_gb"].as_u64().unwrap_or(0)),
         Some("remove") => remove(place, wanted),
         Some(_) => Err(Error::new("Unknown change to a slot")),
@@ -434,8 +435,8 @@ pub fn images_drive_away(place: &Place) -> bool {
     !common::mounted(place.images.parent().unwrap_or(&place.images))
 }
 
-/// Make a slot; its ID on success.
-pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
+/// Make a slot; its ID on success. `machine` is the nest machine's state (machine::status).
+pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
             "This server does not keep family backups: switch Family Nest on in setup",
@@ -463,7 +464,6 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     }
     // A machine that did not answer, or is still starting, is asked again later rather than
     // the invite quietly naming this whole server instead of it.
-    let machine = super::machine::NEST.status();
     if matches!(machine["state"].as_str(), Some("off" | "starting")) {
         return Err(Error::new("The nest's Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Nothing was made. Make the slot again in a minute"));
     }
@@ -472,7 +472,7 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     // takes away what was made (forget_unfinished).
     let making = place.host_file(&format!("{slot}.making"));
     common::atomic(&making, b"", 0o600)?;
-    let made = make(place, &slot, request, bytes, &machine);
+    let made = make(place, &slot, request, bytes, machine);
     if made.is_err() {
         undo(place, &slot);
     }
@@ -1098,7 +1098,9 @@ mod tests {
             "media_mount": media.display().to_string(), "host": {"enabled": true}}))
         .unwrap();
         let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
-        let refused = create(&place, &request).unwrap_err().to_string();
+        let refused = create(&place, &request, &json!({"state": "on"}))
+            .unwrap_err()
+            .to_string();
         assert!(
             refused.starts_with("The media drive is not connected"),
             "{refused}"

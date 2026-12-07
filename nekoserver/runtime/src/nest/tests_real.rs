@@ -151,7 +151,9 @@ impl Nest {
             &json!({"name": "Amy", "quota_gb": quota_gb, "household": "Gran"}),
         )
         .unwrap();
-        let slot = host::create(&host, &request).unwrap();
+        // No nest machine runs here: it reads as one not signed in yet, so the invite names
+        // this server's own Tailscale address, as for a slot paired before the nest machine.
+        let slot = host::create(&host, &request, &json!({"state": "sign_in"})).unwrap();
         let text = host::take_invite(&host, &slot).expect("an invite for the new slot");
         assert!(
             host::take_invite(&host, &slot).is_none(),
