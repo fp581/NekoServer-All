@@ -278,9 +278,10 @@ def page(form, fields, **options):
     Before each prompt, page_asks names the field; page_answer gives what the window
     sent for a field, so that prompt is not asked. While the page waits for the person,
     the shared lock taken with asking is let go (recovery_tools.set_aside)."""
-    from recovery_tools import set_aside
-
     global _page
+    # Only when recovery_tools is loaded can a lock be held: loading it here would load
+    # installer.py too, which swaps input() for setup's own mid-run (own_prompts).
+    held = sys.modules.get('recovery_tools')
     # A password or the backup times begin the access stage: its heading, in the terminal
     # alone (in no question's context in the window, which shows the stage at its top).
     setup_stages.page_opened(form, lambda line: screen_only(line + '\n'))
@@ -295,7 +296,7 @@ def page(form, fields, **options):
             'looking_again': False,
         }
     try:
-        with set_aside():
+        with held.set_aside() if held else contextlib.nullcontext():
             yield
     finally:
         with _lock:

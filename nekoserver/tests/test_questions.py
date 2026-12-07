@@ -4,6 +4,7 @@ answer (questions.py)."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -129,6 +130,20 @@ class WordsTests(unittest.TestCase):
                     seen.append(free(held))
                 seen.append(free(held))
         self.assertEqual(seen, [True, False, True, False])
+
+    def test_a_page_leaves_input_as_it_was(self):
+        """lab/real_sources.py answers the download sources step with its own input(): a
+        page that loaded installer.py (own_prompts) put the real one back, read at EOF."""
+        script = (
+            'import builtins, setup_progress\n'
+            "builtins.input = lambda prompt='': 'typed'\n"
+            "with setup_progress.page('fields', {'baseUrl': ''}):\n"
+            "    print(setup_progress.page_field('baseUrl', input, ''))\n"
+        )
+        run = subprocess.run(
+            [sys.executable, '-c', script], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        )
+        self.assertEqual((run.stdout, run.stderr), ('typed\n', ''))
 
     def test_every_question_is_asked_somewhere(self):
         """A text nobody asks would be reviewed for nothing."""
