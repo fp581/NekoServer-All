@@ -497,6 +497,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ));
     }
     let invite = Invite::from_text(text)?;
+    let same_slot = client::paired(place).is_some_and(|now| now.same_slot(&invite));
     // A backup at work would write the old nest's results over the new pairing's clean
     // state; one waiting to try again goes to the new nest instead (client.rs try_again).
     let lock = place.client_file("backup.lock");
@@ -517,14 +518,17 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     }
     write(&place.client_file("settings.json"), &settings)?;
     // A new pairing starts with a clean state: the old one's results belong to another slot.
-    for old in [
-        "status.json",
-        "check.json",
-        "snapshots.json",
-        "restore.json",
-        "kit.json",
-    ] {
-        let _ = std::fs::remove_file(place.client_file(old));
+    // The same slot's invite or Recovery Kit pasted again keeps them.
+    if !same_slot {
+        for old in [
+            "status.json",
+            "check.json",
+            "snapshots.json",
+            "restore.json",
+            "kit.json",
+        ] {
+            let _ = std::fs::remove_file(place.client_file(old));
+        }
     }
     Ok(())
 }
@@ -985,6 +989,20 @@ mod tests {
         paired_with(&p, &invite).unwrap();
         drop(held);
         assert!(!p.client_file("kit.json").exists());
+        // The same invite or Recovery Kit pasted again keeps the history and the kit.
+        write(
+            &p.client_file("kit.json"),
+            &json!({"saved_at": "2026-12-02"}),
+        )
+        .unwrap();
+        write(
+            &p.client_file("status.json"),
+            &json!({"last_success": {"at": 5}}),
+        )
+        .unwrap();
+        paired_with(&p, &invite).unwrap();
+        assert!(p.client_file("kit.json").exists());
+        assert_eq!(read(&p.client_file("status.json"))["last_success"]["at"], 5);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
