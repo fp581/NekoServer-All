@@ -151,6 +151,15 @@ impl Folders {
         }
         json!({"ok": true, "working": working, "result": result, "progress": self.progress(working, &result)})
     }
+    /// The last change as state() says it (a look keeps it as last_change), for the
+    /// collector's alert: a change cut off by a restart is said as failed there too.
+    pub fn last_change(&self) -> Value {
+        let mut result = self.state()["result"].take();
+        if result["asked"]["change"] == "look" {
+            result = result["last_change"].take();
+        }
+        result
+    }
     /// How far the copy of the change at work is (media_locations.CopyProgress): only
     /// while it is at work, and only the one this change wrote (its request's id).
     fn progress(&self, working: bool, result: &Value) -> Value {
@@ -856,6 +865,10 @@ mod tests {
         let ended = f.state();
         assert_eq!(ended["result"]["state"], "failed");
         assert_eq!(ended["result"]["message"], STOPPED);
+        assert_eq!(f.last_change()["state"], "failed");
+        let look = json!({"format": "neko-media-folders-v1", "asked": {"change": "look"}, "state": "done", "last_change": working});
+        common::atomic_json(&folder.join("result.json"), &look).unwrap();
+        assert_eq!(f.last_change()["state"], "working");
         // Something else in the file is not an answer of this page.
         common::atomic_json(&folder.join("result.json"), &json!({"state": "done"})).unwrap();
         assert_eq!(f.state()["result"], Value::Null);

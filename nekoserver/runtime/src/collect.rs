@@ -4396,15 +4396,8 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
-    // The Media folders page's last change (media_locations.py; a look keeps it as last_change).
-    let facts = &common::SHARED["media_folders"];
-    let mut media = common::json(
-        &Path::new(text(&facts["folder"])).join(text(&facts["result"])),
-        2_000_000,
-    );
-    if media["asked"]["change"] == "look" {
-        media = media["last_change"].take();
-    }
+    // The Media folders page's last change (media_locations.py).
+    let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
         json!({"state": media["state"], "message": media["message"], "at": media["at"]});
     mark_held(&mut result);
