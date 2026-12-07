@@ -4471,8 +4471,9 @@ type LastAdd = (String, &'static str, Option<String>);
 /// How the last add ended, when it did not end well: (its item, the state its card shows,
 /// the first thing it said). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
-/// it). It holds until a later add replaces the report, or setup runs again: its state file
-/// (`setup_ran`, when it last changed) is newer than the add's end. A refused add leaves the
+/// it). It holds until a later add replaces the report, or setup runs again (its state file,
+/// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
+/// (the report's "steps") done. A refused add leaves the
 /// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
 /// off shows "unfinished" while a step of it is still left "running" in `states`: its own
 /// step may be done while its address, backup or tile is not.
@@ -4497,22 +4498,38 @@ fn last_add(
             .into_iter()
             .flatten()
             .any(|row| states[text(&row[0])]["status"] == "running");
-    let state = match text(&report["status"]) {
+    let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
         _ if cut_off => "unfinished",
         _ => return None,
     };
-    if !cut_off {
-        let ended = report["finished_at"].as_f64()?;
-        if setup_ran.is_some_and(|ran| ran > ended) {
-            return None;
-        }
-    }
-    let said = report["said"]
+    let mut said = report["said"]
         .as_array()
         .and_then(|s| s.first())
         .and_then(Value::as_str);
+    if !cut_off && setup_ran.is_some_and(|ran| ran > report["finished_at"].as_f64().unwrap_or(0.0))
+    {
+        // Setup ran again since: the card keeps its state while one of the item's own
+        // steps still waits, failed or was cut off, and says that step's reason.
+        let open = report["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|step| &states[text(step)])
+            .find(|r| {
+                matches!(
+                    text(&r["status"]),
+                    "needs_setup" | "failed" | "blocked" | "running"
+                ) && r["later"] != true
+            })?;
+        state = if open["status"] == "needs_setup" {
+            "needs_you"
+        } else {
+            "unfinished"
+        };
+        said = open["reason"].as_str();
+    }
     Some((
         text(&report["item"]).to_string(),
         state,
@@ -4781,6 +4798,15 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         report("media_music", "fail", setup_ran - 60.0);
         assert_eq!(shown(0)["state"], "installed");
+        // Setup run again since leaves the add's waiting login: the card still needs you.
+        let waiting = json!({"format": "neko-add-v1", "item": "media_music", "status": "needs_you",
+            "finished_at": setup_ran - 60.0, "steps": ["media", "accounts"], "said": ["Logins: pending"]});
+        fs::write(data.join("reports/jobs/add.json"), waiting.to_string()).unwrap();
+        fs::write(&state_file, r#"{"media": {"status": "success"},
+            "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
+        assert_eq!(shown(0)["state"], "needs_you");
+        assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
         // A Try again refused (a backup was running) leaves the failed add's state.
         let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
             "finished_at": setup_ran + 20.0, "said": ["A backup is running."],

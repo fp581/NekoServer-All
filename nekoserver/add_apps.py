@@ -534,6 +534,7 @@ def added(item, choice, files, config, row, out, setup):
     retry = earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running')
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
+    row['steps'] = own_steps(item, plan)
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)

@@ -415,6 +415,7 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(saved['status'], 'pass')
         self.assertEqual(saved['unit'], 'nekoserver-add@tv:big_picture.service')
         self.assertEqual(saved['plan'], [['system', 'System check'], ['tv', 'Steam on your TV']])
+        self.assertEqual(saved['steps'], ['tv'])
         self.assertTrue(saved['guide'].endswith('/TV-SETUP.md'))
 
     def test_nothing_is_changed_while_something_else_is_at_work(self):
