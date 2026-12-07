@@ -5768,9 +5768,8 @@ fn install_due(
                         "{app}: the night ended first; it is updated on the next update night"
                     ));
                 } else {
-                    if rolled_back(phase) {
-                        undone.set(true);
-                    }
+                    // The night reads as undone only while every failed update was undone.
+                    undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
                     // Before the install the run changed nothing, and the app is as it was
                     // (perhaps not running: the reason says so).
                     let after = match rolled_back(phase) {
@@ -6890,6 +6889,10 @@ pub(crate) mod tests {
         // stopped) changed nothing, and says so.
         assert!(due.contains("let after = match rolled_back(phase) {"));
         assert!(due.contains("false => \"nothing was changed\".to_string(),"));
+        // Nor does such a failure after an earlier app's update was undone read as undone.
+        assert!(
+            due.contains("undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));")
+        );
         // An app started again after any cut-off run, also one killed while it stopped, is
         // checked healthy.
         assert!(!source.contains(&["if phase != ", "\"snapshot\" {"].concat()));
