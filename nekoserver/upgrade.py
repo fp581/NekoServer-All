@@ -718,11 +718,16 @@ def upgrade_held(
             f'This release\'s files are not kept on the SSD ({previous}), so there would be no way back; run  sudo bash install.sh  first'
         )
         return 2
-    downloaded = None
+    downloaded, finishing = None, {}
     # Asked of the monthly record itself: asking nothing_at_work again and comparing its
     # words skipped the finish (and went on with the upgrade over the unfinished update)
     # whenever something else, a lock taken meanwhile, came first in its answer.
     if Path(MAINTENANCE_JOURNAL).exists():
+        from modules.maintenance import FINISHING
+
+        # The services that finish it, as this release wrote them: the newer release points
+        # them at its own runtime, and its setup refused afterwards puts them back.
+        finishing = {name: (UNITS / name).read_bytes() for name in FINISHING if (UNITS / name).is_file()}
         out(f'A monthly update is not finished; {tag} finishes it first (this can take a while)...')
         downloaded, problem = finish_monthly_update(tag, work, upgrade_log(work, tag), get, run=finish_run)
         if problem:
@@ -757,9 +762,14 @@ def upgrade_held(
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
     if problem and problem.startswith(REFUSED):
-        # Nothing was changed, so the older setup is not run (it would be refused the same way).
+        # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
-        out(f'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {VERSION}')
+        for name, text in finishing.items():
+            atomic_write(UNITS / name, text, 0o644)
+        if finishing:
+            finish_run(['systemctl', 'daemon-reload'], capture_output=True, timeout=120, check=False)
+        changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
+        out(f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}')
         return 2
     if problem is None:
         record('verifying', journal)

@@ -407,6 +407,33 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertIn('could not be finished', self.said[-1])
 
+    def test_a_setup_refused_after_the_finish_puts_its_services_back(self):
+        """The newer release's finish points the services that finish a monthly update at
+        its own runtime; its setup then refused (a package missing, say), they are put back,
+        so they never name a release this server does not run."""
+        from modules.maintenance import FINISHING
+
+        finish, asked = self.unfinished_monthly_update(finished=True)
+        for name in FINISHING:
+            (self.units / name).write_text(f'ExecStart=/srv/installer/runtime/v{VERSION}/neko\n')
+
+        def run(argv, cwd=None, **kwargs):
+            if argv[0] == 'systemctl':
+                asked.append(argv)
+                return subprocess.CompletedProcess(argv, 0)
+            for name in FINISHING:
+                (self.units / name).write_text('ExecStart=/srv/installer/runtime/v99.0.0/neko\n')
+            return finish(argv, cwd, **kwargs)
+
+        def refused(project, settings, account, log_file):
+            self.installer_wrote(log_file, 'This release needs a package this system does not have yet')
+            return 4
+
+        self.assertEqual(self.upgrade(refused, finish_run=run), 2)
+        self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
+        self.assertEqual(asked[-1], ['systemctl', 'daemon-reload'])
+        self.assertIn(f'The monthly update was finished by {NEWER}; nothing else was changed', self.said[-1])
+
     def test_a_lock_taken_after_the_first_look_never_skips_the_finish(self):
         # The second look asked nothing_at_work again: a lock taken in between came first
         # in its answer, and the upgrade went on over the unfinished monthly update.
