@@ -90,8 +90,8 @@ class CatalogueTests(unittest.TestCase):
         listed = {i['id']: i for i in settings['add_apps']['items']}
         self.assertEqual(listed['tv']['not_here'], 'No desktop')
         self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
-        self.assertEqual(add_apps.not_here_reasons(lambda: None), {})
-        self.assertEqual(add_apps.not_here_reasons(lambda: 'No desktop'), {'tv': 'No desktop'})
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
 
     def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
@@ -102,11 +102,16 @@ class CatalogueTests(unittest.TestCase):
         with (
             mock.patch.object(host, 'current', return_value=arch),
             mock.patch('modules.tv.has_desktop', return_value=True),
+            mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
         ):
             with mock.patch('modules.tv.find_program', return_value=None):
-                self.assertIn('sudo bash install.sh', add_apps.tv_not_here())
+                with mock.patch('modules.tv.flatpak_steam', return_value=None):
+                    self.assertIn('sudo bash install.sh', add_apps.tv_not_here({}))
+                # Steam from Flathub is Steam: the TV step uses it.
+                with mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'):
+                    self.assertIsNone(add_apps.tv_not_here({}))
             with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
-                self.assertIsNone(add_apps.tv_not_here())
+                self.assertIsNone(add_apps.tv_not_here({}))
 
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
