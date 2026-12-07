@@ -3357,13 +3357,14 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
 
 
 def stopped_timers(run):
-    """NekoServer's timers that are on, stopped, and returned to be started again after a
-    check that found nothing: a job one of them starts meanwhile needs the drive, and systemd
-    would mount it again in the middle of the check (which then reads a drive in use and
-    reports damage that is not there). Stopped they stay after damage or an error, until
-    sudo bash install.sh starts everything again."""
+    """NekoServer's timers that are switched on, stopped, and returned to be started again
+    after a check that found nothing: a job one of them starts meanwhile needs the drive, and
+    systemd would mount it again in the middle of the check (which then reads a drive in use
+    and reports damage that is not there). Stopped they stay after damage or an error, until
+    a later check or repair ends well or sudo bash install.sh starts everything again; each
+    is listed by being switched on, so one an earlier check stopped is started again too."""
     listed = run(
-        ['systemctl', 'list-units', '--plain', '--no-legend', '--type=timer', '--state=active', 'nekoserver-*'],
+        ['systemctl', 'list-unit-files', '--plain', '--no-legend', '--type=timer', '--state=enabled', 'nekoserver-*'],
         capture_output=True,
         text=True,
         timeout=30,
