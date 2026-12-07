@@ -3509,7 +3509,12 @@ pub fn validate_external(dest: &Path, uuid: &str) -> Result<()> {
         return Err(Error::new("External drive identity required"));
     }
     // A backup drive that is a folder a NAS shares (NFS) has no UUID: its identity.
-    let found = common::drive_at(dest, 10)?.unwrap_or_default();
+    let found = match common::drive_at(dest, 10) {
+        Ok(found) => found.unwrap_or_default(),
+        // findmnt killed on a drive the copy's own writes keep busy: the kernel's mount
+        // table knows without reading the drive.
+        Err(_) => common::mount_table_entry(dest).unwrap_or_default(),
+    };
     let fields = found.split_whitespace().collect::<Vec<_>>();
     if fields.len() < 3 || !fields[0].eq_ignore_ascii_case(uuid) {
         return Err(Error::new("Wrong or unmounted external drive"));
@@ -11148,6 +11153,18 @@ mod tests {
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()
                 < checked.find("drive_at(").unwrap()
+        );
+    }
+    /// A findmnt killed on a drive a copy keeps busy is answered by the kernel's mount
+    /// table, in the USB drive's check between the weekly copy's parts as in the others.
+    #[test]
+    fn a_busy_usb_drive_is_checked_without_reading_it() {
+        let source = include_str!("backup.rs");
+        let check = &source[source.find("pub fn validate_external(").unwrap()..];
+        let check = &check[..check.find("\n}\n").unwrap()];
+        assert!(
+            check.contains("Err(_) => common::mount_table_entry(dest)"),
+            "{check}"
         );
     }
     /// The weekly run with no change since its last list says "the 100000 files you have

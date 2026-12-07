@@ -114,7 +114,19 @@ fn copy_newest_with(
         .sum();
     common::directory(&folder, 0o700)?;
     clear_partials(&folder)?;
-    let free = free(&folder)?;
+    let mut free = free(&folder)?;
+    // The copy before is removed once the new one is checked; when only removing it first
+    // makes room, it goes first, and the drive holds no app settings for the copy's time.
+    let before = previous(&folder, &name)?;
+    let old: u128 = before
+        .iter()
+        .map(|copy| crate::backup::tree_bytes(copy))
+        .sum();
+    if free < size + SPARE && free + old >= size + SPARE {
+        println!("USB: the app settings copy before is removed first to make room for the new one");
+        remove(&before)?;
+        free += old;
+    }
     if free < size + SPARE {
         return Ok(Some(format!(
             "the app settings did not fit on the USB drive ({} needed, {} free): the photos and the other backups were copied first; make room on the drive or use a bigger one, and the next weekly copy takes them",
@@ -132,18 +144,30 @@ fn copy_newest_with(
     }
     fs::File::open(&folder)?.sync_all()?;
     // Only now that the new copy is in place and checked: the one before it goes.
-    for entry in fs::read_dir(&folder)? {
-        let entry = entry?;
-        let other = entry.file_name().to_string_lossy().to_string();
-        if other != name && entry.file_type()?.is_dir() {
-            fs::remove_dir_all(common::safe(&entry.path())?)?;
-        }
-    }
+    remove(&previous(&folder, &name)?)?;
     println!(
         "USB: app settings of {} (encrypted; the recovery menu's \"App settings, from a nightly backup\" opens them with the backup password)",
         day(&name)
     );
     Ok(None)
+}
+
+/// The copies in `folder` other than the one of snapshot `name`.
+fn previous(folder: &Path, name: &str) -> Result<Vec<std::path::PathBuf>> {
+    let mut copies = vec![];
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name() != name && entry.file_type()?.is_dir() {
+            copies.push(entry.path());
+        }
+    }
+    Ok(copies)
+}
+fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
+    for copy in copies {
+        fs::remove_dir_all(common::safe(copy)?)?;
+    }
+    Ok(())
 }
 
 pub(crate) const NO_KEY: &str = "the app settings were not copied to the USB drive: there is no backup password yet to protect them (they hold the apps' keys); run  sudo bash install.sh  to choose one";
@@ -574,6 +598,29 @@ mod tests {
         assert!(copied(&first, "snapshot-1700000000000000-1"));
         fs::write(&cert, good).unwrap();
         copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A drive with room for one copy only: the copy before is removed first, and the new
+    /// one takes its place. Without the old one's room too, it is not removed.
+    #[test]
+    fn a_full_drive_trades_the_old_app_settings_for_the_new_ones() {
+        let root = scratch("trade");
+        let (media, usb, work) = (root.join("hdd"), root.join("usb"), root.join("work"));
+        let keys = keys(&root);
+        nightly(&media, "snapshot-1700000000000000-1", "first");
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        nightly(&media, "snapshot-1700086400000000-2", "second");
+        let none = |_: &Path| -> Result<u128> { Ok(0) };
+        let said = copy_newest_with(&media, &usb, &keys, &work, &none).unwrap();
+        assert!(said.is_some_and(|said| said.contains("did not fit")));
+        assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700000000000000-1"]);
+        let spare = |_: &Path| -> Result<u128> { Ok(SPARE) };
+        assert_eq!(
+            copy_newest_with(&media, &usb, &keys, &work, &spare).unwrap(),
+            None
+        );
         assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
         let _ = fs::remove_dir_all(root);
     }
