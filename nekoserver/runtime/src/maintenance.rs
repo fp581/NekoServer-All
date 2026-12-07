@@ -4827,6 +4827,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 cut_in.as_deref(),
                 unwell.as_deref(),
                 false,
+                &journal["notes"],
             )?;
         if ours("update") {
             finish_report(
@@ -4835,7 +4836,16 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 cut_in.as_deref(),
                 unwell.as_deref(),
                 true,
+                &Value::Null,
             )?;
+        }
+        // A monthly check cut off after its commit passed: the month's system updates
+        // start now, while the night lasts, as they do at the end of a run.
+        if installed
+            && ours("audit")
+            && crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
+        {
+            crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
         }
         if cut_off {
             // Stopped by its time limit before the snapshot: checking every copy took
@@ -5840,7 +5850,8 @@ fn install_due(
 }
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
-/// installed (it stands), else a failure saying when it was cut off.
+/// installed (it stands), done in part when its journal kept `notes` (what the monthly
+/// check left out), else a failure saying when it was cut off.
 /// `unwell`: what an app that did not come back healthy said. `undoes`: whether the run
 /// could undo an update (an app's update can; the monthly check installs nothing).
 /// Whether it closed the run as a failure.
@@ -5850,6 +5861,7 @@ fn finish_report(
     cut_in: Option<&str>,
     unwell: Option<&str>,
     undoes: bool,
+    notes: &Value,
 ) -> Result<bool> {
     if !report.exists() {
         return Ok(false);
@@ -5879,7 +5891,11 @@ fn finish_report(
     let now = common::now();
     value["status"] = json!(if installed { "pass" } else { "fail" });
     value["finished_at"] = json!(now);
-    if installed {
+    if installed && notes.as_array().is_some_and(|n| !n.is_empty()) {
+        value["status"] = json!("partial");
+        value["missing"] = notes.clone();
+        value["last_partial"] = json!(now);
+    } else if installed {
         value["last_success"] = json!(now);
     } else {
         let (reason, undone) = failed_run(
@@ -9921,6 +9937,29 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
     }
+    /// A monthly check cut off after its commit keeps what it left out (its journal's
+    /// notes): done in part, not a clean pass.
+    #[test]
+    fn a_monthly_check_cut_off_after_its_commit_keeps_its_notes() {
+        let report = std::env::temp_dir().join(format!("neko-notes-{}.json", std::process::id()));
+        let notes = json!(["USB copy not checked: the drive would not mount"]);
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        assert!(!finish_report(&report, true, Some("committed"), None, false, &notes).unwrap());
+        let saved = load(&report).unwrap();
+        assert_eq!(
+            (saved["status"].as_str(), &saved["missing"]),
+            (Some("partial"), &notes)
+        );
+        assert!(saved["last_success"].is_null());
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        finish_report(&report, true, Some("committed"), None, false, &json!([])).unwrap();
+        assert_eq!(load(&report).unwrap()["status"], "pass");
+        fs::remove_file(&report).unwrap();
+        let source = include_str!("maintenance.rs");
+        let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
+        assert!(resume[..resume.find("return Ok(());").unwrap()]
+            .contains("start(crate::system_update::Kind::All, night(&cfg))"));
+    }
     /// The monthly check fails while its apps are started again, and one of them does
     /// not come back healthy: the report must not say "rolled_back" (the page would read
     /// "the update was undone, your apps work").
@@ -9944,27 +9983,57 @@ pub(crate) mod tests {
         for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
             // Closed as a failure once; a report no longer running is left as it is.
-            assert!(finish_report(&report, false, Some("updating"), unwell, true).unwrap());
-            assert!(!finish_report(&report, false, Some("updating"), unwell, true).unwrap());
+            assert!(
+                finish_report(&report, false, Some("updating"), unwell, true, &Value::Null)
+                    .unwrap()
+            );
+            assert!(
+                !finish_report(&report, false, Some("updating"), unwell, true, &Value::Null)
+                    .unwrap()
+            );
             // A way back that failed in the run and was finished at a later try.
             let broken = r#"{"status":"fail","reason":"immich: refused; then: not ready"}"#;
             fs::write(&report, broken).unwrap();
             // Without a journal nothing was put back now (an app left unwell in the run).
-            finish_report(&report, false, None, unwell, true).unwrap();
+            finish_report(&report, false, None, unwell, true, &Value::Null).unwrap();
             assert!(load(&report).unwrap()["rolled_back"].is_null());
             // Nor for the monthly check, which installs nothing.
-            finish_report(&report, false, Some("restoring"), unwell, false).unwrap();
+            finish_report(
+                &report,
+                false,
+                Some("restoring"),
+                unwell,
+                false,
+                &Value::Null,
+            )
+            .unwrap();
             assert!(load(&report).unwrap()["rolled_back"].is_null());
-            finish_report(&report, false, Some("restoring"), unwell, true).unwrap();
+            finish_report(
+                &report,
+                false,
+                Some("restoring"),
+                unwell,
+                true,
+                &Value::Null,
+            )
+            .unwrap();
             assert_eq!(
                 load(&report).unwrap()["rolled_back"] == true,
                 unwell.is_none()
             );
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
-            finish_report(&report, false, Some("updating"), unwell, false).unwrap();
+            finish_report(
+                &report,
+                false,
+                Some("updating"),
+                unwell,
+                false,
+                &Value::Null,
+            )
+            .unwrap();
             assert!(load(&report).unwrap()["rolled_back"].is_null());
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
-            finish_report(&report, false, Some("updating"), unwell, true).unwrap();
+            finish_report(&report, false, Some("updating"), unwell, true, &Value::Null).unwrap();
             let saved = load(&report).unwrap();
             assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
             assert_eq!(
