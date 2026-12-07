@@ -1660,10 +1660,15 @@ class MediaFoldersPageTests(unittest.TestCase):
 
     def test_the_page_looks_then_shows_each_kind_with_its_folders_and_where_downloads_go(self):
         (flow,) = page(('mediaFlow', {'result': media_result(message='Your films are connected.')}))
-        # A look is asked for (root does it), then its answer is read.
+        # The last result is read; it is a look's, so a new look is asked for (root does
+        # it), then its answer is read.
         self.assertEqual(
             flow['looked'],
-            [['/api/control/media-change', {'change': 'look'}], ['/api/control/media-state', {}]],
+            [
+                ['/api/control/media-state', {}],
+                ['/api/control/media-change', {'change': 'look'}],
+                ['/api/control/media-state', {}],
+            ],
         )
         shown = flow['page']
         for words in (
@@ -1747,6 +1752,17 @@ class MediaFoldersPageTests(unittest.TestCase):
         (flow,) = page(('mediaFlow', {'result': media_result(state='partial', next=[jellyfin])}))
         self.assertIn('Partly done', flow['page'])
         self.assertIn(jellyfin, flow['page'])
+
+    def test_a_change_that_failed_while_the_page_was_closed_is_shown_not_looked_over(self):
+        # A copy into the library failed overnight: opening the page shows how it ended,
+        # and sends no look that would write over it.
+        failed = media_result(
+            state='failed', message='The copy stopped.', next=['Free some room'], asked={'change': 'add'}
+        )
+        (flow,) = page(('mediaFlow', {'result': failed}))
+        self.assertEqual(flow['looked'], [['/api/control/media-state', {}]])
+        self.assertIn('Something went wrong', flow['page'])
+        self.assertIn('Free some room', flow['page'])
 
     def test_a_look_the_server_refuses_is_said_never_shown_as_no_media(self):
         # With the app SSD unplugged the look is refused: the page says the SSD is away,

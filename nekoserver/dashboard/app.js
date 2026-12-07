@@ -8926,6 +8926,16 @@ function mediaLook() {
   MEDIA.asked = true;
   void mediaChange({ change: 'look' });
 }
+/* The page opened: the last change's result is read first, and shown instead of a new
+ * look, which would write over it (a copy that failed overnight, say). Look again looks. */
+async function mediaOpen() {
+  MEDIA.asked = true;
+  const answer = await mediaState();
+  const change = object(object(answer.result).asked).change;
+  if (!answer.ok || answer.working || !change || change === 'look') {
+    mediaLook();
+  }
+}
 function mediaUnlock() {
   if (state.control?.access?.pin_set === false) {
     toast('Media folders need a PIN. Run setup again in a terminal on the server to choose one.');
@@ -9104,7 +9114,7 @@ function renderMedia() {
     return;
   }
   if (!MEDIA.asked) {
-    mediaLook();
+    void mediaOpen();
   }
   const kinds = mediaKinds();
   const nodes = mediaOutcomeNodes(MEDIA.answer);
