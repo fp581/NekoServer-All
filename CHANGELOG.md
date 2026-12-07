@@ -4,6 +4,45 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Bug hunt fixes, round 9
+
+#### Add apps and the dashboard
+- **An add cut off by a restart shows "stopped part-way"** with Try again, and its card says Not finished.
+- Steam on your TV is offered on Arch only when every package it needs is installed, and a PC without a desktop is told so before being asked for Steam.
+- A hung Docker is said to be "not answering", not stopped, and the alert counts only from this boot, so it does not come back right after a restart.
+- The outside heartbeat keeps ticking through a Drives move; the Family Nest page's jobs wait while a Drives job or an add is at work.
+
+#### Setup, logins and media
+- **Setup always says why it ended** when it cannot take its lock back after a question.
+- Connecting the apps waits only for the logins it signs in with; a login that waits for an administrator's login names it and says plainly what it waits for.
+- A dashboard answer about download sources installs no Jellyfin plugin; Prowlarr's sources leave streaming when Downloads are off; a failed Jellyfin sign-in names only the extras switched on.
+- Copying a folder in again copies only its new files, so renamed or deleted files do not come back.
+
+#### Download VPN
+- Try again is offered when Prowlarr's VPN proxy could not be changed; a VPN switch held up by setup names setup, not a backup; the VPN stays reported on when switching it off fails.
+
+#### Upgrades
+- **A step cut off before an upgrade is excused on the way back**, and a newer release's own failed step counts on a second try.
+- A refused upgrade puts the monthly-finishing services back on the old release; one message names every job that can hold an upgrade, a drive move or an add back.
+- The release copy kept on the SSD no longer offers the release that just failed.
+
+#### Backups
+- A Btrfs mirror is known by any of its disks, and the USB drive is checked from the mount table, when findmnt is slow.
+- Proton folders are backed up only from the Steam in use; the settings backup takes every source setup lists; the weekly USB copy removes the old app settings copy first when the drive has room only for one.
+
+#### Monthly check and system updates
+- **A night that left an app broken still installs the security updates**, and a late update time no longer keeps the system updates from installing.
+- A lock wait that gives up is reported, and the monthly check tries again the next night; a cut-off monthly check says what it was doing.
+- An app's card shows its unfinished update, not an older one; a night that installs nothing still says a restart is needed; the System tab's daily look runs without Docker or the media drive.
+
+#### Family Nest
+- **A restore is refused when the folder's drive has no room for it**, and setup offers the restore on a paired server whose backed-up folders are missing.
+- Setup's restore is marked running before its job starts, its old restore ends when pairing anew, and the page settles it by its lock; a folder holding only empty folders counts as empty.
+- Switching Family Nest off stops its jobs at work.
+
+#### Drives and recovery
+- The Drives page's setup runs count every failed step; an added drive that was away at setup says how it gets mounted.
+
 ## v2.0.0-rc.8
 
 Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.
