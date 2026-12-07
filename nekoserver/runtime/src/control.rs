@@ -1656,15 +1656,23 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         guarded_ssd(config, &cfg).and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({} night), with a snapshot first.", update_night(&cfg))})
+            let next = crate::collect::timer_of("nekoserver-updates").0["next_run_at"].as_f64();
+            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), with a snapshot first.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }
 }
-/// The day of the weekly update night, as people say it: setup's "update_day" (Mon to Sun,
-/// Wednesday when it is not set), which the update timer runs on.
-fn update_night(cfg: &Value) -> &'static str {
-    match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
+/// When the weekly update night next runs, as people say it: from its timer's next run
+/// (`next_run_at`), which is not tonight once the night's run is past and skips the 1st of
+/// the month; else the day setup's "update_day" names (Mon to Sun, Wednesday when it is
+/// not set).
+fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
+    use chrono::TimeZone;
+    if let Some(at) = next_run_at.and_then(|at| chrono::Local.timestamp_opt(at as i64, 0).single())
+    {
+        return at.format("%H:%M on %A %-d %B").to_string();
+    }
+    let day = match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
         "Mon" => "Monday",
         "Tue" => "Tuesday",
         "Thu" => "Thursday",
@@ -1672,7 +1680,8 @@ fn update_night(cfg: &Value) -> &'static str {
         "Sat" => "Saturday",
         "Sun" => "Sunday",
         _ => "Wednesday",
-    }
+    };
+    format!("{day} night")
 }
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
@@ -2516,20 +2525,19 @@ mod tests {
 
     #[test]
     fn install_at_the_next_update_night_names_the_day_it_is_set_to() {
-        assert_eq!(update_night(&json!({})), "Wednesday");
+        assert_eq!(update_night(&json!({}), None), "Wednesday night");
         assert_eq!(
-            update_night(&json!({"maintenance": {"update_day": "Sat"}})),
-            "Saturday"
+            update_night(&json!({"maintenance": {"update_day": "Sat"}}), None),
+            "Saturday night"
         );
-        assert_eq!(
-            update_night(&json!({"maintenance": {"update_day": "Mon"}})),
-            "Monday"
-        );
+        // The timer's next run says the date: next week's, once tonight's run is past.
+        let next = update_night(&json!({}), Some(1_797_422_400.0)); // 16 December 2026, noon UTC
+        assert!(next.contains(" on Wednesday 16 December"), "{next}");
         // The answer uses it, not a fixed day.
         let source = include_str!("control.rs");
         let answer = &source[source.find("fn update_now(").unwrap()..];
         let answer = &answer[..answer.find("\n}\n").unwrap()];
-        assert!(answer.contains("update_night(&cfg)"));
+        assert!(answer.contains("update_night(&cfg, next)"));
         assert!(!answer.contains(concat!("(Wednes", "day night)")));
     }
     #[test]

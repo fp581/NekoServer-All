@@ -1548,7 +1548,7 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     json!(tests)
 }
 /// The backup's timer as the dashboard shows it, and whether systemd could be asked.
-fn timer_of(unit: &str) -> (Value, bool) {
+pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
     let (code, s) = probe(
         &[
             "systemctl",
