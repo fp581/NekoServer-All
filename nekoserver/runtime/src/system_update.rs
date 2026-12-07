@@ -125,7 +125,7 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         );
     }
     if rolling && !snapshot {
-        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs or limine-snapper-sync). The Updates page lists them; install them yourself when you are there".into());
+        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs or limine-snapper-sync, or openSUSE's own). The Updates page lists them; install them yourself when you are there".into());
     }
     let run = match (family, kind) {
         ("debian", Kind::Security) if security.is_empty() => {
@@ -219,6 +219,7 @@ fn startable_snapshots() -> bool {
         "/etc/grub.d/41_snapshots-btrfs", // grub-btrfs (Arch, CachyOS)
         "/usr/bin/limine-snapper-sync",   // Limine
         "/usr/lib/snapper/plugins/grub",  // openSUSE's own (grub2-snapper-plugin)
+        "/usr/lib/snapper/plugins/10-sdbootutil.snapper", // openSUSE's systemd-boot, GRUB2-BLS
     ];
     snapper && boot_menu.iter().any(|p| Path::new(p).exists())
 }
@@ -443,9 +444,13 @@ pub fn run(a: &Args) -> Result<()> {
         };
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
-                println!("System updates: {}", known_skip(why, not_fetched)?);
+                let why = known_skip(why, not_fetched)?;
+                println!("System updates: {why}");
+                // A rolling Linux's monthly night with no snapshot to start from installs
+                // nothing, month after month: said, never a plain pass.
+                let left = (rolling && kind == Kind::All && !snapshot_ok).then(|| json!([why]));
                 return Ok(backup::Outcome {
-                    partial: restart_still(None, Some(family)),
+                    partial: restart_still(left, Some(family)),
                 });
             }
             Plan::Run(commands) => commands,
@@ -1017,6 +1022,11 @@ mod tests {
             plan("arch", true, Kind::Security, &[], true),
             Plan::Skip(_)
         ));
+        // openSUSE's systemd-boot and GRUB2-BLS list snapper's snapshots too (sdbootutil).
+        let source = include_str!("system_update.rs");
+        let check = &source[source.find("fn startable_snapshots(").unwrap()..];
+        assert!(check[..check.find("\n}\n").unwrap()]
+            .contains("\"/usr/lib/snapper/plugins/10-sdbootutil.snapper\","));
         match plan("arch", true, Kind::All, &[], false) {
             Plan::Skip(why) => assert!(why.contains("no snapshot of the system disk"), "{why}"),
             other => panic!("{other:?}"),
@@ -1413,9 +1423,13 @@ mod tests {
         let skip = &run[run.find("Plan::Skip(why) => {").unwrap()..];
         let skip = &skip[..skip.find("Plan::Run(").unwrap()];
         assert!(
-            skip.contains("partial: restart_still(None, Some(family)),"),
+            skip.contains("partial: restart_still(left, Some(family)),"),
             "{skip}"
         );
+        // A rolling Linux's monthly night with no snapshot is done in part, not a pass.
+        assert!(skip.contains(
+            "let left = (rolling && kind == Kind::All && !snapshot_ok).then(|| json!([why]));"
+        ));
         // Nor when the wait for the lock gave way, or too little night was left.
         assert!(run.contains("partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),"));
         assert!(
