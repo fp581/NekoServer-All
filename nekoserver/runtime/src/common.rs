@@ -1889,7 +1889,7 @@ pub(crate) fn mount_table_entry_in(table: &str, path: &Path, by_uuid: &Path) -> 
     let uuid = if is_nfs(&fstype) {
         nfs_identity(&source)
     } else {
-        uuid_link_of(&source, by_uuid).unwrap_or_default()
+        uuid_link_of(&source, by_uuid, Path::new("/sys/fs/btrfs")).unwrap_or_default()
     };
     // A mount of a folder within the filesystem (a Btrfs subvolume, a bind mount) is shown
     // by findmnt as SOURCE[/that/folder]; the drive check reads the subvolume from there,
@@ -1923,15 +1923,20 @@ pub(crate) fn mount_table_name(field: &str) -> String {
     out.push_str(rest);
     out
 }
-/// The name of the link in `by_uuid` that points at the device `source`, if any.
-fn uuid_link_of(source: &str, by_uuid: &Path) -> Option<String> {
+/// The name of the link in `by_uuid` that points at the device `source`, if any. A Btrfs
+/// filesystem on several disks has one link for all of them, which may point at another
+/// of its disks: the kernel's list of its disks (`btrfs`/UUID/devices) names `source` too.
+fn uuid_link_of(source: &str, by_uuid: &Path, btrfs: &Path) -> Option<String> {
     let device = std::fs::canonicalize(source).ok()?;
+    let name = device.file_name()?;
     std::fs::read_dir(by_uuid)
         .ok()?
         .flatten()
         .find_map(|entry| {
-            (std::fs::canonicalize(entry.path()).ok()? == device)
-                .then(|| entry.file_name().to_string_lossy().into_owned())
+            let uuid = entry.file_name();
+            (std::fs::canonicalize(entry.path()).ok()? == device
+                || btrfs.join(&uuid).join("devices").join(name).exists())
+            .then(|| uuid.to_string_lossy().into_owned())
         })
 }
 pub fn num(v: &Value, lo: f64, hi: f64) -> Value {
@@ -2474,6 +2479,30 @@ mod lock_tests {
         let _ = fs::remove_dir_all(&root);
         private(&root);
         root
+    }
+    #[test]
+    fn a_btrfs_mirror_is_known_by_any_of_its_disks() {
+        // udev links the filesystem's UUID to only one of its two disks; the kernel mounted
+        // it from the other one.
+        let root = scratch("btrfs-mirror");
+        let (sdb, sdc) = (root.join("sdb"), root.join("sdc"));
+        fs::write(&sdb, b"").unwrap();
+        fs::write(&sdc, b"").unwrap();
+        let by_uuid = root.join("by-uuid");
+        fs::create_dir_all(&by_uuid).unwrap();
+        std::os::unix::fs::symlink(&sdc, by_uuid.join("ab-cd")).unwrap();
+        let btrfs = root.join("btrfs");
+        let source = sdb.to_string_lossy();
+        assert_eq!(uuid_link_of(&source, &by_uuid, &btrfs), None);
+        let devices = btrfs.join("ab-cd/devices");
+        fs::create_dir_all(&devices).unwrap();
+        std::os::unix::fs::symlink(&sdb, devices.join("sdb")).unwrap();
+        std::os::unix::fs::symlink(&sdc, devices.join("sdc")).unwrap();
+        assert_eq!(
+            uuid_link_of(&source, &by_uuid, &btrfs).as_deref(),
+            Some("ab-cd")
+        );
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn the_mount_table_answers_like_findmnt_without_reading_the_drive() {
