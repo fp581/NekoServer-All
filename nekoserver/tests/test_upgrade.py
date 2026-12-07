@@ -904,6 +904,9 @@ class UpgradeTests(unittest.TestCase):
         new_step = (installer.STEP_FAILED, 'FAILED shows: the image could not be pulled', alerts[1])
         self.assertEqual(self.upgrade(run(new_step, alerts)), 1)
         self.assertFalse(self.journal.exists())
+        # The previous release failing that cut-off step again does not fail the way back.
+        self.assertEqual(self.upgrade(run(new_step, new_step)), 1)
+        self.assertFalse(self.journal.exists())
         # At a start, an open record leaves that step out of the unfinished ones too.
         self.state({'storage': 'success', 'notifications': 'failed'})
         upgrade.record(

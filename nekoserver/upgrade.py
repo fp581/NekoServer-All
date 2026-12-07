@@ -734,6 +734,7 @@ def upgrade_held(
         log=str(log_file),
         before=sorted(before),
         failing=failing,
+        unfinished=steps_unfinished(config),
         units=[unit.name for unit in installed_units()],
     )
     try:
@@ -826,7 +827,10 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing', ()))
+    # A step the previous release had not finished before the upgrade (failed, or cut off)
+    # failing again is not the way back's doing.
+    unfinished = saved.get('unfinished', saved.get('failing', ()))
+    problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:

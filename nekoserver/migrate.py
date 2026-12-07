@@ -695,14 +695,14 @@ def setup_again(config, settings, log_file, out=print, said=None):
     """This release's setup, without questions and without a system update, so every
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
     what it tells first (home_address.py says why it runs). RuntimeError with why when it
-    did not work. A step that failed before this run failing again is not the drive
-    change's doing, so it does not count."""
+    did not work. A step that failed or was cut off before this run failing again is not
+    the drive change's doing, so it does not count."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    failing = upgrade.steps_failed(config)
+    unfinished = upgrade.steps_unfinished(config)
     out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
-    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, failing)
+    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, unfinished)
     if problem:
         raise RuntimeError(problem.replace('its setup', 'setup', 1))
 

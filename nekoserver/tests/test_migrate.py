@@ -120,6 +120,39 @@ class DamagedRecordTests(unittest.TestCase):
         self.assertEqual(ran, [['mount', '--', '/mnt/nekoserver-media']])
 
 
+class SetupAgainTests(unittest.TestCase):
+    def test_a_step_cut_off_before_the_move_failing_again_does_not_fail_it(self):
+        """A step a power cut left "running" before the move failing in the move's setup
+        run is not the move's doing; a step that worked before failing is."""
+        import installer
+        import upgrade
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / 'installer/state').mkdir(parents=True)
+            (data / 'installer/state/state.json').write_text(json.dumps({'shows': {'status': 'running'}}))
+            log_file = data / 'setup.log'
+
+            def setup(step):
+                def run(project, settings, account, log):
+                    with open(log, 'a') as out:
+                        out.write(f'[t] FAILED {step}: the image could not be pulled\n[t] Finished: 1 failed\n')
+                    return installer.STEP_FAILED
+
+                return run
+
+            config = {'data_mount': str(data)}
+            with (
+                mock.patch.object(upgrade, 'mount_path', Path),
+                mock.patch.object(migrate, 'mount_path', Path),
+                mock.patch.object(upgrade, 'owner', lambda config: 'neko'),
+            ):
+                with mock.patch.object(upgrade, 'run_setup', setup('shows')):
+                    migrate.setup_again(config, data / 's.json', log_file, out=lambda line: None)
+                with mock.patch.object(upgrade, 'run_setup', setup('photos')), self.assertRaises(RuntimeError):
+                    migrate.setup_again(config, data / 's.json', log_file, out=lambda line: None)
+
+
 class TargetTests(unittest.TestCase):
     def test_a_drive_setup_would_refuse_is_never_offered(self):
         """An encrypted drive opened by hand (not in /etc/crypttab) or a loop device is never
