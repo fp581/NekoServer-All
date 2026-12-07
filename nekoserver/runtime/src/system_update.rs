@@ -307,6 +307,8 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
 /// The longest wait for another job's lock: long enough for the night's backups that
 /// queued behind the monthly check (and are let in first) to finish.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
+/// The least night left for the install to start.
+const NIGHT_LEFT: libc::time_t = 60 * 60;
 /// The longest wait for another refresh of the package lists to finish.
 pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The longest wait for another apt or dpkg install to finish (Debian only, so it shares
@@ -351,12 +353,13 @@ pub fn run(a: &Args) -> Result<()> {
         }
     };
     common::stage("");
-    // The night that started this may have ended while another job held the lock: recorded
-    // too, so the Backups page never keeps showing the last result.
-    if !crate::maintenance::night(&cfg) {
+    // The night that started this may have ended, or nearly, while another job held the
+    // lock: recorded too, so the Backups page never keeps showing the last result. An
+    // install begun at the very end would restart Docker and the apps in the morning.
+    if !crate::maintenance::night_in(&cfg, NIGHT_LEFT) {
         return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
             Ok(backup::Outcome {
-                partial: Some(json!([format!("Not installed: the night ended while another job was at work, so they wait for {next}")])),
+                partial: Some(json!([format!("Not installed: too little of the night was left after another job was at work, so they wait for {next}")])),
             })
         });
     }
@@ -1012,7 +1015,10 @@ mod tests {
         // a month away.
         assert!(body.contains("Kind::Security => \"the next update night\","));
         assert!(body.contains("Kind::All => \"next month's check\","));
-        let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
+        // The install starts only with an hour of the night left.
+        let first = body
+            .find("if !crate::maintenance::night_in(&cfg, NIGHT_LEFT)")
+            .unwrap();
         // A night that ended during the wait is recorded in the job's report too.
         assert!(body[first..first + 120].contains("return backup::execute_with("));
         let install = body.find("installing the system updates").unwrap();

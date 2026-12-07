@@ -241,7 +241,11 @@ fn size(root: &Path, paths: &[String]) -> Result<u64> {
     })
 }
 pub(crate) fn night(cfg: &Value) -> bool {
-    let stamp = unsafe { libc::time(std::ptr::null_mut()) };
+    night_in(cfg, 0)
+}
+/// Whether it is still night `ahead` seconds from now.
+pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
+    let stamp = unsafe { libc::time(std::ptr::null_mut()) } + ahead;
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return false;
