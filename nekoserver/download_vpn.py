@@ -283,6 +283,9 @@ def proxy_settings(current, on):
 PROWLARR_LATER = (
     'Prowlarr could not be changed now: once it answers, press Try again on the Downloads through a VPN card'
 )
+# Seconds Prowlarr is given to answer: setup and the weekly updates have often only just
+# started it again, and a Prowlarr still starting is no reason to say it was not changed.
+PROWLARR_WAIT = 180
 
 
 def prowlarr_proxy(config, on, log=print, opener=None):
@@ -299,7 +302,15 @@ def prowlarr_proxy(config, on, log=print, opener=None):
             else ''
         )
     try:
-        current = host_settings(key, opener=opener)
+        deadline = time.monotonic() + PROWLARR_WAIT
+        while True:
+            try:
+                current = host_settings(key, opener=opener)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(5)
         changed = proxy_settings(current, on)
         if changed is None:
             if on and current.get('proxyEnabled') and not ours(current):

@@ -424,12 +424,38 @@ class ProwlarrTests(unittest.TestCase):
         unreachable = mock.Mock(open=mock.Mock(side_effect=OSError('connection refused')))
         with tempfile.TemporaryDirectory() as folder:
             config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
-            with mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'):
+            with (
+                mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
+                mock.patch.object(download_vpn, 'PROWLARR_WAIT', 0),
+            ):
                 self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, unreachable), '')
                 download_vpn.folder(folder).mkdir(parents=True)
                 (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
                 said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
         self.assertIn('its searches fail', said)
+
+    def test_a_prowlarr_still_starting_is_waited_for_before_it_is_said_not_changed(self):
+        # The weekly updates have just started Prowlarr again and its proxy is already right:
+        # nothing is to change, so nothing is marked as waiting on the card.
+        answers = [OSError('connection refused'), json.dumps(self.CURRENT).encode()]
+
+        class Opener:
+            def open(self, request, timeout):
+                answer = answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return mock.MagicMock(**{'__enter__.return_value.read.return_value': answer})
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            download_vpn.folder(folder).mkdir(parents=True)
+            (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+            with (
+                mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
+                mock.patch.object(download_vpn.time, 'sleep') as slept,
+            ):
+                self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, Opener()), '')
+        slept.assert_called_once()
 
     def test_a_prowlarr_not_changed_is_marked_on_the_card_until_it_is(self):
         with tempfile.TemporaryDirectory() as folder:
