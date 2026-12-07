@@ -549,7 +549,9 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
         return not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
     if not points:
-        return not_restored(ctx, retry, 'the family nest has no backup of this home yet; nothing to restore')
+        mark_restore_offered(ctx)
+        ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
+        return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
     choices.append(('s', 'Skip the restore'))
     chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
@@ -579,8 +581,9 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
 
 
 def not_restored(ctx, retry, reason):
-    """The restore cannot start now, said. On a `retry` of setup's restore into the folders'
-    own places, setup stops as Ctrl+C stops it, before the apps start."""
+    """The nest did not answer, said, and the restore is offered again at the next setup run.
+    On a `retry` of setup's restore into the folders' own places, setup stops as Ctrl+C stops
+    it, before the apps start."""
     ctx.log(f'{TITLE}: {reason}.')
     if retry:
         ctx.log(
@@ -588,7 +591,11 @@ def not_restored(ctx, retry, reason):
             'again once the family nest answers.'
         )
         raise KeyboardInterrupt
-    ctx.log('This server is paired with the nest: the dashboard\'s Family Nest page restores from it later too.')
+    mark_restore_offered(ctx, False)
+    ctx.log(
+        'The apps start with empty folders now. Run  sudo bash install.sh  again once the family nest answers: '
+        'it offers the restore into the folders\' own places again.'
+    )
 
 
 def wait_for_running_restore(ctx):
