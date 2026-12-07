@@ -197,17 +197,19 @@ pub fn resume_command(a: &Args) -> Result<()> {
     common::first_error(apps, cloud)?;
     backup::mark_interrupted(&report)
 }
-/// Picture caches the apps fill again by themselves (Jellyfin's resized pictures and the
-/// posters and actor photos it downloads, the covers Sonarr, Radarr and Lidarr download).
-/// A big library has hundreds of thousands of files there, so they are left out of the
-/// snapshot and listed as skipped.
-const REBUILT: [&str; 5] = [
+/// Picture caches the apps fill again by themselves (Jellyfin's resized pictures, the
+/// covers Sonarr, Radarr and Lidarr download). A big library has hundreds of thousands
+/// of files there, so they are left out of the snapshot and listed as skipped.
+const REBUILT: [&str; 4] = [
     "appdata/jellyfin/cache",
-    "appdata/jellyfin/data/metadata",
     "appdata/sonarr/MediaCover",
     "appdata/radarr/MediaCover",
     "appdata/lidarr/MediaCover",
 ];
+/// Jellyfin's posters and actor photos, and the pictures chosen with "Edit images",
+/// which cannot be downloaded again: left out only when the snapshot would otherwise
+/// hold more than `MOST_FILES`.
+const JELLYFIN_PICTURES: &str = "appdata/jellyfin/data/metadata";
 /// Most files and folders one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_FILES: usize = if cfg!(test) { 100 } else { 200000 };
@@ -221,6 +223,7 @@ fn entries(
     device: u64,
     out: &mut Vec<Value>,
     skipped: &mut Vec<Value>,
+    without_pictures: bool,
 ) -> Result<()> {
     // Past the limit the walk stops at once; `listing` then names the folders that hold
     // the most.
@@ -238,6 +241,8 @@ fn entries(
         Some("symlink")
     } else if REBUILT.contains(&name) {
         Some("cache the app rebuilds")
+    } else if without_pictures && name == JELLYFIN_PICTURES {
+        Some("too many files: Refresh metadata downloads these pictures again, but the ones chosen with Edit images are not in this backup")
     } else if m.dev() != device {
         Some("nested filesystem")
     } else if !m.is_dir() && !m.is_file() {
@@ -268,6 +273,7 @@ fn entries(
                 device,
                 out,
                 skipped,
+                without_pictures,
             )?;
         }
     }
@@ -317,7 +323,8 @@ impl Devices {
         self.apps.get(service).copied().unwrap_or(self.data)
     }
 }
-/// Everything the snapshot copies, listed in a fixed order.
+/// Everything the snapshot copies, listed in a fixed order. Jellyfin's pictures are left
+/// out only when the listing with them holds too many files.
 fn listing(
     data: &Path,
     names: &[String],
@@ -325,49 +332,55 @@ fn listing(
     files: &mut Vec<Value>,
     skipped: &mut Vec<Value>,
 ) -> Result<()> {
-    for service in names {
-        // An app installed on another drive whose folder is not on that drive (the drive
-        // is away, so the empty folder of the app drive shows): said by name, and nothing
-        // is backed up. An empty copy published as tonight's would push a good one out.
-        let settings = data.join("appdata").join(service);
-        if devices.apps.contains_key(service)
-            && !fs::metadata(&settings).is_ok_and(|m| m.dev() == devices.settings(service))
-        {
-            return Err(Error::new(&format!(
-                "{service} is installed on another drive, and its settings folder ({}) is not on that drive now: the drive is away or not mounted. Nothing was backed up; connect the drive and the backup runs again tomorrow night",
-                settings.display()
-            )));
+    for without_pictures in [false, true] {
+        files.clear();
+        skipped.clear();
+        for service in names {
+            // An app installed on another drive whose folder is not on that drive (the drive
+            // is away, so the empty folder of the app drive shows): said by name, and nothing
+            // is backed up. An empty copy published as tonight's would push a good one out.
+            let settings = data.join("appdata").join(service);
+            if devices.apps.contains_key(service)
+                && !fs::metadata(&settings).is_ok_and(|m| m.dev() == devices.settings(service))
+            {
+                return Err(Error::new(&format!(
+                    "{service} is installed on another drive, and its settings folder ({}) is not on that drive now: the drive is away or not mounted. Nothing was backed up; connect the drive and the backup runs again tomorrow night",
+                    settings.display()
+                )));
+            }
+            for (folder, device) in [
+                ("appdata", devices.settings(service)),
+                ("compose", devices.data),
+            ] {
+                named(
+                    service,
+                    entries(
+                        data,
+                        &PathBuf::from(folder).join(service),
+                        device,
+                        files,
+                        skipped,
+                        without_pictures,
+                    ),
+                )?;
+            }
         }
-        for (folder, device) in [
-            ("appdata", devices.settings(service)),
-            ("compose", devices.data),
-        ] {
-            named(
-                service,
-                entries(
-                    data,
-                    &PathBuf::from(folder).join(service),
-                    device,
-                    files,
-                    skipped,
-                ),
+        let device = devices.data;
+        if data.join("installer/releases").is_dir() {
+            entries(
+                data,
+                Path::new("installer/releases"),
+                device,
+                files,
+                skipped,
+                without_pictures,
             )?;
         }
+        if files.len() <= MOST_FILES {
+            return Ok(());
+        }
     }
-    let device = devices.data;
-    if data.join("installer/releases").is_dir() {
-        entries(
-            data,
-            Path::new("installer/releases"),
-            device,
-            files,
-            skipped,
-        )?;
-    }
-    if files.len() > MOST_FILES {
-        return Err(too_many(data, files));
-    }
-    Ok(())
+    Err(too_many(data, files))
 }
 /// The error for a listing past `MOST_FILES`. The count is shared by all apps, so it
 /// names the two app folders that hold the most, not the one read when the limit passed.
@@ -1139,6 +1152,7 @@ mod tests {
             device,
             &mut out,
             &mut skipped,
+            false,
         )
         .unwrap();
         let mode = |name: &str| {
@@ -1193,7 +1207,8 @@ mod tests {
             Path::new("appdata/jellyfin"),
             other_app_drive.settings("jellyfin"),
             &mut files,
-            &mut skipped
+            &mut skipped,
+            false,
         )
         .is_ok());
         assert!(entries(
@@ -1201,7 +1216,8 @@ mod tests {
             Path::new("appdata/sonarr"),
             other_app_drive.settings("sonarr"),
             &mut files,
-            &mut skipped
+            &mut skipped,
+            false,
         )
         .is_err());
         // The drive is away: nothing is listed, and the reason names the app.
@@ -1324,6 +1340,7 @@ mod tests {
             device,
             &mut files,
             &mut skipped,
+            false,
         )
         .unwrap();
         let names: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
@@ -1379,31 +1396,35 @@ mod tests {
         fs::remove_dir_all(data).unwrap();
     }
     #[test]
-    fn jellyfin_downloaded_pictures_are_left_out() {
+    fn jellyfin_pictures_are_left_out_only_when_there_are_too_many() {
         let root = scratch("jellyfin");
         let app = root.join("appdata/jellyfin");
-        dir(&app.join("data/metadata/People/A"));
+        dir(&app.join("data/metadata/library/A"));
+        dir(&root.join("compose/jellyfin"));
         fs::write(app.join("data/jellyfin.db"), b"db").unwrap();
-        fs::write(app.join("data/metadata/People/A/folder.jpg"), b"jpg").unwrap();
-        let device = fs::metadata(&root).unwrap().dev();
+        fs::write(app.join("data/metadata/library/A/poster.jpg"), b"jpg").unwrap();
+        let names = vec!["jellyfin".to_string()];
+        let devices = Devices::plain(fs::metadata(&root).unwrap().dev());
         let (mut files, mut skipped) = (vec![], vec![]);
-        entries(
-            &root,
-            Path::new("appdata/jellyfin"),
-            device,
-            &mut files,
-            &mut skipped,
-        )
-        .unwrap();
-        assert!(files
-            .iter()
-            .any(|f| f["path"] == "appdata/jellyfin/data/jellyfin.db"));
-        assert_eq!(
-            skipped,
-            vec![
-                json!({"path":"appdata/jellyfin/data/metadata","reason":"cache the app rebuilds"})
-            ]
-        );
+        let listed = |files: &[Value], path: &str| files.iter().any(|f| f["path"] == path);
+        let poster = "appdata/jellyfin/data/metadata/library/A/poster.jpg";
+        // A picture chosen with "Edit images" cannot be downloaded again: it is kept.
+        listing(&root, &names, &devices, &mut files, &mut skipped).unwrap();
+        assert!(listed(&files, poster));
+        assert_eq!(skipped, Vec::<Value>::new());
+        // Too many to keep: the pictures are left out, said so, and the rest is backed up.
+        for n in 0..MOST_FILES {
+            fs::write(app.join("data/metadata/library/A").join(n.to_string()), b"").unwrap();
+        }
+        listing(&root, &names, &devices, &mut files, &mut skipped).unwrap();
+        assert!(listed(&files, "appdata/jellyfin/data/jellyfin.db"));
+        assert!(!listed(&files, poster));
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0]["path"], JELLYFIN_PICTURES);
+        assert!(skipped[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Edit images"));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1419,7 +1440,8 @@ mod tests {
             Path::new("appdata/sonarr"),
             device,
             &mut files,
-            &mut skipped
+            &mut skipped,
+            false,
         )
         .is_err());
         fs::remove_dir_all(root).unwrap();

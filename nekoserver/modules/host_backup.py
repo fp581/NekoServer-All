@@ -135,10 +135,14 @@ def owned_home(user):
 
 
 def steam_paths(home):
-    """Native Arch Steam. Root symlinks are resolved only here, within this home."""
-    steam = home / '.local/share/Steam'
-    if not steam.exists() and (home / '.steam/steam').exists():
-        steam = home / '.steam/steam'
+    """Native Steam, or Flatpak Steam in its own folder. Root symlinks are resolved only
+    here, within this home."""
+    roots = [
+        home / '.local/share/Steam',
+        home / '.steam/steam',
+        home / '.var/app/com.valvesoftware.Steam/.local/share/Steam',
+    ]
+    steam = next((root for root in roots if root.exists()), roots[0])
     if steam.exists():
         steam = steam.resolve(strict=True)
         if home not in steam.parents:
