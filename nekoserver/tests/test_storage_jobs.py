@@ -382,6 +382,19 @@ class DriveTests(Jobs):
                 self.assertEqual(last_result(self.root)['state'], state)
                 self.assertIsNone(saved_journal(self.root))
 
+    def test_a_drive_added_before_a_cut_is_not_called_finished_while_it_is_away(self):
+        job = storage_jobs.Job(
+            self.request('use', how='take_over', disk=self.asked()),
+            self.config,
+            self.settings,
+            self.root / 'state',
+            self.root / 'run',
+        )
+        job.journal('mount', True, drive='d4', change=[['storage', 'd4', {'uuid': 'u4', 'added': True}]])
+        with mock.patch.object(storage_jobs.os.path, 'ismount', return_value=False):
+            self.assertEqual(storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'), 0)
+        self.assertIn('Extra drive d4 was set up, but it is not connected now', last_result(self.root)['message'])
+
     def test_an_extra_drive_with_nothing_on_it_is_given_up(self):
         fstab = self.root / 'fstab'
         line = f'UUID=d3-uuid {self.root}/drives/d3 ext4 defaults,nofail 0 2\n'

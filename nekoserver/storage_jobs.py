@@ -1328,11 +1328,14 @@ def use(job):
     if not os.path.ismount(extra_mount_root() / name):
         # Unplugged while setup ran: never say "ready to use" for a disk that is no longer
         # there.
-        return (
-            f'{place_words(name)} was set up, but it is not connected now. Plug it in again and it is '
-            'used; if you no longer have it, press Stop using this drive.'
-        )
+        return NOT_CONNECTED.format(drive=place_words(name))
     return f'{place_words(name)} is ready to use: {row["model"] or "the disk"}, {size_words(row["size_bytes"])}.'
+
+
+NOT_CONNECTED = (
+    '{drive} was set up, but it is not connected now. Plug it in again and it is used; '
+    'if you no longer have it, press Stop using this drive.'
+)
 
 
 def add_drive(job, name, uuid, fstype):
@@ -2865,6 +2868,9 @@ def finish_held(job, saved):
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
+    drive = (saved.get('undo') or {}).get('drive') if job.action == 'use' else None
+    if drive and not os.path.ismount(extra_mount_root() / drive):
+        words = f'{words} {NOT_CONNECTED.format(drive=place_words(drive))}'
     looked_again(job)
     job.result('resumed', words, power_cut=power_cut)
     job.done()
