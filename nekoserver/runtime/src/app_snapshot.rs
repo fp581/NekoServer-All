@@ -197,11 +197,13 @@ pub fn resume_command(a: &Args) -> Result<()> {
     common::first_error(apps, cloud)?;
     backup::mark_interrupted(&report)
 }
-/// Picture caches the apps fill again by themselves (Jellyfin's resized pictures, the
-/// covers Sonarr, Radarr and Lidarr download). A big library has hundreds of thousands
-/// of files there, so they are left out of the snapshot and listed as skipped.
-const REBUILT: [&str; 4] = [
+/// Picture caches the apps fill again by themselves (Jellyfin's resized pictures and the
+/// posters and actor photos it downloads, the covers Sonarr, Radarr and Lidarr download).
+/// A big library has hundreds of thousands of files there, so they are left out of the
+/// snapshot and listed as skipped.
+const REBUILT: [&str; 5] = [
     "appdata/jellyfin/cache",
+    "appdata/jellyfin/data/metadata",
     "appdata/sonarr/MediaCover",
     "appdata/radarr/MediaCover",
     "appdata/lidarr/MediaCover",
@@ -1318,6 +1320,34 @@ mod tests {
             ]
         );
         drop(socket);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn jellyfin_downloaded_pictures_are_left_out() {
+        let root = scratch("jellyfin");
+        let app = root.join("appdata/jellyfin");
+        dir(&app.join("data/metadata/People/A"));
+        fs::write(app.join("data/jellyfin.db"), b"db").unwrap();
+        fs::write(app.join("data/metadata/People/A/folder.jpg"), b"jpg").unwrap();
+        let device = fs::metadata(&root).unwrap().dev();
+        let (mut files, mut skipped) = (vec![], vec![]);
+        entries(
+            &root,
+            Path::new("appdata/jellyfin"),
+            device,
+            &mut files,
+            &mut skipped,
+        )
+        .unwrap();
+        assert!(files
+            .iter()
+            .any(|f| f["path"] == "appdata/jellyfin/data/jellyfin.db"));
+        assert_eq!(
+            skipped,
+            vec![
+                json!({"path":"appdata/jellyfin/data/metadata","reason":"cache the app rebuilds"})
+            ]
+        );
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
