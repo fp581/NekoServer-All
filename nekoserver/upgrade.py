@@ -820,7 +820,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing') or ())
+    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing', ()))
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
@@ -941,7 +941,7 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     if (
         not by_hand
         and saved.get('phase') != 'verifying'
-        and set(steps_unfinished(config)) - set(saved.get('failing') or ())
+        and set(steps_unfinished(config)) - set(saved.get('failing', ()))
     ):
         # At a start, the release running this may be the failed one itself: the way back
         # cut off (a power cut) before the older setup rewrote the resume service. A step
