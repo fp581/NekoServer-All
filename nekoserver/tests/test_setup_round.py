@@ -164,6 +164,21 @@ class DownloadTests(unittest.TestCase):
         self.assertLess(script.index('trap show_stop_note EXIT'), script.index('python3 "$ROOT/host.py" bootstrap'))
         self.assertLess(script.index('trap - EXIT'), script.index('exec python3 "$ROOT/installer.py"'))
 
+    def test_an_upgrade_or_add_from_the_dashboard_opens_no_window(self):
+        function = re.search(
+            r'^show_stop_note\(\) \{.*?^\}$', (ROOT / 'install.sh').read_text(), re.MULTILINE | re.DOTALL
+        )[0]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'setup_gui.py').write_text('import pathlib, sys; pathlib.Path(sys.argv[2] + ".shown").touch()\n')
+            note = Path(d) / 'note'
+            for keep, shown in (('', True), ('1', False)):
+                note.write_text('Could not reach x.\n')
+                Path(str(note) + '.shown').unlink(missing_ok=True)
+                env = {**os.environ, 'ROOT': d, 'stop_note': str(note), 'NEKOSERVER_KEEP_SYSTEM': keep}
+                subprocess.run(['bash', '-c', function + '\ntrap show_stop_note EXIT; exit 1'], env=env, check=False)
+                self.assertEqual(Path(str(note) + '.shown').exists(), shown, keep)
+                self.assertFalse(note.exists())
+
 
 class StoppedWindowTests(unittest.TestCase):
     """When setup stops before the wizard, the window still opens to say why."""
