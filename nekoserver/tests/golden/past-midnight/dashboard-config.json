@@ -226,7 +226,7 @@
         "choice": {
           "label": "Start Steam in Big Picture when this PC starts",
           "hint": "Big Picture is Steam's full-screen view, made for a TV and a controller.",
-          "default": true
+          "default": false
         },
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/TV-SETUP.md"
       },

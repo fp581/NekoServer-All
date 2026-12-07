@@ -688,8 +688,15 @@ const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
 const STORAGE_ISSUE = /^(mount|space|smart|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
- * daily check, a NekoServer upgrade): their guide is about updates, not backups. */
-const UPDATE_JOBS = new Set(['job:maintenance', 'job:updates', 'job:update_check', 'job:upgrade']);
+ * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
+ * not backups. */
+const UPDATE_JOBS = new Set([
+  'job:maintenance',
+  'job:updates',
+  'job:update_check',
+  'job:upgrade',
+  'job:system_updates'
+]);
 /* Which guide explains an alert, by its id. A step of setup that did not finish, a
  * shared folder that does not answer and Tailscale have guides of their own: the general
  * one (missing drives, stopped apps) did not help with those. */
@@ -732,11 +739,12 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade']);
+const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade', 'system_updates']);
 function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
    * weekly update night (each app is stopped while its new version goes in) and a
-   * NekoServer upgrade (its setup restarts the apps). While one
+   * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
+   * package restarts every app). While one
    * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
@@ -1278,9 +1286,9 @@ function jobName(job) {
   return text(job?.name, text(job?.id, 'A backup'));
 }
 /* The jobs in the readings that are not backups: their finishing is no copy to celebrate. */
-const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade']);
+const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade', 'system_updates']);
 /* Those of them that make no copy at all (the monthly run makes its snapshot). */
-const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade']);
+const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates']);
 /* A backup whose last good copy moved on since the page last looked, or that has its first
  * one; never on the page's first look (opening the page does not celebrate an old copy),
  * never twice for the same copy. */
@@ -3056,7 +3064,7 @@ const NEST = {
   invite: null, // {slot, text}: a new slot's invite, shown once
   kit: null, // the Recovery Kit as text, once "Show" was pressed
   keys: null, // the USB keys plugged in, once looked for
-  restorePick: '', // the restore point chosen
+  restorePick: {}, // nest: the restore point chosen there
   previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
   // Until when (ms) the page keeps looking after a button that starts a job. The job
   // writes "uploading" a moment after it starts, so a single look right after the press
@@ -3534,7 +3542,8 @@ function nestRestoreCard(c) {
     option.value = p.id;
     pick.append(option);
   }
-  pick.value = NEST.restorePick || points[0].id;
+  // One chosen before stays chosen while that nest still lists it.
+  pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
   const chosen = () => points.find(p => p.id === pick.value) || points[0];
   const target = inputOf('text', restoreTarget(chosen()));
   const only = el('div', 'checks');
@@ -3551,7 +3560,7 @@ function nestRestoreCard(c) {
   };
   drawFolders();
   pick.addEventListener('change', () => {
-    NEST.restorePick = pick.value;
+    NEST.restorePick[text(c.id)] = pick.value;
     target.value = restoreTarget(chosen());
     drawFolders();
   });
@@ -4500,8 +4509,7 @@ function libraryPicker(m) {
     NEST.found[id] = answer;
     renderNest();
   };
-  const mark = (items, on) =>
-    void libraryAsk('nest-library-mark', { member: id, items, mark: on }, () => void look(NEST.filters[id]));
+  const mark = (items, on) => void libraryMark(id, items, on, () => void look(NEST.filters[id]));
   const box = el('details');
   box.open = Boolean(NEST.found[id]);
   box.append(
@@ -4521,6 +4529,17 @@ function libraryPicker(m) {
     box.append(...libraryPickerResults(items, found, picked, mark));
   }
   return box;
+}
+/* Titles marked for a family member, or unmarked, twenty a request: each title takes
+   Jellyfin three calls, and each request must fit the web server's body limit and its
+   15-second wait. It stops at the first refusal; `after` follows the last one. */
+async function libraryMark(member, items, on, after) {
+  for (let at = 0; at < items.length; at += 20) {
+    const body = { member, items: items.slice(at, at + 20), mark: on };
+    if (!(await libraryAsk('nest-library-mark', body, at + 20 >= items.length ? after : null))) {
+      return;
+    }
+  }
 }
 /* The titles found for the picker: how many, a button for all of them each way, and a
    tick for each one. */
@@ -4721,10 +4740,13 @@ function renderNest() {
   }
   // Not while someone types on the page: during an upload the state changes every few
   // seconds, and every redraw wiped the Folders box, the restore folder and the kit's
-  // passphrase. The page is drawn again once the box is left.
+  // passphrase. The page is drawn again once the box is left and the pointer let go: a
+  // press on Save leaves the box at mouse-down and clicks at mouse-up, and a redraw in
+  // between would replace the button and lose the press.
   const typing = nestTypingIn();
   if (typing) {
-    typing.addEventListener('blur', () => setTimeout(renderNest, 0), { once: true });
+    const later = () => document.addEventListener('pointerup', () => setTimeout(renderNest, 0), { once: true });
+    typing.addEventListener('blur', later, { once: true });
     return;
   }
   NEST.drawn = drawn;
@@ -8907,6 +8929,16 @@ function mediaLook() {
   MEDIA.asked = true;
   void mediaChange({ change: 'look' });
 }
+/* The page opened: the last change's result is read first, and shown instead of a new
+ * look, which would write over it (a copy that failed overnight, say). Look again looks. */
+async function mediaOpen() {
+  MEDIA.asked = true;
+  const answer = await mediaState();
+  const change = object(object(answer.result).asked).change;
+  if (!answer.ok || !change || change === 'look') {
+    mediaLook();
+  }
+}
 function mediaUnlock() {
   if (state.control?.access?.pin_set === false) {
     toast('Media folders need a PIN. Run setup again in a terminal on the server to choose one.');
@@ -9085,7 +9117,7 @@ function renderMedia() {
     return;
   }
   if (!MEDIA.asked) {
-    mediaLook();
+    void mediaOpen();
   }
   const kinds = mediaKinds();
   const nodes = mediaOutcomeNodes(MEDIA.answer);

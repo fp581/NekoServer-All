@@ -151,14 +151,15 @@ pub(crate) fn app_name(app: &str) -> &'static str {
     APPS.iter().find(|a| a.0 == app).map_or("The app", |a| a.1)
 }
 
-/// An interrupted backup, snapshot or update that still has to be finished: until it
-/// is, it may start or stop these same apps.
+/// A backup, snapshot or update at work, or cut off and still to be finished: until it is
+/// over, it may start or stop these same apps. Each job writes its journal as it runs, so
+/// the words never call it interrupted.
 pub fn unfinished_job(journals: &[&Path]) -> Option<&'static str> {
     const WHAT: [&str; 7] = [
-        "An interrupted monthly update",
-        "An interrupted app backup",
-        "An interrupted host backup",
-        "An interrupted Immich snapshot",
+        "An app update (the update night, Update now or the monthly check)",
+        "An app backup",
+        "A host backup",
+        "An Immich snapshot",
         "A NekoServer upgrade",
         "A move to a new drive",
         "A change on the Drives page",
@@ -214,7 +215,7 @@ impl Restart<'_> {
         let name = app_name(app);
         let key = format!("app:{app}");
         if let Some(job) = unfinished_job(&journals()) {
-            return refuse("E47", &format!("{job} is still waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own (or at the next restart of the computer); try again after that."));
+            return refuse("E47", &format!("{job} is at work or waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own; try again after that."));
         }
         let lock = match shared_lock(self.config) {
             Ok(path) => path,
@@ -807,14 +808,11 @@ mod tests {
         fs::write(&files[6], "{}").unwrap();
         assert_eq!(unfinished_job(&paths), Some("A change on the Drives page"));
         fs::write(&files[3], "{}").unwrap();
-        assert_eq!(
-            unfinished_job(&paths),
-            Some("An interrupted Immich snapshot")
-        );
+        assert_eq!(unfinished_job(&paths), Some("An Immich snapshot"));
         fs::write(&files[0], "{}").unwrap();
         assert_eq!(
             unfinished_job(&paths),
-            Some("An interrupted monthly update")
+            Some("An app update (the update night, Update now or the monthly check)")
         );
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.

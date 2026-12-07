@@ -1010,7 +1010,7 @@ pub fn repair(
 }
 
 /// Why a backup cannot be started now, or None: setup is running, an upgrade or a drive
-/// move is under way, an interrupted job waits to be finished, or another NekoServer job
+/// move is under way, a job is at work or waits to be finished, or another NekoServer job
 /// is running (each job holds its own lock while it runs).
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
@@ -1020,7 +1020,7 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
         return Some("A NekoServer upgrade or a move to a new drive is under way".into());
     }
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return Some(format!("{job} is still waiting to be finished"));
+        return Some(format!("{job} is at work or waiting to be finished"));
     }
     collect::JOBS
         .iter()

@@ -65,6 +65,14 @@ class CatalogueTests(unittest.TestCase):
         self.assertTrue(listed['media_music']['on'])
         self.assertFalse(listed['music_downloads']['on'])
         self.assertEqual(listed['media_movies']['choice']['label'], 'Also find and download new ones')
+        # A part on already starts from its saved tick (a Try again keeps downloads off);
+        # one not on yet from the first page's default.
+        self.assertFalse(listed['media_music']['choice']['default'])
+        self.assertTrue(listed['media_movies']['choice']['default'])
+        for big_picture in (True, False):
+            config['tv'] = {'wanted': True, 'big_picture': big_picture}
+            tv_tick = {i['id']: i for i in add_apps.catalogue(config)['items']}['tv']['choice']
+            self.assertEqual(tv_tick['default'], big_picture)
         self.assertIn('Big Picture', listed['tv']['choice']['label'])
         self.assertIsNone(listed['nextcloud']['choice'])
         self.assertEqual(listed['tv']['not_here'], 'No desktop on this PC')
@@ -254,6 +262,16 @@ class StepsTests(unittest.TestCase):
         phone = {**done, 'gateway_tailnet': {'status': 'needs_setup', 'reason': 'phone'}}
         self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, phone)[0], 'pass')
         self.assertEqual(add_apps.outcome('nextcloud', plan, phone, config, True, done)[0], 'needs_you')
+        # Logins left for Seerr before the add, as now, are not its doing; one for it is.
+        seerr = {**done, 'accounts': {'status': 'needs_setup', 'reason': 'Account setup pending for: seerr'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, seerr, config, True, seerr)[0], 'pass')
+        more = {**done, 'accounts': {'status': 'needs_setup', 'reason': 'Account setup pending for: nextcloud'}}
+        self.assertEqual(add_apps.outcome('nextcloud', plan, more, config, True, seerr)[0], 'needs_you')
+        # No USB drive chosen for the weekly photo copy: left for later, not waiting for you.
+        (Path(folder) / 'compose/immich').mkdir()
+        (Path(folder) / 'compose/immich/compose.yaml').write_text('services: {}\n')
+        no_drive = {**done, 'photo_backup': {'status': 'needs_setup', 'reason': 'No drive yet', 'later': True}}
+        self.assertEqual(add_apps.outcome('media_photos', plan, no_drive, config, True, done)[0], 'pass')
         # Setup never got to the steps: what it said instead.
         status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
         self.assertEqual(status, 'fail')
@@ -388,6 +406,22 @@ class AddRunTests(unittest.TestCase):
         self.assertIn(add_apps.BUSY_OPERATION, row['said'][0])
         # With no add at work (a drive move holds the lock), the refusal is the page's report.
         self.assertEqual(self.report()['status'], 'refused')
+
+    def test_a_refused_try_again_keeps_the_failed_add_behind_it(self):
+        # The failed add's card keeps its Try again (collect.rs reads "earlier"), through a
+        # second refusal too; an add that ended well is no card state to keep.
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        failed = {'item': 'nextcloud', 'status': 'fail', 'said': ['Home addresses: it failed']}
+        report.write_text(json.dumps(failed))
+        with mock.patch.object(add_apps, 'busy', return_value='A backup or an app update is running'):
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+            self.assertEqual((self.report()['status'], self.report()['earlier']), ('refused', failed))
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+            self.assertEqual(self.report()['earlier'], failed)
+            report.write_text(json.dumps({'item': 'nextcloud', 'status': 'pass'}))
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+            self.assertIsNone(self.report()['earlier'])
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

@@ -332,6 +332,11 @@ impl Gate {
     /// what is left of their 12 hours: read from `file`, where each new one is written.
     pub fn kept_in(mut self, file: PathBuf) -> Self {
         let found = common::json(&file, 200_000);
+        // The wrong PINs and lockouts too: otherwise every restart of this service (each
+        // setup run, upgrade or Drives job) would give every device fresh tries and the
+        // shared 50 again. A lockout lasts until the time it was written to end, never a
+        // whole lockout again from each restart. A PIN chosen again in setup is the
+        // owner's own reset, so it starts with none of these.
         let same_pin = found["pin"] == json!(self.pin_fingerprint());
         if same_pin && found["format"] == "neko-unlocks-v1" {
             let now = seconds_now();
@@ -342,13 +347,6 @@ impl Gate {
                     self.carried.insert(key.clone(), at);
                 }
             }
-        }
-        // The wrong PINs and lockouts too, whatever the PIN: otherwise every restart of
-        // this service (each setup run, upgrade or Drives job) would give every device
-        // fresh tries and the shared 50 again. A lockout lasts until the time it was
-        // written to end, never a whole lockout again from each restart.
-        if found["format"] == "neko-unlocks-v1" {
-            let now = seconds_now();
             for (source, row) in found["strikes"]
                 .as_object()
                 .into_iter()
@@ -1284,8 +1282,9 @@ fn restore_tool() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 9] = [
+/// The app controls that start, stop, update or move an app (or Docker with it). The
+/// update check and joining the beta start the check, whose unit starts Docker.
+const CHANGES_APPS: [&str; 11] = [
     "app_restart",
     "app_add",
     "app_update_now",
@@ -1295,6 +1294,8 @@ const CHANGES_APPS: [&str; 9] = [
     "app_recommended_sources",
     "app_streaming_key",
     "app_download_vpn",
+    "app_update_check",
+    "app_release_channel",
 ];
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
@@ -1330,10 +1331,11 @@ fn held_words(adding: bool) -> &'static str {
 }
 
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
-/// stands for (a backup run has its own check, assist::job_blocked; an update check looks).
+/// stands for (a backup run has its own check, assist::job_blocked).
 fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
     let op = match kind {
         "restart_app" => "app_restart",
+        "update_check" => "app_update_check",
         "update_app" => "app_update_run",
         _ => return None,
     };
@@ -1616,6 +1618,9 @@ fn run_repair(
                     &format!("Not now: {why}. Try again once it has finished."),
                 );
             }
+            if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
+                return refused;
+            }
             match common::probe(&["systemctl", "start", "--no-block", unit], 30) {
                 (0, _) => {
                     json!({"ok": true, "job": job, "message": "Started. This page and the Backups page show how it ends."})
@@ -1817,16 +1822,18 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
             "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
     }
-    // The release check needs every drive (drive_missing): with one unplugged it would
-    // never start, so the answer says the newest beta comes with a later daily check. A
-    // check already at work looked on the old channel as it began, and starting it again
-    // only joins it, so the answer says to look again once it has finished.
-    let drives = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none();
+    // The release check needs every drive (drive_missing) and no unfinished job (its unit
+    // starts Docker): otherwise the answer says the newest beta comes with a later daily
+    // check. A check already at work looked on the old channel as it began, and starting
+    // it again only joins it, so the answer says to look again once it has finished.
+    let can_start = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none()
+        && apps::unfinished_job(&apps::journals()).is_none();
     let unit = "nekoserver-update-check.service";
     // The check is a oneshot: while it works, systemd calls it "activating".
     let running = crate::assist::unit_active(unit);
-    let checking =
-        drives && !running && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    let checking = can_start
+        && !running
+        && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
@@ -1851,7 +1858,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     let mut journals = apps::journals();
     journals[0] = Path::new("");
     if let Some(job) = apps::unfinished_job(&journals) {
-        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
@@ -1902,7 +1909,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
         return refuse("E47", "A NekoServer upgrade is at work; add it once the upgrade has finished. Nothing was changed.");
     }
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
@@ -1915,12 +1922,12 @@ fn start_add(config: &Path, request: &Value) -> Value {
 }
 /// The drive a background job needs that is not connected, as the page names it, if any.
 /// The services the dashboard's buttons start (an upgrade, Update now, Check for updates,
-/// the recommended download sources, the TMDB key, the download VPN) need the SSD and the
-/// HDD mounted (RequiresMountsFor): with one unplugged, systemd never starts the service
-/// while `systemctl start --no-block` still succeeds, and the page would say "started"
-/// and then nothing, so the button is refused first (joining the beta keeps the choice
-/// and leaves the release check to a later daily one). A folder a NAS shares, or a folder
-/// of the system disk, has no disk to look for.
+/// the recommended download sources, the TMDB key, the download VPN, Neko's backup run)
+/// need the SSD and the HDD mounted (RequiresMountsFor): with one unplugged, systemd never
+/// starts the service while `systemctl start --no-block` still succeeds, and the page
+/// would say "started" and then nothing, so the button is refused first (joining the beta
+/// keeps the choice and leaves the release check to a later daily one). A folder a NAS
+/// shares, or a folder of the system disk, has no disk to look for.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
         .into_iter()
@@ -1969,7 +1976,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
     update_job_answer(op, app, started)
@@ -2527,6 +2534,7 @@ mod tests {
             "fn start_streaming_key(",
             "fn download_vpn(",
             "fn choose_channel(",
+            "\"run_job\" => {",
         ] {
             let start = &source[source.find(button).unwrap()..];
             let asked = start.find("drive_missing(").unwrap();
@@ -2974,24 +2982,21 @@ mod tests {
         for op in [
             "app_storage_state",
             "app_storage_look",
-            "app_update_check",
             "app_media_state",
             "desktop_close",
         ] {
             assert!(apps_held(op, &lock).is_none(), "{op}");
         }
-        // Ask Neko: an approved restart or update is refused too; asking and checking a
-        // repair only look, and a backup run has job_blocked of its own.
-        for kind in ["restart_app", "update_app"] {
+        // Ask Neko: an approved restart, update or update check is refused too; asking
+        // and checking a repair only look, and a backup run has job_blocked of its own.
+        for kind in ["restart_app", "update_app", "update_check"] {
             assert_eq!(
                 repair_held(kind, &lock).expect(kind)["error"],
                 "E47",
                 "{kind}"
             );
         }
-        for kind in ["update_check", "run_job"] {
-            assert!(repair_held(kind, &lock).is_none(), "{kind}");
-        }
+        assert!(repair_held("run_job", &lock).is_none());
         for op in ["app_ask", "app_assist_check"] {
             assert!(apps_held(op, &lock).is_none(), "{op}");
         }
@@ -3991,6 +3996,10 @@ mod tests {
         fs::write(&file, record.to_string()).unwrap();
         let mut later = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
         assert_eq!(later.unlock("4321", &phone)["ok"], true);
+        // A new PIN chosen in setup starts with no lockouts and the shared tries full.
+        let mut fresh = Gate::new(Some(quick_pin("9876"))).kept_in(file.clone());
+        assert_eq!(fresh.shared.left, SHARED_TRIES);
+        assert_eq!(fresh.unlock("9876", &phone)["ok"], true);
         fs::remove_dir_all(&folder).unwrap();
     }
     /// A job of the Drives page starts this service again (it runs setup); the page must

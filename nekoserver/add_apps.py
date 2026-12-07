@@ -108,19 +108,24 @@ def switched_on(config, extra):
     return explanations.extra_state(config, extra, server=True) is True
 
 
-def choice_of(extra):
+def choice_of(extra, now, config):
     """The tick shown before Add, as {label, hint, default}, or None: for Movies and shows
-    and for Music, their "Also find and download new ones"; for Steam, Big Picture."""
+    and for Music, their "Also find and download new ones"; for Steam, Big Picture. For a
+    part switched on already (`now`), the default is its saved tick, so a Try again never
+    switches on what the person turned off."""
     which = CHOICES.get(extra['id'])
+    on = now[extra['id']]
     if which == 'downloads':
         finding = explanations.FINDING_SWITCH[extra['key']]
-        return {'label': finding['title'], 'hint': finding['explanation'], 'default': finding['on_default']}
+        default = now[finding['id']] if on else finding['on_default']
+        return {'label': finding['title'], 'hint': finding['explanation'], 'default': default}
     if which == 'big_picture':
         import questions
 
         asked = questions.Q['tv_big_picture']
         # The terminal's default: Enter alone means yes.
-        return {'label': asked['title'].rstrip('?'), 'hint': asked['hint'], 'default': True}
+        default = config.get('tv', {}).get('big_picture') is True if on else True
+        return {'label': asked['title'].rstrip('?'), 'hint': asked['hint'], 'default': default}
     return None
 
 
@@ -157,7 +162,7 @@ def catalogue(config, not_here=None):
                 'why': extra.get('dashboard_why'),
                 'needs': None if offered else needs_said(extra),
                 'not_here': (not_here or {}).get(extra['id']),
-                'choice': choice_of(extra),
+                'choice': choice_of(extra, now, config),
                 'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
             }
         )
@@ -308,16 +313,15 @@ def write_report(config, row):
     upgrade.keep_report(report_path(config), row)
 
 
-def add_at_work(config):
-    """The add's report is that of an add still at work (another request's, holding the
-    lock): a refused request never replaces it."""
+def last_report(config):
+    """The add's report as it is now ({} when there is none)."""
     import json
 
     try:
         report = json.loads(safe_path(report_path(config)).read_text())
     except (OSError, ValueError, RuntimeError):
-        return False
-    return isinstance(report, dict) and report.get('status') == 'running'
+        return {}
+    return report if isinstance(report, dict) else {}
 
 
 def busy(config):
@@ -368,7 +372,9 @@ def outcome(item, plan, states, config, ran, before=None):
     (each said with its reason, and the way the dashboard or Tailscale gives it); "fail":
     one failed, or setup never got to the steps (`ran` is then what it said instead of
     True). A connecting step that waited `before` the add as it waits now (the phone's
-    setup, say) is not the add's doing and is left out."""
+    setup, say), logins left for the same other apps before it, and a step left for later
+    (a USB drive for the photo copy, as setup's own finishing screen says) are not the
+    add's doing and are left out."""
     from wizard import title
 
     name = explanations.EXTRA_BY_ID[item]['title']
@@ -382,11 +388,14 @@ def outcome(item, plan, states, config, ran, before=None):
     for step in own_steps(item, plan):
         record = states.get(step, {})
         status = record.get('status')
-        # A step this PC can't have is no failure (Photos without a backup drive), except
-        # the item's own main step: Steam on your TV not available here was not added.
-        if status == 'success' or (status == 'unavailable' and step != main):
+        # A step this PC can't have, or one left for later, is no failure (Photos without a
+        # backup drive), except the item's own main step: Steam on your TV not available
+        # here was not added.
+        if status == 'success' or (step != main and (status == 'unavailable' or record.get('later') is True)):
             continue
-        if step in joining and status == before.get(step, {}).get('status'):
+        earlier = before.get(step, {})
+        same_logins = step == 'accounts' and record.get('reason') == earlier.get('reason')
+        if (step in joining or same_logins) and status == earlier.get('status'):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]
         lines.append(f'{title(step)}: {reason}')
@@ -484,10 +493,15 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         row.update(
             status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
         )
-        if held is None and add_at_work(config):
+        earlier = last_report(config)
+        if held is None and earlier.get('status') == 'running':
             # The page shows the add at work from its report: the refusal is said here only.
             out(f'{extra["title"]} was not added: {row["said"][0]}')
         else:
+            # An add that did not end well (or was cut off) stays its card's state behind the
+            # refusal, with its Try again (collect.rs last_add).
+            unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
+            row['earlier'] = earlier if unwell else earlier.get('earlier')
             write_report(config, row)
         return row
     with held:
