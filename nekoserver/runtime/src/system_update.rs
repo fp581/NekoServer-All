@@ -323,6 +323,18 @@ const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
 
+/// Whether the update time chosen (maintenance "time") leaves an hour of the night. An
+/// update time late in the night (setup allows one up to its end) never does: such a
+/// night only needs to last. It is the time chosen that counts, not when the job starts,
+/// so a long night's work never lets an install begin at the very end.
+fn hour_left(cfg: &Value) -> bool {
+    let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
+    let end = cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6);
+    time.split_once(':')
+        .and_then(|(h, m)| Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
+        .is_some_and(|at| at + NIGHT_LEFT as i64 <= end * 3600)
+}
+
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
@@ -342,9 +354,6 @@ pub fn run(a: &Args) -> Result<()> {
         Kind::Security => "the next update night",
         Kind::All => "next month's check",
     };
-    // An update time late in the night (setup allows one up to its end) never leaves an
-    // hour: such a night only needs to last.
-    let hour_left = crate::maintenance::night_in(&cfg, NIGHT_LEFT);
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         Ok(lock) => lock,
         // Recorded, so the Backups page never keeps showing the last result for a night
@@ -384,7 +393,7 @@ pub fn run(a: &Args) -> Result<()> {
         // the lock: recorded, so the Backups page never keeps showing the last result. An
         // install begun at the very end would restart Docker and the apps in the morning.
         let late = !crate::maintenance::night(&cfg)
-            || (hour_left && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));
+            || (hour_left(&cfg) && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));
         if late && !skips {
             return Ok(backup::Outcome {
                 partial: restart_still(Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])), Some(family)),
@@ -1040,13 +1049,14 @@ mod tests {
         assert!(body.contains("Kind::All => \"next month's check\","));
         // The install starts only with an hour of the night left, or with the night still
         // on when the update time itself leaves less than an hour.
-        assert!(
-            body.find("let hour_left = crate::maintenance::night_in(&cfg, NIGHT_LEFT);")
-                .unwrap()
-                < lock
-        );
+        // Counted from the update time chosen, not from when the job starts.
+        let at = |time: &str| hour_left(&json!({"maintenance": {"time": time}}));
+        assert!(at("02:30") && at("05:00") && !at("05:01") && !at("05:30"));
+        assert!(!hour_left(
+            &json!({"maintenance": {"time": "04:30", "night_end_hour": 5}})
+        ));
         let first = body
-            .find("let late = !crate::maintenance::night(&cfg)\n            || (hour_left && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));")
+            .find("let late = !crate::maintenance::night(&cfg)\n            || (hour_left(&cfg) && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));")
             .unwrap();
         // A night that ended during the wait is recorded in the job's report too, unless
         // it installs nothing anyway (a rolling Linux's security night).
