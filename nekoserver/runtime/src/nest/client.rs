@@ -542,6 +542,12 @@ impl<'a> Backup<'a> {
             }
             std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
         }
+        // A new invite pasted during the wait is the nest the next try goes to, with its
+        // own tries.
+        if let Some(invite) = paired_now(self.place).filter(|now| *now != self.invite) {
+            self.invite = invite;
+            self.status["attempt"] = json!(0);
+        }
         Ok(true)
     }
 
@@ -1170,6 +1176,41 @@ mod tests {
         }
         assert_eq!(status["state"], "failed");
         assert_eq!(status["error_kind"], "gave_up");
+    }
+
+    #[test]
+    fn a_backup_waiting_to_try_again_takes_a_new_invite() {
+        let (root, place, invite) = paired_place("new-invite");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let mut backup = Backup::new(
+            &place,
+            invite.clone(),
+            json!({}),
+            json!({"attempt": 3}),
+            lock,
+        );
+        let new = Invite {
+            user: "nest-new111".into(),
+            ..invite
+        };
+        common::atomic_json(&place.pairing_file(), &new.to_value()).unwrap();
+        // "Back up now" ends the wait at once.
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        let lost = Ended {
+            kind: Kind::Network,
+            snapshot: String::new(),
+            reason: "connection lost".into(),
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        };
+        assert!(backup.try_again(&lost).unwrap());
+        assert_eq!(
+            (backup.invite, backup.status["attempt"].clone()),
+            (new, json!(0))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
