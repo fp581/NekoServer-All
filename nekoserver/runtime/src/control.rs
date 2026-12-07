@@ -332,6 +332,11 @@ impl Gate {
     /// what is left of their 12 hours: read from `file`, where each new one is written.
     pub fn kept_in(mut self, file: PathBuf) -> Self {
         let found = common::json(&file, 200_000);
+        // The wrong PINs and lockouts too: otherwise every restart of this service (each
+        // setup run, upgrade or Drives job) would give every device fresh tries and the
+        // shared 50 again. A lockout lasts until the time it was written to end, never a
+        // whole lockout again from each restart. A PIN chosen again in setup is the
+        // owner's own reset, so it starts with none of these.
         let same_pin = found["pin"] == json!(self.pin_fingerprint());
         if same_pin && found["format"] == "neko-unlocks-v1" {
             let now = seconds_now();
@@ -342,13 +347,6 @@ impl Gate {
                     self.carried.insert(key.clone(), at);
                 }
             }
-        }
-        // The wrong PINs and lockouts too, whatever the PIN: otherwise every restart of
-        // this service (each setup run, upgrade or Drives job) would give every device
-        // fresh tries and the shared 50 again. A lockout lasts until the time it was
-        // written to end, never a whole lockout again from each restart.
-        if found["format"] == "neko-unlocks-v1" {
-            let now = seconds_now();
             for (source, row) in found["strikes"]
                 .as_object()
                 .into_iter()
@@ -3991,6 +3989,10 @@ mod tests {
         fs::write(&file, record.to_string()).unwrap();
         let mut later = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
         assert_eq!(later.unlock("4321", &phone)["ok"], true);
+        // A new PIN chosen in setup starts with no lockouts and the shared tries full.
+        let mut fresh = Gate::new(Some(quick_pin("9876"))).kept_in(file.clone());
+        assert_eq!(fresh.shared.left, SHARED_TRIES);
+        assert_eq!(fresh.unlock("9876", &phone)["ok"], true);
         fs::remove_dir_all(&folder).unwrap();
     }
     /// A job of the Drives page starts this service again (it runs setup); the page must
