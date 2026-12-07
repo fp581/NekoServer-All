@@ -606,6 +606,28 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue((files / download_vpn.KINDS['wireguard']).exists())
 
+    def test_a_file_of_the_other_kind_given_while_one_is_set_up_is_set_up_next(self):
+        files = download_vpn.folder(self.folder)
+        download_vpn.choose(self.folder, True)
+        newer = files / download_vpn.KINDS['openvpn']
+        asked = []
+
+        def redeploy(step, app, vpn):
+            asked.append(vpn)
+            if len(asked) == 1:
+                time.sleep(0.01)
+                newer.write_text('client\n')  # given on the dashboard meanwhile
+
+        with (
+            mock.patch.object(media, 'redeploy', side_effect=redeploy),
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''),
+        ):
+            download_vpn.apply(self.config, lambda line: None)
+        self.assertEqual(asked, ['wireguard', 'openvpn'])
+        self.assertTrue(newer.exists())
+        self.assertFalse((files / download_vpn.KINDS['wireguard']).exists())
+
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
         from recovery_tools import BUSY
 
