@@ -368,6 +368,18 @@ class StepTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'media.services must be a list of known services'):
             media._run(wrong)
 
+    def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
+        ctx = SimpleNamespace(config={}, plan=['accounts', 'media'])
+        apps = ['jellyfin', 'qbittorrent', 'seerr', 'navidrome', 'navidrome_listener']
+        with (
+            mock.patch.object(account_store, 'enabled', return_value=True),
+            mock.patch.object(account_store, 'selected', return_value=apps),
+            mock.patch.object(account_store, 'get', side_effect=lambda c, app, verified: app != 'seerr') as get,
+        ):
+            self.assertFalse(onboarding.logins_not_verified(ctx))  # Seerr's password changed in Seerr
+            get.side_effect = lambda c, app, verified: app != 'qbittorrent'
+            self.assertTrue(onboarding.logins_not_verified(ctx))
+
     def test_music_alone_asks_nothing_about_jellyfin(self):
         """A music-only setup asks for no playback test in Jellyfin."""
         config = settings(**only('music'), music_downloads=False)  # Navidrome alone
