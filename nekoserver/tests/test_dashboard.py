@@ -910,6 +910,15 @@ class HostBackupUserTests(unittest.TestCase):
             self.assertIn(flatpak / 'config', paths)
             self.assertIn(home / '.local/share/Steam/config', paths)
 
+    def test_steam_moved_to_another_disk_with_a_link_is_backed_up_there(self):
+        from modules import host_backup
+
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as games:
+            home = Path(d).resolve()
+            (home / '.local/share').mkdir(parents=True)
+            (home / '.local/share/Steam').symlink_to(games)
+            self.assertEqual(host_backup.steam_paths(home)[0], Path(games).resolve() / 'config')
+
 
 class RemoteAccessLaterTests(unittest.TestCase):
     def test_remote_access_set_up_later_reaches_the_web_service(self):

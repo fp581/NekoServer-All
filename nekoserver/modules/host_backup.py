@@ -136,8 +136,9 @@ def owned_home(user):
 
 def steam_paths(home):
     """Every Steam folder in this home, native and Flatpak alike: a person who switched
-    keeps the old one beside the new, and only one of them holds the current saves. Root
-    symlinks are resolved only here, within this home."""
+    keeps the old one beside the new, and only one of them holds the current saves. A
+    folder may be a link to another disk; links are resolved only here, and where they
+    lead must belong to the home's owner."""
     roots = [
         home / '.local/share/Steam',
         home / '.steam/steam',
@@ -145,8 +146,11 @@ def steam_paths(home):
     ]
     found = dict.fromkeys(root.resolve(strict=True) for root in roots if root.exists())
     for steam in found:
-        if home not in steam.parents:
-            raise RuntimeError('Steam root outside selected home; configure explicit extra paths')
+        if steam.stat().st_uid != home.stat().st_uid:
+            raise RuntimeError(
+                f'Steam folder {steam} does not belong to the desktop user; '
+                'set "steam" to false in "host_backup" in my-config.json'
+            )
     return [steam / name for steam in found or [roots[0]] for name in ('config', 'userdata', 'steamapps/compatdata')]
 
 
