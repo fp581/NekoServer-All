@@ -938,7 +938,7 @@ def refresh(cfg, log, target=None):
     _port, interval, smart = options(cfg)
     import add_apps
 
-    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons())
+    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons(cfg))
     try:
         current = json.loads(target.read_text())
     except (OSError, ValueError):
@@ -1292,7 +1292,7 @@ def run(ctx):
     write_files(folders, payloads, definitions)
     import add_apps
 
-    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons()))
+    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons(cfg)))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
     make_control_folders(data, cards, nest)
     start_services(definitions, code, True, ctx.log, fans=control)

@@ -300,6 +300,19 @@ fn allowed(port: u16, public: Option<&str>) -> (Vec<String>, Vec<String>) {
 
 /// How long the web server waits for the control service's answer.
 pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
+/// The wait for the family library and a Tailscale sign-in on the Family Nest page: they
+/// ask Jellyfin, Navidrome, Seerr or Tailscale one call after another (nest/library.rs
+/// lets a change take 120 s and waits up to 60 s for the one before it). A shorter wait
+/// would say the control service is not running while the change goes on, and the new
+/// member's one-time password would be lost.
+pub(crate) const NEST_WAIT: Duration = Duration::from_secs(190);
+fn wait_for(op: &str) -> Duration {
+    if op.starts_with("nest_library") || op == "nest_machine_sign_in" {
+        NEST_WAIT
+    } else {
+        CONTROL_WAIT
+    }
+}
 /// Largest request body accepted (fan curves and colours are small).
 const MAX_BODY: usize = 4096;
 /// The one request that carries a file: a VPN file given on the Downloads through a VPN
@@ -323,7 +336,7 @@ fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'s
     // Longer than the control service may take itself: a lighting change waits for the
     // lighting lock (up to about 6 s while OpenRGB does not answer) and then up to 3 s
     // more; a shorter wait would say "unavailable" though the change was saved.
-    let _ = stream.set_read_timeout(Some(CONTROL_WAIT));
+    let _ = stream.set_read_timeout(Some(wait_for(request["op"].as_str().unwrap_or(""))));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     writeln!(stream, "{request}").map_err(|_| "E21")?;
     let mut line = String::new();
@@ -2217,6 +2230,22 @@ mod tests {
             let field = &field[..field.find('"').unwrap()];
             assert!(ADD_FIELDS.contains(&field), "{field}");
         }
+    }
+
+    #[test]
+    fn the_family_library_and_its_sign_ins_are_waited_for_longer() {
+        // Adding a family member asks three apps in turn and may wait for the change before
+        // it: cut off at 15 s, its one-time password would never be shown.
+        for op in [
+            "nest_library_add",
+            "nest_library_mark",
+            "nest_library_sign_in",
+            "nest_machine_sign_in",
+        ] {
+            assert_eq!(wait_for(op), NEST_WAIT, "{op}");
+        }
+        assert_eq!(wait_for("fan"), CONTROL_WAIT);
+        assert!(NEST_WAIT > Duration::from_secs(60 + 120));
     }
 
     #[test]

@@ -175,15 +175,16 @@ REMOVE = (
 )
 
 
-def not_here_reasons(tv_reason=None):
+def not_here_reasons(config, tv_reason=None):
     """{id: why it can't be on this PC} for the parts that depend on the PC: Steam on your
     TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way)."""
-    reason = tv_reason() if tv_reason else tv_not_here()
+    reason = tv_reason() if tv_reason else tv_not_here(config)
     return {'tv': reason} if reason else {}
 
 
-def tv_not_here():
-    """Why Steam on your TV can't be set up on this PC, or None."""
+def tv_not_here(config):
+    """Why Steam on your TV can't be set up on this PC, or None. A Flatpak Steam counts as
+    Steam: the TV step uses it."""
     import host
     from modules import tv
 
@@ -195,7 +196,12 @@ def tv_not_here():
     if reason:
         return reason
     if family.name == 'arch' and not tv.find_program('steam'):
-        return 'Steam is not installed yet. ' + host.ARCH_NEW_PACKAGES
+        try:
+            flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
+        except (OSError, RuntimeError):
+            flatpak = None
+        if not flatpak:
+            return 'Steam is not installed yet. ' + host.ARCH_NEW_PACKAGES
     return None if tv.has_desktop() else tv.NO_DESKTOP
 
 
@@ -529,12 +535,22 @@ def added(item, choice, files, config, row, out, setup):
     settings, also = files
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
+    row['steps'] = own_steps(item, plan)
+    # The item's steps as they were before its add, kept in the report: a Try again after
+    # this item's add did not end well compares with the first add's "before", because a
+    # problem that add left is not one that was there before it.
+    earlier = last_report(config)
+    earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
+    if earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running'):
+        row['before'] = earlier.get('before') or {}
+    else:
+        records = upgrade.step_records(config)
+        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in row['steps'] if s in records}
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
-    before = upgrade.step_records(config)
     stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
@@ -545,7 +561,7 @@ def added(item, choice, files, config, row, out, setup):
         stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
-    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, before)
+    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, row['before'])
     row.update(status=status, said=stopped + said, links=links)
 
 

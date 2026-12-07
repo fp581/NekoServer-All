@@ -744,16 +744,21 @@ function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
    * weekly update night (each app is stopped while its new version goes in) and a
    * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
-   * package restarts every app). While one
-   * runs, an app's alert says this may be expected. */
-  const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
+   * package restarts every app). A drive move, an add (its setup restarts apps) and a
+   * Media folders change pause them too. While one runs, an app's alert says this may be
+   * expected. */
+  const busy =
+    s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
+    object(s.storage_job).working === true ||
+    s.add_apps?.job?.status === 'running' ||
+    object(MEDIA.answer).working === true;
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
     const note =
       id.startsWith('app:') && busy
-        ? ' A backup, an app update or an upgrade is running, so this may be expected.'
+        ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
         : '';
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
@@ -3196,8 +3201,9 @@ function askFor(c, op, body = {}, after = null) {
 async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
-  // Each nest this home backs up to has its own: Back up now on a second nest still goes.
-  const key = op + ' ' + text(body.nest);
+  // Each nest this home backs up to has its own, and each family member: Back up now on
+  // a second nest, or Save for a second member, still goes.
+  const key = op + ' ' + text(body.nest ?? body.member);
   if (NEST.asking.has(key)) {
     return false;
   }
@@ -3895,15 +3901,27 @@ function nestLastBackup(h, slot) {
 }
 function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
+  const away = usage.mounted === false;
   const card = el('article', 'card');
   card.append(
     cardHeading(
       text(slot.name, slot.id),
-      badge(usage.nearly_full ? 'warning' : 'pass', usage.nearly_full ? 'Nearly full' : 'In use')
+      badge(
+        away || usage.nearly_full ? 'warning' : 'pass',
+        away ? 'Not mounted' : usage.nearly_full ? 'Nearly full' : 'In use'
+      )
     )
   );
-  if (usage.mounted === false) {
-    card.append(el('p', 'reason', 'This slot is not mounted. Restart the server, or check the media drive.'));
+  if (away) {
+    card.append(
+      el(
+        'p',
+        'reason',
+        'This slot is not mounted, so no backup from ' +
+          text(slot.name, 'the family member') +
+          ' can arrive. Restart the server, or check the media drive.'
+      )
+    );
   }
   card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
   card.append(...nestLastBackup(h, slot));
@@ -4533,15 +4551,15 @@ function libraryPicker(m) {
   }
   return box;
 }
-/* Titles marked for a family member, or unmarked, twenty a request: each title takes
-   Jellyfin three calls, and each request must fit the web server's body limit and its
-   15-second wait. It stops at the first refusal; `after` follows the last one. */
+/* Titles marked for a family member, or unmarked, twenty a request (each request must
+   fit the web server's body limit). Each request sends the rest once it is answered, also
+   when it is sent again after the PIN; `after` follows the last one. A refusal stops it,
+   and `after` then reads the picker again, so its ticks show what was changed. */
 async function libraryMark(member, items, on, after) {
-  for (let at = 0; at < items.length; at += 20) {
-    const body = { member, items: items.slice(at, at + 20), mark: on };
-    if (!(await libraryAsk('nest-library-mark', body, at + 20 >= items.length ? after : null))) {
-      return;
-    }
+  const rest = items.slice(20);
+  const next = () => (rest.length ? libraryMark(member, rest, on, after) : after());
+  if (!(await libraryAsk('nest-library-mark', { member, items: items.slice(0, 20), mark: on }, next))) {
+    after();
   }
 }
 /* The titles found for the picker: how many, a button for all of them each way, and a
@@ -5095,7 +5113,9 @@ function tokenHeader() {
 }
 async function postControl(op, body = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000); // longer than the server waits for the control service (15 s)
+  // Longer than the server waits for the control service (serve.rs CONTROL_WAIT, NEST_WAIT).
+  const wait = op.startsWith('nest-library') || op === 'nest-machine-sign-in' ? 200000 : 20000;
+  const timer = setTimeout(() => controller.abort(), wait);
   try {
     const response = await fetch('/api/control/' + op, {
       method: 'POST',
@@ -8932,16 +8952,6 @@ function mediaLook() {
   MEDIA.asked = true;
   void mediaChange({ change: 'look' });
 }
-/* The page opened: the last change's result is read first, and shown instead of a new
- * look, which would write over it (a copy that failed overnight, say). Look again looks. */
-async function mediaOpen() {
-  MEDIA.asked = true;
-  const answer = await mediaState();
-  const change = object(object(answer.result).asked).change;
-  if (!answer.ok || !change || change === 'look') {
-    mediaLook();
-  }
-}
 function mediaUnlock() {
   if (state.control?.access?.pin_set === false) {
     toast('Media folders need a PIN. Run setup again in a terminal on the server to choose one.');
@@ -9037,9 +9047,14 @@ function mediaKindCard(kind) {
   return card;
 }
 function mediaOutcomeNodes(answer) {
+  // A look that went well says nothing more than the folders below it, except how the
+  // change before it ended when that was not well (a copy that failed overnight).
+  const result = object(object(answer).result);
+  const look = object(result.asked).change === 'look' && mediaOutcome(answer)?.[0] === 'pass';
+  if (look) {
+    answer = { result: result.last_change };
+  }
   const said = mediaOutcome(answer);
-  // A look that went well says nothing more than the folders below it.
-  const look = object(object(object(answer).result).asked).change === 'look';
   if (!said || (look && said[0] === 'pass')) {
     return [];
   }
@@ -9120,7 +9135,7 @@ function renderMedia() {
     return;
   }
   if (!MEDIA.asked) {
-    void mediaOpen();
+    mediaLook();
   }
   const kinds = mediaKinds();
   const nodes = mediaOutcomeNodes(MEDIA.answer);

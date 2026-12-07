@@ -117,6 +117,15 @@ class LastBackupTests(unittest.TestCase):
         [lines] = page(('nestLast', {'host': {}, 'slot': {'usage': {'mounted': False}, 'created': 1}}))
         self.assertEqual(lines, [])
 
+    def test_a_slot_not_mounted_is_never_shown_in_use(self):
+        # Backups to it fail while it is not mounted: its badge says so, not a green In use.
+        [card] = page(
+            ('nestSlot', {'host': {}, 'slot': {'id': 's1', 'name': 'Amy', 'usage': {'mounted': False}, 'created': 1}})
+        )
+        self.assertIn('Not mounted', card)
+        self.assertNotIn('In use', card)
+        self.assertIn('no backup from Amy can arrive', card)
+
 
 class GuideNamesTests(unittest.TestCase):
     """The guides call the two sides by their role (the nest, the family member), never by

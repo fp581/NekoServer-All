@@ -90,8 +90,8 @@ class CatalogueTests(unittest.TestCase):
         listed = {i['id']: i for i in settings['add_apps']['items']}
         self.assertEqual(listed['tv']['not_here'], 'No desktop')
         self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
-        self.assertEqual(add_apps.not_here_reasons(lambda: None), {})
-        self.assertEqual(add_apps.not_here_reasons(lambda: 'No desktop'), {'tv': 'No desktop'})
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
 
     def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
@@ -102,11 +102,16 @@ class CatalogueTests(unittest.TestCase):
         with (
             mock.patch.object(host, 'current', return_value=arch),
             mock.patch('modules.tv.has_desktop', return_value=True),
+            mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
         ):
             with mock.patch('modules.tv.find_program', return_value=None):
-                self.assertIn('sudo bash install.sh', add_apps.tv_not_here())
+                with mock.patch('modules.tv.flatpak_steam', return_value=None):
+                    self.assertIn('sudo bash install.sh', add_apps.tv_not_here({}))
+                # Steam from Flathub is Steam: the TV step uses it.
+                with mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'):
+                    self.assertIsNone(add_apps.tv_not_here({}))
             with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
-                self.assertIsNone(add_apps.tv_not_here())
+                self.assertIsNone(add_apps.tv_not_here({}))
 
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
@@ -415,6 +420,7 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(saved['status'], 'pass')
         self.assertEqual(saved['unit'], 'nekoserver-add@tv:big_picture.service')
         self.assertEqual(saved['plan'], [['system', 'System check'], ['tv', 'Steam on your TV']])
+        self.assertEqual(saved['steps'], ['tv'])
         self.assertTrue(saved['guide'].endswith('/TV-SETUP.md'))
 
     def test_nothing_is_changed_while_something_else_is_at_work(self):
@@ -444,6 +450,31 @@ class AddRunTests(unittest.TestCase):
             report.write_text(json.dumps({'item': 'nextcloud', 'status': 'pass'}))
             add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
             self.assertIsNone(self.report()['earlier'])
+
+    def test_a_try_again_that_fails_the_same_way_is_not_said_to_be_added(self):
+        # The first add left Home addresses failed; the Try again fails it the same way. The
+        # phone's setup already waited before the first add, so it is not the add's doing.
+        state = self.data / 'installer/state'
+        state.mkdir(parents=True)
+        phone = {'status': 'needs_setup', 'reason': 'set up your phone'}
+        steps = {'media': {'status': 'success'}, 'gateway_lan': {'status': 'failed', 'reason': 'no address'}}
+        (state / 'state.json').write_text(json.dumps({**steps, 'gateway_tailnet': phone}))
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        report.write_text(json.dumps({'item': 'media_music', 'status': 'fail', 'before': {'gateway_tailnet': phone}}))
+
+        def setup(project, settings, account, log_file, profile):
+            with open(log_file, 'a') as log:
+                log.write('[2026-12-04T10:00:00+00:00] Finished: 1 of 2 steps done\n')
+            return 0
+
+        plan = ['media', 'gateway_lan', 'gateway_tailnet']
+        with mock.patch.object(add_apps, 'profile_for', return_value=('full', plan)):
+            row = add_apps.add('media_music', None, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(row['status'], 'fail')
+        self.assertEqual(row['said'][0], 'Access at home: no address')
+        self.assertFalse(any('phone' in line for line in row['said']))
+        self.assertEqual(self.report()['before'], {'gateway_tailnet': phone})
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

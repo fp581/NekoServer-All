@@ -1861,7 +1861,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
         return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("The {drive} is not connected, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
+        return refuse("E47", &format!("The {drive} is not connected or not mounted, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
@@ -1912,7 +1912,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
         return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("The {drive} is not connected, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
+        return refuse("E47", &format!("The {drive} is not connected or not mounted, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
     }
     let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
@@ -1927,25 +1927,34 @@ fn start_add(config: &Path, request: &Value) -> Value {
 /// starts the service while `systemctl start --no-block` still succeeds, and the page
 /// would say "started" and then nothing, so the button is refused first (joining the beta
 /// keeps the choice and leaves the release check to a later daily one). A folder a NAS
-/// shares, or a folder of the system disk, has no disk to look for.
+/// shares, or a folder of the system disk, has no disk to look for. A drive that is there
+/// but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a check)
+/// stops the services the same way.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
-    [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
-        .into_iter()
-        .find(|(key, _)| {
-            let record = &cfg["storage"][*key];
-            let uuid = record["uuid"].as_str().unwrap_or("");
-            let own_disk = record["folder"].is_null()
-                && !uuid.is_empty()
-                && !uuid.contains('/')
-                && !common::is_nfs_identity(uuid);
-            own_disk && !by_uuid.join(uuid).exists()
-        })
-        .map(|(_, name)| name)
+    [
+        ("data_ssd", "data_mount", "application SSD"),
+        ("media_hdd", "media_mount", "media HDD"),
+    ]
+    .into_iter()
+    .find(|(key, mount, _)| {
+        let record = &cfg["storage"][*key];
+        let uuid = record["uuid"].as_str().unwrap_or("");
+        let own_disk = record["folder"].is_null()
+            && !uuid.is_empty()
+            && !uuid.contains('/')
+            && !common::is_nfs_identity(uuid);
+        own_disk
+            && (!by_uuid.join(uuid).exists()
+                || cfg[*mount]
+                    .as_str()
+                    .is_some_and(|m| !common::mounted(Path::new(m))))
+    })
+    .map(|(.., name)| name)
 }
 /// The refusal of a button whose background job needs a drive that is not connected.
 fn job_drive_missing(cfg: &Value) -> Option<Value> {
     drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
-        refuse("E47", &format!("The {drive} is not connected, and this needs every drive. Nothing was changed. Connect it, then try again."))
+        refuse("E47", &format!("The {drive} is not connected or not mounted, and this needs every drive. Nothing was changed. Connect it, then try again."))
     })
 }
 /// "Update now" for one app, to the version `sig` shown on the page
@@ -2522,6 +2531,10 @@ mod tests {
         let folder = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/var/lib/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
         assert_eq!(drive_missing(&folder, &by_uuid), None);
+        // Plugged in but not mounted (a Btrfs mirror that lost a disk): refused too.
+        let unmounted = json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}},
+            "data_mount": "/", "media_mount": by_uuid});
+        assert_eq!(drive_missing(&unmounted, &by_uuid), Some("media HDD"));
         fs::remove_dir_all(&by_uuid).unwrap();
         // Asked before the service is started, by every button that starts one of these
         // services, and before anything is written.

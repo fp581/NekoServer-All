@@ -637,6 +637,19 @@ class UserPanelFindingsTests(unittest.TestCase):
         [issues] = page(('collectIssues', back))
         self.assertIn('app:jellyfin', [i['id'] for i in issues])
 
+    def test_an_app_paused_by_a_drive_move_or_an_add_may_be_expected(self):
+        alert = {'id': 'app:jellyfin', 'level': 'critical', 'title': 'Jellyfin needs attention', 'detail': 'x'}
+        details = [
+            issues[0]['detail']
+            for [issues] in (
+                page(('issueDetails', status(alerts=[alert], backups=[], **parts)))
+                for parts in ({}, {'storage_job': {'working': True}}, {'add_apps': {'job': {'status': 'running'}}})
+            )
+        ]
+        self.assertNotIn('may be expected', details[0])
+        self.assertIn('may be expected', details[1])
+        self.assertIn('may be expected', details[2])
+
     def test_a_rolled_back_update_is_a_warning_that_opens_the_updates_guide(self):
         # The collector marks it "partial" with rolled_back; the page says so.
         job = {
@@ -1091,8 +1104,17 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
 
     def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
-        # A second press on the same nest is still dropped (one request at a time).
-        self.assertEqual(page(('nestTwoAsks', None))[0], ['grandma', 'uncle'])
+        # A second press on the same nest is still dropped (one request at a time); so is
+        # Save for one family member, but never another member's.
+        self.assertEqual(page(('nestTwoAsks', None))[0], ['grandma', 'uncle', 'amy', 'ben'])
+
+    def test_many_titles_are_shared_in_turn_and_a_refusal_reads_the_picker_again(self):
+        whole, stopped = page(
+            ('libraryMarkMany', {'count': 45, 'refuseAt': 0}), ('libraryMarkMany', {'count': 45, 'refuseAt': 2})
+        )
+        self.assertEqual(whole, {'carried': [20, 20, 5], 'read': 1})
+        # Stopped part-way: the ticks are read again, so the page shows what was changed.
+        self.assertEqual(stopped, {'carried': [20, 20], 'read': 1})
 
     def test_all_off_sends_the_lights_one_after_another(self):
         # The control service changes one light at a time: sent at once, the later ones
@@ -1660,15 +1682,10 @@ class MediaFoldersPageTests(unittest.TestCase):
 
     def test_the_page_looks_then_shows_each_kind_with_its_folders_and_where_downloads_go(self):
         (flow,) = page(('mediaFlow', {'result': media_result(message='Your films are connected.')}))
-        # The last result is read; it is a look's, so a new look is asked for (root does
-        # it), then its answer is read.
+        # A look is asked for (root does it), then its answer is read.
         self.assertEqual(
             flow['looked'],
-            [
-                ['/api/control/media-state', {}],
-                ['/api/control/media-change', {'change': 'look'}],
-                ['/api/control/media-state', {}],
-            ],
+            [['/api/control/media-change', {'change': 'look'}], ['/api/control/media-state', {}]],
         )
         shown = flow['page']
         for words in (
@@ -1753,16 +1770,22 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertIn('Partly done', flow['page'])
         self.assertIn(jellyfin, flow['page'])
 
-    def test_a_change_that_failed_while_the_page_was_closed_is_shown_not_looked_over(self):
-        # A copy into the library failed overnight: opening the page shows how it ended,
-        # and sends no look that would write over it.
-        failed = media_result(
-            state='failed', message='The copy stopped.', next=['Free some room'], asked={'change': 'add'}
-        )
-        (flow,) = page(('mediaFlow', {'result': failed}))
-        self.assertEqual(flow['looked'], [['/api/control/media-state', {}]])
+    def test_opening_the_page_looks_afresh_and_still_says_a_change_that_failed(self):
+        # A copy into the library failed overnight: opening the page looks again (a drive
+        # may have moved since), and the look's answer still says how the copy ended.
+        failed = {'state': 'failed', 'message': 'The copy stopped.', 'next': ['Free some room'], 'asked': {}}
+        looked = media_result(asked={'change': 'look'}, last_change=failed)
+        (flow,) = page(('mediaFlow', {'result': looked}))
+        self.assertIn(['/api/control/media-change', {'change': 'look'}], flow['looked'])
         self.assertIn('Something went wrong', flow['page'])
         self.assertIn('Free some room', flow['page'])
+        # A change that ended well is not said again after a look.
+        (flow,) = page(('mediaFlow', {'result': media_result(asked={'change': 'look'}, last_change=media_result())}))
+        self.assertNotIn('Last change', flow['page'])
+        # The last answer being a change's (the Drives page's "Use for films, shows or
+        # music" waits for a look after it) still sends a look.
+        (flow,) = page(('mediaFlow', {'result': media_result(asked={'change': 'add'})}))
+        self.assertIn(['/api/control/media-change', {'change': 'look'}], flow['looked'])
 
     def test_a_look_the_server_refuses_is_said_never_shown_as_no_media(self):
         # With the app SSD unplugged the look is refused: the page says the SSD is away,

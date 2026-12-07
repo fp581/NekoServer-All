@@ -43,6 +43,12 @@ fn label(id: &str) -> Option<String> {
         crate::collect::VPN_NOT_APPLIED => {
             return Some("The download VPN switch did not take effect".into())
         }
+        crate::collect::STORAGE_CHANGE => {
+            return Some("A change on the Drives page needs you".into())
+        }
+        crate::collect::MEDIA_CHANGE => {
+            return Some("A change on the Media folders page did not end well".into())
+        }
         crate::collect::STREAMING_KEY_NEEDED => {
             return Some("Streaming in Jellyfin needs a free TMDB key".into())
         }
