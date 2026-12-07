@@ -257,6 +257,23 @@ class PinLeftEmptyTests(unittest.TestCase):
                 account_store.collect(config, [], never, never, lambda line: None)
                 self.assertEqual(account_store.load(config)['others'], {})
 
+    def test_a_login_saved_by_another_run_meanwhile_is_kept(self):
+        # account-setup.py read the store, then waited on a question while an app added on
+        # the dashboard saved its login.
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder}
+            username, password = account_store.generate('jellyfin')
+            login = {'username': username, 'password': password, 'state': 'verified', 'allow_create': True}
+            with mock.patch.object(account_store, 'check_parent'), mock.patch.object(account_store, 'private'):
+                account_store.save(config, {'format': 1, 'mode': 'generate', 'apps': {'jellyfin': dict(login)}})
+                older = account_store.load(config)
+                account_store.made_for_you(config, ['immich'], lambda line: None)
+                older['apps']['jellyfin']['state'] = 'planned'
+                account_store.save(config, older)
+                saved = account_store.load(config)['apps']
+        self.assertEqual(sorted(saved), ['immich', 'jellyfin'])
+        self.assertEqual(saved['jellyfin']['state'], 'planned')
+
 
 def ahead_settings(folder):
     return {
