@@ -620,7 +620,11 @@ def units_before(saved, units=None):
     return {u.name for u in installed_units(units)}
 
 
-BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
+# Said when another holder of the operation lock is at work.
+BUSY_MOVE = (
+    'Another job that changes the server is at work (adding an app, a Drives page or Media folders change, '
+    'a drive check, a drive move or another upgrade)'
+)
 
 
 def upgrade(tag, settings, out=print, **more):

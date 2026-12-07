@@ -1308,7 +1308,7 @@ class MoveTests(unittest.TestCase):
             with open(self.dir / 'operation.lock', 'a') as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 self.assertEqual(upgrade.upgrade('v99.0.0', self.settings, said.append), 2)
-                self.assertIn('A drive move (migrate.py) or another upgrade is at work', said[-1])
+                self.assertIn('adding an app, a Drives page or Media folders change', said[-1])
 
     def test_the_fstab_line_is_switched_only_when_it_is_the_old_drives(self):
         self.fstab.write_text(self.fstab.read_text() + 'UUID=other /mnt/nekoserver-media ext4 defaults 0 2\n')
