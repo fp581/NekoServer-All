@@ -134,12 +134,13 @@ fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
 /// never starts, or a restart cuts it off, the page would otherwise show it at work for
 /// good and refuse every new restore, slot change, kit save or connection test ("A
 /// restore is running already"). A mark younger than a minute is left: its job may be
-/// starting.
+/// starting. The restore's mark is settled by its lock (client::restore_at_work), as the
+/// backups decide: a slow systemctl must never end a restore still at work.
 fn settle_cut_off_jobs(place: &Place) {
+    client::restore_at_work(place);
     // This home's jobs run for each nest; the host's slot job is one for the server.
     let host = place.for_nest("");
     let marks = [
-        (place.client_file("restore.json"), "restore", place),
         (place.client_file("kit-result.json"), "kit", place),
         (place.client_file("check.json"), "check", place),
         (place.client_file("browse.json"), "browse", place),
@@ -881,6 +882,23 @@ mod tests {
         assert!(settle.contains("job_at_work(&unit(its, job))"));
         // The host's slot job is one for the whole server, whichever nest is looked at.
         assert!(settle.contains("(place.host_file(\"slot-result.json\"), \"slot\", &host)"));
+    }
+
+    #[test]
+    fn a_restore_holding_its_lock_is_never_settled_as_cut_off() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-settle-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let mark = json!({"state": "running", "started_at": super::super::now() - 600});
+        write(&p.client_file("restore.json"), &mark).unwrap();
+        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        settle_cut_off_jobs(&p);
+        assert_eq!(read(&p.client_file("restore.json"))["state"], "running");
+        drop(held);
+        settle_cut_off_jobs(&p);
+        assert_eq!(read(&p.client_file("restore.json"))["state"], "failed");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
