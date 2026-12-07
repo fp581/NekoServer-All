@@ -542,16 +542,17 @@ impl<'a> Backup<'a> {
             }
             std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
         }
-        // A new slot's invite pasted during the wait is the nest the next try goes to, with
-        // its own tries and none of the old slot's results; the same slot at a new address,
-        // or with a bigger size, keeps them.
-        if let Some(invite) = paired_now(self.place) {
-            if !invite.same_slot(&self.invite) {
-                self.status =
-                    json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
-            }
-            self.invite = invite;
+        // The nest forgotten during the wait ("Stop backing up") ends this backup. A new
+        // slot's invite pasted during the wait is the nest the next try goes to, with its
+        // own tries and none of the old slot's results; the same slot at a new address, or
+        // with a bigger size, keeps them.
+        let Some(invite) = paired_now(self.place) else {
+            return Ok(false);
+        };
+        if !invite.same_slot(&self.invite) {
+            self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
+        self.invite = invite;
         Ok(true)
     }
 
@@ -1292,6 +1293,10 @@ mod tests {
         assert_eq!(backup.invite, moved);
         assert_eq!(backup.status["last_success"]["at"], 5);
         assert_eq!(backup.status["last_scheduled_day"], 9);
+        // The nest forgotten during the wait ends the backup.
+        std::fs::remove_file(place.pairing_file()).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        assert!(!backup.try_again(&lost).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 

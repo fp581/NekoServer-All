@@ -466,9 +466,14 @@ fn forget(place: &Place) -> Result<Value> {
             "This is the first nest: pair with another invite to change it",
         ));
     }
-    let _lock = common::lock(&place.client_file("backup.lock")).map_err(|_| {
-        Error::new("A backup to this nest is at work; try again when it has finished")
-    })?;
+    // A backup waiting to try again holds the lock through its wait, often because this
+    // nest is gone for good: it ends at the end of the wait (client.rs try_again).
+    let lock = common::lock(&place.client_file("backup.lock"));
+    if lock.is_err() && read(&place.client_file("status.json"))["state"] != "waiting_retry" {
+        return Err(Error::new(
+            "A backup to this nest is at work; try again when it has finished",
+        ));
+    }
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
     Ok(ok("This server no longer backs up to that nest. Its backups there stay until its owner removes the slot."))
@@ -1003,6 +1008,30 @@ mod tests {
         paired_with(&p, &invite).unwrap();
         assert!(p.client_file("kit.json").exists());
         assert_eq!(read(&p.client_file("status.json"))["last_success"]["at"], 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_nest_is_forgotten_while_its_backup_waits_to_try_again() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-forget-{}", std::process::id()));
+        let p = place(&root).for_nest("n2");
+        std::fs::create_dir_all(p.client()).unwrap();
+        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "uploading"}),
+        )
+        .unwrap();
+        assert!(forget(&p).is_err());
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "waiting_retry"}),
+        )
+        .unwrap();
+        forget(&p).unwrap();
+        assert!(!p.client().exists());
+        drop(held);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
