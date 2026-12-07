@@ -242,6 +242,9 @@ def definitions(config, binary, guard):
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + shared
         + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
+        # zypper waits up to 5 minutes for PackageKit or YaST, within the 10 minutes each of
+        # its queries may take (system_check.rs QUERY_TIMEOUT).
+        + 'Environment=ZYPP_LOCK_TIMEOUT=300\n'
         + f'ExecStart={binary} system-check --config {guard}\n',
         # Also once after each start, so a restart that finished the night's system updates
         # is not followed by a day of listing them as waiting.

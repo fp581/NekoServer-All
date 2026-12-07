@@ -76,8 +76,11 @@ class ScheduleTests(unittest.TestCase):
         # Docker's package restarts Docker while it is installed: that must not stop this job.
         self.assertIn('Wants=docker.service', unit)
         self.assertNotIn('Requires=docker.service', unit)
-        # zypper waits for another zypper or PackageKit instead of failing at once.
+        # zypper waits for another zypper or PackageKit instead of failing at once, also in
+        # the System tab's daily check.
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)
+        check = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-check.service']
+        self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=300\n', check)
         # The System tab looks again after the restart that finished the updates, and the
         # job asks it to look when no restart follows.
         self.assertIn('OnBootSec=10min\n', maintenance.definitions(config(), BIN, GUARD)[maintenance.SYSTEM_TIMER])
