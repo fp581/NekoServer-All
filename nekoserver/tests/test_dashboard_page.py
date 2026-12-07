@@ -1095,6 +1095,14 @@ class CatCompanionTests(unittest.TestCase):
         # Save for one family member, but never another member's.
         self.assertEqual(page(('nestTwoAsks', None))[0], ['grandma', 'uncle', 'amy', 'ben'])
 
+    def test_many_titles_are_shared_in_turn_and_a_refusal_reads_the_picker_again(self):
+        whole, stopped = page(
+            ('libraryMarkMany', {'count': 45, 'refuseAt': 0}), ('libraryMarkMany', {'count': 45, 'refuseAt': 2})
+        )
+        self.assertEqual(whole, {'carried': [20, 20, 5], 'read': 1})
+        # Stopped part-way: the ticks are read again, so the page shows what was changed.
+        self.assertEqual(stopped, {'carried': [20, 20], 'read': 1})
+
     def test_all_off_sends_the_lights_one_after_another(self):
         # The control service changes one light at a time: sent at once, the later ones
         # would wait past the page's time limit and be shown as failed.

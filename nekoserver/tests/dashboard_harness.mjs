@@ -131,7 +131,8 @@ const DETAILED = new Set([
   'lightsInTurn',
   'nestTwoAsks',
   'nestRestorePick',
-  'nestTypedSave'
+  'nestTypedSave',
+  'libraryMarkMany'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -179,6 +180,8 @@ const ASK_PAGE = [
   // Back up now on two nests, and Save for two family members (nestTwoAsks below).
   'askFor',
   'nestAsk',
+  // Many titles shared at once (libraryMarkMany below).
+  'libraryMark',
   // A nest's Restore card (nestRestorePick below).
   'nestRestoreCard',
   // The Family Nest page drawn while someone types (nestTypedSave below).
@@ -832,6 +835,25 @@ SPECIAL.libraryPick = async ({ lib, member, found, untick }) => {
   await settle();
   app.NEST.found = {};
   return { words, sent: sent.filter(([path]) => path === '/api/control/nest-library-mark').map(([, body]) => body) };
+};
+
+/* "Share all shown" for `count` titles, the request numbered `refuseAt` refused: how many
+   titles each request carried, and how often the picker was read again. */
+SPECIAL.libraryMarkMany = async ({ count, refuseAt }) => {
+  let marks = 0;
+  const sent = server((path, body) => {
+    if (!path.endsWith('nest-library-mark')) return { ok: true, library: {} };
+    marks += 1;
+    return marks === refuseAt ? { ok: false, error: 'E21' } : { ok: true, changed: body.items.length };
+  });
+  let read = 0;
+  const ids = Array.from({ length: count }, (_, i) => 'title' + i);
+  await app.libraryMark('amy', ids, true, () => {
+    read += 1;
+  });
+  await settle();
+  const carried = sent.filter(([path]) => path.endsWith('nest-library-mark')).map(([, body]) => body.items.length);
+  return { carried, read };
 };
 
 /* Back up now pressed on two nests, and twice on the first, while no answer has come:
