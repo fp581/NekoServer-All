@@ -236,6 +236,29 @@ class RestorePointTests(unittest.TestCase):
             started.assert_not_called()
         self.assertIn('Setup stops here', said[-1])
 
+    def test_a_nest_with_nothing_to_restore_ends_the_unfinished_restore(self):
+        """A retry against a nest with no backups yet ends setup's old restore, so later
+        setup runs do not stop at it."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'ok'}))
+            (folder / 'client' / 'snapshots.json').write_text(json.dumps({'snapshots': []}))
+            (folder / 'client' / 'restore-original.json').write_text('{}')
+            ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'job'),
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
+                mock.patch.object(family_nest.guided_setup, 'save_settings'),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            self.assertFalse(family_nest.unfinished_restore(folder))
+        self.assertIs(ctx.config['family_nest']['restore_offered'], True)
+
     def test_a_nest_still_away_after_its_first_try_lets_setup_go_on(self):
         """The nest did not answer at the first run, so no restore started: the apps run on
         the folders by now, and a nest still away does not stop setup."""

@@ -554,6 +554,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
     if not points:
         mark_restore_offered(ctx)
+        (folder / 'client' / 'restore-original.json').unlink(missing_ok=True)
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]

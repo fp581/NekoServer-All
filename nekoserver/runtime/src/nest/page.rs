@@ -523,14 +523,16 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         settings["folders"] = json!([]);
     }
     write(&place.client_file("settings.json"), &settings)?;
-    // A new pairing starts with a clean state: the old one's results belong to another slot.
-    // The same slot's invite or Recovery Kit pasted again keeps them.
+    // A new pairing starts with a clean state: the old one's results, and setup's restore
+    // from the old nest that did not finish, belong to another slot. The same slot's invite
+    // or Recovery Kit pasted again keeps them.
     if !same_slot {
         for old in [
             "status.json",
             "check.json",
             "snapshots.json",
             "restore.json",
+            "restore-original.json",
             "kit.json",
         ] {
             let _ = std::fs::remove_file(place.client_file(old));
@@ -992,9 +994,11 @@ mod tests {
             &json!({"state": "waiting_retry"}),
         )
         .unwrap();
+        write(&p.client_file("restore-original.json"), &json!({})).unwrap();
         paired_with(&p, &invite).unwrap();
         drop(held);
         assert!(!p.client_file("kit.json").exists());
+        assert!(!p.client_file("restore-original.json").exists());
         // The same invite or Recovery Kit pasted again keeps the history and the kit.
         write(
             &p.client_file("kit.json"),
