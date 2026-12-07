@@ -3028,15 +3028,14 @@ fn copied_making_room(
     copy: impl Fn() -> Result<bool>,
     make_room: impl FnOnce() -> Result<Vec<String>>,
 ) -> Result<bool> {
-    let full = |copied: Result<bool>| match copied {
-        Err(e) if common::drive_full(&e) => Ok(true),
-        other => other.map(|_| false),
+    match copy() {
+        Err(e) if common::drive_full(&e) => make_room()?,
+        other => return other.map(|_| true),
     };
-    if !full(copy())? {
-        return Ok(true);
+    match copy() {
+        Err(e) if common::drive_full(&e) => Ok(false),
+        other => other.map(|_| true),
     }
-    make_room()?;
-    Ok(!full(copy())?)
 }
 /// When a database copy was made, from its name (0 when the name cannot say).
 fn dump_time(name: &str) -> f64 {
