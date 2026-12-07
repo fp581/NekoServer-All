@@ -443,7 +443,8 @@ pub fn run(a: &Args) -> Result<()> {
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
         let restart = tool_asks_restart || crate::system_check::restart_required(family);
-        if let Some(line) = step_failed(&printed).filter(|_| restart) {
+        let failed_step = step_failed(&printed);
+        if let Some(line) = failed_step.as_ref().filter(|_| restart) {
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
@@ -509,6 +510,9 @@ pub fn run(a: &Args) -> Result<()> {
         }
         let mut left = left_over(&after, &scheduled, &missing);
         // apt-get update still ends with 0 then, and the updates from there wait.
+        // Without a restart now it is still said: the next restart (a power cut) needs the
+        // boot files too.
+        left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
@@ -1149,13 +1153,14 @@ mod tests {
         // Found among every line of the error output, not only its last one.
         common::command(&["sh", "-c", "echo 'warning: %posttrans(kernel-core) scriptlet failed' >&2; echo 'warning: another line' >&2"], 10).unwrap();
         assert!(step_failed(&common::last_errors()).is_some());
-        // Looked at before the restart, only when one is needed.
+        // Looked at before the restart, which it stops; without one it is still reported.
         let source = include_str!("system_update.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         let check = run
-            .find("step_failed(&printed).filter(|_| restart)")
+            .find("failed_step.as_ref().filter(|_| restart)")
             .unwrap();
         assert!(check < run.find("\"shutdown\",").unwrap());
+        assert!(run.contains("left.extend(failed_step.map("));
     }
     #[test]
     fn apps_not_running_again_are_named() {
