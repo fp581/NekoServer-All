@@ -250,10 +250,18 @@ fn take_snapshot() -> Result<String> {
     Ok(said.trim().to_string())
 }
 
-/// The containers running now, by name; or why Docker did not say (never "none").
+/// The containers running now, by name; or why Docker did not say (never "none"). One
+/// Docker keeps restarting (an app that crashes since the update) is not running.
 fn running_containers() -> std::result::Result<Vec<String>, String> {
     containers(common::command(
-        &["docker", "ps", "--format", "{{.Names}}"],
+        &[
+            "docker",
+            "ps",
+            "--filter",
+            "status=running",
+            "--format",
+            "{{.Names}}",
+        ],
         60,
     ))
 }
@@ -354,8 +362,14 @@ pub fn run(a: &Args) -> Result<()> {
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
         };
+        // Only Debian's plan depends on the lists: a night that installs nothing whatever
+        // they say (a rolling Linux's security night, CentOS Stream's) never refreshes them,
+        // so a mirror that is down for a moment does not fail it.
+        let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
+        let skips = family != "debian"
+            && matches!(plan(family, rolling, kind, &[], snapshot_ok), Plan::Skip(_));
         let mut not_fetched = None;
-        if !refresh.is_empty() {
+        if !refresh.is_empty() && !skips {
             wait_for_lists(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
@@ -386,7 +400,6 @@ pub fn run(a: &Args) -> Result<()> {
         } else {
             vec![]
         };
-        let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
@@ -442,8 +455,12 @@ pub fn run(a: &Args) -> Result<()> {
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
-        let restart = tool_asks_restart || crate::system_check::restart_required(family);
-        if let Some(line) = step_failed(&printed).filter(|_| restart) {
+        // On Debian and Arch also a new glibc or systemd, which no check there sees.
+        let restart = tool_asks_restart
+            || crate::system_check::restart_required(family)
+            || crate::system_check::restart_package(&printed).is_some();
+        let failed_step = step_failed(&printed);
+        if let Some(line) = failed_step.as_ref().filter(|_| restart) {
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
@@ -508,6 +525,10 @@ pub fn run(a: &Args) -> Result<()> {
             );
         }
         let mut left = left_over(&after, &scheduled, &missing);
+        left.extend(crate::system_check::unsupported(&os, common::now()));
+        // Without a restart now it is still said: the next restart (a power cut) needs the
+        // boot files too.
+        left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
         Ok(backup::Outcome {
@@ -1052,6 +1073,24 @@ mod tests {
             .contains("left.extend(not_fetched.map("));
     }
     #[test]
+    fn a_night_that_installs_nothing_does_not_refresh_the_lists() {
+        let skips = |family, rolling| {
+            matches!(
+                plan(family, rolling, Kind::Security, &[], false),
+                Plan::Skip(_)
+            )
+        };
+        assert!(skips("suse", true) && skips("centos", false));
+        assert!(!skips("fedora", false) && !skips("suse", false));
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(
+            run.find("let skips = family != \"debian\"").unwrap()
+                < run.find("REFRESH_LIMIT").unwrap()
+        );
+        assert!(run.contains("if !refresh.is_empty() && !skips {"));
+    }
+    #[test]
     fn a_refresh_of_the_lists_at_work_is_waited_for() {
         let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
@@ -1149,19 +1188,22 @@ mod tests {
         // Found among every line of the error output, not only its last one.
         common::command(&["sh", "-c", "echo 'warning: %posttrans(kernel-core) scriptlet failed' >&2; echo 'warning: another line' >&2"], 10).unwrap();
         assert!(step_failed(&common::last_errors()).is_some());
-        // Looked at before the restart, only when one is needed.
+        // Looked at before the restart, which it stops; without one it is still reported.
         let source = include_str!("system_update.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         let check = run
-            .find("step_failed(&printed).filter(|_| restart)")
+            .find("failed_step.as_ref().filter(|_| restart)")
             .unwrap();
         assert!(check < run.find("\"shutdown\",").unwrap());
+        assert!(run.contains("left.extend(failed_step.map("));
     }
     #[test]
     fn apps_not_running_again_are_named() {
         let before = words(&["jellyfin", "immich_server", "neko-navidrome"]);
         let after = words(&["immich_server", "neko-navidrome"]);
         assert_eq!(not_back(&before, &after), ["jellyfin"]);
+        // An app Docker keeps restarting is not counted as running.
+        assert!(include_str!("system_update.rs").contains(&["\"status=", "running\","].concat()));
     }
 
     #[test]
@@ -1260,9 +1302,7 @@ mod tests {
         let source = include_str!("system_update.rs");
         let run =
             &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
-        assert!(run.contains(
-            "let restart = tool_asks_restart || crate::system_check::restart_required(family);"
-        ));
+        assert!(run.contains("|| crate::system_check::restart_required(family)"));
         assert!(!run.contains("/usr/lib/modules"), "no rules of its own");
     }
 

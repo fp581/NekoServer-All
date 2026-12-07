@@ -2711,6 +2711,8 @@ fn system_updates(path: &Path) -> Value {
         "count": saved["count"].as_u64(),
         "updates": if saved["updates"].is_array() { json!(updates) } else { Value::Null },
         "note": saved["note"].as_str().map(|n| chars(&common::sanitize(n), 300)),
+        // That this Linux version gets no more updates (null while it does).
+        "unsupported": saved["unsupported"].as_str().map(|n| chars(&common::sanitize(n), 300)),
         // Why it is not known which updates fix a security issue (null when it is).
         "security_note": saved["security_note"].as_str().map(|n| chars(&common::sanitize(n), 300)),
         // "required", "not_required" or "unknown" (the check could not tell).
@@ -2725,13 +2727,16 @@ fn system_updates(path: &Path) -> Value {
 /// the security ones on the weekly update night and all of them on the monthly night,
 /// each unless switched off in setup; and whether this Linux updates only as a whole
 /// (Arch, openSUSE Tumbleweed), where security updates alone do not exist and the monthly
-/// night installs only after a snapshot of the system disk the boot menu can start.
+/// night installs only after a snapshot of the system disk the boot menu can start; and
+/// whether it is CentOS Stream, whose security updates cannot be told apart.
 fn system_installs(cfg: &Value, os_release: &str) -> Value {
     use crate::system_update::{family, wanted, Kind};
+    let family = family(os_release);
     json!({
         "security_weekly": wanted(cfg, Kind::Security),
         "all_monthly": wanted(cfg, Kind::All),
-        "rolling": family(os_release).is_some_and(|(_, rolling)| rolling),
+        "rolling": family.is_some_and(|(_, rolling)| rolling),
+        "centos": family.is_some_and(|(name, _)| name == "centos"),
     })
 }
 /// Major app updates the daily update check found but leaves for you to approve (its
@@ -5012,14 +5017,16 @@ mod system_installs_tests {
         let cachyos = "NAME=\"CachyOS Linux\"\nID=cachyos\nID_LIKE=arch\n";
         assert_eq!(
             system_installs(&json!({}), debian),
-            json!({"security_weekly": true, "all_monthly": true, "rolling": false})
+            json!({"security_weekly": true, "all_monthly": true, "rolling": false, "centos": false})
         );
         assert_eq!(system_installs(&json!({}), cachyos)["rolling"], true);
+        let centos = "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\n";
+        assert_eq!(system_installs(&json!({}), centos)["centos"], true);
         let off =
             json!({"maintenance": {"security_updates": false, "system_updates_monthly": false}});
         assert_eq!(
             system_installs(&off, debian),
-            json!({"security_weekly": false, "all_monthly": false, "rolling": false})
+            json!({"security_weekly": false, "all_monthly": false, "rolling": false, "centos": false})
         );
     }
 }

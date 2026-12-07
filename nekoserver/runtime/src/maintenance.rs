@@ -2398,7 +2398,7 @@ fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
         stop_every_app(&journal, &snapshot)?;
     }
     let mut unwell = None;
-    if let Err(e) = start_old_apps(cfg, &journal, &snapshot, &phase) {
+    if let Err(e) = start_old_apps(cfg, &journal, &snapshot) {
         if !audit {
             return Err(e);
         }
@@ -2430,9 +2430,9 @@ fn roll_back(cfg: &Value, journal: &mut Value, snapshot: &Path, phase: &str) -> 
     }
     Ok(())
 }
-/// The apps started again on their old images, each checked healthy unless the run was
-/// cut off before it changed anything (`phase` "snapshot").
-fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) -> Result<()> {
+/// The apps started again on their old images, each checked healthy, also after a run cut
+/// off while it stopped them: an app killed while it stopped may not come up.
+fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
     restore_images(
         &journal["models"],
         snapshot,
@@ -2453,21 +2453,19 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) ->
             failed.push(format!("{name} could not be started ({e})"));
         }
     }
-    if phase != "snapshot" {
-        for (name, _) in apps {
-            let file = snapshot.join(format!("{name}-old.json"));
-            if let Err(e) = health(
-                &file,
-                &format!("neko-{name}"),
-                name,
-                cfg["maintenance"]["health_wait_seconds"]
-                    .as_u64()
-                    .unwrap_or(300),
-                false,
-                snapshot,
-            ) {
-                failed.push(e.to_string());
-            }
+    for (name, _) in apps {
+        let file = snapshot.join(format!("{name}-old.json"));
+        if let Err(e) = health(
+            &file,
+            &format!("neko-{name}"),
+            name,
+            cfg["maintenance"]["health_wait_seconds"]
+                .as_u64()
+                .unwrap_or(300),
+            false,
+            snapshot,
+        ) {
+            failed.push(e.to_string());
         }
     }
     match failed.is_empty() {
@@ -4208,6 +4206,12 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let in_window = || matches!(plan, Plan::Update(c) if c.anytime) || night(cfg);
     let data_root = Path::new(string(cfg, "data_mount")?);
     let (notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
+    // A server without apps has nothing to snapshot: its copies are checked, and the
+    // monthly system updates still start.
+    if audit && names_or_none(cfg)?.is_empty() {
+        println!("Monthly update: no apps to snapshot");
+        return Ok(notes);
+    }
     // A weekly USB copy at work (also when the check above was left out, or the USB
     // drive was not checked) is waited for before any app stops; a later one sees this
     // run and does not start (backup::no_weekly_copy).
@@ -4433,20 +4437,37 @@ fn room(
     let one = common::same_filesystem(data, media);
     let mut checks = space_checks(one, (data, ssd), (media, hdd));
     // An update of an app kept on another drive copies its rollback copy there too
-    // (stage_on_drive), beside the folder there now.
+    // (stage_on_drive), beside the folder there now. That drive often holds media that
+    // fills it, so it needs only room for that copy, not the reserve.
     let own = if audit {
         None
     } else {
         common::installed_base(cfg, &names[0])?
     };
-    checks.extend(
-        own.as_deref()
-            .map(|base| (base, app_bytes, "drive the app is kept on")),
-    );
+    checks.extend(own.as_deref().map(|base| {
+        (
+            base,
+            app_bytes.saturating_add(1 << 30),
+            "drive the app is kept on",
+        )
+    }));
     for (root, needed, what) in checks {
         let (mut have, drive) = drive_space(root)?;
-        let reserve = reserve_for(setting, drive);
+        let own_drive = Some(root) == own.as_deref();
+        let reserve = if own_drive {
+            0
+        } else {
+            reserve_for(setting, drive)
+        };
         let wanted = needed.saturating_add(reserve);
+        if have < wanted && own_drive {
+            return Err(Error::new(&format!(
+                "Not enough space on the {what} ({}) for the copy of its settings that can undo the update: {} GB free, about {} GB needed. Free up space there",
+                root.display(),
+                have.div_ceil(1_000_000_000),
+                wanted.div_ceil(1_000_000_000)
+            )));
+        }
         let snapshots_here = root == media;
         if have < wanted && snapshots_here && audit {
             have = make_room(media, &mut retention, wanted)?;
@@ -5035,14 +5056,21 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
     }
     None
 }
-/// After an update: the app took its saved login before it, so it must take it now.
+/// After an update: the app took its saved login before it, so it must not refuse it now.
+/// A login that could not be checked keeps the update, which passed its health check.
 fn signed_in_again(data: &Path, app: &str) -> Result<()> {
     match signs_in(data, app) {
         Some(true) => {
             println!("{app}: signing in with its saved login works after the update");
             Ok(())
         }
-        _ => Err(Error::new(&format!(
+        None => {
+            println!(
+                "{app}: its saved login could not be checked after the update; the update is kept"
+            );
+            Ok(())
+        }
+        Some(false) => Err(Error::new(&format!(
             "{app} no longer accepts its saved login after the update (it did before)"
         ))),
     }
@@ -5501,7 +5529,7 @@ pub fn update_apps(a: &Args) -> Result<()> {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
         // exactly the version you chose there, whatever the time, through the same steps.
-        let only = update_now_target(&a.value("app", ""), &names(&cfg)?)?;
+        let only = update_now_target(&a.value("app", ""), &names_or_none(&cfg)?)?;
         // Both the USB drive's lock and the backups' one, never one held while waiting
         // for the other (see both_locks): a weekly copy takes them in one order, the
         // monthly run in the other.
@@ -5735,11 +5763,11 @@ fn install_due(
                     if rolled_back(phase) {
                         undone.set(true);
                     }
-                    // Without a journal the run stopped before anything was changed, and the
-                    // app is as it was (perhaps not running: the reason says so).
-                    let after = match phase {
-                        None => "nothing was changed".to_string(),
-                        Some(_) => format!("undone, {app} runs its previous version"),
+                    // Before the install the run changed nothing, and the app is as it was
+                    // (perhaps not running: the reason says so).
+                    let after = match rolled_back(phase) {
+                        false => "nothing was changed".to_string(),
+                        true => format!("undone, {app} runs its previous version"),
                     };
                     failed.push(format!("{app} {version}: {failure}; {after} and the update is tried again next week"));
                 }
@@ -6850,8 +6878,13 @@ pub(crate) mod tests {
             .unwrap();
         assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
-        // One that stopped before its journal was written changed nothing, and says so.
-        assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+        // One that stopped before its install (no journal yet, or while the app was being
+        // stopped) changed nothing, and says so.
+        assert!(due.contains("let after = match rolled_back(phase) {"));
+        assert!(due.contains("false => \"nothing was changed\".to_string(),"));
+        // An app started again after any cut-off run, also one killed while it stopped, is
+        // checked healthy.
+        assert!(!source.contains(&["if phase != ", "\"snapshot\" {"].concat()));
     }
     #[test]
     fn an_update_that_stands_is_never_a_failure_while_its_apps_reopen() {
@@ -9110,13 +9143,21 @@ pub(crate) mod tests {
             names(&json!({})).unwrap_err().to_string(),
             "No maintenance applications selected"
         );
-        // The update check and the weekly updates: no apps, nothing to look at.
+        // The update check, the weekly updates and the monthly run: no apps, nothing to look at.
         assert!(names_or_none(&json!({})).unwrap().is_empty());
+        let source = include_str!("maintenance.rs");
+        assert!(!source.contains(&["&names(&", "cfg)?)?;"].concat()));
+        assert!(source.contains("if audit && names_or_none(cfg)?.is_empty() {"));
         assert!(names_or_none(&cfg(json!([7]))).is_err());
         let all = json!({"media": {"services": ["navidrome"]}, "photos": {"deploy_immich": true}, "nextcloud": {"enabled": true}});
         assert_eq!(names(&all).unwrap(), ["navidrome", "immich", "nextcloud"]);
         let flags = json!({"photos": {"deploy_immich": "yes"}, "nextcloud": {"enabled": true}});
         assert_eq!(names(&flags).unwrap(), ["nextcloud"]);
+    }
+    #[test]
+    fn a_login_that_could_not_be_checked_keeps_the_update() {
+        // No sign-in tool there: the login cannot be checked.
+        assert!(signed_in_again(Path::new("/nonexistent"), "jellyfin").is_ok());
     }
     #[test]
     fn an_image_id_is_a_full_hex_digest() {
@@ -9148,10 +9189,16 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let room = &source[source.find("fn room(").unwrap()..];
         assert!(room.contains("common::same_filesystem(data, media)"));
-        // An app kept on another drive: that drive too, for its rollback copy.
+        // An app kept on another drive: that drive too, for its rollback copy only, without
+        // the reserve and without removing snapshots that are not on it.
         let room = &room[..room.find("\n}\n").unwrap()];
         assert!(room.contains("common::installed_base(cfg, &names[0])?"));
-        assert!(room.contains(".map(|base| (base, app_bytes, \"drive the app is kept on\"))"));
+        assert!(room.contains("app_bytes.saturating_add(1 << 30),"));
+        assert!(room.contains("let reserve = if own_drive {\n            0\n"));
+        assert!(
+            room.find("if have < wanted && own_drive {").unwrap()
+                < room.find("make_update_room").unwrap()
+        );
     }
     /// The Music group installed on a drive of its own (d3), its
     /// music and downloads there, and the person's own folders (library/existing) of both
