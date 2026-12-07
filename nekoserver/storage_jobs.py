@@ -1456,7 +1456,7 @@ def setup_again(job):
     log = job.state / f'setup-{job.id}.log'
     try:
         with system_umask_held():
-            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
+            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out, strict=True)
     finally:
         old_setup_logs_gone(job.state)
 
