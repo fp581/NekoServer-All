@@ -274,7 +274,7 @@ class CopyProgressTests(unittest.TestCase):
             progress = media_locations.CopyProgress(folder, '0123456789abcdef', said.append, clock=lambda: now[0])
             told = progress('tv', '/mnt/nas/shows')
             self.assertEqual(said, [media_locations.COPYING.format(source='/mnt/nas/shows')])
-            self.assertIn('Backups and monthly updates wait until the copy is done', said[0])
+            self.assertIn('Backups and monthly updates wait for the copy', said[0])
             path = Path(folder) / 'progress.json'
             told(0, 0, 10, 1000)
             written = json.loads(path.read_text())
@@ -1076,6 +1076,9 @@ class MediaFoldersTests(unittest.TestCase):
             seen.append(
                 (json.loads((control / 'progress.json').read_text()), json.loads((control / 'result.json').read_text()))
             )
+            # The nightly jobs give way to a change that holds the operation lock.
+            held = media_locations.held_lock_reason([(media_locations.OPERATION_LOCK, 'held')])
+            self.assertEqual(held, 'held')
             return {'status': 'copied', 'copied': 1}
 
         with mock.patch.object(existing_media, 'copy_now', copy_now):
@@ -1086,7 +1089,7 @@ class MediaFoldersTests(unittest.TestCase):
         ((progress, result),) = seen
         self.assertEqual((progress['id'], progress['files_done'], progress['bytes_total']), (answer['id'], 1, 10))
         self.assertEqual(result['state'], 'working')
-        self.assertIn('Backups and monthly updates wait until the copy is done', result['message'])
+        self.assertIn('Backups and monthly updates wait for the copy', result['message'])
         self.assertFalse((self.pc.control / 'progress.json').exists(), 'gone once the copy ended')
         self.assertNotIn(existing_page.COPIES, self.pc.settings(), 'copied: off the list')
         self.assertNotIn(existing_media.BEGIN, self.pc.fstab.read_text(), 'a copy connects nothing')

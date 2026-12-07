@@ -55,6 +55,7 @@ from neko_common import (
     files_root,
     findmnt,
     held_lock_reason,
+    hold_operation,
     media_group,
     media_services,
     music_library,
@@ -803,8 +804,8 @@ class Context:
 
 
 COPYING = (
-    'Copying {source} into the library. Backups and monthly updates wait until the copy is done; this page shows '
-    'how far it is.'
+    'Copying {source} into the library. Backups and monthly updates wait for the copy, or run at their next time '
+    'when it takes longer than three hours; this page shows how far it is.'
 )
 
 
@@ -1202,8 +1203,8 @@ def one_at_a_time(folder):
 
 
 def not_now():
-    """Why no change may be made now: setup, an upgrade or a drive move at work."""
-    return held_lock_reason([(SETUP_LOCK, SETUP_RUNNING), (OPERATION_LOCK, OPERATION_RUNNING)])
+    """Why no change may be made now: setup at work (run holds the operation lock itself)."""
+    return held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)])
 
 
 def apps_lock(config):
@@ -1350,12 +1351,18 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
                 write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(request)  # taken: the control service may accept the next one once this ends
-            reason = not_now()
-            if reason and asked['change'] != 'look':
-                raise Refusal(reason)
-            settings = Settings(settings_path, also)
-            change_or_refuse(settings, asked, folder, out, steps, lock)
-            out['kinds'] = page_state(settings.config, available)
+            # A change holds the operation lock: never at the same time as an upgrade or a
+            # drive move, and the nightly jobs waiting for it are postponed, never failed,
+            # however many hours a copy into the library takes.
+            look = asked['change'] == 'look'
+            held = None if look else hold_operation(OPERATION_LOCK)
+            with held or contextlib.nullcontext():
+                reason = not_now() or (None if look or held else OPERATION_RUNNING)
+                if reason and not look:
+                    raise Refusal(reason)
+                settings = Settings(settings_path, also)
+                change_or_refuse(settings, asked, folder, out, steps, lock)
+                out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
         out.update(state='refused', message=str(refused))
         if str(refused) == BUSY or quiet:

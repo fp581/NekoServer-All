@@ -1324,10 +1324,10 @@ pub static OPERATION_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(
 /// How a job begins its message when it gave way to setup. Not a failure: the job ends
 /// without an error (main.rs), so no alert is sent, and it runs at its next time.
 pub const POSTPONED: &str = "Postponed: setup is running";
-/// The same for a nightly job that gave way to a change on the Drives page, an upgrade or
-/// a drive move: no failure, it runs at its next time.
+/// The same for a nightly job that gave way to a change on the Drives or Media folders
+/// page, an upgrade or a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives page, an upgrade or a drive move is at work";
+    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is at work";
 pub fn postponed(e: &Error) -> bool {
     let said = e.to_string();
     said.starts_with(POSTPONED) || said.starts_with(POSTPONED_FOR_WORK)
@@ -1340,11 +1340,11 @@ pub fn shared_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Re
     shared_lock_wait_with(path, Path::new(*SETUP_LOCK), max, while_setup)
 }
 /// `shared_lock_wait` for the nightly jobs (the backups, the photo copy, the USB copy and
-/// the monthly update): they also give way to a change on the Drives page, an upgrade or
-/// a drive move, which hold the operation lock (a backup running during an erase from the
-/// Drives page would make the erase's steps fail). They wait as they do for setup, then
-/// are postponed (rc 0, never "failed") to their next time. A job started by the one
-/// holding it (none is today) is not held up by it.
+/// the monthly update): they also give way to a change on the Drives or Media folders
+/// page, an upgrade or a drive move, which hold the operation lock (a backup running
+/// during an erase from the Drives page would make the erase's steps fail). They wait as
+/// they do for setup, then are postponed (rc 0, never "failed") to their next time. A job
+/// started by the one holding it (none is today) is not held up by it.
 pub fn nightly_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Result<File> {
     lock_wait_giving_way(
         path,
@@ -1391,6 +1391,8 @@ fn lock_wait_giving_way(
             Ok(f) => return Ok(f),
             Err(e) if !busy(&e) => return Err(e),
             Err(_) if held_by(path, setup_lock) => Holder::Setup,
+            // Held by the work itself (a copy on the Media folders page holds both locks).
+            Err(_) if work_elsewhere() => Holder::Work,
             Err(_) => Holder::Other,
         };
         let limit = if holder == Holder::Other {
@@ -1413,7 +1415,8 @@ fn lock_wait_giving_way(
             let who = match holder {
                 Holder::Setup => "setup (sudo bash install.sh)".to_string(),
                 Holder::Work => {
-                    "a change on the Drives page, an upgrade or a drive move".to_string()
+                    "a change on the Drives or Media folders page, an upgrade or a drive move"
+                        .to_string()
                 }
                 Holder::Other => self::holder(path),
             };
@@ -2989,6 +2992,12 @@ sys.stdin.read()",
             .unwrap_err();
         assert!(postponed(&gave), "{gave}");
         assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
+        // The same when the work holds the backups' lock as well.
+        let held = lock(&shared).unwrap();
+        let gave = lock_wait_giving_way(&shared, &setup, &|| true, Duration::from_secs(60), short)
+            .unwrap_err();
+        assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
+        drop(held);
         assert!(
             lock_wait_giving_way(&shared, &setup, &|| false, patient, short).is_ok(),
             "the backups' lock was let go again"
