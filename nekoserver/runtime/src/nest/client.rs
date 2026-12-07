@@ -978,6 +978,8 @@ pub fn restore(place: &Place) -> Result<()> {
             (target, words)
         };
         let filled = read(&unfinished)["filled"].clone();
+        // No folders named is the whole backup (the dashboard's "everything").
+        let everything = paths.is_empty();
         let (written_again, kept): (Vec<String>, Vec<String>) = paths
             .into_iter()
             .partition(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))));
@@ -985,7 +987,7 @@ pub fn restore(place: &Place) -> Result<()> {
         let restic = restic_for(place, &invite);
         let (mut files, mut bytes) = (0, 0);
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
-            if group.is_empty() {
+            if group.is_empty() && !(everything && overwrite == "never") {
                 continue;
             }
             let last = restore_into(&restic, &invite, &snapshot, &target, &group, overwrite)?;
@@ -1154,6 +1156,28 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert!(ended["message"].as_str().unwrap().contains("written again"));
         assert!(!place.client_file("restore-original.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_of_everything_runs_restic_once_for_the_whole_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-all");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The dashboard names no folders when every one is ticked.
+        let into = root.join("restored").display().to_string();
+        let request = json!({"snapshot": "ab12", "target": into, "paths": []});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        let args = std::fs::read_to_string(root.join("args")).unwrap();
+        assert_eq!(args.lines().count(), 1, "{args}");
+        assert!(args.contains("--overwrite never") && !args.contains("--include"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
