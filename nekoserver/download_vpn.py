@@ -438,8 +438,13 @@ def apply_once(config, log):
                 # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
                 # stops sending its searches to it all the same.
                 said = '' if vpn else prowlarr_proxy(config, False, log)
+                # Not set up again, switched on or off: reported as it was set up before
+                # (modules/media.py does the same).
                 report(
-                    config, False, f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''), asked_at
+                    config,
+                    deployed(data),
+                    f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
+                    asked_at,
                 )
                 log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
                 return 1

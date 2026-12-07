@@ -530,6 +530,13 @@ class SetupSaysTests(unittest.TestCase):
                 media._run(ctx)
             proxy.assert_called_once_with(config, True, ctx.log)
             report.assert_called_once_with(config, True, 'said')
+            # Switched off, and qBittorrent could not be stopped: it still runs behind the VPN.
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
+            proxy.reset_mock()
+            report.reset_mock()
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            report.assert_called_once_with(config, True, 'said')
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
@@ -642,7 +649,9 @@ class ApplyTests(unittest.TestCase):
 
     def test_switching_off_takes_prowlarrs_proxy_away_even_when_qbittorrent_fails(self):
         # The VPN is stopped before qBittorrent's start fails: Prowlarr must not go on
-        # sending every search to a proxy that is gone.
+        # sending every search to a proxy that is gone. qBittorrent is not set up again,
+        # so the card goes on saying it is as set up before, with Try again.
+        download_vpn.report(self.config, True)
         with (
             mock.patch.object(media, 'redeploy', side_effect=RuntimeError('the downloads drive is away')),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
@@ -651,6 +660,7 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
         proxy.assert_called_once_with(self.config, False, mock.ANY)
         self.assertIn('qBittorrent could not be set up', self.written()['message'])
+        self.assertIs(self.written()['on'], True)
 
     def test_the_other_kinds_file_stays_until_qbittorrent_is_set_up_with_the_new_one(self):
         # An OpenVPN file kept before, then a WireGuard file: the newer one is used, and the
