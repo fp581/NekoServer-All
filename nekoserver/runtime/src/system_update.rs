@@ -301,11 +301,12 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
-// The time limits of the job's parts. Together they stay well within the 6 hours its
+// The time limits of the job's parts. Together they stay well within the 7 hours its
 // service may run (modules/maintenance.py), so systemd never stops a package tool
 // part-way through an install, which would leave half-installed packages behind.
-/// The longest wait for another job's lock; after it the updates wait for the next night.
-const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The longest wait for another job's lock: long enough for the night's backups that
+/// queued behind the monthly check (and are let in first) to finish.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
 /// The longest wait for another refresh of the package lists to finish.
 pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// Seconds the package lists may take to refresh.
@@ -331,11 +332,20 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
+    // Only a monthly check that went well starts the monthly kind.
+    let next = match kind {
+        Kind::Security => "the next night",
+        Kind::All => "next month's check",
+    };
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         Ok(lock) => lock,
         // Recorded, so the Backups page never keeps showing the last result for a night
         // whose updates were not installed.
-        Err(e) => return backup::execute_with(Some(&data), "system_updates", &cfgpath, || Err(e)),
+        Err(e) => {
+            return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+                Err(Error::new(&format!("{e}. The updates wait for {next}")))
+            })
+        }
     };
     common::stage("");
     // The night that started this may have ended while another job held the lock: recorded
@@ -343,7 +353,7 @@ pub fn run(a: &Args) -> Result<()> {
     if !crate::maintenance::night(&cfg) {
         return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
             Ok(backup::Outcome {
-                partial: Some(json!(["Not installed: the night ended while another job was at work, so they wait for the next night"])),
+                partial: Some(json!([format!("Not installed: the night ended while another job was at work, so they wait for {next}")])),
             })
         });
     }
@@ -966,9 +976,9 @@ mod tests {
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
             .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
-        assert!(body.contains(
-            "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
-        ));
+        assert!(body.contains("Err(Error::new(&format!(\"{e}. The updates wait for {next}\")))"));
+        // A monthly run that did not start says it waits a month.
+        assert!(body.contains("Kind::All => \"next month's check\","));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
         // A night that ended during the wait is recorded in the job's report too.
         assert!(body[first..first + 120].contains("return backup::execute_with("));
@@ -1009,7 +1019,7 @@ mod tests {
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
-        assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
+        assert!(unit[at..at + 600].contains("'TimeoutStartSec=7h\\n'"));
         let longest = LOCK_WAIT.as_secs()
             + LISTS_WAIT.as_secs()
             + REFRESH_LIMIT
@@ -1019,7 +1029,9 @@ mod tests {
             + 60
             + NEST_WAIT.as_secs()
             + RESTART_WAIT;
-        assert!(longest < 6 * 3600, "{longest} seconds");
+        assert!(longest < 7 * 3600, "{longest} seconds");
+        // Long enough for the night's backups queued behind the monthly check.
+        assert!(LOCK_WAIT.as_secs() >= 90 * 60);
     }
     #[test]
     fn a_kernel_security_update_is_found_on_the_weekly_night() {

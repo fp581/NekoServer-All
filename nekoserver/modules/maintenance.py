@@ -194,7 +194,7 @@ def definitions(config, binary, guard):
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
         # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
         + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'
-        + 'TimeoutStartSec=6h\n'
+        + 'TimeoutStartSec=7h\n'
         + f'ExecStart={binary} system-update --kind %i --config {guard}\n',
         # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
         # download sources an update found Prowlarr lacking (media-connect.py).
