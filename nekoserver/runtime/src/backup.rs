@@ -2990,8 +2990,18 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     if target.exists() && damaged(&target) {
         fs::remove_file(common::safe(&target)?)?; // a damaged copy is replaced
     }
-    if !target.exists() {
-        verified_copy(&source, &target, true, 0o600)?;
+    // On a full drive the older copies go but one good one; a new copy that still does
+    // not fit is left out, and the password list and app settings after it are copied.
+    let fits = target.exists()
+        || copied_making_room(
+            || verified_copy(&source, &target, true, 0o600),
+            || prune_dumps_of(kind.app, &folder, 1, Some(&name)),
+        )?;
+    if !fits {
+        problems.push(format!(
+            "the newest {label} database copy ({name}) did not fit on the USB drive; make room on it or use a bigger one"
+        ));
+        return Ok(Some(problems.join("; ")));
     }
     if expected.is_some() {
         common::atomic(
@@ -3011,6 +3021,22 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     prune_dumps_of(kind.app, &folder, *USB_DUMPS, Some(&name))?;
     println!("USB: {label} database copy {name} ({label} {version})");
     Ok((!problems.is_empty()).then(|| problems.join("; ")))
+}
+/// Runs `copy`; when the drive is full, runs `make_room` and tries once more. False when
+/// the copy still does not fit.
+fn copied_making_room(
+    copy: impl Fn() -> Result<bool>,
+    make_room: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<bool> {
+    let full = |copied: Result<bool>| match copied {
+        Err(e) if common::drive_full(&e) => Ok(true),
+        other => other.map(|_| false),
+    };
+    if !full(copy())? {
+        return Ok(true);
+    }
+    make_room()?;
+    Ok(!full(copy())?)
 }
 /// When a database copy was made, from its name (0 when the name cannot say).
 fn dump_time(name: &str) -> f64 {
@@ -7014,6 +7040,19 @@ mod tests {
             "the cut-off one goes, not a good one"
         );
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_full_drive_makes_room_for_a_database_copy_or_leaves_it_out() {
+        let full = || Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into());
+        // Room made by removing older copies: the copy is tried again and lands.
+        let made = std::cell::Cell::new(false);
+        let copy = || if made.get() { Ok(true) } else { full() };
+        assert!(copied_making_room(copy, || Ok(vec![made.replace(true).to_string()])).unwrap());
+        // Still no room: the copy is left out, and the job goes on.
+        assert!(!copied_making_room(full, || Ok(vec![])).unwrap());
+        // Any other failure still stops the job.
+        let broken = || Err(Error::new("Copy verification failed"));
+        assert!(copied_making_room(broken, || Ok(vec![])).is_err());
     }
     fn dump_name(days_ago: f64) -> String {
         let t = chrono::DateTime::from_timestamp((common::now() - days_ago * 86400.0) as i64, 0)
