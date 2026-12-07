@@ -2987,6 +2987,18 @@ fn apps_without_docker(s: &mut Value) {
         }
     }
 }
+/// Since when Docker has not answered (its apps "unknown"), kept across the readings of
+/// one boot (`cpu`: this reading's, with the boot id). After a restart the time before it
+/// never counts: Docker still starting is not a Docker that hangs.
+fn docker_silent_since(silent: bool, previous: &Value, cpu: &Value, now: f64) -> Option<f64> {
+    let same_boot = previous["cpu"]["boot"] == cpu["boot"];
+    silent.then(|| {
+        previous["docker_silent_since"]
+            .as_f64()
+            .filter(|_| same_boot)
+            .unwrap_or(now)
+    })
+}
 /// What Docker's alert says when it is down: the apps it stopped and how to start it.
 fn docker_down_advice(apps: &[&str]) -> String {
     format!(
@@ -4226,13 +4238,12 @@ pub fn run(a: &Args) -> Result<()> {
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
     let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
-    // Since when Docker has not answered (its apps "unknown"), kept across readings.
     let silent = apps
         .as_array()
         .into_iter()
         .flatten()
         .any(|a| a["state"] == "unknown");
-    let silent_since = silent.then(|| previous["docker_silent_since"].as_f64().unwrap_or(now));
+    let silent_since = docker_silent_since(silent, &previous, &cpu, now);
     let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
@@ -7474,6 +7485,23 @@ mod user_panel_tests {
             "Docker is not answering, so the apps' state is not known"
         );
         assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
+    }
+    #[test]
+    fn docker_not_answering_counts_from_this_boot_only() {
+        let previous = json!({"cpu": {"boot": "a"}, "docker_silent_since": 100.0});
+        let now = 1000.0;
+        let same = json!({"boot": "a"});
+        assert_eq!(
+            docker_silent_since(true, &previous, &same, now),
+            Some(100.0)
+        );
+        assert_eq!(docker_silent_since(false, &previous, &same, now), None);
+        // The first reading after a restart, Docker still starting: counted from now.
+        let restarted = json!({"boot": "b"});
+        assert_eq!(
+            docker_silent_since(true, &previous, &restarted, now),
+            Some(now)
+        );
     }
     /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]
