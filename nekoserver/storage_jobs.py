@@ -1316,8 +1316,8 @@ def use(job):
 
 
 NOT_CONNECTED = (
-    '{drive} was set up, but it is not connected now. Plug it in again and it is used; '
-    'if you no longer have it, press Stop using this drive.'
+    '{drive} was set up, but it is not connected now. Plug it in again and run  sudo bash install.sh  on the '
+    'server, which mounts it; if you no longer have it, press Stop using this drive.'
 )
 
 

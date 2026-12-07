@@ -1063,7 +1063,7 @@ def extra_specs(config):
             raise RuntimeError(f'storage.{name}.uuid must be explicitly configured from lsblk -f')
         if name not in in_use and not Path(BY_UUID + uuid).exists():
             # Added with nothing on it yet, and unplugged (a USB disk): setup, upgrades and
-            # Add go on without it. Its fstab line stays, so it is used once plugged in.
+            # Add go on without it. Setup run again with it plugged in mounts it.
             continue
         if not shared_folder(record, name) and fstype not in ('ext4', 'xfs', 'btrfs'):
             raise RuntimeError(f'storage.{name}.fstype must be ext4, xfs or btrfs')
