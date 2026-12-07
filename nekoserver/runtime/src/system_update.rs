@@ -500,7 +500,9 @@ pub fn run(a: &Args) -> Result<()> {
                 30,
             );
         }
-        let left = left_over(&after, &scheduled, &missing);
+        let mut left = left_over(&after, &scheduled, &missing);
+        // apt-get update still ends with 0 then, and the updates from there wait.
+        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -1016,6 +1018,14 @@ mod tests {
             None
         );
         assert_eq!(known_skip(why.clone(), None).unwrap(), why);
+    }
+    #[test]
+    fn lists_that_could_not_be_downloaded_are_said_after_an_install() {
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let report = &run[run.find("let mut left = left_over(").unwrap()..];
+        assert!(report[..report.find("Ok(backup::Outcome").unwrap()]
+            .contains("left.extend(not_fetched.map("));
     }
     #[test]
     fn zyppers_restart_and_run_again_answers_are_not_failures() {
