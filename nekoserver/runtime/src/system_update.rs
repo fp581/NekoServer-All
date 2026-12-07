@@ -309,6 +309,9 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
 /// The longest wait for another refresh of the package lists to finish.
 pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// The longest wait for another apt or dpkg install to finish (Debian only, so it shares
+/// the snapshot's place in the time budget: snapshots are for rolling Linux only).
+const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Seconds the package lists may take to refresh.
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
@@ -380,7 +383,7 @@ pub fn run(a: &Args) -> Result<()> {
             && matches!(plan(family, rolling, kind, &[], snapshot_ok), Plan::Skip(_));
         let mut not_fetched = None;
         if !refresh.is_empty() && !skips {
-            wait_for_lists(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
+            wait_for_lock(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
             if code != 0 {
@@ -392,8 +395,14 @@ pub fn run(a: &Args) -> Result<()> {
             not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
         }
         // An install that was cut off left packages half set up, and apt refuses to run
-        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up.
-        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
+        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up. An install
+        // still at work leaves the same files, so it is waited for first.
+        if family == "debian" {
+            wait_for_lock(Path::new(DPKG_LOCK), DPKG_WAIT);
+        }
+        if family == "debian"
+            && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
+        {
             common::stage("setting up the packages an install that was cut off left");
             let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
             if code != 0 {
@@ -583,14 +592,17 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
 
 /// apt's lock on its package lists, held while it refreshes them.
 pub(crate) const APT_LISTS_LOCK: &str = "/var/lib/apt/lists/lock";
+/// dpkg's lock, held by apt or dpkg while it installs.
+const DPKG_LOCK: &str = "/var/lib/dpkg/lock-frontend";
 
-/// Waits, up to `max`, while another program refreshes apt's package lists (Ubuntu's own
-/// apt-daily, at random times, also at night): apt-get waits for dpkg's lock only
-/// (DPkg::Lock::Timeout) and fails at once on this one. Without apt there is no such lock.
-pub(crate) fn wait_for_lists(lock: &Path, max: std::time::Duration) {
+/// Waits, up to `max`, while another apt or dpkg (Ubuntu's own apt-daily and automatic
+/// updates, at random times, also at night, or a person) holds `lock`: apt-get waits for
+/// dpkg's lock only (DPkg::Lock::Timeout) and fails at once on the lists' one, and dpkg
+/// itself never waits. Without apt there is no such lock.
+pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
     let started = std::time::Instant::now();
     while started.elapsed() < max && common::operation_elsewhere(lock) {
-        common::stage("waiting for the system's own refresh of the package lists");
+        common::stage("waiting for the system's own apt or dpkg run to finish");
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
@@ -635,9 +647,10 @@ const DPKG_REPAIR: [&str; 5] = [
 ];
 
 /// Whether dpkg was cut off part-way: it left files in its `updates` folder, which apt
-/// refuses to run beside.
-fn dpkg_interrupted(updates: &Path) -> bool {
-    std::fs::read_dir(updates).is_ok_and(|mut files| files.next().is_some())
+/// refuses to run beside, and no apt or dpkg holds its `lock` (one at work has them too).
+fn dpkg_interrupted(updates: &Path, lock: &Path) -> bool {
+    !common::operation_elsewhere(lock)
+        && std::fs::read_dir(updates).is_ok_and(|mut files| files.next().is_some())
 }
 
 /// pacman's lock, removed when a pacman that was cut off left it behind (no program has
@@ -1014,7 +1027,7 @@ mod tests {
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the wait for another refresh, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (10 minutes), one install, the minute of checks, the wait for a Family Nest
+        // (rolling Linux only) or the wait for another dpkg (Debian only), one install, the minute of checks, the wait for a Family Nest
         // backup and the wait for the restart,
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
@@ -1024,7 +1037,7 @@ mod tests {
             + LISTS_WAIT.as_secs()
             + REFRESH_LIMIT
             + 600
-            + 600
+            + DPKG_WAIT.as_secs().max(600)
             + INSTALL_LIMIT
             + 60
             + NEST_WAIT.as_secs()
@@ -1111,7 +1124,7 @@ mod tests {
         let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
         let free = std::time::Instant::now();
-        wait_for_lists(&lock, std::time::Duration::from_secs(5));
+        wait_for_lock(&lock, std::time::Duration::from_secs(5));
         assert!(free.elapsed().as_secs() < 2);
         let mut holder = std::process::Command::new("flock")
             .arg(&lock)
@@ -1122,7 +1135,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let held = std::time::Instant::now();
-        wait_for_lists(&lock, std::time::Duration::from_secs(2));
+        wait_for_lock(&lock, std::time::Duration::from_secs(2));
         assert!(held.elapsed().as_secs() >= 2);
         holder.kill().unwrap();
         holder.wait().unwrap();
@@ -1178,18 +1191,33 @@ mod tests {
         // A dpkg that was cut off is found by the files it left behind.
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(!dpkg_interrupted(&dir));
-        assert!(!dpkg_interrupted(&dir.join("absent")));
+        let absent = dir.join("absent");
+        assert!(!dpkg_interrupted(&dir, &absent));
+        assert!(!dpkg_interrupted(&absent, &absent));
         // pacman's lock left behind is removed; one a program has open is kept.
         let lock = dir.join("db.lck");
         let held = std::fs::File::create(&lock).unwrap();
         clear_stale_lock(&lock);
         assert!(lock.exists());
-        assert!(dpkg_interrupted(&dir));
+        assert!(dpkg_interrupted(&dir, &absent));
         drop(held);
         clear_stale_lock(&lock);
         assert!(!lock.exists());
-        std::fs::remove_dir(&dir).unwrap();
+        // An apt or dpkg still at work has the same files, and holds dpkg's lock.
+        let frontend = dir.join("lock-frontend");
+        std::fs::write(&frontend, "").unwrap();
+        let mut dpkg = std::process::Command::new("flock")
+            .arg(&frontend)
+            .args(["sleep", "30"])
+            .spawn()
+            .unwrap();
+        while !common::operation_elsewhere(&frontend) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!dpkg_interrupted(&dir, &frontend));
+        dpkg.kill().unwrap();
+        dpkg.wait().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn a_failed_boot_files_step_stops_the_restart() {
