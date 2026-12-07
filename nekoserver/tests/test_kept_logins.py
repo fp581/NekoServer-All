@@ -233,6 +233,21 @@ class KeptSettingsTests(unittest.TestCase):
             account_setup.account_step(self.config, 'navidrome_listener', None, entry, mock.Mock(), [])
         self.assertFalse(account_setup.answered(raised.exception))
 
+    def test_a_listener_navidrome_lacks_is_made_also_on_a_navidrome_with_data(self):
+        """Logins switched on for a server whose Navidrome has data: the listener's entry
+        is saved as an existing login (allow_create False), yet the account was never made."""
+        entry = {'username': 'listener', 'password': KEPT, 'state': 'planned', 'allow_create': False}
+        signed = {'username': 'listener', 'isAdmin': False, 'token': 't', 'id': 'u1'}
+        client = mock.Mock()
+        client.call.side_effect = [account_setup.HTTPFailure(401), signed]
+        administrator = mock.Mock()
+        administrator.call.side_effect = [[{'userName': 'neko-admin'}], [{'id': 1}], None, [{'id': 1}], None]
+        with mock.patch.object(account_setup, 'navidrome'):
+            self.assertEqual(account_setup.listener(client, entry, administrator, {}), signed)
+        calls = [call.args[:2] for call in administrator.call.call_args_list]
+        self.assertIn((account_setup.NAVIDROME_USERS, 'POST'), calls)
+        self.assertIn((account_setup.NAVIDROME_USERS + 'u1/library/', 'PUT'), calls)
+
     def test_only_a_container_docker_could_not_show_counts_as_not_running(self):
         """A failed `docker inspect` asked no app; a failed occ in Nextcloud (an unknown
         user, say) is Nextcloud's answer, so it is not taken for an app not running."""
