@@ -177,12 +177,13 @@ def mounts(config):
 
 
 @contextmanager
-def lock(config, changes_apps=True, patient=None, limit=1800):
+def lock(config, changes_apps=True, patient=None, limit=1800, asking=False):
     """The shared lock that backups and monthly updates hold too. A monthly update can
     start (and fail, keeping its journal) while this waits, so whatever changes or starts
     apps checks for an unfinished update again once the lock is held, right before it
     begins. Docker re-attachment and backup repair (changes_apps=False) stay allowed:
-    they may be what lets a stuck update finish."""
+    they may be what lets a stuck update finish. `asking`: the run asks the person
+    things on the way, and lets the lock go while each question waits (set_aside)."""
     # The SSD folder comes from the settings file, so it is checked first (a plain absolute
     # path, no symlinks, not a system folder) and only the checked path is looked at.
     mount = neko_common.plain_folder(config['data_mount'])
@@ -197,14 +198,49 @@ def lock(config, changes_apps=True, patient=None, limit=1800):
         patient, limit = how_patient(limit)
     with path.open('a') as stream:
         os.fchmod(stream.fileno(), 0o600)
-        wait_for(stream, patient, limit)
-        if changes_apps:
-            blocked = neko_common.pending_maintenance(
-                neko_common.MAINTENANCE_JOURNAL, 'Setup stopped before changing anything else.'
-            )
-            if blocked:
-                raise RuntimeError(blocked)
+        taken(stream, patient, limit, changes_apps)
+        if asking:
+            HELD.append((stream, changes_apps))
+        try:
+            yield
+        finally:
+            if asking:
+                HELD.remove((stream, changes_apps))
+
+
+# The shared lock while a run that asks the person holds it (lock with asking): let go
+# while a question waits for its answer (set_aside).
+HELD = []
+
+
+def taken(stream, patient, limit, changes_apps):
+    """The shared lock taken, and with changes_apps no unfinished monthly update left."""
+    wait_for(stream, patient, limit)
+    if changes_apps:
+        blocked = neko_common.pending_maintenance(
+            neko_common.MAINTENANCE_JOURNAL, 'Setup stopped before changing anything else.'
+        )
+        if blocked:
+            raise RuntimeError(blocked)
+
+
+@contextmanager
+def set_aside():
+    """While a question waits for the person, the lock taken with asking is let go: a
+    nightly backup is not held up by a question left open overnight. It is taken again
+    (after a backup that started meanwhile) before the run goes on; Ctrl+C ends the run
+    without waiting for it."""
+    held = list(HELD)
+    for stream, _ in held:
+        fcntl.flock(stream, fcntl.LOCK_UN)
+    try:
         yield
+    except KeyboardInterrupt:
+        held = []
+        raise
+    finally:
+        for stream, changes_apps in held:
+            taken(stream, True, 1800, changes_apps)
 
 
 def guarded(context, step):

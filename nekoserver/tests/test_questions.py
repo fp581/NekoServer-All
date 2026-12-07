@@ -3,14 +3,18 @@ they do) and the terminal asks the same question in the same words, with one lin
 answer (questions.py)."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import fcntl
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import questions  # noqa: E402
+import recovery_tools  # noqa: E402
 import setup_progress  # noqa: E402
 
 
@@ -101,6 +105,27 @@ class WordsTests(unittest.TestCase):
         record = setup_progress.question(questions.terminal('tailscale_connected'))
         setup_progress.answered()
         self.assertEqual(record['context'], ['A list of drives.'])
+
+    def test_a_lock_taken_with_asking_is_let_go_while_the_person_answers(self):
+        def free(path):
+            with open(path, 'a') as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return True
+                except BlockingIOError:
+                    return False
+
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.object(recovery_tools.neko_common, 'pending_maintenance', return_value=None),
+        ):
+            held = Path(data, 'installer/recovery.lock')
+            held.parent.mkdir()
+            seen = []
+            with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
+                questions.ask('login_retry', lambda prompt: seen.append(free(held)) or '', app='Jellyfin')
+                seen.append(free(held))
+        self.assertEqual(seen, [True, False])
 
     def test_every_question_is_asked_somewhere(self):
         """A text nobody asks would be reviewed for nothing."""
