@@ -1352,7 +1352,9 @@ def drive_let_go(folder):
         return
     drop_fstab_line(folder)
     if os.path.ismount(real):
-        run(['umount', real])
+        # A resolved path inside the drives' folder: it starts with "/", so umount can
+        # never read it as an option.
+        run(['umount', real])  # NOSONAR
     mount_folder_gone(Path(real))
 
 
