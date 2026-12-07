@@ -255,8 +255,11 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     update, monthly check, upgrade or move, or a backup or app update at work (the
     backups' shared lock, `recovery`). A change from the Drives page that is not finished
     has copies at work at a drive's top (nekoserver-new-...): the whole drive is never
-    copied with them."""
+    copied with them. A copy of this file from another release than the server runs is
+    refused too: setup after the switch runs this file's release, which would put an older
+    one back or not be kept on the SSD at all."""
     import storage_jobs
+    import upgrade
 
     for path, what in (
         (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
@@ -269,6 +272,13 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     ):
         if Path(path).exists():
             return what
+    behind = upgrade.services_behind(VERSION)
+    if behind:
+        return (
+            f'This migrate.py is NekoServer {VERSION}, but the server runs another release ({behind[0]} names '
+            'it). Bring this folder up to date (git pull, or download the release the dashboard shows), or for '
+            'the media drive run the copy kept in installer/releases on the app SSD'
+        )
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),

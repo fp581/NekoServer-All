@@ -593,6 +593,18 @@ class OutOfTheWayTests(unittest.TestCase):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
         self.assertEqual(why, 'A change on the Drives page is not finished yet (restart the computer)')
 
+    def test_a_whole_drive_move_from_another_release_than_the_server_runs_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            unit = Path(tmp) / 'nekoserver-dashboard.service'
+            unit.write_text('ExecStart=/srv/nekoserver/installer/releases/v9.9.9/runtime\n')
+            with (
+                mock.patch.object(storage_jobs, 'STATE', Path(tmp)),
+                mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', Path(tmp) / 'no-maintenance.json'),
+                mock.patch('upgrade.installed_units', return_value=[unit]),
+            ):
+                why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
+        self.assertIn('the server runs another release (nekoserver-dashboard.service names it)', why)
+
 
 class WhatTheToolReadsTests(unittest.TestCase):
     """The unit's arguments and the settings name the files the root tool reads: only the
