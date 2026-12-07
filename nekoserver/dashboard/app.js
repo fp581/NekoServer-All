@@ -751,7 +751,7 @@ function alertIssues(s, add) {
     s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
     object(s.storage_job).working === true ||
     s.add_apps?.job?.status === 'running' ||
-    object(MEDIA.answer).working === true;
+    object(s.media_change).state === 'working';
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;

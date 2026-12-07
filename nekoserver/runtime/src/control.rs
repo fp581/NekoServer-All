@@ -1222,7 +1222,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
-        if let Some(refused) = apps_held(op, Path::new(*common::OPERATION_LOCK)) {
+        let held = apps_held(op, Path::new(*common::OPERATION_LOCK));
+        if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
             return refused;
         }
         // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
@@ -1345,6 +1346,14 @@ fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
             held_words(adding.0 == 0 && !adding.1.trim().is_empty()),
         )
     })
+}
+
+/// A Family Nest job also waits for a job left unfinished with no lock held (a Drives
+/// change stopped part-way, a cut-off drive move, upgrade or app update): a restore or a
+/// slot written now would land where that job copies or gives up a drive.
+fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
+    let job = apps::unfinished_job(journals).filter(|_| NEST_JOBS.contains(&op))?;
+    Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
 /// What a refused app change says: an app being added (the Add apps page shows how far it
@@ -1900,7 +1909,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     let mut journals = apps::journals();
     journals[0] = Path::new("");
     if let Some(job) = apps::unfinished_job(&journals) {
-        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected or not mounted, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
@@ -1947,11 +1956,8 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse("E42", &format!("It can't be added on this server: {why}"));
     }
-    if Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists() {
-        return refuse("E47", "A NekoServer upgrade is at work; add it once the upgrade has finished. Nothing was changed.");
-    }
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected or not mounted, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
@@ -2030,7 +2036,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
     update_job_answer(op, app, started)
@@ -3081,6 +3087,26 @@ mod tests {
             apps_held("app_restart", &lock).is_none(),
             "no lock file: nothing at work"
         );
+    }
+
+    #[test]
+    fn no_nest_job_starts_while_a_drives_job_waits_to_be_finished() {
+        let journal =
+            std::env::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        let journals = [none, none, none, none, none, none, journal.as_path()];
+        assert!(nest_waits("nest_restore", &journals).is_none());
+        fs::write(&journal, "{}").unwrap();
+        for op in NEST_JOBS {
+            let refused = nest_waits(op, &journals).expect(op);
+            assert_eq!(refused["error"], "E47", "{op}");
+            assert!(refused["message"].as_str().unwrap().contains("Give it up"));
+        }
+        assert!(
+            nest_waits("nest_state", &journals).is_none(),
+            "looking goes on"
+        );
+        fs::remove_file(&journal).unwrap();
     }
 
     #[test]
