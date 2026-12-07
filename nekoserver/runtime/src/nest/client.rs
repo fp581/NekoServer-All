@@ -937,13 +937,13 @@ pub fn restore(place: &Place) -> Result<()> {
     // not finish, so it offers that restore again.
     let mut state = json!({"state": "running", "snapshot": snapshot, "target": request["target"], "original": request["original"] == true, "started_at": super::now(), "message": "Restoring."});
     let result_path = place.client_file("restore.json");
-    // Setup's restore into the folders' own places that was cut off left the file restic
-    // was writing half written: restored again, files that differ from the backup are
-    // written again instead of kept.
-    let previous = read(&result_path);
-    let again = request["original"] == true
-        && previous["original"] == true
-        && previous["state"] != "completed";
+    // Setup's restore into the folders' own places keeps, until it completes, the folders
+    // it found missing or empty at its first try. A try cut off left the file restic was
+    // writing half written: tried again, those folders hold only what the restore wrote,
+    // so files there that differ from the backup are written again. Folders that held
+    // files already (a drive that survived) keep them: they may be newer than the backup.
+    let unfinished = place.client_file("restore-original.json");
+    let again = request["original"] == true && unfinished.exists();
     write(&result_path, &state)?;
     let outcome = (|| -> Result<Value> {
         if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -958,18 +958,36 @@ pub fn restore(place: &Place) -> Result<()> {
             .collect();
         let (target, place_words) = if request["original"] == true {
             original_places(&paths)?;
+            if !again {
+                let empty = |p: &&String| {
+                    !Path::new(p).exists()
+                        || std::fs::read_dir(p).is_ok_and(|mut found| found.next().is_none())
+                };
+                let filled: Vec<&String> = paths.iter().filter(empty).collect();
+                write(&unfinished, &json!({"filled": filled}))?;
+            }
             (PathBuf::from("/"), paths.join(", "))
         } else {
             let target = restore_target(request["target"].as_str().unwrap_or(""))?;
             let words = target.display().to_string();
             (target, words)
         };
+        let filled = read(&unfinished)["filled"].clone();
+        let (written_again, kept): (Vec<String>, Vec<String>) = paths
+            .into_iter()
+            .partition(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))));
+        let rewrites = !written_again.is_empty();
         let restic = restic_for(place, &invite);
-        let overwrite = if again { "if-changed" } else { "never" };
-        let last = restore_into(&restic, &invite, &snapshot, &target, &paths, overwrite)?;
-        let files = last["files_restored"].as_u64().unwrap_or(0);
-        let bytes = last["bytes_restored"].as_u64().unwrap_or(0);
-        Ok(json!({"files": files, "bytes": bytes, "target": place_words}))
+        let (mut files, mut bytes) = (0, 0);
+        for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
+            if group.is_empty() {
+                continue;
+            }
+            let last = restore_into(&restic, &invite, &snapshot, &target, &group, overwrite)?;
+            files += last["files_restored"].as_u64().unwrap_or(0);
+            bytes += last["bytes_restored"].as_u64().unwrap_or(0);
+        }
+        Ok(json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites}))
     })();
     state["finished_at"] = json!(super::now());
     match outcome {
@@ -980,13 +998,14 @@ pub fn restore(place: &Place) -> Result<()> {
             state["message"] = json!(format!(
                 "Restored into {}. {}",
                 done["target"].as_str().unwrap_or(""),
-                if again {
-                    "Files the earlier restore had cut off were written again."
+                if done["rewrites"] == true {
+                    "Files the earlier restore had cut off were written again; files that were there before it are kept."
                 } else {
                     "Nothing was overwritten."
                 }
             ));
             if request["original"] == true {
+                let _ = std::fs::remove_file(&unfinished);
                 if let Err(e) = back_up_restored(place, &request["paths"]) {
                     println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
                 }
@@ -1078,23 +1097,58 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let photos = root.join("photos").display().to_string();
-        let request = json!({"snapshot": "ab12", "paths": [photos], "original": true});
+        // Photos is empty, as on a new disk; Documents is on a drive that survived.
+        let photos = root.join("photos");
+        let documents = root.join("documents");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::write(documents.join("newer.txt"), "saved after the backup").unwrap();
+        let paths = json!([
+            photos.display().to_string(),
+            documents.display().to_string()
+        ]);
+        let request = json!({"snapshot": "ab12", "paths": paths, "original": true});
         write(&place.client_file("restore-request.json"), &request).unwrap();
         let args = || std::fs::read_to_string(root.join("args")).unwrap();
-        restore(&place).unwrap();
-        assert!(args().contains("--overwrite never"));
-        // Setup's earlier restore into the same places did not finish.
-        write(
-            &place.client_file("restore.json"),
-            &json!({"original": true, "state": "failed"}),
+        // The first try is cut off.
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}/args\nexit 1\n",
+                root.display()
+            ),
         )
         .unwrap();
         restore(&place).unwrap();
-        assert!(args().contains("--overwrite if-changed"));
+        assert!(args().contains("--overwrite never"));
+        assert!(!args().contains("if-changed"));
+        // A restore from the dashboard in between does not make the next try forget it.
+        write(
+            &place.client_file("restore.json"),
+            &json!({"state": "completed"}),
+        )
+        .unwrap();
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display()),
+        )
+        .unwrap();
+        std::fs::remove_file(root.join("args")).unwrap();
+        restore(&place).unwrap();
+        let tried = args();
+        let line = |overwrite: &str| {
+            tried
+                .lines()
+                .find(|l| l.contains(overwrite))
+                .unwrap()
+                .to_string()
+        };
+        assert!(line("if-changed").contains("photos") && !line("if-changed").contains("documents"));
+        assert!(line("never").contains("documents") && !line("never").contains("photos"));
         let ended = read(&place.client_file("restore.json"));
         assert_eq!(ended["state"], "completed");
         assert!(ended["message"].as_str().unwrap().contains("written again"));
+        assert!(!place.client_file("restore-original.json").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

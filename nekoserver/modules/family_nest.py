@@ -515,7 +515,8 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     if not wanted:
         mark_restore_offered(ctx)
         # An earlier restore that did not finish is not asked about again either.
-        (nest_folder(ctx.config) / 'client' / 'restore.json').unlink(missing_ok=True)
+        for name in ('restore.json', 'restore-original.json'):
+            (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
     # Setup's restore into the folders' own places did not finish: the server stays paired
