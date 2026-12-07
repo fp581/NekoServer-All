@@ -96,7 +96,9 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('Run  sudo bash install.sh  again then: it starts the apps.', said[-1])
 
     def setup_run(self, ctx, folder, **patched):
-        """Family Nest's setup step on a paired server whose nest folder is `folder`."""
+        """Family Nest's setup step on a paired server whose nest folder is `folder`, with
+        the nest's settings in /etc there unless `SETTINGS` names a file that is not."""
+        patched.setdefault('SETTINGS', folder / 'client')
         with (
             # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
             mock.patch.multiple(
@@ -127,6 +129,7 @@ class RestorePointTests(unittest.TestCase):
             mock.patch.object(family_nest.native_runtime, 'deploy', return_value=Path('/bin/runtime')),
             mock.patch.object(family_nest.subprocess, 'run'),
             mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+            mock.patch.object(family_nest.guided_setup, 'save_settings'),
         ):
             family_nest.run(ctx)
 
@@ -161,17 +164,33 @@ class RestorePointTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
+            new_linux = {'SETTINGS': folder / 'not-in-etc-yet.json'}
             chosen = {'folders': [str(folder)]}
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+            offered = mock.Mock()
+            self.setup_run(ctx, folder, offer_restore=offered, **new_linux)
+            offered.assert_not_called()
+            chosen['folders'].append(str(folder / 'Documents'))
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            self.setup_run(ctx, folder, offer_restore=offered, **new_linux)
+            offered.assert_called_once()
+
+    def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
+        """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for
+        months: setup does not ask the new-server restore question at every run."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            chosen = {'folders': [str(folder / 'Pictures/2024')]}
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
             config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
             offered = mock.Mock()
             self.setup_run(ctx, folder, offer_restore=offered)
             offered.assert_not_called()
-            chosen['folders'].append(str(folder / 'Documents'))
-            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
-            self.setup_run(ctx, folder, offer_restore=offered)
-            offered.assert_called_once()
 
     def test_a_folder_on_a_drive_that_is_away_is_not_offered_for_restore(self):
         """The media drive is unplugged and its empty mount folder is still there: a restore
