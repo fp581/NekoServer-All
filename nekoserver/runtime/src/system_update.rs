@@ -359,7 +359,7 @@ pub fn run(a: &Args) -> Result<()> {
     if !crate::maintenance::night_in(&cfg, NIGHT_LEFT) {
         return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
             Ok(backup::Outcome {
-                partial: Some(json!([format!("Not installed: too little of the night was left after another job was at work, so they wait for {next}")])),
+                partial: Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])),
             })
         });
     }
