@@ -880,7 +880,12 @@ def account_step(config, app, client, entry, client_factory, opened):
         listener(client, entry, extra, admin)
         import music_client
 
-        music_client.save(config, music_client.credential(entry['username'], entry['password']))
+        try:
+            music_client.save(config, music_client.credential(entry['username'], entry['password']))
+        except RuntimeError as exc:
+            # Navidrome has just taken this login (listener): a slow or busy answer to the
+            # music check refused nothing, so it is said and tried again as no answer.
+            raise HTTPFailure(0) from exc
         return None
     if app == 'seerr':
         return seerr(client, entry, store.get(config, 'jellyfin', verified=True))
