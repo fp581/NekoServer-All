@@ -19,11 +19,20 @@ use crate::common::MEDIA_APPS as SERVICES;
 fn docker(args: &[&str]) -> Result<String> {
     let mut command = vec!["docker", "--host", "unix:///var/run/docker.sock"];
     command.extend_from_slice(args);
-    let (code, output) = common::command(&command, 120)?;
+    let (code, output) = common::command(&command, time_limit(args))?;
     if code != 0 {
         return Err(Error::new(&docker_failed(&common::last_stderr())));
     }
     Ok(output)
+}
+/// Seconds a Docker command may take: two minutes, and for `docker stop --time N`, which
+/// itself waits up to N seconds for the app, a minute more than N, so an app slow to stop
+/// is told by its exit code, not by the command being cut off.
+fn time_limit(args: &[&str]) -> u64 {
+    args.windows(2)
+        .find(|pair| pair[0] == "--time")
+        .and_then(|pair| pair[1].parse::<u64>().ok())
+        .map_or(120, |grace| grace + 60)
 }
 /// Why a Docker command of the backup failed, from what Docker said (`said`, its error
 /// output), so a night with Docker stopped says so and what to do, not only "Application
@@ -188,6 +197,17 @@ pub fn resume_command(a: &Args) -> Result<()> {
     common::first_error(apps, cloud)?;
     backup::mark_interrupted(&report)
 }
+/// Picture caches the apps fill again by themselves (Jellyfin's resized pictures, the
+/// covers Sonarr, Radarr and Lidarr download). A big library has hundreds of thousands
+/// of files there, so they are left out of the snapshot and listed as skipped.
+const REBUILT: [&str; 4] = [
+    "appdata/jellyfin/cache",
+    "appdata/sonarr/MediaCover",
+    "appdata/radarr/MediaCover",
+    "appdata/lidarr/MediaCover",
+];
+/// Most files and folders one snapshot holds (snapshot_restore.py refuses more).
+const MOST_FILES: usize = 200000;
 /// Collect regular files and directories. Symlinks, sockets, FIFOs, devices and
 /// nested filesystems are not application state worth restoring; they are skipped
 /// and listed in the manifest rather than failing the whole night's backup.
@@ -208,6 +228,8 @@ fn entries(
         .ok_or_else(|| Error::new("Non-UTF8 application path refused"))?;
     let reason = if m.file_type().is_symlink() {
         Some("symlink")
+    } else if REBUILT.contains(&name) {
+        Some("cache the app rebuilds")
     } else if m.dev() != device {
         Some("nested filesystem")
     } else if !m.is_dir() && !m.is_file() {
@@ -228,8 +250,11 @@ fn entries(
     // snapshot that recorded them would be refused whole at restore.
     let mode = m.mode() & if m.is_file() { 0o1777 } else { 0o7777 };
     out.push(json!({"path":name,"kind":if m.is_dir(){"directory"}else{"file"},"mode":mode,"uid":m.uid(),"gid":m.gid(),"size":if m.is_file(){m.len()}else{0},"mtime":m.mtime(),"mtime_nsec":m.mtime_nsec()}));
-    if out.len() > 200000 {
-        return Err(Error::new("Application snapshot file limit exceeded"));
+    if out.len() > MOST_FILES {
+        return Err(Error::new(&format!(
+            "the apps' settings folders hold more than {MOST_FILES} files and folders, more than one backup holds, so no app settings were copied tonight. Look in {} for a folder with very many files, and report it on NekoServer's issue page",
+            root.join(relative.iter().take(2).collect::<PathBuf>()).display()
+        )));
     }
     if m.is_dir() {
         let mut children = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -315,12 +340,15 @@ fn listing(
             ("appdata", devices.settings(service)),
             ("compose", devices.data),
         ] {
-            entries(
-                data,
-                &PathBuf::from(folder).join(service),
-                device,
-                files,
-                skipped,
+            named(
+                service,
+                entries(
+                    data,
+                    &PathBuf::from(folder).join(service),
+                    device,
+                    files,
+                    skipped,
+                ),
             )?;
         }
     }
@@ -1248,12 +1276,19 @@ mod tests {
         let _ = fs::remove_dir_all(data);
     }
     #[test]
+    fn docker_stop_gets_more_time_than_the_app_has_to_stop() {
+        assert_eq!(time_limit(&["stop", "--time", "120", "abc"]), 180);
+        assert_eq!(time_limit(&["inspect", "abc"]), 120);
+    }
+    #[test]
     fn unusual_entries_are_skipped_not_fatal() {
         let root = scratch("skip");
         let app = root.join("appdata/sonarr");
         dir(&app.join("logs"));
         fs::write(app.join("config.xml"), b"<Config/>").unwrap();
         fs::write(app.join("logs/sonarr.txt"), b"log").unwrap();
+        dir(&app.join("MediaCover/1"));
+        fs::write(app.join("MediaCover/1/poster.jpg"), b"jpg").unwrap();
         std::os::unix::fs::symlink("/etc/passwd", app.join("link")).unwrap();
         fs::hard_link(app.join("config.xml"), app.join("config.hardlink")).unwrap();
         let socket = std::os::unix::net::UnixListener::bind(app.join("ipc.sock")).unwrap();
@@ -1277,6 +1312,7 @@ mod tests {
         assert_eq!(
             skipped,
             vec![
+                json!({"path":"appdata/sonarr/MediaCover","reason":"cache the app rebuilds"}),
                 json!({"path":"appdata/sonarr/ipc.sock","reason":"special file"}),
                 json!({"path":"appdata/sonarr/link","reason":"symlink"}),
             ]

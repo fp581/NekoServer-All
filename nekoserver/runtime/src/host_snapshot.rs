@@ -158,17 +158,29 @@ fn newest_complete(root: &Path) -> Option<String> {
 }
 /// What the dashboard and the job report say when Steam's files were left out.
 const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time; everything else was. They are backed up on a night Steam is closed (it is never closed for you)";
-/// The sources to copy now: Steam's are left out while Steam is open (never closed for
-/// you: the PC may be streaming a game), so Samba and the other settings are still saved.
-fn copied_now(selected: &[Source], open: bool) -> (Vec<Source>, Vec<String>) {
+/// What they say when Steam's own folders hold more than one snapshot holds.
+const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Proton game) hold more files than one settings backup holds, so Steam's settings and saves were not backed up; everything else was. Uninstall the games you no longer play, or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
+/// Most files, folders and links one snapshot holds (snapshot_restore.py refuses more);
+/// small in tests, so a test can pass it.
+const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
+const TOO_MANY: &str = "Host inventory limit exceeded";
+/// Whether Steam's own folders alone hold more than one snapshot holds.
+fn steam_too_big(all: &[Source]) -> bool {
+    let steam: Vec<Source> = all.iter().filter(|s| s.3).cloned().collect();
+    inventory(&steam).is_err_and(|e| e.to_string() == TOO_MANY)
+}
+/// The sources to copy now: Steam's are left out (`leave_steam`) while Steam is open
+/// (never closed for you: the PC may be streaming a game) or too big for one snapshot, so
+/// Samba and the other settings are still saved.
+fn copied_now(selected: &[Source], leave_steam: bool) -> (Vec<Source>, Vec<String>) {
     let left_out = selected
         .iter()
-        .filter(|s| open && s.3)
+        .filter(|s| leave_steam && s.3)
         .map(|s| s.0.clone())
         .collect();
     let now = selected
         .iter()
-        .filter(|s| !(open && s.3))
+        .filter(|s| !(leave_steam && s.3))
         .cloned()
         .collect();
     (now, left_out)
@@ -221,8 +233,8 @@ fn walk(
             .ok_or_else(|| Error::new("Non-UTF8 link"))?);
     }
     out.push(row);
-    if out.len() > 200000 {
-        return Err(Error::new("Host inventory limit exceeded"));
+    if out.len() > MOST_ENTRIES {
+        return Err(Error::new(TOO_MANY));
     }
     if m.is_dir() {
         let mut children = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -376,7 +388,7 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
         if left_out.is_empty() {
             String::new()
         } else {
-            format!("; left out while Steam was open: {}", left_out.join(", "))
+            format!("; Steam's files left out: {}", left_out.join(", "))
         }
     )
 }
@@ -517,7 +529,7 @@ fn host_root(media: &Path) -> Result<PathBuf> {
     Ok(root)
 }
 /// The snapshot's manifest: what it holds, what was left out (Steam's files while it is
-/// open) or skipped, and whether the managed Samba was running.
+/// open or too big) or skipped, and whether the managed Samba was running.
 fn host_manifest(
     cfg: &Value,
     files: &[Value],
@@ -527,7 +539,7 @@ fn host_manifest(
     let consistency = if left_out.is_empty() {
         "Steam closed; managed Samba stopped; other files checked for changes"
     } else {
-        "Steam open: its files left out; managed Samba stopped; other files checked for changes"
+        "Steam's files left out; managed Samba stopped; other files checked for changes"
     };
     json!({"format":"neko-host-snapshot-v1","version":VERSION,"created_at":common::now(),"files":files,"sources":cfg["host_backup"]["sources"],"missing_optional":missing,"left_out":left_out,"skipped":skipped,"smb_was_active":active,"links_are_inert":true,"application_consistency":consistency})
 }
@@ -558,7 +570,14 @@ fn snapshot(
     media: &Path,
     all: &[Source],
 ) -> Result<backup::Outcome> {
-    let (chosen, left_out) = copied_now(all, steam_open(cfg)?);
+    let steam_out = if steam_open(cfg)? {
+        Some(STEAM_LEFT_OUT)
+    } else if steam_too_big(all) {
+        Some(STEAM_TOO_BIG)
+    } else {
+        None
+    };
+    let (chosen, left_out) = copied_now(all, steam_out.is_some());
     let selected = &chosen[..];
     let steam_included = selected.iter().any(|s| s.3);
     let samba = cfg["host_backup"]["samba"]
@@ -607,8 +626,9 @@ fn snapshot(
     })();
     common::first_error(result, resume())?;
     Ok(backup::Outcome {
-        partial: (!left_out.is_empty())
-            .then(|| json!({"source": STEAM_LEFT_OUT, "left_out": left_out})),
+        partial: steam_out
+            .filter(|_| !left_out.is_empty())
+            .map(|why| json!({"source": why, "left_out": left_out})),
     })
 }
 #[cfg(test)]
@@ -629,7 +649,7 @@ mod tests {
         );
         let steam = written("snapshot-1-2", &files, root, &["steam".into()]);
         assert!(
-            steam.ends_with("; left out while Steam was open: steam"),
+            steam.ends_with("; Steam's files left out: steam"),
             "{steam}"
         );
     }
@@ -723,6 +743,22 @@ mod tests {
         assert!(left_out.is_empty());
         let cfg = json!({"host_backup":{"sources":[{"id":"source0","path":"/etc/hosts","optional":true,"steam":true}]}});
         assert!(sources(&cfg, Path::new("/media")).unwrap()[0].3);
+    }
+    #[test]
+    fn steam_folders_too_big_for_a_snapshot_are_left_out_not_fatal() {
+        let root = std::env::temp_dir().join(format!("neko-host-steam-{}", std::process::id()));
+        let compatdata = root.join("compatdata");
+        fs::create_dir_all(&compatdata).unwrap();
+        let all: Vec<Source> = vec![
+            ("source0".into(), root.join("etc"), true, false),
+            ("source1".into(), compatdata.clone(), true, true),
+        ];
+        assert!(!steam_too_big(&all));
+        for n in 0..MOST_ENTRIES {
+            fs::write(compatdata.join(n.to_string()), b"").unwrap();
+        }
+        assert!(steam_too_big(&all));
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn the_last_snapshot_with_steam_outlives_the_ones_without() {
@@ -841,7 +877,7 @@ mod split_helpers {
         assert_eq!(open["left_out"], json!(["source3"]));
         assert_eq!(
             open["application_consistency"],
-            "Steam open: its files left out; managed Samba stopped; other files checked for changes"
+            "Steam's files left out; managed Samba stopped; other files checked for changes"
         );
         let root = std::env::temp_dir().join(format!("neko-host-keep2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
