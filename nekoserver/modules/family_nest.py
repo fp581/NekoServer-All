@@ -372,8 +372,9 @@ def run(ctx):
     subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
     if client and guided_setup.interactive(ctx):
-        # A restore setup started that did not finish sets restore_offered to false: the
-        # paired server is asked again, so the folders can go back into their own places.
+        # A restore setup started that did not finish, or a nest that did not answer, sets
+        # restore_offered to false: the paired server is asked again, so the folders can go
+        # back into their own places.
         if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
             wait_for_running_restore(ctx)
         else:
@@ -519,12 +520,14 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
             (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
-    # Setup's restore into the folders' own places did not finish: the server stays paired
-    # with that nest, and setup does not go on to start the apps on half-restored folders.
-    retry = ctx.config['family_nest'].get('restore_offered') is False and paired(ctx.config)
+    # Setup's restore into the folders' own places started and did not finish (the job keeps
+    # restore-original.json until it completes): setup does not go on to start the apps on
+    # half-restored folders.
+    retry = unfinished_restore(folder) and paired(ctx.config)
     # Marked once the restore has started (start_restore below), not at "yes": after Ctrl+C
-    # at the kit, or a pairing that failed, setup must ask again.
-    if not retry:
+    # at the kit, or a pairing that failed, setup must ask again. A server paired already
+    # (the nest did not answer at an earlier run) uses its pairing.
+    if not paired(ctx.config):
         try:
             text = invite_from_kit(ctx, binary, prompt, ask)
         finally:
@@ -606,15 +609,21 @@ def wait_for_running_restore(ctx):
     server: the apps start only once the restore has ended. Setup's restore that ended
     without finishing meanwhile (a power cut, the connection lost) is said as such."""
     folder = nest_folder(ctx.config)
-    found = json_object(folder / 'client' / 'restore.json')
-    # A restore from the dashboard's Family Nest page goes into a new folder: setup leaves it be.
-    if not found.get('original'):
+    if not unfinished_restore(folder):
         return
-    if found.get('state') == 'running' and restore_running():
+    # restore.json says the last restore, which may be one from the dashboard's Family Nest page.
+    found = json_object(folder / 'client' / 'restore.json')
+    mine = found.get('original') is True
+    if mine and found.get('state') == 'running' and restore_running():
         ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
         said_how_it_ended(ctx, waited_for_restore(ctx, folder))
-    elif found.get('state') != 'completed':
-        said_how_it_ended(ctx, found if found.get('state') == 'failed' else {'message': 'it was cut off'})
+    else:
+        said_how_it_ended(ctx, found if mine and found.get('state') == 'failed' else {'message': 'it was cut off'})
+
+
+def unfinished_restore(folder):
+    """Setup's restore into the folders' own places has started and not completed yet."""
+    return (folder / 'client' / 'restore-original.json').exists()
 
 
 def waited_for_restore(ctx, folder):
