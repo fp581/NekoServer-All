@@ -706,6 +706,18 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
         self.assertNotIn('systemctl', [argv[0] for argv in ran])
         self.assertIn('/mnt/nekoserver-media/library/existing/a', said[-1])
 
+    def test_family_nest_slots_mounted_from_the_drive_refuse_it_before_anything_stops(self):
+        with tempfile.TemporaryDirectory() as root:
+            media, slots = Path(root, 'media'), Path(root, 'srv')
+            (media / 'nekoserver-nest').mkdir(parents=True)
+            (slots / 'nest-aa').mkdir(parents=True)
+            with (
+                mock.patch.dict(recovery_wizard.NEST, mounts=str(slots)),
+                mock.patch.object(recovery_wizard.os.path, 'ismount', lambda p: Path(p).name == 'nest-aa'),
+            ):
+                said = recovery_wizard.also_connected('abcd', media, lambda *_, **__: mock.Mock(stdout=''))
+        self.assertIn(f'at {slots / "nest-aa"}', said)
+
     def test_dockers_own_mounts_on_the_drive_do_not_refuse_it(self):
         ran = []
 
