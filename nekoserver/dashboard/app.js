@@ -3064,7 +3064,7 @@ const NEST = {
   invite: null, // {slot, text}: a new slot's invite, shown once
   kit: null, // the Recovery Kit as text, once "Show" was pressed
   keys: null, // the USB keys plugged in, once looked for
-  restorePick: '', // the restore point chosen
+  restorePick: {}, // nest: the restore point chosen there
   previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
   // Until when (ms) the page keeps looking after a button that starts a job. The job
   // writes "uploading" a moment after it starts, so a single look right after the press
@@ -3542,7 +3542,8 @@ function nestRestoreCard(c) {
     option.value = p.id;
     pick.append(option);
   }
-  pick.value = NEST.restorePick || points[0].id;
+  // One chosen before stays chosen while that nest still lists it.
+  pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
   const chosen = () => points.find(p => p.id === pick.value) || points[0];
   const target = inputOf('text', restoreTarget(chosen()));
   const only = el('div', 'checks');
@@ -3559,7 +3560,7 @@ function nestRestoreCard(c) {
   };
   drawFolders();
   pick.addEventListener('change', () => {
-    NEST.restorePick = pick.value;
+    NEST.restorePick[text(c.id)] = pick.value;
     target.value = restoreTarget(chosen());
     drawFolders();
   });

@@ -129,7 +129,8 @@ const DETAILED = new Set([
   'addRetry',
   'streamingKeyCard',
   'lightsInTurn',
-  'nestTwoAsks'
+  'nestTwoAsks',
+  'nestRestorePick'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -175,7 +176,9 @@ const ASK_PAGE = [
   'cooling',
   'allOff',
   // Back up now on two nests (nestTwoAsks below).
-  'askFor'
+  'askFor',
+  // A nest's Restore card (nestRestorePick below).
+  'nestRestoreCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -838,6 +841,17 @@ SPECIAL.nestTwoAsks = async () => {
   // Each press is taken (or dropped) before any answer can come.
   await Promise.all(['grandma', 'grandma', 'uncle'].map(id => app.askFor({ id }, 'nest-backup')));
   return sent;
+};
+
+/* A restore point chosen on the first nest's Restore card, then both cards drawn again:
+   the point each one shows. */
+SPECIAL.nestRestorePick = ({ first, second, choose }) => {
+  keptPage();
+  const pickOf = c => find(app.nestRestoreCard(c), n => n.tag === 'select');
+  const pick = pickOf(first);
+  pick.value = choose;
+  pick.clicked();
+  return [pickOf(first).value, pickOf(second).value];
 };
 
 /* All off with three lights: the most requests at work at once, and the lights sent. */
