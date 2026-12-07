@@ -623,23 +623,32 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     (`storage`: choose_storage; nothing is asked without it), then the review and the
     one approval. Back on the review starts over at the first page. True when setup is
     to start: the switches are then saved as they stand, each with an answer, and the
-    drives as chosen, so no step asks about them again."""
+    drives as chosen, so no step asks about them again. Stopped before the approval, the
+    settings file is put back as it was: the first page saves each switch at once (the
+    window reads them from the file), and nothing is to change until the approval."""
     asking = (prompt, output, window, stdin)
-    while True:
-        if not first_page(path, asking):
-            return False
-        show_stage(window, 'storage', output=output if storage else None)
-        chosen = storage(path, output) if storage else NOTHING_AHEAD
-        if chosen is None:
-            return False
-        answer = review_page(path, chosen, asking)
-        if storage:
-            remember_drives_for_back(answer, chosen)
-        if answer == APPROVED:
-            keep_storage(path, chosen)
-            return True
-        if answer == STOPPED:
-            return False
+    before, approved = read_json(path), False
+    try:
+        while True:
+            if not first_page(path, asking):
+                return False
+            show_stage(window, 'storage', output=output if storage else None)
+            chosen = storage(path, output) if storage else NOTHING_AHEAD
+            if chosen is None:
+                return False
+            answer = review_page(path, chosen, asking)
+            if storage:
+                remember_drives_for_back(answer, chosen)
+            if answer == APPROVED:
+                keep_storage(path, chosen)
+                approved = True
+                return True
+            if answer == STOPPED:
+                return False
+    finally:
+        # Stopped (Ctrl+C too): the switches saved meanwhile are put back.
+        if not approved and before and read_json(path) != before:
+            setup_gui.save_choices(path, before, {})
 
 
 def checked_path(value):

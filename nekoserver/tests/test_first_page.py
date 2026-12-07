@@ -321,6 +321,14 @@ class TerminalTests(Base):
         )
         self.assertNotIn('movies_downloads', saved['media_apps'])
 
+    def test_a_switch_pressed_and_then_no_leaves_the_settings_as_they_were(self):
+        # "Nothing changes until you approve": a switch is saved at once for the window,
+        # and put back when setup stops at the review.
+        started, asked, said, saved = self.run_page('8', '', 'no')
+        self.assertFalse(started)
+        self.assertIn(' [x]  8. Send alerts to my phone', said)
+        self.assertEqual(saved, settings())
+
     def test_yes_approves_only_what_was_shown(self):
         """A switch changed in another window while the review waits: yes typed there
         approves nothing yet; the pages are shown again as they stand."""
