@@ -4598,12 +4598,18 @@ fn last_add(
     if !cut_off && setup_ran.is_some_and(|ran| ran > report["finished_at"].as_f64().unwrap_or(0.0))
     {
         // Setup ran again since: the card keeps its state while one of the item's own
-        // steps still waits, failed or was cut off, and says that step's reason.
+        // steps still waits, failed or was cut off, and says that step's reason. A step
+        // that waits as it did before the add (another app's login, say) is not the add's.
+        let before = &report["before"];
         let open = report["steps"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|step| &states[text(step)])
+            .map(|step| (&states[text(step)], &before[text(step)]))
+            .filter(|(now, then)| {
+                now["status"] != then["status"] || now["reason"] != then["reason"]
+            })
+            .map(|(now, _)| now)
             .find(|r| {
                 matches!(
                     text(&r["status"]),
@@ -4893,6 +4899,17 @@ mod add_apps_tests {
             "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "needs_you");
         assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        // A login that waited for another app before the add is not the add's doing.
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"},
+            "accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}}"#,
+        )
+        .unwrap();
+        let mut earlier = waiting.clone();
+        earlier["before"] = json!({"accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}});
+        fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
         fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
         // A Try again refused (a backup was running) leaves the failed add's state.
         let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
