@@ -5158,6 +5158,9 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
                     continue;
                 }
             };
+        // A new Immich release that could not be looked up or checked: the version built
+        // from its current files says nothing about what waits, so the waiting one stays.
+        let looked_up = deferred.is_empty();
         said.extend(deferred);
         let candidate = &updated[name.as_str()];
         let current = &models[name.as_str()];
@@ -5167,6 +5170,9 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         };
         let now = version_of(name, current, running.as_deref(), None);
         crate::updates::note_installed(&mut pending, name, &now, common::now());
+        if !looked_up {
+            continue;
+        }
         let sig = crate::updates::signature(candidate);
         if sig == crate::updates::signature(current) {
             crate::updates::forget(data, &mut pending, name)?;
@@ -6810,6 +6816,21 @@ pub(crate) mod tests {
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its journal was written changed nothing, and says so.
         assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+    }
+    #[test]
+    fn an_immich_release_not_looked_up_keeps_the_version_waiting() {
+        let source = include_str!("maintenance.rs");
+        let check = &source[source.find("fn look_for_updates(").unwrap()..];
+        let check = &check[..check.find("\n}\n").unwrap()];
+        let skip = check
+            .find("if !looked_up {\n            continue;")
+            .unwrap();
+        assert!(check.find("let looked_up = deferred.is_empty();").unwrap() < skip);
+        assert!(
+            skip < check
+                .find("crate::updates::forget(data, &mut pending, name)?")
+                .unwrap()
+        );
     }
     #[test]
     fn an_app_update_that_fails_never_holds_the_security_updates_up() {
