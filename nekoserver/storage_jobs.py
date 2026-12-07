@@ -2160,6 +2160,14 @@ def back(job):
     here, to = place_of(job.config, kind), found['place']
     need(job, to)
     lost = away(job.config, here)
+    size = 0 if lost else du(paths(job.config, kind, here))
+    # The old copy takes in what changed since the move: its drive needs the room for that.
+    room, free = int(size * MARGIN) - du([found['path']]), free_bytes(root_of(job.config, to))
+    if free < room:
+        raise Stop(
+            f'Not enough room on {place_words(to)}: needs {size_words(room)} more, {size_words(free)} free. '
+            'Nothing was changed.'
+        )
     staging = root_of(job.config, to) / NEW_COPY.format(kind=kind, id=job.id)
     job.journal(
         'copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config), here_away=bool(lost)
@@ -2175,7 +2183,6 @@ def back(job):
             f'it stays on {place_words(here)} if that drive '
             'comes back.'
         )
-    size = du(paths(job.config, kind, here))
     switch_data(job, kind, here, to, paths(job.config, kind, here), paths(job.config, kind, to, staging), size)
     return (
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} back on {place_words(to)}. The copy on {place_words(here)} '

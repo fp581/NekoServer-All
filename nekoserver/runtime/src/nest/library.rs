@@ -1097,7 +1097,16 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
         }
     }
     let before = member["libraries"].clone();
-    if let Some(jellyfin) = member["jellyfin"].as_str().map(str::to_string) {
+    // An app taken out of this server keeps the member's old login in the record: it is
+    // left alone, as Seerr is below.
+    let login = |app: &str| {
+        member[app]
+            .as_str()
+            .map(str::to_string)
+            .filter(|_| apps.has(app))
+    };
+    let (jellyfin, navidrome) = (login("jellyfin"), login("navidrome"));
+    if let Some(jellyfin) = jellyfin {
         let user = apps.jellyfin("GET", &format!("/Users/{jellyfin}"), None)?;
         let policy = family_policy(&user["Policy"], &id, chosen);
         apps.jellyfin("POST", &format!("/Users/{jellyfin}/Policy"), Some(&policy))?;
@@ -1109,7 +1118,7 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
     } else {
         chosen.record(member);
     }
-    if let Some(navidrome) = member["navidrome"].as_str().map(str::to_string) {
+    if let Some(navidrome) = navidrome {
         if let Err(e) = navidrome_libraries(apps, &navidrome, &chosen.ids("navidrome")) {
             // Jellyfin's part is changed, Navidrome's is as it was: the record says so.
             let mut libraries: Vec<Value> = words_or_rows(&member["libraries"])
@@ -1771,8 +1780,19 @@ mod tests {
         let mut request = asked();
         request["way"] = json!("all");
         let chosen = Chosen::from_request(&request, &choices(), false).unwrap();
-        assert!(change_member(&silent(), &chosen, &json!({}), &mut member).is_err());
+        let apps = Apps {
+            passes: Pass::list(
+                &json!([{"app": "jellyfin", "port": 8096, "target": "jellyfin:8096"}]),
+            ),
+            ..silent()
+        };
+        assert!(change_member(&apps, &chosen, &json!({}), &mut member).is_err());
         assert_eq!(member, hiding());
+        // Jellyfin and Navidrome taken out of this server: the change is saved all the same.
+        let mut chosen = Chosen::from_request(&request, &choices(), false).unwrap();
+        chosen.libraries.clear();
+        assert!(change_member(&silent(), &chosen, &json!({}), &mut member).is_ok());
+        assert_eq!(member["way"], "all");
     }
 
     #[test]

@@ -543,10 +543,10 @@ impl<'a> Backup<'a> {
             std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
         }
         // A new invite pasted during the wait is the nest the next try goes to, with its
-        // own tries.
+        // own tries and none of the old nest's results.
         if let Some(invite) = paired_now(self.place).filter(|now| *now != self.invite) {
             self.invite = invite;
-            self.status["attempt"] = json!(0);
+            self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
         Ok(true)
     }
@@ -1188,7 +1188,7 @@ mod tests {
             &place,
             invite.clone(),
             json!({}),
-            json!({"attempt": 3}),
+            json!({"attempt": 3, "last_success": {"at": 5}}),
             lock,
         );
         let new = Invite {
@@ -1212,6 +1212,7 @@ mod tests {
             (backup.invite, backup.status["attempt"].clone()),
             (new, json!(0))
         );
+        assert!(backup.status["last_success"].is_null());
         let _ = std::fs::remove_dir_all(&root);
     }
 

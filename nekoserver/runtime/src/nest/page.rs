@@ -497,6 +497,17 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ));
     }
     let invite = Invite::from_text(text)?;
+    // A backup at work would write the old nest's results over the new pairing's clean
+    // state; one waiting to try again goes to the new nest instead (client.rs try_again).
+    let lock = place.client_file("backup.lock");
+    if lock.exists()
+        && common::lock(&lock).is_err()
+        && read(&place.client_file("status.json"))["state"] != "waiting_retry"
+    {
+        return Err(Error::new(
+            "A backup to this nest is at work; pair again when it has finished",
+        ));
+    }
     common::atomic_json(&place.pairing_file(), &invite.to_value())?;
     let mut settings = read(&place.client_file("settings.json"));
     if settings["time"].is_null() {
@@ -946,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_pairing_asks_for_the_recovery_kit_again() {
+    fn a_new_pairing_starts_clean_and_waits_for_a_backup_at_work() {
         // The kit saved earlier holds the old invite, which no longer reaches the backups.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("target/nest-pair-kit-{}", std::process::id()));
@@ -957,7 +968,22 @@ mod tests {
             &json!({"saved_at": "2026-12-01"}),
         )
         .unwrap();
-        paired_with(&p, &crate::nest::invite::tests::sample().to_text()).unwrap();
+        let invite = crate::nest::invite::tests::sample().to_text();
+        // Not while a backup to the old nest is at work, except while it waits to try again.
+        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "uploading"}),
+        )
+        .unwrap();
+        assert!(paired_with(&p, &invite).is_err());
+        write(
+            &p.client_file("status.json"),
+            &json!({"state": "waiting_retry"}),
+        )
+        .unwrap();
+        paired_with(&p, &invite).unwrap();
+        drop(held);
         assert!(!p.client_file("kit.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }

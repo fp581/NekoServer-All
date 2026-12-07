@@ -172,6 +172,15 @@ RELEASE_NUMBER = SHARED['release_number']
 PRE_RELEASE_STAGES = {'beta': 0, 'rc': 1}  # then the release itself
 
 
+def nest_slots(drive):
+    """Family Nest's slots mounted under shared.json's nest.mounts from disk images in
+    nest.images on the drive at `drive`: they keep that drive busy."""
+    slots = Path(SHARED['nest']['mounts'])
+    if not (Path(drive) / SHARED['nest']['images']).is_dir() or not slots.is_dir():
+        return []
+    return [str(slot) for slot in sorted(slots.iterdir()) if os.path.ismount(slot)]
+
+
 def release_rank(text):
     """(2, 0, 0, 0, 2) from "2.0.0-beta.2" or "v2.0.0-beta.2": the numbers, the stage
     (0 a beta, 1 a release candidate, 2 the release itself) and the pre-release's own

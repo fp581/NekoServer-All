@@ -211,6 +211,15 @@ class BackAndDeleteTests(Jobs):
         self.assertTrue((self.root / 'media/photos/immich-library/new.jpg').exists())
         self.assertEqual(self.saved()['locations'], {'photos': 'media'})
 
+    def test_a_way_back_without_room_for_what_changed_is_refused_before_anything(self):
+        self.moved()
+        held = {'old': 60 * GB, 'now': 200 * GB}
+        with mock.patch.object(storage_jobs, 'du', lambda found: held['old' if 'old' in str(found[0]) else 'now']):
+            self.assertEqual(self.run_job('back', kind='photos', copy=ID), 1)
+        self.assertIn('Not enough room on', last_result(self.root)['message'])
+        self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
+        self.assertEqual(self.saved()['locations'], {'photos': 'media'})
+
     def test_an_old_copy_is_deleted_only_with_its_words(self):
         self.moved()
         old = self.root / f'ssd/nekoserver-old-photos-{ID}'
