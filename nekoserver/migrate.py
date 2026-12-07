@@ -57,6 +57,7 @@ from neko_common import (
     hold_operation,
     json_object,
     mount_path,
+    nest_slots,
     read_journal,
     settings_path,
 )
@@ -959,10 +960,6 @@ def mounted_in_place(mountpoint, new, there, fstab, drive):
     )
 
 
-# Family Nest's slots: disk images in <images> on a drive, mounted under <mounts>.
-NEST = SHARED['nest']
-
-
 def mounted_inside(mountpoint):
     """What keeps the drive at `mountpoint` busy besides the apps, in the order it is
     unmounted: what is mounted inside its folder (the person's own media folders, bound
@@ -983,10 +980,7 @@ def mounted_inside(mountpoint):
     for top in tops:
         walk(top.get('children') or [])
     inside.reverse()  # deepest first
-    slots = Path(NEST['mounts'])
-    if (Path(mountpoint) / NEST['images']).is_dir() and slots.is_dir():
-        inside += [str(slot) for slot in sorted(slots.iterdir()) if os.path.ismount(slot)]
-    return inside
+    return inside + nest_slots(mountpoint)
 
 
 def mount_inside_again(mountpoint, inside):

@@ -45,6 +45,7 @@ from neko_common import (
     OPERATION_LOCK,
     SHARED,
     hold_operation,
+    nest_slots,
     cloud_files,
     media_group,
     location,
@@ -93,7 +94,6 @@ DRIVE_SECTION = SHARED['recovery_menu']['drive_section']
 CHECK_NAME = SHARED['recovery_menu']['check_drive']
 FIX_NAME = SHARED['recovery_menu']['fix_copies']
 PASSWORD_LIST = SHARED['recovery_menu']['password_list']
-NEST = SHARED['nest']
 FROM_CARDS = SHARED['recovery_menu']['cards']
 
 # The recovery menu's two parts (its first question).
@@ -3441,19 +3441,17 @@ def also_connected(uuid, folder, run):
     elsewhere (a second folder of a drive that holds both the apps and the media, or the
     disk Linux runs from), or another drive is mounted inside it (a media folder of the
     person's, backups on an extra drive, apps on another drive) or from it (Family Nest's
-    slots, whose disk images are on it), which Linux will not unmount it under. Asked before anything is stopped, so a check that could never go on
-    leaves the apps running. Docker's own mounts in its folder on the drive (overlay,
-    tmpfs) are left out: they go when the apps stop."""
+    slots, whose disk images are on it), which Linux will not unmount it under. Asked
+    before anything is stopped, so a check that could never go on leaves the apps running.
+    Docker's own mounts in its folder on the drive (overlay, tmpfs) are left out: they go
+    when the apps stop."""
     found = []
     for where in (['-S', f'UUID={uuid}'], ['-R', str(folder)]):
         said = run(
             ['findmnt', '-rno', 'TARGET,FSTYPE', *where], capture_output=True, text=True, timeout=30, check=False
         ).stdout
         found += [row[0] for row in map(str.split, (said or '').splitlines()) if row[-1] not in ('overlay', 'tmpfs')]
-    slots = Path(NEST['mounts'])
-    if (Path(folder) / NEST['images']).is_dir() and slots.is_dir():
-        found += [str(slot) for slot in sorted(slots.iterdir()) if os.path.ismount(slot)]
-    others = [t for t in dict.fromkeys(found) if t != str(folder)]
+    others = [t for t in dict.fromkeys(found + nest_slots(folder)) if t != str(folder)]
     if not others:
         return None
     return (

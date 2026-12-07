@@ -712,7 +712,7 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
             (media / 'nekoserver-nest').mkdir(parents=True)
             (slots / 'nest-aa').mkdir(parents=True)
             with (
-                mock.patch.dict(recovery_wizard.NEST, mounts=str(slots)),
+                mock.patch.dict(recovery_wizard.SHARED['nest'], mounts=str(slots)),
                 mock.patch.object(recovery_wizard.os.path, 'ismount', lambda p: Path(p).name == 'nest-aa'),
             ):
                 said = recovery_wizard.also_connected('abcd', media, lambda *_, **__: mock.Mock(stdout=''))
