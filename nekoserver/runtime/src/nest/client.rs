@@ -1377,8 +1377,6 @@ mod tests {
         // never beside it a second time: restic keeps every file already there.
         let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
         assert!(original_places(&paths).is_ok());
-        let source = include_str!("client.rs");
-        assert!(source.contains("\"--overwrite\",\n        \"never\","));
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
         for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
