@@ -103,6 +103,8 @@ class CatalogueTests(unittest.TestCase):
         with mock.patch.object(host, 'current', return_value=arch):
             with mock.patch.object(add_apps, 'find_program', return_value=None):
                 self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
+                # Only Family Nest's own step installs restic: it is switched on there too.
+                self.assertIn('switch Family Nest on', add_apps.nest_not_here())
                 self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
             with mock.patch.object(add_apps, 'find_program', return_value='/usr/bin/restic'):
                 self.assertIsNone(add_apps.nest_not_here())
@@ -122,7 +124,7 @@ class CatalogueTests(unittest.TestCase):
         ):
             with mock.patch('modules.tv.find_program', return_value=None):
                 with mock.patch('modules.tv.flatpak_steam', return_value=None):
-                    self.assertIn('sudo bash install.sh', add_apps.tv_not_here({}))
+                    self.assertIn('switch Steam on your TV on', add_apps.tv_not_here({}))
                 # Steam from Flathub is Steam: the TV step uses it.
                 with mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'):
                     self.assertIsNone(add_apps.tv_not_here({}))

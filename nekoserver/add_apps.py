@@ -194,8 +194,18 @@ def nest_not_here():
     except (host.Unsupported, OSError, RuntimeError):
         return None
     if family.name == 'arch' and not find_program('restic'):
-        return 'restic is not installed yet. ' + host.ARCH_NEW_PACKAGES
+        return in_terminal('restic', 'Family Nest')
     return None
+
+
+def in_terminal(program, part):
+    """Why a part whose step installs `program` waits for setup in a terminal on Arch, and
+    what to do: only that step installs it, so the part is switched on there."""
+    return (
+        f'{program} is not installed yet. On Arch new packages come only with a full system update, which the '
+        f'dashboard never does. Run  sudo bash install.sh  in a terminal and switch {part} on on its first page: '
+        f'setup updates the system first, then installs {program}.'
+    )
 
 
 def tv_not_here(config):
@@ -217,7 +227,7 @@ def tv_not_here(config):
         except (OSError, RuntimeError):
             flatpak = None
         if not flatpak:
-            return 'Steam is not installed yet. ' + host.ARCH_NEW_PACKAGES
+            return in_terminal('Steam', 'Steam on your TV')
     return None if tv.has_desktop() else tv.NO_DESKTOP
 
 
