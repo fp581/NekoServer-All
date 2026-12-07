@@ -1622,13 +1622,18 @@ pub(crate) fn shortened(text: &str, max: usize) -> String {
     kept
 }
 thread_local! {
-    /// The last part of the error output (stderr) of the last command this thread ran,
-    /// sanitized; kept so a failure can say why instead of only that it failed. One for
-    /// each thread, so a command another thread runs in between cannot replace it and give
-    /// a failure that command's reason instead of its own.
+    /// The last 8 KB of the error output (stderr) of the last command this thread ran;
+    /// kept so a failure can say why instead of only that it failed. One for each thread,
+    /// so a command another thread runs in between cannot replace it and give a failure
+    /// that command's reason instead of its own.
     static LAST_STDERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
+/// That error output's reason, sanitized.
 pub fn last_stderr() -> String {
+    sanitize(&last_errors())
+}
+/// That error output as written, every line, for a check that must see all of them.
+pub fn last_errors() -> String {
     LAST_STDERR.with(|last| last.borrow().clone())
 }
 /// Turn a failed command into an error that names the program and its reason.
@@ -1726,7 +1731,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let output = joined(read, Duration::from_secs(5))
         .ok_or_else(|| Error::new("Command output did not finish"))??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
-    LAST_STDERR.with(|last| *last.borrow_mut() = sanitize(&String::from_utf8_lossy(&tail)));
+    LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
     if output.len() > 2_000_000 {
         return Err(Error::new("Oversized command output"));
     }

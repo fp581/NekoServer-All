@@ -414,7 +414,7 @@ pub fn run(a: &Args) -> Result<()> {
                     .saturating_sub(started.elapsed().as_secs())
                     .max(60);
                 let (code, said) = common::command(&argv, left)?;
-                printed.push_str(&format!("{said}\n{}\n", common::last_stderr()));
+                printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
                 match ended(argv[0], code) {
                     Ended::Done => break,
                     Ended::NeedsRestart => {
@@ -1100,6 +1100,9 @@ mod tests {
         let dnf = "Non-fatal POSTTRANS scriptlet failure in rpm package kernel-core\n";
         assert!(step_failed(dnf).is_some());
         assert_eq!(step_failed("(2/4) Updating linux initcpios...\n"), None);
+        // Found among every line of the error output, not only its last one.
+        common::command(&["sh", "-c", "echo 'warning: %posttrans(kernel-core) scriptlet failed' >&2; echo 'warning: another line' >&2"], 10).unwrap();
+        assert!(step_failed(&common::last_errors()).is_some());
         // Looked at before the restart, only when one is needed.
         let source = include_str!("system_update.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
