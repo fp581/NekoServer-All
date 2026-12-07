@@ -250,10 +250,18 @@ fn take_snapshot() -> Result<String> {
     Ok(said.trim().to_string())
 }
 
-/// The containers running now, by name; or why Docker did not say (never "none").
+/// The containers running now, by name; or why Docker did not say (never "none"). One
+/// Docker keeps restarting (an app that crashes since the update) is not running.
 fn running_containers() -> std::result::Result<Vec<String>, String> {
     containers(common::command(
-        &["docker", "ps", "--format", "{{.Names}}"],
+        &[
+            "docker",
+            "ps",
+            "--filter",
+            "status=running",
+            "--format",
+            "{{.Names}}",
+        ],
         60,
     ))
 }
@@ -1171,6 +1179,8 @@ mod tests {
         let before = words(&["jellyfin", "immich_server", "neko-navidrome"]);
         let after = words(&["immich_server", "neko-navidrome"]);
         assert_eq!(not_back(&before, &after), ["jellyfin"]);
+        // An app Docker keeps restarting is not counted as running.
+        assert!(include_str!("system_update.rs").contains(&["\"status=", "running\","].concat()));
     }
 
     #[test]
