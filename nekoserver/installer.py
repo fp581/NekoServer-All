@@ -925,8 +925,14 @@ def _execute(args, root=ROOT):
         setup_progress.event('plan', steps=list(plan), needs={name: list(modules[name]['deps']) for name in plan})
     setup_progress.event('log', path=str(log.path))  # where the window's details say the full log is
     run = Run(args, config, modules, ctx, dict(previous) if args.apply else {}, state_path)
-    for name in plan:
-        run.step(name, plan, log)
+    try:
+        for name in plan:
+            run.step(name, plan, log)
+    except BaseException:
+        # Stopped part-way (Ctrl+C, a hangup): the dashboard is told which step did not finish.
+        if args.apply:
+            note_unfinished(config, run.states, log)
+        raise
     refresh_settings(args, run.states, run.complete_status, modules, config, log)
     after_the_steps(args, config, run.states, log)
     return finished(plan, run.tally, log)
