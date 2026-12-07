@@ -1202,6 +1202,17 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
+        // Writing, checking and taking cards back run the card service, which needs the
+        // media drive too.
+        let starts_job = matches!(op, "cards_write" | "cards_take_back" | "cards_check");
+        if let Some(refused) = service
+            .config
+            .as_deref()
+            .filter(|_| starts_job)
+            .and_then(|c| job_drive_missing(&common::json(c, 64000)))
+        {
+            return refused;
+        }
         return crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request);
     }
     // The Family Nest page: every request needs the PIN, on the server too, like
@@ -2563,6 +2574,11 @@ mod tests {
                 assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
             }
         }
+        // The Backup cards page's buttons that start the card service ask first as well.
+        let cards = &source[source.find("if op.starts_with(\"cards_\")").unwrap()..];
+        assert!(
+            cards.find("job_drive_missing(").unwrap() < cards.find("cards::page::answer(").unwrap()
+        );
         // Joining the beta asks whether a check is at work already before starting one.
         let joining = &source[source.find("fn choose_channel(").unwrap()..];
         assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
