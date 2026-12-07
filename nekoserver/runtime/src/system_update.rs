@@ -622,9 +622,9 @@ fn nest_at_work(settings: &Value) -> bool {
     })
 }
 
-/// A step after the install that failed while the package tool still ended with 0: a
-/// pacman hook ("error: command failed to execute correctly") or an rpm scriptlet
-/// ("scriptlet failed", "Non-fatal POSTTRANS scriptlet failure"). A new kernel's boot
+/// A step after the install that failed while the package tool still ended with 0 (zypper
+/// with 107): a pacman hook ("error: command failed to execute correctly") or an rpm
+/// scriptlet ("scriptlet failed", "Non-fatal POSTTRANS scriptlet failure"). A new kernel's boot
 /// files are written in such a step.
 fn step_failed(said: &str) -> Option<String> {
     said.lines()
@@ -688,6 +688,8 @@ fn ended(tool: &str, code: i32) -> Ended {
         (_, 0) => Ended::Done,
         ("zypper", 102) => Ended::NeedsRestart,
         ("zypper", 103) => Ended::RunAgain,
+        // Everything installed, but a package's script failed: found by step_failed.
+        ("zypper", 107) => Ended::Done,
         _ => Ended::Failed,
     }
 }
@@ -1147,6 +1149,11 @@ mod tests {
         assert_eq!(ended("zypper", 103), Ended::RunAgain);
         assert_eq!(ended("zypper", 0), Ended::Done);
         assert_eq!(ended("zypper", 104), Ended::Failed);
+        // Installed, with a failed package script that rpm names, as for dnf.
+        assert_eq!(ended("zypper", 107), Ended::Done);
+        let zypper =
+            "warning: %post(kernel-default-6.12.0-1.1.x86_64) scriptlet failed, exit status 1\n";
+        assert!(step_failed(zypper).is_some());
         // Other tools have no such codes.
         assert_eq!(ended("apt-get", 102), Ended::Failed);
         assert_eq!(ended("dnf", 0), Ended::Done);
