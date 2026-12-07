@@ -7,8 +7,11 @@ have the address with its QR code and Show login."""
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
+import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -177,13 +180,20 @@ class StayOpenTests(unittest.TestCase):
         self.assertEqual(len(said), 2)
 
     def test_setup_stops_waiting_after_a_while_so_its_lock_is_let_go(self):
-        import time
-
         left_open = mock.Mock(isatty=lambda: True, readline=lambda *_: time.sleep(10))
+        window_side, terminal_side = os.openpty()
+        late_enter = threading.Timer(8, os.write, (window_side, b'\n'))  # ends a wait the limit missed
+        late_enter.start()
         started = time.monotonic()
-        with mock.patch.object(wizard, 'FINISH_WAIT', 1):
-            self.assertIsNone(wizard.keep_window_open([].append, left_open))
-            self.assertIsNone(wizard.keep_window_open([].append, left_open, {'docker'}, ask=left_open.readline))
+        try:
+            with open(terminal_side) as terminal, mock.patch.object(sys, 'stdin', terminal):
+                with mock.patch.object(wizard, 'FINISH_WAIT', 1):
+                    self.assertIsNone(wizard.keep_window_open([].append, left_open))
+                    # The window's question watches the terminal too: the limit ends that wait.
+                    self.assertIsNone(wizard.keep_window_open([].append, terminal, {'docker'}))
+        finally:
+            late_enter.cancel()
+            os.close(window_side)
         self.assertLess(time.monotonic() - started, 5)
 
 

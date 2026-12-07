@@ -1636,7 +1636,7 @@ def keep_window_open(output, stdin=None, retries=(), ask=None):
     stdin = sys.stdin if stdin is None else stdin
 
     def waited_enough(*_):
-        raise TimeoutError
+        raise EOFError  # as Ctrl+D does: the window's question passes it on (an OSError it would not)
 
     before = None
     try:
@@ -1650,7 +1650,7 @@ def keep_window_open(output, stdin=None, retries=(), ask=None):
             stdin.readline()
             return None
         answer = (ask or asked_in_window)('')
-    except (OSError, ValueError, KeyboardInterrupt, EOFError):  # TimeoutError is an OSError
+    except (OSError, ValueError, KeyboardInterrupt, EOFError):
         return None
     finally:
         if before is not None:
