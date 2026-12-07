@@ -3539,7 +3539,8 @@ fn reclaim_ssd_copies(
 }
 /// For the Updates page: when the newest snapshot holding `app` was made (its own update
 /// snapshot, or a monthly one: every app is in those), and how its last update ended
-/// ("installed", or "undone" for one rolled back or cut off). Times and words only.
+/// ("installed", "undone" for one rolled back or cut off, or "unfinished" for the one its
+/// journal still names: at work, or waiting to be put back). Times and words only.
 pub(crate) fn app_history(media: &Path, app: &str) -> Value {
     let made =
         |run: &Path| common::json(&run.join("manifest.json"), 2_000_000)["created_at"].as_f64();
@@ -3565,15 +3566,13 @@ pub(crate) fn app_history(media: &Path, app: &str) -> Value {
         .fold(None, |best: Option<f64>, t| {
             Some(best.map_or(t, |b| b.max(t)))
         });
-    // The run still at work is left out: its result is not written yet.
     let active = load(Path::new(*JOURNAL)).ok();
     let last = own.iter().rev().find_map(|r| {
         let run = r.file_name()?.to_str()?;
-        if journal_names(active.as_ref(), run) {
-            return None;
-        }
         let at = made(r)?;
-        let how = if r.join("result.json").is_file() {
+        let how = if journal_names(active.as_ref(), run) {
+            "unfinished"
+        } else if r.join("result.json").is_file() {
             "installed"
         } else {
             "undone"
@@ -4749,6 +4748,31 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         return Ok(());
     }
     mounts(&cfgpath, &cfg, false)?;
+    // Read before the run writes its own report: how many nights running it failed.
+    let tried = retries_made(&common::json(
+        &data.join("reports/jobs/maintenance.json"),
+        common::REPORT_LIMIT,
+    ));
+    // A failed run comes back the next night (a few nights), not next month: a month
+    // without a verified snapshot and the updates is too long for a passing trouble.
+    let retried = |failure: Error| -> Error {
+        if tried < RETRY_NIGHTS {
+            Error::new(&format!(
+                "{failure}; {}",
+                retry_next_night(&cfg, &cfgpath, &data, tried)
+            ))
+        } else {
+            Error::new(&format!(
+                "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
+            ))
+        }
+    };
+    // A night that fails before its report opens is still reported and still gets its
+    // next night; otherwise the dashboard would keep saying "tries again on <the night
+    // that failed>", and the next try would be next month.
+    let reported = |why: Error| -> Result<()> {
+        backup::execute_with(Some(&data), "maintenance", &cfgpath, || Err(why)).map_err(retried)
+    };
     let lock = data.join("installer/recovery.lock");
     let _lock = if recover && hourly_retry() {
         // The hourly retry of an unfinished update: when another job holds the lock (the
@@ -4777,7 +4801,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     again_next_night(&cfg)
                 )))
             }
-            Err(e) => return Err(e),
+            Err(e) => return reported(e),
         }
     };
     let installed = committed();
@@ -4786,19 +4810,6 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
     let cut_in = journal["phase"].as_str().map(str::to_string);
     let ours = |kind: &str| journal["kind"].as_str().is_none_or(|k| k == kind);
-    // A night that fails here, before its report opens, is still reported and still gets
-    // its next night; otherwise the dashboard would keep saying "tries again on <the night
-    // that failed>", and the next try would be next month.
-    let reported = |why: Error| -> Result<()> {
-        let said = format!("{why}; {}", again_next_night(&cfg));
-        backup::execute_with(
-            Some(&data),
-            "maintenance",
-            &cfgpath,
-            || -> Result<backup::Outcome> { Err(Error::new(&said)) },
-        )
-        .map(|_| ())
-    };
     let unwell = match resume_unwell(&cfgpath, &cfg) {
         Ok(unwell) => unwell,
         Err(e) => return if recover { Err(e) } else { reported(e) },
@@ -4838,16 +4849,18 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         }
         return Ok(());
     }
+    // The wait for the lock may have used the night up: nothing broke, it runs the next
+    // night.
     if !night(&cfg) {
-        return reported(Error::new(
-            "Maintenance runs only within the configured night window",
-        ));
+        return backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
+            Ok(backup::Outcome {
+                partial: Some(json!([format!(
+                    "Not started: the monthly check runs only at night, and the night was over when it could start; {}",
+                    again_next_night(&cfg)
+                )])),
+            })
+        });
     }
-    // Read before the run writes its own report: how many nights running it failed.
-    let tried = retries_made(&common::json(
-        &data.join("reports/jobs/maintenance.json"),
-        common::REPORT_LIMIT,
-    ));
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
@@ -4910,17 +4923,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Err(failed_run(failure, None, unwell).0)
     });
     match result {
-        // A failed run comes back the next night (a few nights), not next month: a month
-        // without a verified snapshot and the updates is too long for a passing trouble.
-        Err(failure) if !common::postponed(&failure) && tried < RETRY_NIGHTS => {
-            Err(Error::new(&format!(
-                "{failure}; {}",
-                retry_next_night(&cfg, &cfgpath, &data, tried)
-            )))
-        }
-        Err(failure) if !common::postponed(&failure) => Err(Error::new(&format!(
-            "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
-        ))),
+        Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         // The system's own updates, all within this Linux version (system_update.rs):
         // after the month's snapshot and restore test went well, while the night lasts,
         // as their own job; not while its apps wait to be opened again (its journal kept).
@@ -5557,23 +5560,37 @@ pub fn update_apps(a: &Args) -> Result<()> {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
         // exactly the version you chose there, whatever the time, through the same steps.
-        let only = update_now_target(&a.value("app", ""), &names_or_none(&cfg)?)?;
-        // Both the USB drive's lock and the backups' one, never one held while waiting
-        // for the other (see both_locks): a weekly copy takes them in one order, the
-        // monthly run in the other.
-        common::stage("waiting for a weekly USB copy or another job at work to finish");
-        let locks = both_locks(
-            &data,
-            backup::hold_usb,
-            || common::lock(&data.join("installer/recovery.lock")),
-            || job_lock(&data),
-        )?;
-        common::stage("");
-        Ok((only, locks))
+        update_now_target(&a.value("app", ""), &names_or_none(&cfg)?)
     })();
-    let (only, (_usb, _lock)) = match ready {
-        Ok(ready) => ready,
+    let only = match ready {
+        Ok(only) => only,
         Err(e) => return reported(e),
+    };
+    // Both the USB drive's lock and the backups' one, never one held while waiting for
+    // the other (see both_locks): a weekly copy takes them in one order, the monthly run
+    // in the other.
+    common::stage("waiting for a weekly USB copy or another job at work to finish");
+    let locks = both_locks(
+        &data,
+        backup::hold_usb,
+        || common::lock(&data.join("installer/recovery.lock")),
+        || job_lock(&data),
+    );
+    common::stage("");
+    let (_usb, _lock) = match locks {
+        Ok(locks) => locks,
+        Err(e) if update_now => return reported(e),
+        // The night's wait gave up, or gave way to setup or a page's job: the Updates page
+        // says so, and the security updates (their own job, which waits for the lock
+        // itself) still start while the night lasts.
+        Err(e) => {
+            if crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
+                crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));
+            }
+            return backup::execute_with(Some(&data), "updates", &cfgpath, || {
+                crate::system_update::lock_given_up(e, "the next update night")
+            });
+        }
     };
     // Anything a cut-off run left is finished first (or undone). One this release can't
     // finish is finished by a newer release that is due (upgrade.py does that first), so
@@ -5620,8 +5637,11 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // when an app's update failed (they do not depend on it), while the night lasts, as
     // their own job: not on a night that upgrades NekoServer itself (that one restarts
     // every service already), unless that release's last try was refused.
+    // An app left broken keeps its journal, and the service's stop step tries its way
+    // back now: an upgrade started beside it would be refused, so that night installs
+    // the security updates and the release waits a week.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release = (only.is_none() && night(&cfg))
+    let release = (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists())
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten()
         .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
@@ -5865,7 +5885,7 @@ fn finish_report(
         value["last_success"] = json!(now);
     } else {
         let (reason, undone) = failed_run(
-            Error::new(&cut_off_reason(cut_in)),
+            Error::new(&cut_off_reason(cut_in, undoes)),
             cut_in,
             unwell.map(str::to_string),
         );
@@ -6201,19 +6221,26 @@ fn nothing_to_finish(data: &Path) -> bool {
                 .map_or(true, |r| r["status"] != "running")
         })
 }
-/// What the dashboard says about a monthly check or an app update that was cut off (a
-/// power cut, a restart) before its update was installed, once the resume service has
-/// put things right.
-fn cut_off_reason(phase: Option<&str>) -> String {
-    let when = match phase {
-        Some("snapshot") => "while it was taking the snapshot, with the apps stopped",
-        Some("backed_up") => "while it was testing the snapshot",
-        Some("updating") => "while it was installing the updates",
-        Some(_) => "part-way",
-        None => "before it took the snapshot",
+/// What the dashboard says about a monthly check or an app update (`update`) that was
+/// cut off (a power cut, a restart) before its update was installed, once the resume
+/// service has put things right.
+fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
+    let when = match (phase, update) {
+        (Some("snapshot"), _) => "while it was taking the snapshot, with the apps stopped",
+        (Some("backed_up"), false) => "while it was testing the snapshot",
+        (Some("backed_up"), true) => "just before installing the update",
+        (Some("updating"), false) => "while it was starting the apps again",
+        (Some("updating"), true) => "while it was installing the updates",
+        (Some(_), _) => "part-way",
+        (None, _) => "before it took the snapshot",
+    };
+    let kept = if update {
+        " (apps it had already updated keep their new versions)"
+    } else {
+        ""
     };
     format!(
-        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them (apps it had already updated keep their new versions); it is tried again at its next time"
+        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them{kept}; it is tried again at its next time"
     )
 }
 /// The update was installed (the journal says so): finishing it never rolls back.
@@ -6376,15 +6403,15 @@ pub(crate) mod tests {
             app_history(&media, "jellyfin")["last_update"]["result"],
             "undone"
         );
-        // An update still at work (its journal names its snapshot) is not called undone.
+        // An update its journal still names (at work, or left broken and waiting to be put
+        // back) is not called undone, nor passed over for an older one.
         let source = include_str!("maintenance.rs");
         let history = &source[source.find("fn app_history(").unwrap()..];
         let last = &history[history.find("let last = ").unwrap()..];
-        assert!(
-            last.find("if journal_names(active.as_ref(), run) {\n            return None;")
-                .unwrap()
-                < last.find("\"undone\"").unwrap()
-        );
+        assert!(last.contains(
+            "let how = if journal_names(active.as_ref(), run) {\n            \"unfinished\""
+        ));
+        assert!(!last[..last.find("let how").unwrap()].contains("return None"));
         assert_eq!(
             app_history(&media, "sonarr"),
             json!({"last_snapshot": null, "last_update": null})
@@ -7013,6 +7040,8 @@ pub(crate) mod tests {
         // Nor NekoServer's own release.
         let release = &source[source.find("let release = (only.is_none()").unwrap()..];
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
+        // But not beside the way back of an app left broken (the stop step's resume).
+        assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
         // Past the night they are not started, and that is said (system_update::start).
         assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
         assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
@@ -7026,10 +7055,19 @@ pub(crate) mod tests {
         // Every step before the run's own report goes through `reported`, which writes a
         // failed report for Update now.
         let early = &body[body.find("let ready = (|| {").unwrap()..body.find("})();").unwrap()];
-        for step in ["mounts(", "update_now_target(", "both_locks("] {
+        for step in ["mounts(", "update_now_target("] {
             assert!(early.contains(step), "{step}");
         }
         assert!(body.contains("Err(e) => return reported(e),"));
+        assert!(body.contains("Err(e) if update_now => return reported(e),"));
+        // The night's wait for the locks that ends is reported too, and the security
+        // updates still start.
+        let gave_up = &body[body
+            .find("Err(e) if update_now => return reported(e),")
+            .unwrap()..];
+        let gave_up = &gave_up[..gave_up.find("\n    };\n").unwrap()];
+        assert!(gave_up.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
+        assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
         let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
         assert!(resume[..resume.find("\n    }\n").unwrap()].ends_with("return reported(e);"));
@@ -7349,7 +7387,7 @@ pub(crate) mod tests {
         // Once the wait is over its stage is cleared, in both runs that wait.
         let source = include_str!("maintenance.rs");
         assert!(source.contains("backup::no_weekly_copy()?;\n        // Waited: a later failure is not said to be \"while waiting\" (deep check 314).\n        common::stage(\"\");"));
-        assert!(source.contains("|| job_lock(&data),\n        )?;\n        common::stage(\"\");"));
+        assert!(source.contains("|| job_lock(&data),\n    );\n    common::stage(\"\");"));
     }
     use std::os::unix::fs::DirBuilderExt;
     fn scratch(name: &str) -> PathBuf {
@@ -8879,17 +8917,31 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_cut_off_run_says_when_it_was_cut_off() {
+        assert!(cut_off_reason(Some("snapshot"), true)
+            .contains("taking the snapshot, with the apps stopped"));
+        assert!(cut_off_reason(Some("backed_up"), false).contains("testing the snapshot"));
+        assert!(cut_off_reason(None, true).contains("before it took the snapshot"));
+        assert!(cut_off_reason(Some("odd"), true).contains("time limit) part-way"));
         assert!(
-            cut_off_reason(Some("snapshot")).contains("taking the snapshot, with the apps stopped")
+            cut_off_reason(Some("updating"), true).contains("it is tried again at its next time")
         );
-        assert!(cut_off_reason(Some("backed_up")).contains("testing the snapshot"));
-        assert!(cut_off_reason(None).contains("before it took the snapshot"));
-        assert!(cut_off_reason(Some("odd")).contains("time limit) part-way"));
-        assert!(cut_off_reason(Some("updating")).contains("it is tried again at its next time"));
         // Never that every app runs its old version: those updated earlier that night keep
         // the new one.
-        assert!(!cut_off_reason(None).contains("versions from before the run"));
-        assert!(cut_off_reason(None).contains("already updated keep their new versions"));
+        assert!(!cut_off_reason(None, true).contains("versions from before the run"));
+        assert!(cut_off_reason(None, true).contains("already updated keep their new versions"));
+        // The monthly check installs nothing, and an app update tests no snapshot.
+        let audit = cut_off_reason(Some("updating"), false);
+        assert!(
+            audit.contains("while it was starting the apps again"),
+            "{audit}"
+        );
+        assert!(
+            !audit.contains("install") && !audit.contains("updated"),
+            "{audit}"
+        );
+        assert!(
+            cut_off_reason(Some("backed_up"), true).contains("just before installing the update")
+        );
     }
     /// A failed run is tried again the next night, three nights running, then left to
     /// next month: the count carries over through the report of the failed run only
@@ -8917,12 +8969,23 @@ pub(crate) mod tests {
         let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
         let run = &run[..run.find("\n}\n").unwrap()];
         assert!(
-            run.contains("tried < RETRY_NIGHTS => {") && run.contains("again_next_night(&cfg)")
+            run.contains("if tried < RETRY_NIGHTS {") && run.contains("again_next_night(&cfg)")
         );
         assert!(
-            run.contains("!common::postponed(&failure)"),
+            run.contains("Err(failure) if !common::postponed(&failure) => Err(retried(failure)),"),
             "a postponed run already has its night"
         );
+        // A failure before the run's report opens (a wait for the lock that gave up) is
+        // reported and counted the same way.
+        assert!(run.contains("|| Err(why)).map_err(retried)"));
+        let wait = &run[run.find("match common::nightly_lock_wait(").unwrap()..];
+        assert!(wait[..wait.find("\n    };\n").unwrap()]
+            .ends_with("Err(e) => return reported(e),\n        }"));
+        // A night used up by that wait broke nothing: done in part, tried the next night.
+        assert!(!run.contains("only within the configured night"));
+        let late = &run[run.find("if !night(&cfg) {").unwrap()..];
+        assert!(late[..late.find("\n    }\n").unwrap()]
+            .contains("partial: Some(json!([format!(\n                    \"Not started: "));
     }
     /// Nextcloud answering but unable to write its test file is no migration: the health
     /// check gives up after a short grace, not after the hour a migration may take.
