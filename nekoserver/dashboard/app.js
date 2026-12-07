@@ -781,7 +781,9 @@ function appIssues(s, add) {
     notSetUp = apps.filter(a => appState(a) === 'not_set_up');
   for (const app of apps) {
     const st = appState(app);
-    if (!APP_OK.has(st) && st !== 'not_set_up' && !heldByDrive(app)) {
+    // As the collector does, a reading Docker did not answer in time ("unknown") and a
+    // health check still starting (an app restarted by a backup or an update) raise nothing.
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
       add(
         'app:' + app.id,
         appSpec(app.id, app).name + ' · ' + (LABELS[st] || 'Status unknown'),
