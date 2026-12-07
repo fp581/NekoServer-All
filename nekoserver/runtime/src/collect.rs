@@ -2980,17 +2980,23 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
         })
         .collect()
 }
-/// An app's state while Docker, which runs every app, is stopped or failed.
+/// An app's state while Docker, which runs every app, is stopped, failed or not answering.
 const DOCKER_DOWN: &str = "docker_down";
-/// Docker is stopped or failed (its row of the startup list) and could not say how the
-/// apps are ("unknown"): none of them runs without it, so each is marked `docker_down`
-/// and held, and Docker's one alert names them instead of one "not checked yet" item
-/// per app.
+/// Seconds Docker may not answer before the apps count as down with it: a reading it
+/// misses now and then says nothing, a Docker that hangs (a full or failing disk) does.
+const DOCKER_SILENT: f64 = 300.0;
+/// Docker is stopped or failed (its row of the startup list), or has not answered for
+/// DOCKER_SILENT (`docker_silent_since`), and could not say how the apps are ("unknown"):
+/// none of them runs without it, so each is marked `docker_down` and held, and Docker's
+/// one alert names them instead of one "not checked yet" item per app.
 fn apps_without_docker(s: &mut Value) {
     let stopped = s["startup"].as_array().into_iter().flatten().any(|u| {
         u["unit"] == "docker.service" && ["failed", "inactive"].contains(&text(&u["active"]))
     });
-    if !stopped {
+    let silent = s["generated_at"].as_f64().unwrap_or(0.0)
+        - s["docker_silent_since"].as_f64().unwrap_or(f64::MAX)
+        >= DOCKER_SILENT;
+    if !stopped && !silent {
         return;
     }
     for a in s["applications"].as_array_mut().into_iter().flatten() {
@@ -3509,6 +3515,17 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 "critical",
                 format!("{} is not running", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or("It is stopped. If a drive is missing, connect it and restart the PC; otherwise the guide shows how to start it."),
+            );
+        } else if let Some(apps) = docker_apps {
+            // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
+            out.add(
+                format!("startup:{name}:failed"),
+                "critical",
+                "Docker is not answering, so the apps' state is not known".into(),
+                &apps.replace(
+                    "sudo systemctl start docker",
+                    "sudo systemctl restart docker",
+                ),
             );
         }
         if core && unit["enabled"] == false {
@@ -4227,7 +4244,15 @@ pub fn run(a: &Args) -> Result<()> {
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
     let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
+    // Since when Docker has not answered (its apps "unknown"), kept across readings.
+    let silent = apps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|a| a["state"] == "unknown");
+    let silent_since = silent.then(|| previous["docker_silent_since"].as_f64().unwrap_or(now));
     let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
+    result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
     result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
     result["containers"] = containers;
@@ -4398,7 +4423,7 @@ pub fn run(a: &Args) -> Result<()> {
     if ok && ssd()["status"] == "mounted" {
         kept = save_state(
             &internal,
-            &json!({"cpu":cpu,"history":result["history"],"smart":cache}),
+            &json!({"cpu":cpu,"history":result["history"],"smart":cache,"docker_silent_since":silent_since}),
         );
         if let Err(e) = &kept {
             unwritable(&mut result, &e.to_string());
@@ -7447,12 +7472,26 @@ mod user_panel_tests {
         }
         // Docker running but not answering for a moment: the apps stay "unknown", and
         // nothing is said for Docker.
-        let mut s = json!({
-        "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": "active"}],
-        "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "unknown"}]});
-        mark_held(&mut s);
+        let silent = |since: f64| {
+            let mut s = json!({"generated_at": 1000.0, "docker_silent_since": since,
+            "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": "active"}],
+            "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "unknown"}]});
+            mark_held(&mut s);
+            s
+        };
+        let s = silent(900.0);
         assert_eq!(s["applications"][0]["state"], "unknown");
         assert_eq!(s["applications"][0]["held"], false);
+        assert_eq!(alerts(&s), json!([]));
+        // Not answering for five minutes (a hung Docker): Docker's one alert says so.
+        let s = silent(700.0);
+        assert_eq!(s["applications"][0]["state"], "docker_down");
+        let shown = alerts(&s);
+        assert_eq!(
+            shown[0]["title"],
+            "Docker is not answering, so the apps' state is not known"
+        );
+        assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
     }
     /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]
