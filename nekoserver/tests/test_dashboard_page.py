@@ -67,6 +67,15 @@ class DashboardPageTests(unittest.TestCase):
         self.assertIn('snapshot of the system disk', rolling)
         self.assertIn('does not install system updates', rolling_off)
 
+    def test_the_system_tab_says_centos_stream_gets_its_security_fixes_monthly(self):
+        centos, centos_off = page(
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'centos': True}),
+            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False, 'centos': True}),
+        )
+        self.assertNotIn('installs the security updates on the weekly', centos)
+        self.assertIn('security fixes included, on the monthly night', centos)
+        self.assertIn('Update the system yourself', centos_off)
+
     def test_each_waiting_version_says_when_it_really_installs(self):
         # The update night installs one version: the one you chose, else the newest that
         # has waited long enough. Only that one says it installs, and never on a past date.
