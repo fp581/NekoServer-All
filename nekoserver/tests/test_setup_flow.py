@@ -87,7 +87,7 @@ class PreflightTests(unittest.TestCase):
         """A server upgraded from the dashboard, then "sudo bash install.sh" run in the older
         folder: setup must not put the old release over the new one. install.sh's preflight
         sees the newer release's runtime copy on the SSD, which the installed services point
-        at, and says to run git pull first."""
+        at, and says to check that release out first."""
         import io
 
         import capabilities
@@ -113,7 +113,7 @@ class PreflightTests(unittest.TestCase):
         with mock.patch('neko_common.VERSION', '0.47.6'):
             self.assertEqual(capabilities.preflight([], out, root=root, units=units), 1)
         self.assertIn('This folder has NekoServer 0.47.6, and this server already runs 0.47.8', out.getvalue())
-        self.assertIn('git pull', out.getvalue())
+        self.assertIn('git fetch --tags && git checkout v0.47.8', out.getvalue())
         with mock.patch('neko_common.VERSION', '0.47.8'):
             self.assertEqual(capabilities.preflight([], io.StringIO(), root=root, units=units), 0)
 
