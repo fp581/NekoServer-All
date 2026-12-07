@@ -867,7 +867,9 @@ fn restore_into(
         args.extend(["--include".to_string(), include_pattern(path)]);
     }
     let mut last = Value::Null;
-    let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
+    // No time limit: hundreds of GB over a home upload take days, and a restore stopped
+    // part-way starts over in a new folder, so a limit would stop it every time.
+    let done = restic.stream(&args, Duration::MAX, &mut |line| {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["message_type"] == "status" || v["message_type"] == "summary" {
                 last = v;
@@ -1094,6 +1096,14 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert!(ended["message"].as_str().unwrap().contains("written again"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_has_no_time_limit() {
+        let source = include_str!("client.rs");
+        let body = &source[source.find("fn restore_into(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("restic.stream(&args, Duration::MAX,"));
     }
 
     #[test]
