@@ -501,14 +501,15 @@ def already_copied(current, dest, apply=False):
     quick first look), then the whole contents: only reading both whole sees a difference
     anywhere in them, such as a source changed after its copy was made or a copy damaged on
     the library drive. This is asked only when an import runs again (`--again`)
-    or carries on after being cut off. A match from before 0.39.5 (another date) takes its
-    original's date."""
+    or carries on after being cut off. A preview (without `apply`) takes the quick look
+    alone: only the run that copies reads both whole, once. A match from before 0.39.5
+    (another date) takes its original's date."""
     if dest.is_symlink() or not dest.is_file():
         return False  # a symlink there is never "the copy"
     have, want = dest.stat(), current.stat()
     if have.st_size != want.st_size:
         return False
-    if not same_samples(current, dest, want.st_size) or digest(current) != digest(dest):
+    if not same_samples(current, dest, want.st_size) or (apply and digest(current) != digest(dest)):
         return False
     if apply and have.st_mtime_ns != want.st_mtime_ns:
         os.utime(dest, ns=(have.st_atime_ns, want.st_mtime_ns), follow_symlinks=False)
