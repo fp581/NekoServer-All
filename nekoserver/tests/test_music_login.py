@@ -43,7 +43,6 @@ class MusicLoginTests(unittest.TestCase):
 
         with (
             mock.patch.object(account_credentials, 'verify_storage'),
-            mock.patch.object(account_credentials, 'lock'),
             mock.patch.object(account_credentials.sys.stdin, 'isatty', return_value=True),
             mock.patch.object(account_store, 'load', return_value={'apps': dict.fromkeys(saved, {})}),
             mock.patch.object(account_store, 'collect', side_effect=collect),
@@ -58,6 +57,12 @@ class MusicLoginTests(unittest.TestCase):
         self.assertEqual(neko_common.navidrome_login(self.config), 'navidrome')
         # The listener is still made: it is the account the music check signs in with.
         self.assertEqual(apps, ['jellyfin', 'navidrome', 'navidrome_listener'])
+
+    def test_the_logins_are_asked_while_a_backup_holds_the_lock(self):
+        Path(self.tmp.name, 'installer').mkdir()
+        with mock.patch('recovery_tools.wait_for', side_effect=RuntimeError('a backup holds the lock')):
+            (_, _, apps), _ = self.step(saved=())
+        self.assertIn('jellyfin', apps)
 
     def test_a_server_that_has_its_navidrome_logins_is_left_as_it_is(self):
         (yours, saved_before, _), _ = self.step(saved=('jellyfin', 'navidrome', 'navidrome_listener'))
