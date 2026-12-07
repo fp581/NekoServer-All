@@ -4735,10 +4735,11 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         }
     };
     let installed = committed();
-    // Read before resume() finishes the run and removes the journal.
-    let cut_in = load(Path::new(*JOURNAL))
-        .ok()
-        .and_then(|j| j["phase"].as_str().map(str::to_string));
+    // Read before resume() finishes the run and removes the journal: where it was cut
+    // off, and whose run it is (the monthly check's "audit", an app's "update").
+    let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
+    let cut_in = journal["phase"].as_str().map(str::to_string);
+    let ours = |kind: &str| journal["kind"].as_str().is_none_or(|k| k == kind);
     // A night that fails here, before its report opens, is still reported and still gets
     // its next night; otherwise the dashboard would keep saying "tries again on <the night
     // that failed>", and the next try would be next month.
@@ -4760,13 +4761,18 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         let report = data.join("reports/jobs/maintenance.json");
         // The running report carries the count of the nights tried so far (running_row).
         let tried = load(&report).map_or(0, |r| r["retries"].as_u64().unwrap_or(0));
-        let cut_off = finish_report(&report, installed, cut_in.as_deref(), unwell.as_deref())?;
-        finish_report(
-            &data.join("reports/jobs/updates.json"),
-            installed,
-            cut_in.as_deref(),
-            unwell.as_deref(),
-        )?;
+        // Only the report of the run the journal belongs to: an app update put right must
+        // never rewrite the monthly check's own failure, nor the other way round.
+        let cut_off = ours("audit")
+            && finish_report(&report, installed, cut_in.as_deref(), unwell.as_deref())?;
+        if ours("update") {
+            finish_report(
+                &data.join("reports/jobs/updates.json"),
+                installed,
+                cut_in.as_deref(),
+                unwell.as_deref(),
+            )?;
+        }
         if cut_off {
             // Stopped by its time limit before the snapshot: checking every copy took
             // too long, so the next run puts the snapshot first.
@@ -6816,6 +6822,17 @@ pub(crate) mod tests {
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its journal was written changed nothing, and says so.
         assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+    }
+    #[test]
+    fn a_run_put_right_at_boot_finishes_only_its_own_report() {
+        let source = include_str!("maintenance.rs");
+        let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        assert!(run.contains("journal[\"kind\"].as_str().is_none_or(|k| k == kind)"));
+        assert!(
+            run.contains("let cut_off = ours(\"audit\")\n            && finish_report(&report,")
+        );
+        assert!(run.contains("if ours(\"update\") {\n            finish_report("));
     }
     #[test]
     fn an_immich_release_not_looked_up_keeps_the_version_waiting() {
