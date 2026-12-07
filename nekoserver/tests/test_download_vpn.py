@@ -420,6 +420,17 @@ class ProwlarrTests(unittest.TestCase):
             self.assertIn('sent through the VPN once setup', download_vpn.prowlarr_proxy(config, True))
             self.assertEqual(download_vpn.prowlarr_proxy(config, False), '')
 
+    def test_a_prowlarr_that_does_not_answer_fails_no_search_on_a_server_that_never_had_the_vpn(self):
+        unreachable = mock.Mock(open=mock.Mock(side_effect=OSError('connection refused')))
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            with mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'):
+                self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, unreachable), '')
+                download_vpn.folder(folder).mkdir(parents=True)
+                (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+                said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
+        self.assertIn('its searches fail', said)
+
     def test_the_settings_are_saved_whole(self):
         sent = []
 

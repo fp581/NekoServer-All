@@ -300,6 +300,9 @@ def prowlarr_proxy(config, on, log=print, opener=None):
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+        # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
+        if not on and kept(config['data_mount']) is None:
+            return ''
         return 'Prowlarr could not be changed now; setup tries again when it next runs' + (
             '' if on else '. Until then its searches fail: they still go to the VPN, which is off'
         )
