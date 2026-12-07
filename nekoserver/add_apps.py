@@ -556,8 +556,12 @@ def added(item, choice, files, config, row, out, setup):
     # problem that add left is not one that was there before it.
     earlier = last_report(config)
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
-    if earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running'):
-        row['before'] = earlier.get('before') or {}
+    if (
+        earlier.get('item') == item
+        and earlier.get('status') in ('fail', 'needs_you', 'running')
+        and 'before' in earlier
+    ):
+        row['before'] = earlier['before']
     else:
         records = upgrade.step_records(config)
         row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in row['steps'] if s in records}
