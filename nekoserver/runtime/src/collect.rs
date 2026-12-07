@@ -4644,13 +4644,22 @@ fn last_add(
         said.map(|s| chars(s, 400)),
     ))
 }
-/// Whether a step of the add's plan is still left "running" in `states`.
+/// Whether setup was cut off in a step of the add's plan: one still left "running" in
+/// `states` (a power cut), or one stopped since the add began (a restart or shutdown stops
+/// setup as Ctrl+C does: the step is recorded "failed" and keeps its start).
 fn step_left_running(report: &Value, states: &Value) -> bool {
+    let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
     report["plan"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|row| states[text(&row[0])]["status"] == "running")
+        .map(|row| &states[text(&row[0])])
+        .any(|r| r["status"] == "running" || (r["status"] == "failed" && started_since(r, began)))
+}
+/// Whether the step of `record` was started at `began` or later.
+fn started_since(record: &Value, began: f64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(text(&record["started_at"]))
+        .is_ok_and(|t| t.timestamp_millis() as f64 / 1000.0 >= began)
 }
 /// The add at work, or the last one, from its report (add_apps.py): what is added and how
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
@@ -4685,14 +4694,11 @@ fn add_job(
         .collect::<Vec<_>>();
     // A step a cut-off run left "running" is not this add's until this add starts it again.
     let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
-    let started_now = |record: &Value| {
-        chrono::DateTime::parse_from_rfc3339(text(&record["started_at"]))
-            .is_ok_and(|t| t.timestamp_millis() as f64 / 1000.0 >= began)
-    };
     let step = (status == "running")
         .then(|| {
-            plan.iter()
-                .position(|(id, _)| states[*id]["status"] == "running" && started_now(&states[*id]))
+            plan.iter().position(|(id, _)| {
+                states[*id]["status"] == "running" && started_since(&states[*id], began)
+            })
         })
         .flatten()
         .map(|at| json!({"index": at + 1, "count": plan.len(), "title": chars(plan[at].1, 120)}));
@@ -4989,6 +4995,19 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         // Its box at the top goes too: no "press Try again" for a card that has none.
         assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
+        // A restart or shutdown stops setup as Ctrl+C does: the gateway step is recorded
+        // failed, with its start, since the add began. Not finished, and stopped part-way.
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "failed",
+            "reason": "Stopped with Ctrl+C", "started_at": "2026-12-07T10:00:00+00:00"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        assert_eq!(
+            add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
+            "stopped"
+        );
         fs::remove_dir_all(&data).unwrap();
     }
 
