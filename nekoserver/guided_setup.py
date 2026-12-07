@@ -1380,7 +1380,10 @@ def times_settled(ctx, output, how):
     from neko_common import BACKUP_TIMES, backup_times_said, remember_answer
 
     said = backup_times_said(ctx.config)
-    remember_answer(ctx.config['data_mount'], BACKUP_TIMES, said)
+    # Remembered only where the settings are saved too: before the approval nothing is
+    # kept, and the run remembers the times then (modules/storage.py choose_backup_times).
+    if hasattr(ctx, 'persist_config'):
+        remember_answer(ctx.config['data_mount'], BACKUP_TIMES, said)
     output(f'Backups run {said}. To change this later, run  sudo bash install.sh  again and say yes to asking again.')
     ctx.log(f'Backup times {how}: {said}')
 
