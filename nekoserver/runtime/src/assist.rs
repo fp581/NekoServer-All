@@ -2650,6 +2650,12 @@ mod tests {
     fn making_a_question_ready_ends_inside_the_web_services_wait() {
         // Everything it may take, with room to spare under the web service's wait.
         assert!(PREPARE + MODELS_WAIT + Duration::from_secs(1) < crate::serve::CONTROL_WAIT);
+        // The app SSD's check and the look at the models come first, inside PREPARE.
+        let ssd_check = Duration::from_secs(crate::backup::FINDMNT_WAIT);
+        assert!(ssd_check + MODELS_WAIT <= PREPARE);
+        let source = include_str!("control.rs");
+        let asking = &source[source.find("fn assistant(").unwrap()..];
+        assert!(asking.find("+ assist::PREPARE").unwrap() < asking.find("guarded_ssd").unwrap());
         let app = Source::App("jellyfin".into());
         let given = std::cell::RefCell::new(vec![]);
         // docker answers after `slow`; each call notes the time limit it was given.

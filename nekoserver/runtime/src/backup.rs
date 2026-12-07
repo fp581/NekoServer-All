@@ -4259,15 +4259,18 @@ fn usb_spec(cfg: &Value) -> Value {
     json!({"storage": {"usb": {"uuid": photos["external_backup_uuid"], "fstype": fstype,
         "network": photos["external_backup_network"]}}})
 }
+/// Seconds findmnt may take to read a drive's identity before the kernel's mount table
+/// answers instead: short, as the dashboard's buttons wait for this check.
+pub(crate) const FINDMNT_WAIT: u64 = 3;
 /// The drive the settings (`c`) name under `key` is the one mounted at `path`: its UUID,
 /// filesystem type and Btrfs subvolume. Returns its UUID.
 pub(crate) fn checked_drive(c: &Value, key: &str, path: &Path) -> Result<String> {
     if let Some(why) = no_writes(key, path, true) {
         return Err(Error::new(&why));
     }
-    let found = match common::drive_at(path, 10) {
+    let found = match common::drive_at(path, FINDMNT_WAIT) {
         Ok(found) => found.unwrap_or_default(),
-        // findmnt killed after its 10 s on a drive a copy keeps busy (it reads the
+        // findmnt killed after FINDMNT_WAIT on a drive a copy keeps busy (it reads the
         // filesystem's label block): the kernel's mount table knows without the read.
         Err(_) => common::mount_table_entry(path).unwrap_or_default(),
     };

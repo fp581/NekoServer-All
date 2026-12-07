@@ -1501,6 +1501,9 @@ fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Va
 /// Ask Neko's three requests (the PIN is already checked). The app SSD must be the one
 /// setup chose, and the assistant set up on it.
 fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
+    // One time limit for making a question ready, the SSD's check included, well inside
+    // the web service's wait for this answer.
+    let until = Instant::now() + assist::PREPARE;
     let cfg = common::json(config, 64000);
     let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse("E42", "The app SSD is not connected, so Neko can't look");
@@ -1510,9 +1513,6 @@ fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -
     };
     let status = common::json(Path::new(assist::STATUS), 2_000_000);
     if op == "app_ask" {
-        // One time limit for making the question ready, well inside the web service's
-        // wait for this answer.
-        let until = Instant::now() + assist::PREPARE;
         // Downloaded during setup, never shipped with NekoServer: when it is not there
         // (yet), say so rather than ask Ollama for it.
         let have = assist::ollama_models(assist::OLLAMA);
