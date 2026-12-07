@@ -5564,14 +5564,15 @@ pub fn update_apps(a: &Args) -> Result<()> {
         }
         return reported(e);
     }
-    if only.is_none() && !night(&cfg) {
-        return Err(Error::new(
-            "App updates run only within the configured night window",
-        ));
-    }
     let undone = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "updates", &cfgpath, || {
         no_upgrade()?;
+        // The waits for the locks above may have used the night up: nothing broke.
+        if only.is_none() && !night(&cfg) {
+            return Ok(backup::Outcome {
+                partial: Some(json!([NIGHT_USED_UP])),
+            });
+        }
         install_due(
             &cfgpath,
             &cfg,
@@ -5613,6 +5614,8 @@ pub fn update_apps(a: &Args) -> Result<()> {
     }
     result
 }
+/// Said when the update night could start only after the night was over.
+const NIGHT_USED_UP: &str = "Not installed: the night was over before the other jobs at work let the app updates start, so they wait for the next update night";
 /// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service).
 fn start_release(cfg: &Value, tag: &str) {
     let unit = format!("nekoserver-upgrade@{tag}.service");
@@ -6941,6 +6944,17 @@ pub(crate) mod tests {
                 .find("crate::updates::forget(data, &mut pending, name)?")
                 .unwrap()
         );
+    }
+    #[test]
+    fn an_update_night_that_starts_too_late_writes_its_report() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("pub fn update_apps(").unwrap()..];
+        let run = &body[body
+            .find("backup::execute_with(Some(&data), \"updates\"")
+            .unwrap()..];
+        let late = run.find("partial: Some(json!([NIGHT_USED_UP])),").unwrap();
+        assert!(late < run.find("install_due(").unwrap());
+        assert!(!body[..body.find("\n}\n").unwrap()].contains("only within the configured night"));
     }
     #[test]
     fn an_app_update_that_fails_never_holds_the_security_updates_up() {
