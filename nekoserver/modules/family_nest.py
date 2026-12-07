@@ -22,6 +22,7 @@ import guided_setup
 import native_runtime
 import questions
 from neko_common import (
+    EXTRA_MOUNTS,
     SHARED,
     SYSTEMD_UNITS,
     atomic_json,
@@ -29,6 +30,7 @@ from neko_common import (
     check_units,
     compose_up,
     ensure_directory,
+    extra_drives,
     json_object,
     mount_path,
     nest_enabled,
@@ -404,9 +406,20 @@ def paired(config):
 
 
 def folders_missing(config):
-    """A folder chosen for the backups to the nest is not on this server."""
+    """A folder chosen for the backups to the nest is not on this server. A folder on a
+    drive of NekoServer's that is away does not count: restored now, it would be written
+    under that drive's empty mount folder, onto the system disk."""
     chosen = json_object(nest_folder(config) / 'client' / 'settings.json').get('folders') or []
-    return any(isinstance(folder, str) and not Path(folder).exists() for folder in chosen)
+    drives = [Path(config['media_mount'])] if config.get('media_mount') else []
+    drives += [EXTRA_MOUNTS / name for name in extra_drives(config)]
+    away = [drive for drive in drives if not os.path.ismount(drive)]
+    # The folders are this server's own saved choice (the Family Nest page checks each one
+    # before it saves it), and only whether one exists is asked.
+    return any(
+        isinstance(folder, str) and not Path(folder).exists()  # NOSONAR
+        for folder in chosen
+        if not any(Path(str(folder)).is_relative_to(drive) for drive in away)
+    )
 
 
 def job(name, wait=True):

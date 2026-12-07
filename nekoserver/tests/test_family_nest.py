@@ -173,6 +173,23 @@ class RestorePointTests(unittest.TestCase):
             self.setup_run(ctx, folder, offer_restore=offered)
             offered.assert_called_once()
 
+    def test_a_folder_on_a_drive_that_is_away_is_not_offered_for_restore(self):
+        """The media drive is unplugged and its empty mount folder is still there: a restore
+        of a folder on it would be written onto the system disk, so it is not offered."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            media = folder / 'media-mount'
+            media.mkdir()
+            chosen = {'folders': [str(media / 'Photos')]}
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            config = {'data_mount': str(folder), 'media_mount': str(media)}
+            with mock.patch.object(family_nest, 'nest_folder', return_value=folder):
+                self.assertFalse(family_nest.folders_missing(config))
+                with mock.patch('os.path.ismount', return_value=True):
+                    self.assertTrue(family_nest.folders_missing(config))
+
     def test_a_restore_that_did_not_finish_stops_setup_and_is_offered_again(self):
         """Setup's restore into the folders' own places failed while nobody waited (a power
         cut): setup run again stops before the apps start, and asks about the restore again."""
