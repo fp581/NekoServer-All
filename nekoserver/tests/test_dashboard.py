@@ -905,21 +905,17 @@ class HostBackupUserTests(unittest.TestCase):
             flatpak.mkdir(parents=True)
             self.assertEqual(host_backup.steam_paths(home)[0], flatpak / 'config')
             # An old native Steam left beside it is backed up too, and its usual link once;
-            # the games' Proton folders only from the one signed in to last.
+            # the nightly backup chooses whose Proton folders to take.
             native = home / '.local/share/Steam'
-            (native / 'config').mkdir(parents=True)
-            (native / 'config/loginusers.vdf').write_text('old')
-            os.utime(native / 'config/loginusers.vdf', (1, 1))
+            native.mkdir(parents=True)
             (home / '.steam').mkdir()
             (home / '.steam/steam').symlink_to(native)
-            (flatpak / 'config').mkdir()
-            (flatpak / 'config/loginusers.vdf').write_text('now')
             paths = host_backup.steam_paths(home)
-            self.assertEqual(len(paths), 5)
+            self.assertEqual(len(paths), 6)
             self.assertIn(flatpak / 'config', paths)
             self.assertIn(native / 'userdata', paths)
             self.assertIn(flatpak / 'steamapps/compatdata', paths)
-            self.assertNotIn(native / 'steamapps/compatdata', paths)
+            self.assertIn(native / 'steamapps/compatdata', paths)
 
     def test_steam_moved_to_another_disk_with_a_link_is_backed_up_there(self):
         from modules import host_backup

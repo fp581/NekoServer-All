@@ -136,10 +136,10 @@ def owned_home(user):
 
 def steam_paths(home):
     """Every Steam folder in this home, native and Flatpak alike: a person who switched
-    keeps the old one beside the new, and only one of them holds the current saves. The
-    games' Proton folders (thousands of files each) come only from the one in use, the
-    one signed in to last. A folder may be a link to another disk; links are resolved
-    only here, and where they lead must belong to the home's owner."""
+    keeps the old one beside the new, and only one of them holds the current saves (the
+    nightly backup takes the games' Proton folders from the one signed in to last). A
+    folder may be a link to another disk; links are resolved only here, and where they
+    lead must belong to the home's owner."""
     roots = [
         home / '.local/share/Steam',
         home / '.steam/steam',
@@ -152,14 +152,7 @@ def steam_paths(home):
                 f'Steam folder {steam} does not belong to the desktop user; '
                 'set "steam" to false in "host_backup" in my-config.json'
             )
-
-    def signed_in(steam):
-        login = steam / 'config/loginusers.vdf'
-        return login.stat().st_mtime if login.exists() else 0
-
-    found = list(found) or [roots[0]]
-    in_use = max(found, key=signed_in)
-    return [steam / name for steam in found for name in ('config', 'userdata')] + [in_use / 'steamapps/compatdata']
+    return [steam / name for steam in found or [roots[0]] for name in ('config', 'userdata', 'steamapps/compatdata')]
 
 
 def extra_path(config, home, value):
