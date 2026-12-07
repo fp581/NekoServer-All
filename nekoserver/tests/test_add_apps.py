@@ -65,6 +65,14 @@ class CatalogueTests(unittest.TestCase):
         self.assertTrue(listed['media_music']['on'])
         self.assertFalse(listed['music_downloads']['on'])
         self.assertEqual(listed['media_movies']['choice']['label'], 'Also find and download new ones')
+        # A part on already starts from its saved tick (a Try again keeps downloads off);
+        # one not on yet from the first page's default.
+        self.assertFalse(listed['media_music']['choice']['default'])
+        self.assertTrue(listed['media_movies']['choice']['default'])
+        for big_picture in (True, False):
+            config['tv'] = {'wanted': True, 'big_picture': big_picture}
+            tv_tick = {i['id']: i for i in add_apps.catalogue(config)['items']}['tv']['choice']
+            self.assertEqual(tv_tick['default'], big_picture)
         self.assertIn('Big Picture', listed['tv']['choice']['label'])
         self.assertIsNone(listed['nextcloud']['choice'])
         self.assertEqual(listed['tv']['not_here'], 'No desktop on this PC')

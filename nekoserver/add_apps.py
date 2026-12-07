@@ -108,19 +108,24 @@ def switched_on(config, extra):
     return explanations.extra_state(config, extra, server=True) is True
 
 
-def choice_of(extra):
+def choice_of(extra, now, config):
     """The tick shown before Add, as {label, hint, default}, or None: for Movies and shows
-    and for Music, their "Also find and download new ones"; for Steam, Big Picture."""
+    and for Music, their "Also find and download new ones"; for Steam, Big Picture. For a
+    part switched on already (`now`), the default is its saved tick, so a Try again never
+    switches on what the person turned off."""
     which = CHOICES.get(extra['id'])
+    on = now[extra['id']] is True
     if which == 'downloads':
         finding = explanations.FINDING_SWITCH[extra['key']]
-        return {'label': finding['title'], 'hint': finding['explanation'], 'default': finding['on_default']}
+        default = now[finding['id']] is True if on else finding['on_default']
+        return {'label': finding['title'], 'hint': finding['explanation'], 'default': default}
     if which == 'big_picture':
         import questions
 
         asked = questions.Q['tv_big_picture']
         # The terminal's default: Enter alone means yes.
-        return {'label': asked['title'].rstrip('?'), 'hint': asked['hint'], 'default': True}
+        default = config.get('tv', {}).get('big_picture') is True if on else True
+        return {'label': asked['title'].rstrip('?'), 'hint': asked['hint'], 'default': default}
     return None
 
 
@@ -157,7 +162,7 @@ def catalogue(config, not_here=None):
                 'why': extra.get('dashboard_why'),
                 'needs': None if offered else needs_said(extra),
                 'not_here': (not_here or {}).get(extra['id']),
-                'choice': choice_of(extra),
+                'choice': choice_of(extra, now, config),
                 'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
             }
         )
