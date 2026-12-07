@@ -4809,6 +4809,11 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let undone = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
+        // A server without apps has nothing to snapshot, but still gets its system updates.
+        if names_or_none(&cfg)?.is_empty() {
+            println!("Monthly update: no apps to check");
+            return Ok(backup::Outcome::default());
+        }
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
             Ok(deferred) if deferred.is_empty() => return Ok(backup::Outcome::default()),
             // Updated, with one part left for next month (a new Immich release that
@@ -5501,7 +5506,7 @@ pub fn update_apps(a: &Args) -> Result<()> {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
         // exactly the version you chose there, whatever the time, through the same steps.
-        let only = update_now_target(&a.value("app", ""), &names(&cfg)?)?;
+        let only = update_now_target(&a.value("app", ""), &names_or_none(&cfg)?)?;
         // Both the USB drive's lock and the backups' one, never one held while waiting
         // for the other (see both_locks): a weekly copy takes them in one order, the
         // monthly run in the other.
@@ -9110,8 +9115,11 @@ pub(crate) mod tests {
             names(&json!({})).unwrap_err().to_string(),
             "No maintenance applications selected"
         );
-        // The update check and the weekly updates: no apps, nothing to look at.
+        // The update check, the weekly updates and the monthly run: no apps, nothing to look at.
         assert!(names_or_none(&json!({})).unwrap().is_empty());
+        let source = include_str!("maintenance.rs");
+        assert!(!source.contains(&["&names(&", "cfg)?)?;"].concat()));
+        assert!(source.contains("if names_or_none(&cfg)?.is_empty() {"));
         assert!(names_or_none(&cfg(json!([7]))).is_err());
         let all = json!({"media": {"services": ["navidrome"]}, "photos": {"deploy_immich": true}, "nextcloud": {"enabled": true}});
         assert_eq!(names(&all).unwrap(), ["navidrome", "immich", "nextcloud"]);
