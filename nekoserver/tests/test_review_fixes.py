@@ -1870,7 +1870,7 @@ class DashboardFingerprintTests(unittest.TestCase):
         from acceptance_summary import scope_digest
         from modules import dashboard
 
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, mock.patch('add_apps.not_here_reasons', return_value={}):
             cfg = {
                 'data_mount': d,
                 'media_mount': d,

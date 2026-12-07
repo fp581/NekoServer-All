@@ -211,7 +211,10 @@ class CollectorPlacesTests(unittest.TestCase):
             before = dashboard.collector_settings(cfg, 1800)
             before.pop('locations')  # as 1.0.0 wrote it
             target.write_text(json.dumps(before))
-            with mock.patch.object(dashboard, 'refresh_public_host', return_value=False) as public:
+            with (
+                mock.patch.object(dashboard, 'refresh_public_host', return_value=False) as public,
+                mock.patch('add_apps.not_here_reasons', return_value={}),
+            ):
                 self.assertTrue(dashboard.refresh(cfg, lambda line: None, target))
             public.assert_called_once()
             self.assertEqual(json.loads(target.read_text())['locations']['photos'], 'media')
@@ -1211,6 +1214,7 @@ class DashboardPortTests(unittest.TestCase):
             mock.patch.object(dashboard, 'tailnet_name', return_value=None),
             mock.patch.object(dashboard, 'atomic_json'),
             mock.patch.object(dashboard, 'collector_settings', return_value={}),
+            mock.patch('add_apps.not_here_reasons', return_value={}),
             mock.patch.object(dashboard.native_runtime, 'payload', return_value=b'x'),
             mock.patch.object(dashboard, 'record_payload', return_value=b'{}'),
             mock.patch.object(dashboard, 'asset_payloads', return_value={}),

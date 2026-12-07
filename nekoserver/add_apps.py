@@ -201,7 +201,7 @@ def nest_not_here():
 
 def tv_not_here(config):
     """Why Steam on your TV can't be set up on this PC, or None. A Flatpak Steam counts as
-    Steam: the TV step uses it."""
+    Steam: the TV step uses it. On Arch every package the step would install must be there."""
     import host
     from modules import tv
 
@@ -214,14 +214,19 @@ def tv_not_here(config):
         return reason
     if not tv.has_desktop():
         return tv.NO_DESKTOP
-    if family.name == 'arch' and not tv.find_program('steam'):
+    if family.name == 'arch':
+        # The TV step installs whatever of its packages is missing, and an add can't on Arch.
         try:
             flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
         except (OSError, RuntimeError):
             flatpak = None
-        if not flatpak:
+        wanted = tv.wanted_packages(config.get('tv', {}), tv.graphics(), bool(tv.browser()), flatpak=bool(flatpak))
+        missing = [p for p in wanted if not family.installed(p) and family.available(p)]
+        if missing:
             return (
-                f'Steam is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Steam on your TV on.'
+                f'Steam on your TV needs packages that are not installed yet: {", ".join(missing)}. '
+                f'{host.ARCH_NEW_PACKAGES} '
+                'On its first page, switch Steam on your TV on.'
             )
     return None
 
