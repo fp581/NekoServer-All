@@ -64,6 +64,10 @@ def finish_pending(ctx, pending):
             with lock(ctx.config):
                 return not account_setup.provision(ctx.config, [app], output=ctx.log)
 
+        if account_setup.WAITS_FOR.get(app) in pending and verify():
+            # Its administrator's login was just made right above: its step is tried again
+            # with it, as its line promised, before anything is asked of the person.
+            continue
         title, port = account_store.APPS[app]
         done = guided_setup.checkpoint(
             ctx,
