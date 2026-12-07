@@ -307,7 +307,7 @@ The screen says "ready" only when every needed step finished and its checks pass
 
 **Setup stopped, or you closed the terminal.** Run `sudo bash install.sh` again in the same folder. It continues where it stopped. Steps you already confirmed (Tailscale, the phone, the TV tests) are not asked again, and the optional questions (download sources, indexers, the playback test) are asked again only if you say so.
 
-**You upgraded from the dashboard.** The server then runs a newer release than the folder you downloaded. `sudo bash install.sh` in that folder stops and says so. Run `git pull` in `NekoServer-All` first, then `sudo bash install.sh` again.
+**You upgraded from the dashboard.** The server then runs a newer release than the folder you downloaded. `sudo bash install.sh` in that folder stops and says so. Run `git fetch --tags && git checkout <release>` in `NekoServer-All` first, with the release the dashboard shows (`v2.0.0`, say), then `sudo bash install.sh` again. `git pull` alone cannot bring a beta into a clone of main.
 
 **You answered `yes` too early.** If setup can check the result, it shows the step again. If not, the finishing screen lists what is still untested.
 

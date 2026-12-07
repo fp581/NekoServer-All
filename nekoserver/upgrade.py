@@ -755,8 +755,8 @@ def upgrade_held(
         journal.unlink(missing_ok=True)
         out(f'NekoServer {tag} is installed and checked')
         out(
-            'The NekoServer-All folder you downloaded still has the old release: run  git pull  there '
-            'before you run  sudo bash install.sh  from it again.'
+            f'The NekoServer-All folder you downloaded still has the old release: run  git fetch --tags && git checkout {tag}  '
+            'there before you run  sudo bash install.sh  from it again.'
         )
         return 0
     record('failed', journal, problem=problem)

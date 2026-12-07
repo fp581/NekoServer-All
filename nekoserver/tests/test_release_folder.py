@@ -144,7 +144,16 @@ class CheckTests(unittest.TestCase):
         result, said = self.check([release(bumped())], code=1)
         self.assertEqual(result, 0)
         self.assertIn('Not possible to fast-forward', said)
-        self.assertIn('git pull', said)
+        self.assertIn('git checkout', said)
+
+    def test_a_pull_that_brings_no_newer_release_says_the_branch_lacks_it(self):
+        # A clone of main on the beta channel: the pull works but the beta is not on main.
+        tag = bumped()
+        result, said = self.check([release(tag)], pulled_to=VERSION)
+        self.assertEqual(result, 0)
+        self.assertIn(f'{tag} is not on the branch it follows', said)
+        self.assertIn(f'git fetch --tags && git checkout {tag}', said)
+        self.assertIn(release_folder.PAGE, said)
 
     def test_a_folder_without_git_is_told_where_to_download(self):
         (self.root.parent / '.git').rmdir()

@@ -137,10 +137,16 @@ def brought_up_to_date(root, tag, run=subprocess.run):
     if pulled.returncode == 0 and now is not None and tag_rank(now) >= tag_rank(tag):
         print(f'This folder now holds NekoServer {now}.')
         return True
-    why = (pulled.stderr or pulled.stdout or '').strip().splitlines()
+    said = (pulled.stderr or pulled.stdout or '').strip().splitlines()
+    why = said[-1] if said else 'git did not say why'
+    if pulled.returncode == 0:
+        # The pull worked and brought no newer release: the folder follows a branch without
+        # it, as a clone of main does for a beta. Checking out the tag gets it either way.
+        why = f'{tag} is not on the branch it follows'
     print(
-        f'The folder could not be brought up to date ({why[-1] if why else "git did not say why"}). '
-        f'Setup goes on with {VERSION}. To update by hand: run  git pull  in {root}, then  sudo bash install.sh.'
+        f'The folder could not be brought up to date ({why}). '
+        f'Setup goes on with {VERSION}. To get {tag} by hand: run  git fetch --tags && git checkout {tag}  in {root} '
+        f'(or download it from {PAGE}), then  sudo bash install.sh.'
     )
     return False
 
