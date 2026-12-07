@@ -5510,16 +5510,19 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // Only while the night lasts: the apps' updates can take hours, and an upgrade started
     // after them (a build, two setup runs, every app restarted twice) began in the morning
     // while people used the server. A release not started now waits for the next night.
-    let release = (only.is_none() && result.is_ok() && night(&cfg))
-        .then(|| crate::updates::release_due(&cfg, &data, common::now()))
-        .flatten();
     // The system's own security updates (system_update.rs), after the apps' night, also
     // when an app's update failed (they do not depend on it), while the night lasts, as
     // their own job: not on a night that upgrades NekoServer itself (that one restarts
-    // every service already).
-    let system = only.is_none()
-        && release.is_none()
-        && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
+    // every service already), unless that release's last try was refused.
+    let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
+    let release = (only.is_none() && result.is_ok() && night(&cfg))
+        .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+        .flatten()
+        .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
+    let system = only.is_none() && release.is_none() && security;
+    if let Some(tag) = release.as_ref().filter(|_| security) {
+        println!("System updates: not started tonight, because NekoServer upgrades to {tag}");
+    }
     drop((_usb, _lock));
     if system {
         crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));

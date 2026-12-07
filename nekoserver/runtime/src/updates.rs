@@ -507,6 +507,22 @@ pub(crate) fn put_back(data: &Path, tag: &str) -> bool {
         && last["nothing_changed"] != true
         && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
 }
+/// Whether the last upgrade to `tag` was refused before it changed anything (a restart
+/// waiting, a full SSD) and the system updates have not run since: the update night then
+/// runs the weekly security updates instead, so a release refused every week never stops
+/// them, and the restart they bring may be what the release waits for.
+pub(crate) fn refused_since_system_updates(data: &Path, tag: &str) -> bool {
+    let report = |job: &str| {
+        common::json(
+            &data.join(format!("reports/jobs/{job}.json")),
+            common::REPORT_LIMIT,
+        )
+    };
+    let (last, system) = (report("upgrade"), report("system_updates"));
+    last["tag"] == tag
+        && last["nothing_changed"] == true
+        && last["finished_at"].as_f64() > system["finished_at"].as_f64()
+}
 /// What the NekoServer tab shows: names, dates and a link only.
 pub(crate) fn release_for_dashboard(data: &Path) -> Value {
     release_shown(data, crate::VERSION)
@@ -591,6 +607,15 @@ mod tests {
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
             Some("v1.3.0")
         );
+        // The security updates run instead on the next night, then the release again.
+        assert!(!refused_since_system_updates(&data, "v1.3.0"));
+        let refused = r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true, "finished_at": 100.0}"#;
+        std::fs::write(&report, refused).unwrap();
+        assert!(refused_since_system_updates(&data, "v1.3.0"));
+        let system = data.join("reports/jobs/system_updates.json");
+        std::fs::write(&system, r#"{"status": "pass", "finished_at": 200.0}"#).unwrap();
+        assert!(!refused_since_system_updates(&data, "v1.3.0"));
+        std::fs::remove_file(&system).unwrap();
         std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
