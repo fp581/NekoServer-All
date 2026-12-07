@@ -90,8 +90,23 @@ class CatalogueTests(unittest.TestCase):
         listed = {i['id']: i for i in settings['add_apps']['items']}
         self.assertEqual(listed['tv']['not_here'], 'No desktop')
         self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
-        self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
-        self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
+        with mock.patch.object(add_apps, 'nest_not_here', return_value=None):
+            self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
+            self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
+
+    def test_family_nest_is_not_offered_on_arch_before_restic_is_there(self):
+        """Its step installs restic, which an add on Arch can't: the switch it would leave
+        on would make every later upgrade and its way back fail on the same step."""
+        import host
+
+        arch = SimpleNamespace(name='arch', installed=lambda wanted: False)
+        with mock.patch.object(host, 'current', return_value=arch):
+            self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
+            self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
+            arch.installed = lambda wanted: True
+            self.assertIsNone(add_apps.nest_not_here())
+        with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
+            self.assertIsNone(add_apps.nest_not_here())
 
     def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
