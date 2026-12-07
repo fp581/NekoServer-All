@@ -517,6 +517,9 @@ class AddRunTests(unittest.TestCase):
             row = add_apps.add('media_music', None, self.settings, out=lambda _: None, setup=setup)
         self.assertEqual(self.report()['before']['gateway_tailnet'], phone)
         self.assertFalse(any('phone' in line for line in row['said']))
+        # The item's own step is not kept: a later setup run that leaves it as it was does
+        # not make the card look installed (the collector's last_add reads this).
+        self.assertNotIn('media', self.report()['before'])
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

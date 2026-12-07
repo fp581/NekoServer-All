@@ -4595,7 +4595,8 @@ fn last_add(
     {
         // Setup ran again since: the card keeps its state while one of the item's own
         // steps still waits, failed or was cut off, and says that step's reason. A step
-        // that waits as it did before the add (another app's login, say) is not the add's.
+        // that waits as it did before the add (another app's login, say) is not the add's:
+        // the report's "before" holds only the steps the add forgives (add_apps.py).
         let before = &report["before"];
         let open = report["steps"]
             .as_array()

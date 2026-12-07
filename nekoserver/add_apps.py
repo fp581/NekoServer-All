@@ -567,8 +567,11 @@ def added(item, choice, files, config, row, out, setup):
     ):
         row['before'] = earlier['before']
     else:
+        # Only the steps outcome() forgives when they are as they were: the connecting
+        # ones and the logins. The collector's last_add forgives the same ones by this.
         records = upgrade.step_records(config)
-        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in row['steps'] if s in records}
+        kept = [s for s in row['steps'] if s in records and (s in connecting(item) or s == 'accounts')]
+        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)
