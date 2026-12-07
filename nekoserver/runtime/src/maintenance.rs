@@ -5620,8 +5620,11 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // when an app's update failed (they do not depend on it), while the night lasts, as
     // their own job: not on a night that upgrades NekoServer itself (that one restarts
     // every service already), unless that release's last try was refused.
+    // An app left broken keeps its journal, and the service's stop step tries its way
+    // back now: an upgrade started beside it would be refused, so that night installs
+    // the security updates and the release waits a week.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release = (only.is_none() && night(&cfg))
+    let release = (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists())
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten()
         .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
@@ -7013,6 +7016,8 @@ pub(crate) mod tests {
         // Nor NekoServer's own release.
         let release = &source[source.find("let release = (only.is_none()").unwrap()..];
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
+        // But not beside the way back of an app left broken (the stop step's resume).
+        assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
         // Past the night they are not started, and that is said (system_update::start).
         assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
         assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
