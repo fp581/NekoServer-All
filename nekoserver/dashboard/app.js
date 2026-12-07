@@ -2529,7 +2529,8 @@ function backupBadge(job, fresh) {
   if (!fresh) {
     return badge('unknown', 'Old reading');
   }
-  const notSetUp = !job.timer?.installed && !numeric(job.last_success);
+  // Only a job that has never run says so: a first upgrade running or failed shows that.
+  const notSetUp = job.status === 'unknown' && !job.timer?.installed && !numeric(job.last_success);
   if (job.status === 'disabled') {
     return badge('disabled', 'Switched off');
   }

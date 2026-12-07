@@ -201,6 +201,11 @@ class UsbAwayCardTests(unittest.TestCase):
         other = {'id': 'external', 'status': 'fail', 'timer': {'installed': True}}
         self.assertEqual(backup_badge(other), ['fail', 'Failed'])
 
+    def test_a_job_without_a_timer_says_how_its_first_run_went(self):
+        # An upgrade has no timer and no success yet: running or failed is said, not "Not set up".
+        self.assertEqual(backup_badge({'id': 'upgrade', 'status': 'fail'}), ['fail', 'Failed'])
+        self.assertEqual(backup_badge({'id': 'upgrade', 'status': 'unknown'}), ['unknown', 'Not set up'])
+
 
 if __name__ == '__main__':
     unittest.main()
