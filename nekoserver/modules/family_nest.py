@@ -585,10 +585,13 @@ def wait_for_running_restore(ctx):
     without finishing meanwhile (a power cut, the connection lost) is said as such."""
     folder = nest_folder(ctx.config)
     found = json_object(folder / 'client' / 'restore.json')
+    # A restore from the dashboard's Family Nest page goes into a new folder: setup leaves it be.
+    if not found.get('original'):
+        return
     if found.get('state') == 'running' and restore_running():
         ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
         said_how_it_ended(ctx, waited_for_restore(ctx, folder))
-    elif found.get('original') and found.get('state') != 'completed':
+    elif found.get('state') != 'completed':
         said_how_it_ended(ctx, found if found.get('state') == 'failed' else {'message': 'it was cut off'})
 
 
