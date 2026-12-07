@@ -111,7 +111,7 @@ class CheckTests(unittest.TestCase):
             self.ran.append(command)
             if pulled_to:
                 (self.root / 'neko_common.py').write_text(f"VERSION = '{pulled_to}'\n")
-            return subprocess.CompletedProcess(command, code, '', 'fatal: Not possible to fast-forward')
+            return subprocess.CompletedProcess(command, code, '', 'fatal: unable to access the remote')
 
         def ask(prompt):
             self.asked.append(prompt)
@@ -124,14 +124,17 @@ class CheckTests(unittest.TestCase):
             result = release_folder.check(self.root, ask, opener(listed), run)
         return result, out.getvalue()
 
-    def test_a_newer_release_is_got_with_git_pull_and_setup_starts_again(self):
+    def test_a_newer_release_is_checked_out_and_setup_starts_again(self):
+        """Fetched and checked out, as the advice says: git pull fails for good in a folder
+        that the advice left on an earlier release."""
         tag = bumped()
         result, said = self.check([release(tag)], pulled_to=tag[1:])
         self.assertEqual(result, release_folder.UPDATED)
         self.assertIn(f'NekoServer {tag} is out; this folder holds {VERSION}', said)
-        [command] = self.ran
-        # Fast-forward only: the person's own changes are never overwritten.
-        self.assertEqual(command[-6:], ['git', '-C', str(self.root), 'pull', '--ff-only', '--quiet'])
+        self.assertEqual(
+            [command[-4:] for command in self.ran],
+            [[str(self.root), 'fetch', '--tags', '--quiet'], [str(self.root), 'checkout', '--quiet', tag]],
+        )
 
     def test_no_means_setup_goes_on_with_this_folder(self):
         result, said = self.check([release(bumped())], answer='n')
@@ -140,18 +143,11 @@ class CheckTests(unittest.TestCase):
         result, _ = self.check([release(bumped())], answer=None)  # Ctrl+D
         self.assertEqual((result, self.ran), (0, []))
 
-    def test_a_pull_that_fails_is_said_and_setup_goes_on(self):
-        result, said = self.check([release(bumped())], code=1)
-        self.assertEqual(result, 0)
-        self.assertIn('Not possible to fast-forward', said)
-        self.assertIn('git checkout', said)
-
-    def test_a_pull_that_brings_no_newer_release_says_the_branch_lacks_it(self):
-        # A clone of main on the beta channel: the pull works but the beta is not on main.
+    def test_a_fetch_that_fails_is_said_and_setup_goes_on(self):
         tag = bumped()
-        result, said = self.check([release(tag)], pulled_to=VERSION)
-        self.assertEqual(result, 0)
-        self.assertIn(f'{tag} is not on the branch it follows', said)
+        result, said = self.check([release(tag)], code=1)
+        self.assertEqual((result, len(self.ran)), (0, 1))
+        self.assertIn('fatal: unable to access', said)
         self.assertIn(f'git fetch --tags && git checkout {tag}', said)
         self.assertIn(release_folder.PAGE, said)
 

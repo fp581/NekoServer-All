@@ -883,10 +883,11 @@ class UpgradeTests(unittest.TestCase):
     def test_a_step_that_failed_before_the_upgrade_fails_neither_the_upgrade_nor_the_way_back(self):
         """A step already failing before the upgrade (phone alerts, an outside site down)
         failing again is not the release's doing: the upgrade passes, and a way back put in
-        motion by another failure passes too, instead of leaving the server needing you."""
+        motion by another failure passes too, instead of leaving the server needing you. A
+        step only cut off before (left "running") failing in the new release does count."""
         import installer
 
-        self.state({'storage': 'success', 'notifications': 'failed'})
+        self.state({'storage': 'success', 'notifications': 'failed', 'shows': 'running'})
         alerts = (installer.STEP_FAILED, 'FAILED notifications: the push site does not answer')
 
         def run(*answers):
@@ -904,6 +905,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.upgrade(run(new_step, alerts)), 1)
         self.assertFalse(self.journal.exists())
         # At a start, an open record leaves that step out of the unfinished ones too.
+        self.state({'storage': 'success', 'notifications': 'failed'})
         upgrade.record(
             'back_failed', self.journal, to='v' + VERSION, previous=str(self.previous), failing=['notifications']
         )
