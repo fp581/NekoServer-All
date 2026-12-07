@@ -1845,7 +1845,11 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let checking = can_start
         && !running
         && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours.
+    let lock_held = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
+        .is_ok_and(|data| crate::assist::held(&data.join("installer/recovery.lock")));
     let message = match (channel, checking, running) {
+        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), and offered here then.",
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
         ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
@@ -2582,6 +2586,10 @@ mod tests {
         // Joining the beta asks whether a check is at work already before starting one.
         let joining = &source[source.find("fn choose_channel(").unwrap()..];
         assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
+        // It says the check waits while a job holds the jobs' lock, not "in a minute or two".
+        assert!(
+            joining.find("assist::held(").unwrap() < joining.find("in a minute or two").unwrap()
+        );
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, openrgb: &Path) -> Arc<Service> {
