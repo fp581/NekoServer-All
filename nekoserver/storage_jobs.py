@@ -2438,15 +2438,24 @@ def retry(job):
             migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
             return 1
+        handed = False
         try:
             code = resume(job.config, job.settings_files, job.state, job.folder, job.out, hand_off=False)
             saved = read_state(JOURNAL, job.state)
             if code or not saved or not saved.get('committed'):
                 return code
+            if saved.get('job') in ('move', 'back'):
+                # What this run stopped is the finish's to start, as what it stops itself: it
+                # keeps the apps stopped when its last copy fails, or what they write at the
+                # new place meanwhile is deleted by the next copy from the old place.
+                saved['undo']['stopped'] = list(dict.fromkeys([*(saved['undo'].get('stopped') or []), *stopped]))
+                write_state(JOURNAL, saved, job.state)
+                handed = True
             config = job.config
             return finish_held(Job(saved['request'], config, job.settings_files, job.state, job.folder, job.out), saved)
         finally:
-            migrate.start_again(stopped, out=job.out)
+            if not (handed and (read_state(JOURNAL, job.state) or {}).get('committed')):
+                migrate.start_again(stopped, out=job.out)
 
 
 def give_up(job, stuck):
