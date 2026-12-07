@@ -842,7 +842,10 @@ def one_check(config, app, entry, output, client_factory, restarting=False):
         else:
             verify_project(config, app)
         wait('navidrome' if app == 'navidrome_listener' else app, client, seconds)
-        store.update(config, app, state='started')
+        # A login still being made is marked as started; a verified one keeps its state
+        # while it is checked, so a check cut off part-way never unverifies it.
+        if entry['state'] != 'verified':
+            store.update(config, app, state='started')
         note = account_step(config, app, client, entry, client_factory, opened)
         store.update(config, app, state='verified', allow_create=False)
         output(store.APPS[app][0] + ': ' + (note or 'verified'))
