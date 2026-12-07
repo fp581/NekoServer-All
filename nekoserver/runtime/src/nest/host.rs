@@ -177,10 +177,6 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
 /// Tailscale machine once it is signed in (sharing it lets them reach the backup service
 /// only), else this server's own address. (address, Tailscale name, whether
 /// it is the nest's own machine.)
-pub fn reached_at(place: &Place) -> (String, String, bool) {
-    reached_from(&super::machine::NEST.status(), &place.settings["host"])
-}
-
 fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     match (machine["state"].as_str(), machine["address"].as_str()) {
@@ -465,12 +461,18 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
             request.quota_gb
         )));
     }
+    // A machine that did not answer, or is still starting, is asked again later rather than
+    // the invite quietly naming this whole server instead of it.
+    let machine = super::machine::NEST.status();
+    if matches!(machine["state"].as_str(), Some("off" | "starting")) {
+        return Err(Error::new("The nest's Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Nothing was made. Make the slot again in a minute"));
+    }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
     // Kept while the slot is being made: a restart part-way leaves it, and the next start
     // takes away what was made (forget_unfinished).
     let making = place.host_file(&format!("{slot}.making"));
     common::atomic(&making, b"", 0o600)?;
-    let made = make(place, &slot, request, bytes);
+    let made = make(place, &slot, request, bytes, &machine);
     if made.is_err() {
         undo(place, &slot);
     }
@@ -478,7 +480,13 @@ pub fn create(place: &Place, request: &SlotRequest) -> Result<String> {
     made.map(|()| slot)
 }
 
-fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<()> {
+fn make(
+    place: &Place,
+    slot: &str,
+    request: &SlotRequest,
+    bytes: u64,
+    machine: &Value,
+) -> Result<()> {
     let image = image_of(place, slot);
     common::stage("setting the slot's room aside");
     reserve(&image, bytes)?;
@@ -546,7 +554,7 @@ fn make(place: &Place, slot: &str, request: &SlotRequest, bytes: u64) -> Result<
     htpasswd.push(slot.to_string());
     tool(&htpasswd, &format!("{password}\n"), 120)?;
     start_service(place)?;
-    let (address, host_name, own_machine) = reached_at(place);
+    let (address, host_name, own_machine) = reached_from(machine, host);
     let invite = Invite {
         address,
         host_name,
@@ -1211,6 +1219,13 @@ mod tests {
                 "nekotest-nest-1.tail4772a4.ts.net".into(),
                 true
             )
+        );
+        // A machine that did not answer or is starting stops the slot before anything is made.
+        let source = include_str!("host.rs");
+        let create = &source[source.find("pub fn create(").unwrap()..];
+        assert!(
+            create.find("Some(\"off\" | \"starting\")").unwrap()
+                < create.find("let slot = ").unwrap()
         );
         // Not signed in yet (or no container): this server's own address.
         for machine in [json!({"state": "sign_in"}), json!({"state": "off"})] {

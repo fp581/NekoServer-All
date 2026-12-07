@@ -190,6 +190,13 @@ class NestMachineTests(unittest.TestCase):
         self.assertNotIn('2. ', words)  # no second step
         self.assertIn('Only if your Tailscale policy is strict', words)
 
+    def test_a_slot_invited_at_the_nest_machine_keeps_its_step_while_the_machine_is_not_on(self):
+        slot = {'name': 'Amy', 'login': 'amy@example.org', 'policy': RULE, 'own_machine': True, 'usage': {}}
+        [help_] = page(('nestReach', {'host': {'machine': {'state': 'off'}, 'host_name': 'nekotest'}, 'slot': slot}))
+        self.assertIn('Share the nest machine with Amy', help_['words'])
+        self.assertNotIn('Share this server', help_['words'])
+        self.assertNotIn('policy is strict', help_['words'])  # its rule would name this server
+
     def test_a_slot_invited_before_keeps_the_two_steps(self):
         slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
