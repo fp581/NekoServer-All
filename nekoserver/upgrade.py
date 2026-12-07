@@ -47,6 +47,7 @@ from neko_common import (
     DASHBOARD_DEFAULT_PORT,
     LOCK_WAIT,
     MAINTENANCE_JOURNAL,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     RELEASE_IN_PATH,
     RELEASE_NUMBER,
@@ -289,8 +290,14 @@ def steps_unfinished(config):
 
 def steps_failed(config):
     """The setup steps whose last run failed, sorted. A step only cut off (left "running")
-    worked as far as anyone knows, so it failing in the next run counts."""
-    return sorted(name for name, status in step_states(config).items() if status == 'failed')
+    worked as far as anyone knows, so it failing in the next run counts, and so does one
+    only a newer release has (its upgrade failed and was put back): this release never
+    ran it, so it failing again in a newer release is that release's doing."""
+    return sorted(
+        name
+        for name, status in step_states(config).items()
+        if status == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
+    )
 
 
 def setup_profile(config, modules=None):
@@ -614,9 +621,6 @@ def units_before(saved, units=None):
     return {u.name for u in installed_units(units)}
 
 
-BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
-
-
 def upgrade(tag, settings, out=print, **more):
     """The whole upgrade (see the top of this file), holding the operation lock from start
     to end, so a drive move started meanwhile (from a terminal too) waits. Returns 0 when
@@ -624,7 +628,7 @@ def upgrade(tag, settings, out=print, **more):
     you (its record stays) or when nothing was changed (refused, or the download failed)."""
     held = hold_operation(OPERATION_LOCK)
     if held is None:
-        out(BUSY_MOVE + '; the upgrade did not start, nothing was changed. Try again later.')
+        out(OPERATION_BUSY + '; the upgrade did not start, nothing was changed. Try again later.')
         return 2
     with held:
         work = upgrades_folder(settings)
@@ -712,11 +716,16 @@ def upgrade_held(
             f'This release\'s files are not kept on the SSD ({previous}), so there would be no way back; run  sudo bash install.sh  first'
         )
         return 2
-    downloaded = None
+    downloaded, finishing = None, {}
     # Asked of the monthly record itself: asking nothing_at_work again and comparing its
     # words skipped the finish (and went on with the upgrade over the unfinished update)
     # whenever something else, a lock taken meanwhile, came first in its answer.
     if Path(MAINTENANCE_JOURNAL).exists():
+        from modules.maintenance import FINISHING
+
+        # The services that finish it, as this release wrote them: the newer release points
+        # them at its own runtime, and its setup refused afterwards puts them back.
+        finishing = {name: (UNITS / name).read_bytes() for name in FINISHING if (UNITS / name).is_file()}
         out(f'A monthly update is not finished; {tag} finishes it first (this can take a while)...')
         downloaded, problem = finish_monthly_update(tag, work, upgrade_log(work, tag), get, run=finish_run)
         if problem:
@@ -734,6 +743,7 @@ def upgrade_held(
         log=str(log_file),
         before=sorted(before),
         failing=failing,
+        unfinished=steps_unfinished(config),
         units=[unit.name for unit in installed_units()],
     )
     try:
@@ -750,9 +760,14 @@ def upgrade_held(
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
     if problem and problem.startswith(REFUSED):
-        # Nothing was changed, so the older setup is not run (it would be refused the same way).
+        # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
-        out(f'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {VERSION}')
+        for name, text in finishing.items():
+            atomic_write(UNITS / name, text, 0o644)
+        if finishing:
+            finish_run(['systemctl', 'daemon-reload'], capture_output=True, timeout=120, check=False)
+        changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
+        out(f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}')
         return 2
     if problem is None:
         record('verifying', journal)
@@ -826,7 +841,10 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing', ()))
+    # A step the previous release had not finished before the upgrade (failed, or cut off)
+    # failing again is not the way back's doing.
+    unfinished = saved.get('unfinished', saved.get('failing', ()))
+    problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:

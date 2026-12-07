@@ -120,6 +120,39 @@ class DamagedRecordTests(unittest.TestCase):
         self.assertEqual(ran, [['mount', '--', '/mnt/nekoserver-media']])
 
 
+class SetupAgainTests(unittest.TestCase):
+    def test_a_step_cut_off_before_the_move_failing_again_does_not_fail_it(self):
+        """A step a power cut left "running" before the move failing in the move's setup
+        run is not the move's doing; a step that worked before failing is."""
+        import installer
+        import upgrade
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / 'installer/state').mkdir(parents=True)
+            (data / 'installer/state/state.json').write_text(json.dumps({'shows': {'status': 'running'}}))
+            log_file = data / 'setup.log'
+
+            def setup(step):
+                def run(project, settings, account, log):
+                    with open(log, 'a') as out:
+                        out.write(f'[t] FAILED {step}: the image could not be pulled\n[t] Finished: 1 failed\n')
+                    return installer.STEP_FAILED
+
+                return run
+
+            config = {'data_mount': str(data)}
+            with (
+                mock.patch.object(upgrade, 'mount_path', Path),
+                mock.patch.object(migrate, 'mount_path', Path),
+                mock.patch.object(upgrade, 'owner', lambda config: 'neko'),
+            ):
+                with mock.patch.object(upgrade, 'run_setup', setup('shows')):
+                    migrate.setup_again(config, data / 's.json', log_file, out=lambda line: None)
+                with mock.patch.object(upgrade, 'run_setup', setup('photos')), self.assertRaises(RuntimeError):
+                    migrate.setup_again(config, data / 's.json', log_file, out=lambda line: None)
+
+
 class TargetTests(unittest.TestCase):
     def test_a_drive_setup_would_refuse_is_never_offered(self):
         """An encrypted drive opened by hand (not in /etc/crypttab) or a loop device is never
@@ -1262,7 +1295,7 @@ class MoveTests(unittest.TestCase):
         with open(self.dir / 'operation.lock', 'a') as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.move(), 2)
-            self.assertIn('A NekoServer upgrade or another drive move is at work', self.said[-1])
+            self.assertIn('a drive move or an upgrade)', self.said[-1])
             self.assertEqual(self.calls, [])
         # The upgrade holds the same lock, and refuses while a move's record is there. Its
         # app drive is this test's (an upgrade tidies installer/upgrades on it), never the
@@ -1282,7 +1315,7 @@ class MoveTests(unittest.TestCase):
             with open(self.dir / 'operation.lock', 'a') as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 self.assertEqual(upgrade.upgrade('v99.0.0', self.settings, said.append), 2)
-                self.assertIn('A drive move (migrate.py) or another upgrade is at work', said[-1])
+                self.assertIn('adding an app, a Drives page or Media folders change', said[-1])
 
     def test_the_fstab_line_is_switched_only_when_it_is_the_old_drives(self):
         self.fstab.write_text(self.fstab.read_text() + 'UUID=other /mnt/nekoserver-media ext4 defaults 0 2\n')

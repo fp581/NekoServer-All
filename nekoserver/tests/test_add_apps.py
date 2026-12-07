@@ -483,7 +483,7 @@ class AddRunTests(unittest.TestCase):
         self.assertNotIn('wanted', json.loads(self.settings.read_text()).get('tv', {}))
         with mock.patch.object(add_apps, 'hold_operation', return_value=None):
             row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
-        self.assertIn(add_apps.BUSY_OPERATION, row['said'][0])
+        self.assertIn(add_apps.OPERATION_BUSY, row['said'][0])
         # With no add at work (a drive move holds the lock), the refusal is the page's report.
         self.assertEqual(self.report()['status'], 'refused')
 
@@ -585,7 +585,7 @@ class AddRunTests(unittest.TestCase):
             row = add_apps.add('tv', True, self.settings, out=said.append, setup=mock.Mock())
         self.assertEqual(row['status'], 'refused')
         self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
-        self.assertIn('Another app is being added', said[0])
+        self.assertIn('adding an app', said[0])
 
     def test_setup_stopped_after_six_hours_says_the_step_it_was_on(self):
         def setup(project, settings, account, log_file, profile):
