@@ -4812,7 +4812,21 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let ours = |kind: &str| journal["kind"].as_str().is_none_or(|k| k == kind);
     let unwell = match resume_unwell(&cfgpath, &cfg) {
         Ok(unwell) => unwell,
-        Err(e) => return if recover { Err(e) } else { reported(e) },
+        Err(e) if recover => {
+            // A night job's stop step (systemd sets SERVICE_RESULT only there) that cannot
+            // finish it either: a newer release that is due finishes it first (upgrade.py);
+            // without it the server would stay stuck. Started from here, the last step of
+            // the night, which lets go of the lock and ends at once: the upgrade then finds
+            // neither at work.
+            if std::env::var_os("SERVICE_RESULT").is_some() && night(&cfg) {
+                if let Some(tag) = crate::updates::release_due(&cfg, &data, common::now()) {
+                    drop(_lock);
+                    start_release(&cfg, &tag);
+                }
+            }
+            return Err(e);
+        }
+        Err(e) => return reported(e),
     };
     if recover {
         let report = data.join("reports/jobs/maintenance.json");
@@ -5593,16 +5607,9 @@ pub fn update_apps(a: &Args) -> Result<()> {
         }
     };
     // Anything a cut-off run left is finished first (or undone). One this release can't
-    // finish is finished by a newer release that is due (upgrade.py does that first), so
-    // that release is still started; without it the server would stay stuck.
+    // finish is tried again by the service's stop step, which starts a newer release
+    // that is due (see run).
     if let Err(e) = resume(&cfgpath, &cfg) {
-        drop((_usb, _lock));
-        let due = (only.is_none() && night(&cfg))
-            .then(|| crate::updates::release_due(&cfg, &data, common::now()))
-            .flatten();
-        if let Some(tag) = due {
-            start_release(&cfg, &tag);
-        }
         return reported(e);
     }
     let undone = std::cell::Cell::new(false);
@@ -6310,12 +6317,18 @@ pub(crate) mod tests {
     #[test]
     fn a_due_release_is_started_when_a_cut_off_run_cannot_be_finished() {
         // The newer release finishes it first (upgrade.py); without it the server stays stuck.
+        // Started by the night's stop step once it fails too, never by the night itself:
+        // the stop step would then hold the lock and the night service while the upgrade
+        // looks at them.
         let source = include_str!("maintenance.rs");
         let night = &source[source.find("pub fn update_apps(").unwrap()..];
         let failed = &night[night.find("if let Err(e) = resume(").unwrap()..];
-        assert!(
-            failed.find("start_release(").unwrap() < failed.find("return reported(e)").unwrap()
-        );
+        assert!(!failed[..failed.find("return reported(e)").unwrap()].contains("start_release("));
+        let stop = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let failed = &stop[stop.find("Err(e) if recover =>").unwrap()..];
+        let failed = &failed[..failed.find("return Err(e)").unwrap()];
+        assert!(failed.find("SERVICE_RESULT").unwrap() < failed.find("drop(_lock)").unwrap());
+        assert!(failed.find("drop(_lock)").unwrap() < failed.find("start_release(").unwrap());
         // The Upgrade button does not wait for it either.
         let control = include_str!("control.rs");
         let button = &control[control.find("fn start_upgrade(").unwrap()..];
