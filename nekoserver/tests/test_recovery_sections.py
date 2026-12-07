@@ -646,7 +646,9 @@ class CheckStopsTheTimersTests(unittest.TestCase):
             ran.append(argv[:2] if argv[:2] == ['systemctl', 'list-unit-files'] else argv)
             listed = argv[:2] == ['systemctl', 'list-unit-files']
             # Switched on, whether an earlier check left it stopped or not.
-            return mock.Mock(returncode=0, stdout='nekoserver-app-backup.timer enabled enabled\n' if listed else '')
+            timers = ('nekoserver-app-backup.timer', 'nekoserver-heartbeat.timer', 'nekoserver-notifications.timer')
+            shown = ''.join(f'{timer} enabled enabled\n' for timer in timers)
+            return mock.Mock(returncode=0, stdout=shown if listed else '')
 
         rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
         with (
@@ -675,6 +677,11 @@ class CheckStopsTheTimersTests(unittest.TestCase):
         ran = self.check(damaged=True)
         self.assertIn(['systemctl', 'stop', 'nekoserver-app-backup.timer'], ran)
         self.assertNotIn(['systemctl', 'start', 'nekoserver-app-backup.timer'], ran)
+
+    def test_the_heartbeat_and_the_phone_alerts_keep_ticking(self):
+        ran = self.check(damaged=True)
+        self.assertNotIn('nekoserver-heartbeat.timer', [unit for argv in ran for unit in argv])
+        self.assertNotIn('nekoserver-notifications.timer', [unit for argv in ran for unit in argv])
 
 
 class CheckOfAConnectedDriveTests(unittest.TestCase):
