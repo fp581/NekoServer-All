@@ -43,6 +43,43 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - The Drives page's setup runs count every failed step; an added drive that was away at setup says how it gets mounted.
 
+### Bug hunt fixes, round 10
+
+#### Add apps and the dashboard
+- **A Media folders change cut off by a restart raises an alert** without the page being opened, and a change at work marks an app's pause as maybe expected.
+- Steam on your TV stays off the Add list on Arch without multilib, and says to switch it on and run install.sh.
+- The Family Nest page's jobs wait while a Drives job waits to be finished, and every unfinished job names what finishes it; the page can see folders under /home.
+
+#### Setup, logins and media
+- **Setup stops waiting after an hour** at the first pages and the retry list, so it never holds its lock for good.
+- A retried step runs while an update waits for a restart; settings copied in a run stopped before the approval are removed.
+- Connecting the apps waits for Seerr's login and the music listener that setup still has to make; a waiting login is tried again once its administrator's login is right.
+- Copying a folder in again copies its files back when their library folder is gone.
+
+#### Download VPN
+- The VPN's state is read from qBittorrent's Compose file, so switching it off works while qBittorrent fails to start; a slow Prowlarr no longer raises a false "not switched" alert.
+
+#### Upgrades
+- **A due release that finishes a stuck update is started by the night's stop step**, not by the night itself, so the upgrade is not refused as busy.
+- The services that finish a monthly update may name a newer release without blocking setup, an add or an upgrade.
+
+#### Backups
+- **Nextcloud's failed backup fails the night** when it is the only app; the weekly USB copy says when a failed copy leaves no app settings on the drive.
+- Proton saves are taken from the Steam signed in to last, chosen at backup time; media apps added back get time for a nightly backup before it is called stale, and setup no longer resets that time.
+
+#### Monthly check and system updates
+- **The system updates wait while an app's update is put back**, and give way to setup before installing and restarting.
+- A cut-off monthly check keeps its notes; the update report is closed when the monthly check puts an app back; the app that could not be opened again is named.
+- grub-btrfs counts only with its menu service running, openSUSE's sdbootutil boot menu is accepted, and the boot-menu snapshot is named as the OS recovery backup.
+- Installs that start late keep the hour of night, and the page says when the system updates are really tried again.
+
+#### Family Nest
+- **Setup's restore brings back the folders whose places exist** and says plainly which, or that none, were left out; a restore under a drive that is not mounted is refused.
+- The new-server restore question is asked only on a Linux new to the server, also after a run cut off; a "no" keeps a running restore's result.
+
+#### Drives and recovery
+- The heartbeat and phone alerts keep ticking through a drive check; Try again keeps the apps stopped when its last copy fails; a drive given up passes over a step that was already failing.
+
 ## v2.0.0-rc.8
 
 Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.
