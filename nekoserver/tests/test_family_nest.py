@@ -162,6 +162,28 @@ class RestorePointTests(unittest.TestCase):
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
         self.assertIn('the restore did not finish (connection lost). Setup stops here', said[-1])
 
+    def test_a_retried_restore_reuses_the_pairing_and_stops_setup_while_the_nest_is_away(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'failed'}))
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'job') as job,
+                mock.patch.object(family_nest, 'invite_from_kit') as kit,
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            kit.assert_not_called()
+            job.assert_called_once_with('check')
+        self.assertIn('Setup stops here', said[-1])
+
     def test_a_dashboard_restore_into_a_new_folder_does_not_hold_setup(self):
         import json
 
