@@ -524,7 +524,7 @@ class FolderModeTests(Jobs):
 
         status = self.root / 'login.defs'
         job = SimpleNamespace(
-            state=self.root / 'state', id=ID, config=self.config, settings_files=self.settings, out=print
+            state=self.root / 'state', id=ID, config=self.config, settings_files=self.settings, out=print, action='move'
         )
         for said, wanted in (
             ('UMASK\t\t022\n', 0o022),
