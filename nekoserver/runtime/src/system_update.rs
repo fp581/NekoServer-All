@@ -384,7 +384,7 @@ pub fn run(a: &Args) -> Result<()> {
         // ("dpkg was interrupted") until dpkg sets them up. Only then: dpkg, unlike apt,
         // never waits for another install at work (Ubuntu's own automatic updates).
         if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
-            commands.insert(0, words(&["dpkg", "--configure", "-a"]));
+            commands.insert(0, words(&DPKG_REPAIR));
         }
         let mut tool_asks_restart = false;
         let mut printed = String::new();
@@ -549,6 +549,17 @@ fn step_failed(said: &str) -> Option<String> {
         })
         .map(str::to_string)
 }
+
+/// dpkg setting up the packages an install that was cut off left half set up, keeping a
+/// settings file a person changed as apt does: without an answer to its question about
+/// such a file, dpkg fails, and so would every later night.
+const DPKG_REPAIR: [&str; 5] = [
+    "dpkg",
+    "--force-confdef",
+    "--force-confold",
+    "--configure",
+    "-a",
+];
 
 /// Whether dpkg was cut off part-way: it left files in its `updates` folder, which apt
 /// refuses to run beside.
@@ -1009,6 +1020,11 @@ mod tests {
                 "{c:?}"
             );
         }
+        // Without a question about a settings file a person changed.
+        assert!(
+            DPKG_REPAIR.contains(&"--force-confold")
+                && DPKG_REPAIR.ends_with(&["--configure", "-a"])
+        );
         // A dpkg that was cut off is finished first, only then (dpkg never waits).
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
