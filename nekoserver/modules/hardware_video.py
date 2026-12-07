@@ -9,6 +9,7 @@ software, which works, just more slowly.
 """
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -51,7 +52,18 @@ def install_drivers(vendor, log, run=subprocess.run):
     family = host.current(run)
     packages = gpu.VIDEO.get(vendor, [])
     wanted = [p for p in packages if family.available(p)]
-    family.install(wanted)
+    try:
+        family.install(wanted)
+    except RuntimeError as exc:
+        if not os.environ.get('NEKOSERVER_KEEP_SYSTEM'):
+            raise
+        # An add or an upgrade from the dashboard can't install new packages on Arch. The
+        # drivers are optional: the apps' own are tried, and setup in a terminal adds these.
+        log(
+            f'Video drivers for the {vendor.upper()} graphics chip: not installed now. {exc} '
+            'Until then Jellyfin and Immich try the video drivers they bring'
+        )
+        return
     said = 'Video drivers for the ' + vendor.upper() + ' graphics chip: ' + (', '.join(wanted) or 'none installed')
     # What was not found is named, never "built into the system": a system's repositories
     # may simply not offer a driver (Fedora without RPM Fusion has no Intel driver).
