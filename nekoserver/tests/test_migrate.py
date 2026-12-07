@@ -280,6 +280,13 @@ class StopTests(unittest.TestCase):
         stops = [argv[2] for argv in self.calls if argv[:2] == ['systemctl', 'stop']]
         self.assertEqual(stops[-1], 'nekoserver-dashboard.service')
 
+    def test_the_heartbeat_keeps_ticking_through_a_move(self):
+        # A move takes hours: without the heartbeat the outside monitor reports the server down.
+        self.units['active'] += ['nekoserver-heartbeat.timer', 'nekoserver-heartbeat.service']
+        stopped = migrate.stop_writers(self.journal)
+        self.assertEqual(stopped, ['nekoserver-app-backup.timer', 'nekoserver-dashboard.service'])
+        self.assertFalse([argv for argv in self.calls if argv[:2] == ['systemctl', 'stop'] and 'heartbeat' in argv[2]])
+
     def test_with_no_job_at_work_everything_stops_and_is_noted(self):
         self.assertEqual(
             migrate.stop_writers(self.journal), ['nekoserver-app-backup.timer', 'nekoserver-dashboard.service']

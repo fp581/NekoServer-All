@@ -224,8 +224,9 @@ def step_stopped(states, name, state_path, log, reason):
     """Stopped with Ctrl+C, or the whole run ended (SystemExit: recovery_tools.set_aside
     found an unfinished monthly update): recorded as such, not "running", which would say
     a power cut, so the next run starts this step again; the setup then ends without a
-    traceback."""
-    states[name] = {'status': 'failed', 'reason': reason}
+    traceback. The step keeps its start, so an add cut off this way is seen as cut off
+    (collect.rs step_cut_off)."""
+    states[name] = {'status': 'failed', 'reason': reason, 'started_at': states[name].get('started_at')}
     atomic_json_write(state_path, states)
     log(f'STOPPED {name}: {reason}')
 

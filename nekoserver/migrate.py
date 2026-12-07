@@ -489,6 +489,12 @@ def jobs_at_work(out=print, sleep=time.sleep, wait=SHORT_JOBS_WAIT, own=()):
         waited += 5
 
 
+# The heartbeat writes nothing on the drives and only tells the outside monitor that the
+# server is on: it keeps ticking through a move, which can take hours, so the monitor
+# never reports the server as down meanwhile.
+HEARTBEAT = ('nekoserver-heartbeat.timer', 'nekoserver-heartbeat.service')
+
+
 def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()):
     """Everything that writes to the drives stops; what ran is noted to start again. The
     timers and folder watches go first, so no job starts meanwhile; a job already at work (a backup worker,
@@ -497,13 +503,14 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
     move's journal unless named: the dashboard's storage jobs keep their own). `own`: the
     units of the job asking, never waited for, stopped or counted."""
     note = note or (lambda stopped: record(journal, phase='stopped', stopped=stopped))
-    timers = [u for u in nekoserver_units() if u.endswith(STARTERS)]
+    own = (*own, *HEARTBEAT)
+    timers = [u for u in nekoserver_units() if u.endswith(STARTERS) and u not in own]
     note(timers)
     for unit in timers:
         run(['systemctl', 'stop', unit], 600, check=False)
     # A timer still active would start a backup during the quiet copy and the switch,
     # so a stop that fails is never passed over.
-    ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u.endswith(STARTERS)]
+    ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u in timers]
     if ticking:
         raise RuntimeError('These did not stop: ' + ', '.join(ticking))
     busy = jobs_at_work(out, sleep, own=own)

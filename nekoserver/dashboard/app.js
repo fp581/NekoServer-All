@@ -226,7 +226,7 @@ const LABELS = {
   restarting: 'Restarting',
   dead: 'Stopped',
   ambiguous: 'Check setup',
-  docker_down: 'Docker stopped',
+  docker_down: 'Docker down',
   disabled: 'Checks off',
   complete: 'All checked',
   pending: 'Not finished',

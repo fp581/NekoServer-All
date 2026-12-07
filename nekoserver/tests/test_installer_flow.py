@@ -131,7 +131,10 @@ class InstallerFlowTests(unittest.TestCase):
         with mock.patch('config_checks.validate'), mock.patch('builtins.print'), self.assertRaises(KeyboardInterrupt):
             installer._execute(args, self.root)
         state = json.loads((self.state / 'state.json').read_text())
-        self.assertEqual(state['stopper'], {'status': 'failed', 'reason': 'Stopped with Ctrl+C'})
+        stopped = state['stopper']
+        self.assertEqual((stopped['status'], stopped['reason']), ('failed', 'Stopped with Ctrl+C'))
+        # It keeps its start: an add cut off by a restart is seen as cut off (collect.rs).
+        self.assertTrue(stopped['started_at'])
         # The next run (or --retry-failed) starts that step again.
         printed = []
         with (
@@ -180,8 +183,8 @@ class InstallerFlowTests(unittest.TestCase):
         state = self.state / 'state.json'
         with self.assertRaises(SystemExit):
             installer.tried_step('photos', modules, mock.Mock(), {}, state, mock.Mock(), True)
-        expected = {'status': 'failed', 'reason': 'A monthly update did not finish'}
-        self.assertEqual(json.loads(state.read_text())['photos'], expected)
+        recorded = json.loads(state.read_text())['photos']
+        self.assertEqual((recorded['status'], recorded['reason']), ('failed', 'A monthly update did not finish'))
 
     def test_a_closed_terminal_stops_setup_as_ctrl_c_does(self):
         """A closed terminal or dropped SSH connection (SIGHUP), and a `kill` or the PC shutting

@@ -111,25 +111,54 @@ class CatalogueTests(unittest.TestCase):
         with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
             self.assertIsNone(add_apps.nest_not_here())
 
-    def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
+    def test_steam_on_your_tv_is_not_offered_on_arch_before_its_packages_are_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
-        update: without Steam the page sends the person to install.sh instead."""
+        update: when any package the TV step installs is missing, the page sends the person
+        to install.sh instead."""
         import host
 
-        arch = SimpleNamespace(name='arch', release={})
+        def arch(have):
+            return SimpleNamespace(
+                name='arch', release={}, installed=lambda p: p in have, available=lambda p: p != 'steam-devices'
+            )
+
+        everything = {'steam', 'vulkan-intel', 'lib32-vulkan-intel', 'bluez', 'bluez-utils'}
         with (
-            mock.patch.object(host, 'current', return_value=arch),
             mock.patch('modules.tv.has_desktop', return_value=True),
             mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
+            mock.patch('modules.tv.graphics', return_value={'intel', 'nvidia'}),
+            mock.patch('modules.tv.browser', return_value='/usr/bin/firefox'),
+            mock.patch('modules.tv.flatpak_steam', return_value=None),
         ):
-            with mock.patch('modules.tv.find_program', return_value=None):
-                with mock.patch('modules.tv.flatpak_steam', return_value=None):
-                    self.assertIn('switch Steam on your TV on', add_apps.tv_not_here({}))
-                # Steam from Flathub is Steam: the TV step uses it.
-                with mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'):
-                    self.assertIsNone(add_apps.tv_not_here({}))
-            with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
+            with mock.patch.object(host, 'current', return_value=arch(everything)):
                 self.assertIsNone(add_apps.tv_not_here({}))
+            # Steam is there, but the Vulkan driver for the second graphics chip is not.
+            with mock.patch.object(host, 'current', return_value=arch(everything - {'vulkan-intel'})):
+                reason = add_apps.tv_not_here({})
+                self.assertIn('vulkan-intel', reason)
+                self.assertIn('switch Steam on your TV on', reason)
+            with mock.patch.object(host, 'current', return_value=arch(everything - {'bluez-utils'})):
+                self.assertIn('bluez-utils', add_apps.tv_not_here({}))
+                # Without Bluetooth the step does not install it.
+                self.assertIsNone(add_apps.tv_not_here({'tv': {'bluetooth': False}}))
+            # Steam from Flathub is Steam: the TV step uses it.
+            with (
+                mock.patch.object(host, 'current', return_value=arch(everything - {'steam'})),
+                mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'),
+            ):
+                self.assertIsNone(add_apps.tv_not_here({}))
+
+    def test_steam_on_your_tv_says_no_desktop_before_asking_for_steam_on_arch(self):
+        """A server without a desktop is told so: installing Steam there would gain nothing."""
+        import host
+        from modules import tv
+
+        with (
+            mock.patch.object(host, 'current', return_value=SimpleNamespace(name='arch', release={})),
+            mock.patch('modules.tv.has_desktop', return_value=False),
+            mock.patch('modules.tv.desktop_user', side_effect=RuntimeError('no desktop account')),
+        ):
+            self.assertEqual(add_apps.tv_not_here({}), tv.NO_DESKTOP)
 
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')

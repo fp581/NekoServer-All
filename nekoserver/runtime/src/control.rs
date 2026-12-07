@@ -1222,6 +1222,9 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
+        if let Some(refused) = apps_held(op, Path::new(*common::OPERATION_LOCK)) {
+            return refused;
+        }
         // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
         // never saved on) with the Family Nest's and the family library's own settings,
         // which setup writes.
@@ -1309,11 +1312,24 @@ const CHANGES_APPS: [&str; 11] = [
     "app_release_channel",
 ];
 
+/// The Family Nest page's requests that start one of its jobs, or write on the drives.
+const NEST_JOBS: [&str; 7] = [
+    "nest_backup",
+    "nest_restore",
+    "nest_slot_create",
+    "nest_slot_change",
+    "nest_maintain",
+    "nest_check",
+    "nest_kit_save",
+];
+
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
 /// the apps while it moves their files, and an app started then would write onto the old
-/// place. Looking (state, checks, the Drives page) goes on.
+/// place. A Family Nest job would too (a restore into a folder already copied), or hold a
+/// drive the job must let go of. Looking (state, checks, the Drives page) goes on.
 fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
-    (CHANGES_APPS.contains(&op) && assist::held(operation_lock)).then(|| {
+    let changes = CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op);
+    (changes && assist::held(operation_lock)).then(|| {
         let adding = common::probe(
             &[
                 "systemctl",
@@ -3026,7 +3042,7 @@ mod tests {
         let holder = fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
         assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX) }, 0);
-        for op in CHANGES_APPS {
+        for op in CHANGES_APPS.iter().chain(&NEST_JOBS) {
             let refused = apps_held(op, &lock).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
             assert!(refused["message"].as_str().unwrap().contains("drives job"));
@@ -3037,6 +3053,7 @@ mod tests {
             "app_storage_look",
             "app_media_state",
             "desktop_close",
+            "nest_state",
         ] {
             assert!(apps_held(op, &lock).is_none(), "{op}");
         }

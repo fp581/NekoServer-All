@@ -14,10 +14,10 @@ APPS = [('jellyfin', 'Jellyfin'), ('immich', 'Immich'), ('seerr', 'Seerr')]
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class RealStatesTests(unittest.TestCase):
-    def test_apps_down_with_docker_read_docker_stopped(self):
-        # With Docker stopped, every app card says so, never "Not checked yet".
+    def test_apps_down_with_docker_read_docker_down(self):
+        # With Docker stopped or not answering, every app card says so, never "Not checked yet".
         app = {'id': 'jellyfin', 'name': 'Jellyfin', 'state': 'docker_down', 'health': 'unknown', 'held': True}
-        self.assertEqual(page(('appMenu', app)), ['Docker stopped'])
+        self.assertEqual(page(('appMenu', app)), ['Docker down'])
         apps = [{'id': i, 'name': n, 'state': 'docker_down', 'health': 'unknown', 'held': True} for i, n in APPS]
         alert = {'id': 'startup:docker.service:failed', 'level': 'critical', 'title': 'Apps (Docker) has stopped'}
         issues = page(('collectIssues', status(applications=apps, alerts=[alert])))[0]
