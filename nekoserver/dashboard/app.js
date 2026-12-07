@@ -744,16 +744,21 @@ function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
    * weekly update night (each app is stopped while its new version goes in) and a
    * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
-   * package restarts every app). While one
-   * runs, an app's alert says this may be expected. */
-  const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
+   * package restarts every app). A drive move, an add (its setup restarts apps) and a
+   * Media folders change pause them too. While one runs, an app's alert says this may be
+   * expected. */
+  const busy =
+    s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
+    object(s.storage_job).working === true ||
+    s.add_apps?.job?.status === 'running' ||
+    object(MEDIA.answer).working === true;
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
     const note =
       id.startsWith('app:') && busy
-        ? ' A backup, an app update or an upgrade is running, so this may be expected.'
+        ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
         : '';
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
