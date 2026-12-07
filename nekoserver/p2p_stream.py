@@ -173,7 +173,7 @@ def ask_tmdb_key(ask=None):
     import questions
     import sys
 
-    if ask is None and not sys.stdin.isatty():
+    if ask is False or (ask is None and not sys.stdin.isatty()):
         return None
     try:
         return (questions.ask(TMDB_QUESTION, ask or getpass.getpass) or '').strip() or None
@@ -243,7 +243,8 @@ def connect(
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `with_prowlarr`: Prowlarr is one of the apps; a Prowlarr switched off keeps its key
     file, but is never asked.
-    `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one).
+    `ask`: how the TMDB key is asked (a terminal's getpass when None, and only at one;
+    False: never).
     `given`: a TMDB key the person just gave on the dashboard, which replaces any key
     the plugin has. A key pasted there that could not be given then (KEY_WAITING) is
     given here."""
@@ -330,8 +331,8 @@ def refresh_sources(config, log=print, factory=None):
     as the step that connects Jellyfin sets it up (installed when missing, its two search
     libraries made, the sources brought up to date), signed in with Jellyfin's saved login.
     An upgrade without a terminal (the dashboard's, the update night's) connects nothing
-    else, so this is where it gets done there; the TMDB key is asked at a terminal only,
-    and otherwise on the dashboard. Never fails the step that calls it: what could not be
+    else, so this is where it gets done there. The TMDB key is never asked here: the step
+    that connects Jellyfin asks it at a terminal, and the dashboard otherwise. Never fails the step that calls it: what could not be
     done is said, and done by the next run."""
     root = config['data_mount']
     if not wanted(config):
@@ -342,7 +343,8 @@ def refresh_sources(config, log=print, factory=None):
         client = signed_in(config, factory) if prowlarr_key(root) else None
         if client is None:
             return
-        for result in connect(client, root, True, with_prowlarr='prowlarr' in media_services(config), log=log):
+        with_prowlarr = 'prowlarr' in media_services(config)
+        for result in connect(client, root, True, with_prowlarr=with_prowlarr, ask=False, log=log):
             if result.get('status') != 'pass':
                 log(f'Streaming in Jellyfin: {result.get("reason")}')
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
