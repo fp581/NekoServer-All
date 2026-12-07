@@ -649,12 +649,7 @@ def shown(key, choices=None, leave=False, extra=None, **values):
     the terminal is asked with. `leave`: the question may be left for later (a step the
     person confirms): the window has "Skip for now", which does what Ctrl+D does.
     `extra`: more the page shows (a step's links and its "Open again": guided_setup.handoff)."""
-    from recovery_tools import set_aside
-
-    with (
-        set_aside(),
-        setup_progress.page('ask', {'answer': ''}, leave=leave, **window(key, choices, **values), **(extra or {})),
-    ):
+    with setup_progress.page('ask', {'answer': ''}, leave=leave, **window(key, choices, **values), **(extra or {})):
         setup_progress.page_asks('answer')
         yield
 

@@ -125,7 +125,10 @@ class WordsTests(unittest.TestCase):
             with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
                 questions.ask('login_retry', lambda prompt: seen.append(free(held)) or '', app='Jellyfin')
                 seen.append(free(held))
-        self.assertEqual(seen, [True, False])
+                with setup_progress.page('confirm_step', {'answer': ''}):  # a site account's checkpoint
+                    seen.append(free(held))
+                seen.append(free(held))
+        self.assertEqual(seen, [True, False, True, False])
 
     def test_every_question_is_asked_somewhere(self):
         """A text nobody asks would be reviewed for nothing."""
