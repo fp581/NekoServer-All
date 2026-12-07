@@ -82,6 +82,40 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - Move back checks for room first; a drive that Family Nest slots are mounted from is not checked; a Btrfs mirror is offered only disks as big as the one it lost.
 
+### Bug hunt fixes, round 7
+
+#### Add apps and the dashboard
+- **An add from the Add apps page that ends badly raises an alert**, and its card and box agree once setup has run again.
+- Family Nest is not offered on Arch until restic is installed; a backup card that never passed says Running or Failed; no Home item is raised for an app Docker did not answer for or that is still starting.
+- With the one shared drive away, jobs that need it and the backup card's buttons are refused; Join the beta says it waits while a job holds the jobs' lock.
+- Family Nest: the nest machine's help and invites stay while that machine is not on, and the page waits long enough for its state; a TMDB key pasted again while Jellyfin was busy is the one given.
+
+#### Setup, logins and media
+- **Setup waits as long as it takes for the lock it let go at a question**, and ends the run, rather than going on without the lock, when a monthly update is left unfinished.
+- A TMDB key typed at the terminal is checked before it is saved; logins another run saved meanwhile are kept; two Jellyfin sign-ins no longer throw each other out.
+- The music listener is made whenever Navidrome lacks it; a local media drive is known by its place, not its device name; a copy tried again reads whole files only when it copies.
+
+#### Download VPN
+- The dashboard's VPN choice is put back whenever setup stops; Prowlarr's proxy is set even when the connecting step does not run; the OpenVPN login is kept while an OpenVPN file waits to be set up.
+
+#### Upgrades
+- **A step that already failed before an upgrade no longer fails it**, nor the way back; a folder without the release is told to check its tag out, not to pull.
+
+#### Backups
+- **A database copy that does not fit on the USB drive is left out** after the older ones are pruned, and the rest of the weekly copy goes on.
+- Flatpak Steam's folders are backed up; Jellyfin's pictures stay in app backups unless there are too many files.
+
+#### Monthly check and system updates
+- **The update restart waits for a Family Nest restore**, and the system updates have time to wait behind the night's backups.
+- Another apt or dpkg run is waited for before repairing dpkg; zypper's failed package script counts as an install that finished; the System tab's zypper waits for PackageKit's lock.
+
+#### Family Nest
+- **Setup's restore is offered again when the nest did not answer at first**, writes files again when run after being cut off, and stops setup when a retry skips the restore point.
+- Restores have no time limit; the backup history is kept when the same invite is pasted again or only the nest's address changes; "Stop backing up" works while a backup waits to try again.
+
+#### Drives and recovery
+- A cut-off "Stop using this drive" is finished by setup run again; an added drive is finished when setup fails on a step that is not the drive's.
+
 ## v2.0.0-rc.7
 
 Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
