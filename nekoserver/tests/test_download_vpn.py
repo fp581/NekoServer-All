@@ -431,6 +431,16 @@ class ProwlarrTests(unittest.TestCase):
                 said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
         self.assertIn('its searches fail', said)
 
+    def test_a_prowlarr_not_changed_is_marked_on_the_card_until_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            Path(folder, 'reports').mkdir()
+            download_vpn.report(config, True, download_vpn.PROWLARR_LATER)
+            read = lambda: json.loads(Path(folder, 'reports/download-vpn.json').read_text())  # noqa: E731
+            self.assertIs(read()['prowlarr_pending'], True)
+            download_vpn.say_on_card(config, '')  # setup changed it since
+            self.assertIs(read()['prowlarr_pending'], False)
+
     def test_the_settings_are_saved_whole(self):
         sent = []
 

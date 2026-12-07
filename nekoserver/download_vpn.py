@@ -277,6 +277,13 @@ def proxy_settings(current, on):
     return {**current, **wanted_values}
 
 
+# Said when Prowlarr's proxy could not be changed: the report marks it as not applied, so
+# the card offers Try again and an alert says so (download_vpn.rs reading).
+PROWLARR_LATER = (
+    'Prowlarr could not be changed now: once it answers, press Try again on the Downloads through a VPN card'
+)
+
+
 def prowlarr_proxy(config, on, log=print, opener=None):
     """Prowlarr's searches sent through the VPN's proxy (on) or not (off). Returns what
     to say about it; nothing is raised: downloads go through the VPN either way."""
@@ -303,9 +310,7 @@ def prowlarr_proxy(config, on, log=print, opener=None):
         # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
         if not on and kept(config['data_mount']) is None:
             return ''
-        return 'Prowlarr could not be changed now; setup tries again when it next runs' + (
-            '' if on else '. Until then its searches fail: they still go to the VPN, which is off'
-        )
+        return PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
     log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
     return ''
 
@@ -345,6 +350,7 @@ def report(config, on, message='', asked_at=None):
             'applied_at': asked_at or time.time(),
             'streaming': streaming_on(config),
             'message': message,
+            'prowlarr_pending': PROWLARR_LATER in message,
         },
     )
 
@@ -358,7 +364,7 @@ def say_on_card(config, message):
     except (OSError, ValueError, RuntimeError):
         return
     if isinstance(value, dict) and value.get('message') != message:
-        atomic_json(path, {**value, 'message': message})
+        atomic_json(path, {**value, 'message': message, 'prowlarr_pending': PROWLARR_LATER in message})
 
 
 class Step:
