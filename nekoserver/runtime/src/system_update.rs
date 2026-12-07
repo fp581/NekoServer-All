@@ -613,7 +613,10 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
 fn nest_at_work(settings: &Value) -> bool {
     use crate::nest::{client, host};
     crate::nest::Place::from_settings(settings).is_ok_and(|place| {
-        client::restore_at_work(&place)
+        place
+            .nests()
+            .iter()
+            .any(|id| client::restore_at_work(&place.for_nest(id)))
             || (place.client_enabled() && client::backup_at_work(&place))
             || (place.host_enabled()
                 && host::slots(&place).iter().any(|slot| {
@@ -1380,6 +1383,16 @@ mod tests {
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(nest_at_work(&settings));
+        drop(held);
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        // A restore from the second nest counts too.
+        let second = place.for_nest("n2");
+        std::fs::create_dir_all(second.private()).unwrap();
+        std::fs::write(second.pairing_file(), "{}").unwrap();
+        std::fs::create_dir_all(second.client()).unwrap();
+        std::fs::write(second.client_file("restore.json"), mark.to_string()).unwrap();
+        let held = common::lock(&second.client_file("restore.lock")).unwrap();
         assert!(nest_at_work(&settings));
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();
