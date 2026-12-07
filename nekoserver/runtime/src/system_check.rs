@@ -621,6 +621,16 @@ fn release_field(os_release: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Said once the end of support this Linux version names (os-release's SUPPORT_END, as
+/// Fedora sets it) is past: its updates then simply stop, which looks like nothing waiting.
+pub(crate) fn unsupported(os_release: &str, now: f64) -> Option<String> {
+    let end =
+        chrono::NaiveDate::parse_from_str(&release_field(os_release, "SUPPORT_END"), "%Y-%m-%d")
+            .ok()?;
+    let today = chrono::DateTime::from_timestamp(now as i64, 0)?.date_naive();
+    (end < today).then(|| format!("This Linux version is no longer supported since {end}, so it gets no more security fixes: upgrade it to a newer version"))
+}
+
 /// Everything the System tab shows.
 fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     let family = system_update::family(os_release).map(|(name, _)| name);
@@ -631,8 +641,8 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     .into_iter()
     .find(|v| !v.is_empty())
     .unwrap_or_else(|| "unknown".to_string());
-    let mut result =
-        json!({"format": FORMAT, "checked_at": now, "system": system, "family": family});
+    let mut result = json!({"format": FORMAT, "checked_at": now, "system": system, "family": family,
+        "unsupported": unsupported(os_release, now)});
     let Some(query) = family.and_then(update_query) else {
         result["note"] =
             json!("This system has no NekoServer package support, so its updates are not listed");
@@ -774,6 +784,23 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         }
     }
 
+    #[test]
+    fn a_linux_version_past_its_end_of_support_is_said() {
+        let fedora = "ID=fedora\nSUPPORT_END=2026-05-13\n";
+        let may_14 = 1_778_716_800.0;
+        assert!(unsupported(fedora, may_14)
+            .unwrap()
+            .contains("since 2026-05-13"));
+        assert_eq!(unsupported(fedora, may_14 - 2.0 * 86400.0), None);
+        assert_eq!(unsupported(&os("debian"), may_14), None);
+        let found = status(
+            fedora,
+            &|_: &[&str], _| (MISSING, String::new()),
+            &no_kernels(),
+            may_14,
+        );
+        assert!(found["unsupported"].is_string());
+    }
     #[test]
     fn each_family_is_read_without_changing_anything() {
         let found = apt_updates(APT);

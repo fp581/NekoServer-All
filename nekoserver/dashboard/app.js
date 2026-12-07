@@ -7747,6 +7747,9 @@ function systemTab(s) {
   } else if (sys.restart === 'not_required' && reasons) {
     nodes.push(el('p', 'section-note', 'No restart needed, as far as could be checked: ' + reasons + '.'));
   }
+  if (sys.unsupported) {
+    nodes.push(el('p', 'callout', text(sys.unsupported) + '.'));
+  }
   if (sys.security_note) {
     nodes.push(el('p', 'section-note', text(sys.security_note) + '.'));
   }

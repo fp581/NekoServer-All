@@ -509,6 +509,7 @@ pub fn run(a: &Args) -> Result<()> {
             );
         }
         let mut left = left_over(&after, &scheduled, &missing);
+        left.extend(crate::system_check::unsupported(&os, common::now()));
         // apt-get update still ends with 0 then, and the updates from there wait.
         // Without a restart now it is still said: the next restart (a power cut) needs the
         // boot files too.
