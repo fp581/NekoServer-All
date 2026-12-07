@@ -1002,13 +1002,14 @@ def look(config, world=None, measure=du, arrays=None):
         kinds_targets[kind] = targets(config, kind, size)
     import mirror_add
 
-    mirrors = mirror_add.offers(disks, mirror_add.degraded(ran, mirror_add.SYS_BLOCK) if arrays is None else arrays, refusal)
+    if arrays is None:
+        arrays = mirror_add.degraded(ran, mirror_add.SYS_BLOCK)
     minimum = FACTS['min_bytes']
     return {
         'at': time.time(),
         'disks': [disk_entry(config, d, minimum, copies) for d in disks],
         'away': drives_away(config, disks, copies),
-        'mirror_offers': mirrors,
+        'mirror_offers': mirror_add.offers(disks, arrays, refusal),
         'sizes': sizes,
         'targets': kinds_targets,
         'old_copies': copies,
