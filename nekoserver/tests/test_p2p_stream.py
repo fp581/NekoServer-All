@@ -286,6 +286,20 @@ class RefreshTests(unittest.TestCase):
                 p2p_stream.refresh_sources(config, said.append, factory=lambda app: jellyfin)
             self.assertIn('could not be set up yet', said[-1])
 
+    def test_a_dashboard_answer_does_not_install_the_plugin(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'appdata/prowlarr').mkdir(parents=True)
+            (Path(d) / 'appdata/prowlarr/config.xml').write_text('<Config><ApiKey>pk</ApiKey></Config>')
+            jellyfin = Jellyfin(installed=False)
+            config = {'data_mount': d, 'media': {'services': ['jellyfin', 'prowlarr']}}
+            with (
+                mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+                mock.patch.object(media_libraries, 'sign_in'),
+            ):
+                p2p_stream.refresh_sources(config, [].append, factory=lambda app: jellyfin, installs=False)
+            self.assertNotIn(('POST', '/System/Restart'), jellyfin.calls)
+            self.assertEqual(jellyfin.plugins, [])
+
     def test_the_tmdb_key_left_for_later_is_not_asked_again(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'appdata/prowlarr').mkdir(parents=True)

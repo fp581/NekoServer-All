@@ -331,14 +331,16 @@ def signed_in(config, factory=None):
     return client
 
 
-def refresh_sources(config, log=print, factory=None):
+def refresh_sources(config, log=print, factory=None, installs=True):
     """After download sources were added in Prowlarr (the indexers step): streaming set up
     as the step that connects Jellyfin sets it up (installed when missing, its two search
     libraries made, the sources brought up to date), signed in with Jellyfin's saved login.
     An upgrade without a terminal (the dashboard's, the update night's) connects nothing
     else, so this is where it gets done there. The TMDB key is never asked here: the step
     that connects Jellyfin asks it at a terminal, and the dashboard otherwise. Never fails
-    the step that calls it: what could not be done is said, and done by the next run."""
+    the step that calls it: what could not be done is said, and done by the next run.
+    `installs` False (a dashboard answer, in the middle of the day): a plugin that is
+    missing is left to the next setup run, as installing it restarts Jellyfin."""
     root = config['data_mount']
     if not wanted(config):
         key_needed(root, False)
@@ -346,7 +348,7 @@ def refresh_sources(config, log=print, factory=None):
     client = None
     try:
         client = signed_in(config, factory) if prowlarr_key(root) else None
-        if client is None:
+        if client is None or not (installs or jellyfin_requests.installed(client, GUID)):
             return
         with_prowlarr = 'prowlarr' in media_services(config)
         for result in connect(client, root, True, with_prowlarr=with_prowlarr, ask=False, log=log):
