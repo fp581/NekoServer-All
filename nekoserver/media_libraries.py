@@ -73,8 +73,12 @@ class Client:
         self.base = f'http://127.0.0.1:{PORTS[app]}'
         self.headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
         if app == 'jellyfin':
+            # A device of its own per run: Jellyfin signs out the user's other sessions on the
+            # same device, so a shared one would throw out a setup and the TMDB key service
+            # running side by side.
             self.headers['Authorization'] = (
-                f'MediaBrowser Client="NekoServer", Device="Installer", DeviceId="nekoserver-installer", Version="{VERSION}"'
+                f'MediaBrowser Client="NekoServer", Device="Installer", '
+                f'DeviceId="nekoserver-installer-{os.getpid()}", Version="{VERSION}"'
             )
         # Local credentials must never follow redirects or environment proxies.
         self.opener = local_opener()
