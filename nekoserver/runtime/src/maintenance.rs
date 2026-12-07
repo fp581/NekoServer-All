@@ -3868,7 +3868,7 @@ fn go_live(
     commit()?;
     open_up(names, snapshot, start, check).map_err(|e| {
         Error::new(&format!(
-            "Update installed, but Immich/Nextcloud could not be opened up again ({e}); \
+            "The run passed and stands, but {e}; \
              nekoserver-maintenance-resume.service retries this, without rolling back"
         ))
     })
@@ -3879,12 +3879,14 @@ fn open_up(
     start: &dyn Fn(&Path, &str) -> Result<()>,
     check: &dyn Fn(&Path, &str) -> Result<()>,
 ) -> Result<()> {
+    let failed =
+        |name: &str, e: Error| Error::new(&format!("{name} could not be opened up again ({e})"));
     let opened: Vec<&String> = names.iter().filter(|n| held(n)).collect();
     for name in &opened {
-        start(&candidate_file(snapshot, name, true), name)?;
+        start(&candidate_file(snapshot, name, true), name).map_err(|e| failed(name, e))?;
     }
     for name in &opened {
-        check(&candidate_file(snapshot, name, true), name)?;
+        check(&candidate_file(snapshot, name, true), name).map_err(|e| failed(name, e))?;
     }
     Ok(())
 }
@@ -9280,7 +9282,10 @@ pub(crate) mod tests {
     fn a_failure_after_the_commit_keeps_the_update() {
         let (result, steps) = rehearse("check nextcloud-new.json");
         let message = result.unwrap_err().to_string();
-        assert!(message.contains("Update installed"), "{message}");
+        assert!(
+            message.contains("passed and stands, but nextcloud could"),
+            "{message}"
+        );
         assert!(message.contains("without rolling back"), "{message}");
         let commit = steps.iter().position(|s| s == "commit journal").unwrap();
         let opened = steps
