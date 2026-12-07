@@ -267,9 +267,10 @@ fn restart_record(dir: &Path, app: &str) -> PathBuf {
     dir.join(format!("restarting-{app}.json"))
 }
 /// Start again what a restart cut off part-way had stopped (see RESTART_RECORDS). A
-/// record whose containers all start is removed; the others are tried next time.
+/// record whose containers all start is removed; the others are tried next time: how
+/// many are left.
 pub fn finish_restarts(dir: &Path, start: impl Fn(&str) -> bool) -> usize {
-    let mut finished = 0;
+    let mut left = 0;
     for &(app, ..) in APPS.iter() {
         let record = restart_record(dir, app);
         if !record.is_file() {
@@ -289,10 +290,11 @@ pub fn finish_restarts(dir: &Path, start: impl Fn(&str) -> bool) -> usize {
         let refused = ids.iter().filter(|id| !start(id)).count();
         if refused == 0 {
             let _ = fs::remove_file(&record);
-            finished += 1;
+        } else {
+            left += 1;
         }
     }
-    finished
+    left
 }
 /// Finish cut-off restarts the way a restart from the dashboard is allowed to run: no
 /// backup or monthly update left unfinished, the drives the settings name, and the
@@ -312,23 +314,26 @@ pub fn finish_if_free<L>(
     Some(finish_restarts(dir, start))
 }
 /// At start: finish cut-off restarts in the background, trying every 30 s until a
-/// backup or update that is running (or unfinished) is over.
+/// backup or update that is running (or unfinished) is over, and while containers do
+/// not start yet (Docker still starting them at boot), for up to an hour of tries.
 pub fn finish_restarts_when_free(config: PathBuf, dir: PathBuf) {
-    thread::spawn(move || loop {
-        let take = || {
-            if unfinished_job(&journals()).is_some() {
-                return None;
+    thread::spawn(move || {
+        let mut tries = 0;
+        while tries < 120 {
+            let take = || {
+                if unfinished_job(&journals()).is_some() {
+                    return None;
+                }
+                common::lock(&shared_lock(&config).ok()?).ok()
+            };
+            match finish_if_free(&dir, take, start_container) {
+                Some(0) => return,
+                Some(_) => tries += 1,
+                None => {}
             }
-            common::lock(&shared_lock(&config).ok()?).ok()
-        };
-        match finish_if_free(&dir, take, start_container) {
-            Some(0) => return,
-            Some(n) => {
-                println!("Apps: finished {n} restart(s) cut off earlier");
-                return;
-            }
-            None => thread::sleep(Duration::from_secs(30)),
+            thread::sleep(Duration::from_secs(30));
         }
+        println!("Apps: a restart cut off earlier could not start its app again; restart it on the dashboard's Your apps page");
     });
 }
 pub fn start_container(id: &str) -> bool {
@@ -712,8 +717,11 @@ mod tests {
         assert_eq!(finish_if_free(&dir, || None::<()>, start), None);
         assert_eq!(*started.lock().unwrap(), 0);
         assert!(restart_record(&dir, "jellyfin").exists());
-        // Free: finished.
-        assert_eq!(finish_if_free(&dir, || Some(()), start), Some(1));
+        // Free, but Docker does not start it yet: left for the next try.
+        assert_eq!(finish_if_free(&dir, || Some(()), |_| false), Some(1));
+        assert!(restart_record(&dir, "jellyfin").exists());
+        // Started: finished.
+        assert_eq!(finish_if_free(&dir, || Some(()), start), Some(0));
         assert_eq!(*started.lock().unwrap(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -729,7 +737,7 @@ mod tests {
         )
         .unwrap();
         // Docker isn't answering yet: the record stays for the next try.
-        assert_eq!(finish_restarts(&dir, |_| false), 0);
+        assert_eq!(finish_restarts(&dir, |_| false), 1);
         assert!(record.exists());
         let started = std::sync::Mutex::new(vec![]);
         assert_eq!(
@@ -737,7 +745,7 @@ mod tests {
                 started.lock().unwrap().push(id.to_string());
                 true
             }),
-            1
+            0
         );
         assert_eq!(*started.lock().unwrap(), ["abc123"]);
         assert!(!record.exists());
