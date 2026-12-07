@@ -212,6 +212,8 @@ def tv_not_here(config):
     reason = tv.unavailable_reason(family)
     if reason:
         return reason
+    if not tv.has_desktop():
+        return tv.NO_DESKTOP
     if family.name == 'arch' and not tv.find_program('steam'):
         try:
             flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
@@ -221,7 +223,7 @@ def tv_not_here(config):
             return (
                 f'Steam is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Steam on your TV on.'
             )
-    return None if tv.has_desktop() else tv.NO_DESKTOP
+    return None
 
 
 # ---- what an add does -----------------------------------------------------------------

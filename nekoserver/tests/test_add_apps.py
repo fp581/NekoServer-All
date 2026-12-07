@@ -131,6 +131,19 @@ class CatalogueTests(unittest.TestCase):
             with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
                 self.assertIsNone(add_apps.tv_not_here({}))
 
+    def test_steam_on_your_tv_says_no_desktop_before_asking_for_steam_on_arch(self):
+        """A server without a desktop is told so: installing Steam there would gain nothing."""
+        import host
+        from modules import tv
+
+        with (
+            mock.patch.object(host, 'current', return_value=SimpleNamespace(name='arch', release={})),
+            mock.patch('modules.tv.has_desktop', return_value=False),
+            mock.patch('modules.tv.find_program', return_value=None),
+            mock.patch('modules.tv.desktop_user', side_effect=RuntimeError('no desktop account')),
+        ):
+            self.assertEqual(add_apps.tv_not_here({}), tv.NO_DESKTOP)
+
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
         self.assertIn('Type=oneshot', unit)
