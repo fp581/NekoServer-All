@@ -1039,6 +1039,20 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual((music['target'], music['downloads']), ('library', True))
         self.assertEqual(self.pc.told, [])  # nothing changed, so no app is told anything
 
+    def test_a_look_keeps_how_the_last_change_ended(self):
+        # The page looks each time it is opened: a change that failed overnight is still
+        # said beside the fresh folders, through any number of looks.
+        (self.pc.control / 'result.json').write_text(
+            json.dumps({'state': 'failed', 'message': 'The copy stopped.', 'asked': {'change': 'add'}, 'kinds': []})
+        )
+        self.pc.ask(change='look')
+        kept = self.pc.ask(change='look')['last_change']
+        self.assertEqual((kept['state'], kept['message']), ('failed', 'The copy stopped.'))
+        self.assertNotIn('kinds', kept)
+        # A change cut off part-way (left "working") is said as stopped.
+        (self.pc.control / 'result.json').write_text(json.dumps({'state': 'working', 'asked': {'change': 'add'}}))
+        self.assertEqual(self.pc.ask(change='look')['last_change']['state'], 'failed')
+
     def test_the_apps_are_restarted_only_when_a_folder_they_see_changed(self):
         # A folder left as it was is not a change: remounting it would restart every media
         # app (Jellyfin in the middle of a film).

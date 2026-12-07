@@ -8932,16 +8932,6 @@ function mediaLook() {
   MEDIA.asked = true;
   void mediaChange({ change: 'look' });
 }
-/* The page opened: the last change's result is read first, and shown instead of a new
- * look, which would write over it (a copy that failed overnight, say). Look again looks. */
-async function mediaOpen() {
-  MEDIA.asked = true;
-  const answer = await mediaState();
-  const change = object(object(answer.result).asked).change;
-  if (!answer.ok || !change || change === 'look') {
-    mediaLook();
-  }
-}
 function mediaUnlock() {
   if (state.control?.access?.pin_set === false) {
     toast('Media folders need a PIN. Run setup again in a terminal on the server to choose one.');
@@ -9037,9 +9027,14 @@ function mediaKindCard(kind) {
   return card;
 }
 function mediaOutcomeNodes(answer) {
+  // A look that went well says nothing more than the folders below it, except how the
+  // change before it ended when that was not well (a copy that failed overnight).
+  const result = object(object(answer).result);
+  const look = object(result.asked).change === 'look' && mediaOutcome(answer)?.[0] === 'pass';
+  if (look) {
+    answer = { result: result.last_change };
+  }
   const said = mediaOutcome(answer);
-  // A look that went well says nothing more than the folders below it.
-  const look = object(object(object(answer).result).asked).change === 'look';
   if (!said || (look && said[0] === 'pass')) {
     return [];
   }
@@ -9120,7 +9115,7 @@ function renderMedia() {
     return;
   }
   if (!MEDIA.asked) {
-    void mediaOpen();
+    mediaLook();
   }
   const kinds = mediaKinds();
   const nodes = mediaOutcomeNodes(MEDIA.answer);

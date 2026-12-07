@@ -1191,6 +1191,22 @@ def write_result(folder, answer):
     atomic_json(Path(folder) / FACTS['result'], {'format': FORMAT, 'at': time.time(), **answer})
 
 
+def last_change(folder):
+    """How the last change ended, from the answer a look is about to replace, so the page
+    still says it (a copy that failed overnight); one left "working" was cut off. None
+    when there was no change."""
+    try:
+        earlier = json.loads((Path(folder) / FACTS['result']).read_text())
+    except (OSError, ValueError):
+        return None
+    if earlier.get('asked', {}).get('change') == 'look':
+        return earlier.get('last_change')
+    if earlier.get('state') == 'working':
+        earlier.update(state='failed', message='The change stopped before it had finished (the server restarted).')
+    earlier.pop('kinds', None)
+    return earlier
+
+
 @contextlib.contextmanager
 def one_at_a_time(folder):
     """This page's own lock: one change at a time (the control service starts one too,
@@ -1344,6 +1360,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         with one_at_a_time(folder):
             asked = read_request(request)
             out['id'], out['asked'] = asked['id'], asked
+            if asked['change'] == 'look':
+                out['last_change'] = last_change(folder)
             if not quiet:
                 write_result(folder, {**out, 'state': 'working', 'message': 'Working on it…'})
             with contextlib.suppress(FileNotFoundError):
