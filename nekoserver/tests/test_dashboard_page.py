@@ -653,18 +653,23 @@ class UserPanelFindingsTests(unittest.TestCase):
         [issues] = page(('collectIssues', back))
         self.assertIn('app:jellyfin', [i['id'] for i in issues])
 
-    def test_an_app_paused_by_a_drive_move_or_an_add_may_be_expected(self):
+    def test_an_app_paused_by_a_drive_move_an_add_or_a_media_change_may_be_expected(self):
         alert = {'id': 'app:jellyfin', 'level': 'critical', 'title': 'Jellyfin needs attention', 'detail': 'x'}
         details = [
             issues[0]['detail']
             for [issues] in (
                 page(('issueDetails', status(alerts=[alert], backups=[], **parts)))
-                for parts in ({}, {'storage_job': {'working': True}}, {'add_apps': {'job': {'status': 'running'}}})
+                for parts in (
+                    {},
+                    {'storage_job': {'working': True}},
+                    {'add_apps': {'job': {'status': 'running'}}},
+                    {'media_change': {'state': 'working'}},
+                )
             )
         ]
         self.assertNotIn('may be expected', details[0])
-        self.assertIn('may be expected', details[1])
-        self.assertIn('may be expected', details[2])
+        for detail in details[1:]:
+            self.assertIn('may be expected', detail)
 
     def test_a_rolled_back_update_is_a_warning_that_opens_the_updates_guide(self):
         # The collector marks it "partial" with rolled_back; the page says so.
