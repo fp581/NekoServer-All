@@ -688,8 +688,15 @@ const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
 const STORAGE_ISSUE = /^(mount|space|smart|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
- * daily check, a NekoServer upgrade): their guide is about updates, not backups. */
-const UPDATE_JOBS = new Set(['job:maintenance', 'job:updates', 'job:update_check', 'job:upgrade']);
+ * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
+ * not backups. */
+const UPDATE_JOBS = new Set([
+  'job:maintenance',
+  'job:updates',
+  'job:update_check',
+  'job:upgrade',
+  'job:system_updates'
+]);
 /* Which guide explains an alert, by its id. A step of setup that did not finish, a
  * shared folder that does not answer and Tailscale have guides of their own: the general
  * one (missing drives, stopped apps) did not help with those. */
@@ -732,11 +739,12 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade']);
+const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade', 'system_updates']);
 function alertIssues(s, add) {
   /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
    * weekly update night (each app is stopped while its new version goes in) and a
-   * NekoServer upgrade (its setup restarts the apps). While one
+   * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
+   * package restarts every app). While one
    * runs, an app's alert says this may be expected. */
   const busy = s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running');
   for (const alert of s.alerts) {
@@ -1278,9 +1286,9 @@ function jobName(job) {
   return text(job?.name, text(job?.id, 'A backup'));
 }
 /* The jobs in the readings that are not backups: their finishing is no copy to celebrate. */
-const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade']);
+const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade', 'system_updates']);
 /* Those of them that make no copy at all (the monthly run makes its snapshot). */
-const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade']);
+const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates']);
 /* A backup whose last good copy moved on since the page last looked, or that has its first
  * one; never on the page's first look (opening the page does not celebrate an old copy),
  * never twice for the same copy. */
