@@ -33,6 +33,9 @@ fn label(id: &str) -> Option<String> {
         "heartbeat:delivery" => {
             return Some("Outage alerts: the outside monitor is not reached".into())
         }
+        "nest:machine:nest" | "nest:machine:library" => {
+            return Some("Family Nest: a Tailscale machine needs signing in".into())
+        }
         "battery" => return Some("The server is running on its battery".into()),
         crate::collect::VPN_DOWN => {
             return Some("Downloads stopped: the download VPN is not connected".into())

@@ -152,7 +152,10 @@ reach those and nothing else of your server: no SSH, no dashboard, no other app.
 On the Family Nest page, under **Share your library**:
 
 1. **Sign the library in to Tailscale**, once (as the nest's machine): open the link, sign
-   in with your server's Tailscale account and press Connect.
+   in with your server's Tailscale account and press Connect. Then, in Tailscale's
+   **Machines** page, open the library machine's (and the nest machine's) **⋯** menu and
+   choose **Disable key expiry**: otherwise its sign-in runs out after 180 days and the
+   family's streaming and backups stop. The dashboard warns two weeks before.
 2. **Add a family member**: their name (their login is made from it), their Tailscale
    login (email), the libraries to share, which films and shows they see, how many of
    their devices may be signed in at once (Jellyfin counts devices signed in, not films
