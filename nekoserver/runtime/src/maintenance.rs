@@ -4393,7 +4393,8 @@ fn checks_first(
 }
 /// Old snapshots tidied first (the monthly ones by keep_snapshots, an app's own update
 /// snapshots by UPDATE_SNAPSHOTS), then each drive checked for room: the HDD for the
-/// snapshot, the SSD for a rollback copy of the app data, each keeping its reserve.
+/// snapshot, the SSD (and the drive an app is kept on) for a rollback copy of the app
+/// data, each keeping its reserve.
 /// For the monthly check, unfinished monthly snapshots are removed to make room. Returns
 /// the retention report.
 fn room(
@@ -4419,7 +4420,19 @@ fn room(
     let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?, audit);
     // The USB drive is not used by monthly maintenance.
     let one = common::same_filesystem(data, media);
-    for (root, needed, what) in space_checks(one, (data, ssd), (media, hdd)) {
+    let mut checks = space_checks(one, (data, ssd), (media, hdd));
+    // An update of an app kept on another drive copies its rollback copy there too
+    // (stage_on_drive), beside the folder there now.
+    let own = if audit {
+        None
+    } else {
+        common::installed_base(cfg, &names[0])?
+    };
+    checks.extend(
+        own.as_deref()
+            .map(|base| (base, app_bytes, "drive the app is kept on")),
+    );
+    for (root, needed, what) in checks {
         let (mut have, drive) = drive_space(root)?;
         let reserve = reserve_for(setting, drive);
         let wanted = needed.saturating_add(reserve);
@@ -9042,6 +9055,10 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let room = &source[source.find("fn room(").unwrap()..];
         assert!(room.contains("common::same_filesystem(data, media)"));
+        // An app kept on another drive: that drive too, for its rollback copy.
+        let room = &room[..room.find("\n}\n").unwrap()];
+        assert!(room.contains("common::installed_base(cfg, &names[0])?"));
+        assert!(room.contains(".map(|base| (base, app_bytes, \"drive the app is kept on\"))"));
     }
     /// The Music group installed on a drive of its own (d3), its
     /// music and downloads there, and the person's own folders (library/existing) of both
