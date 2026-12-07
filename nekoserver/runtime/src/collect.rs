@@ -3513,7 +3513,7 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         } else if let Some(apps) = docker_apps {
             // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
             out.add(
-                format!("startup:{name}:failed"),
+                format!("startup:{name}:silent"),
                 "critical",
                 "Docker is not answering, so the apps' state is not known".into(),
                 &apps.replace(
@@ -7484,6 +7484,7 @@ mod user_panel_tests {
             shown[0]["title"],
             "Docker is not answering, so the apps' state is not known"
         );
+        assert_eq!(shown[0]["id"], "startup:docker.service:silent");
         assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
     }
     #[test]
