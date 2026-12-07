@@ -1410,16 +1410,17 @@ def what_is_here(root, config, default_state):
 
 def settings_for_run(config, root, output):
     """(path, created) of the settings this run uses, or None when a file named with
-    --config is missing."""
+    --config is missing. `created`: made in this run, from the template or from the
+    settings of the server on this PC."""
     if config:
         path = settings_path(config)
         if not path.is_file():
             output('Settings file not found: ' + str(path))
             return None
         return path, False
-    if not (Path(root) / SETTINGS).exists():
-        take_earlier_settings(root, sudo_account(), output)
-    return prepare_settings(root, sudo_account())
+    copied = not (Path(root) / SETTINGS).exists() and take_earlier_settings(root, sudo_account(), output)
+    path, created = prepare_settings(root, sudo_account())
+    return path, created or copied
 
 
 def unfinished(states, plan):
@@ -1809,4 +1810,8 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
             window.stop()
         setup_progress.disable()
         setup_stages.end()
+    if created and not go:
+        # Stopped before the approval: the next run copies the settings again, with what
+        # the dashboard changed meanwhile, instead of this unapproved copy.
+        path.unlink(missing_ok=True)
     return exit_code

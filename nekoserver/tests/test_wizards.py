@@ -298,12 +298,17 @@ class WizardFlowTests(unittest.TestCase):
         path.write_text(json.dumps(settings))
 
     def setup_until_ready(self, *replies):
-        """The wizard run up to its approval, answered no; the questions it asked."""
+        """The wizard run up to its approval, answered no; the questions it asked. The
+        settings file as the last question saw it is kept in self.seen (text, mode):
+        stopped, setup removes a file it made in this run."""
         asked, it = [], iter(replies + ('no',))
         out = []
 
         def prompt(question=''):
             asked.append(question)
+            settings = self.root / 'my-config.json'
+            if settings.exists():
+                self.seen = (settings.read_text(), settings.stat().st_mode & 0o777)
             return next(it)
 
         execute = mock.Mock()
@@ -312,7 +317,7 @@ class WizardFlowTests(unittest.TestCase):
         return asked, out
 
     def settings_uuid(self):
-        return json.loads((self.root / 'my-config.json').read_text())['storage']['data_ssd']['uuid']
+        return json.loads(self.seen[0])['storage']['data_ssd']['uuid']
 
     def test_the_fixed_folder_finds_the_settings_left_in_a_versioned_one(self):
         # The release folder is simply `nekoserver`; an update from an older release
@@ -368,7 +373,13 @@ class WizardFlowTests(unittest.TestCase):
         self.assertIn('Enter alone: 1, Use these saved answers', asked[0])
         self.assertTrue(any(str(self.root.parent / 'nekoserver-v0.30.0/my-config.json') in line for line in out))
         self.assertEqual(self.settings_uuid(), 'kept')
-        self.assertEqual((self.root / 'my-config.json').stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.seen[1], 0o600)
+        # Stopped before the approval: the copy goes, so the next run copies the settings
+        # again with what the dashboard changed meanwhile (an app added, say).
+        self.assertFalse((self.root / 'my-config.json').exists())
+        self.saved(self.root.parent / 'nekoserver-v0.30.0/my-config.json', 'changed on the dashboard')
+        self.setup_until_ready('')
+        self.assertEqual(self.settings_uuid(), 'changed on the dashboard')
 
     def test_the_copy_on_the_ssd_is_offered_when_no_folder_has_one(self):
         self.saved(self.root / 'ssd/installer/releases/v0.30.0/config.json', 'ssd')
