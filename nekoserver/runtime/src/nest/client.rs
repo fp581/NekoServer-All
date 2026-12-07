@@ -964,11 +964,10 @@ pub fn restore(place: &Place) -> Result<()> {
         let (target, place_words) = if request["original"] == true {
             original_places(&paths)?;
             if !again {
-                let empty = |p: &&String| {
-                    !Path::new(p).exists()
-                        || std::fs::read_dir(p).is_ok_and(|mut found| found.next().is_none())
-                };
-                let filled: Vec<&String> = paths.iter().filter(empty).collect();
+                let filled: Vec<&String> = paths
+                    .iter()
+                    .filter(|p| holds_no_files(Path::new(p)))
+                    .collect();
                 write(&unfinished, &json!({"filled": filled}))?;
             }
             (PathBuf::from("/"), paths.join(", "))
@@ -1024,6 +1023,19 @@ pub fn restore(place: &Place) -> Result<()> {
         }
     }
     write(&result_path, &state)
+}
+
+/// Whether `folder` holds no file at any depth: missing, or only empty folders and
+/// lost+found, as on a new disk or with the folders setup makes.
+fn holds_no_files(folder: &Path) -> bool {
+    !folder.exists()
+        || std::fs::read_dir(folder).is_ok_and(|found| {
+            found.flatten().all(|entry| {
+                entry.file_name() == "lost+found"
+                    || (entry.file_type().is_ok_and(|kind| kind.is_dir())
+                        && holds_no_files(&entry.path()))
+            })
+        })
 }
 
 /// After a restore into the folders' own places worked, those folders are backed up to
@@ -1104,10 +1116,12 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // Photos is empty, as on a new disk; Documents is on a drive that survived.
+        // Photos is empty but for lost+found and an empty folder, as on a new disk; Documents
+        // is on a drive that survived.
         let photos = root.join("photos");
         let documents = root.join("documents");
-        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::create_dir_all(photos.join("lost+found")).unwrap();
+        std::fs::create_dir_all(photos.join("2026")).unwrap();
         std::fs::create_dir_all(&documents).unwrap();
         std::fs::write(documents.join("newer.txt"), "saved after the backup").unwrap();
         let paths = json!([
