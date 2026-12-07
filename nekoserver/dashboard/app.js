@@ -7749,7 +7749,7 @@ function systemUpdatesNote(sys) {
   const installs = sys?.rolling
     ? monthly
       ? rolling +
-        ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs or limine-snapper-sync, or openSUSE’s own). Without one, it leaves them for you.'
+        ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync, or openSUSE’s own). Without one, it leaves them for you.'
       : rolling +
         ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
     : sys?.centos
