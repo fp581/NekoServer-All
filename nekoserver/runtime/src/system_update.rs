@@ -312,7 +312,7 @@ pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_sec
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
-/// The longest wait for a Family Nest backup to finish before the restart.
+/// The longest wait for a Family Nest backup or restore to finish before the restart.
 const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
@@ -466,18 +466,21 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
-        // A Family Nest backup takes none of the jobs' locks and can run for hours: the
-        // restart waits a while for it, and is left for later rather than cut it off.
+        // A Family Nest backup or restore takes none of the jobs' locks and can run for
+        // hours: the restart waits a while for it, and is left for later rather than cut it off.
+        let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
         let waited = std::time::Instant::now();
-        while restart && nest_backup_at_work() && waited.elapsed() < NEST_WAIT {
-            common::stage("waiting for a Family Nest backup to finish before the restart");
+        while restart && nest_at_work(&nest) && waited.elapsed() < NEST_WAIT {
+            common::stage(
+                "waiting for a Family Nest backup or restore to finish before the restart",
+            );
             std::thread::sleep(std::time::Duration::from_secs(60));
         }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !nest_backup_at_work(),
+            crate::maintenance::night(&cfg) && !nest_at_work(&nest),
         );
         let scheduled = match after {
             After::Restart => {
@@ -582,13 +585,14 @@ pub(crate) fn wait_for_lists(lock: &Path, max: std::time::Duration) {
     }
 }
 
-/// Whether a Family Nest backup is at work: this home's own, or a relative's into one of
-/// this server's slots (none when Family Nest is off).
-fn nest_backup_at_work() -> bool {
-    use crate::nest::host;
-    let settings = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-    crate::nest::Place::from_settings(&settings).is_ok_and(|place| {
-        (place.client_enabled() && crate::nest::client::backup_at_work(&place))
+/// Whether a Family Nest job is at work, by its `settings`: this home's own backup or
+/// restore, or a relative's backup into one of this server's slots (none when Family Nest
+/// is off).
+fn nest_at_work(settings: &Value) -> bool {
+    use crate::nest::{client, host};
+    crate::nest::Place::from_settings(settings).is_ok_and(|place| {
+        client::restore_at_work(&place)
+            || (place.client_enabled() && client::backup_at_work(&place))
             || (place.host_enabled()
                 && host::slots(&place).iter().any(|slot| {
                     host::backup_at_work(&host::mount_of(&place, slot["id"].as_str().unwrap_or("")))
@@ -715,7 +719,7 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over or a Family Nest backup is at work: left for a
+    /// One is needed, but the night is over or a Family Nest job is at work: left for a
     /// person, and said (RESTART_LATER).
     Later,
     Nothing,
@@ -728,7 +732,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
     }
 }
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
@@ -972,7 +976,7 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !nest_backup_at_work(),")
+            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest),")
             .unwrap();
         assert!(install < guard && guard < restart);
         assert!(body[guard..restart].contains("After::Restart => {"));
@@ -1317,5 +1321,20 @@ mod tests {
             &json!({"maintenance": {"system_updates_monthly": false}}),
             Kind::All
         ));
+    }
+    #[test]
+    fn the_restart_waits_for_a_family_nest_restore() {
+        // The home's own restore holds only its own lock and may run for many hours.
+        let root = std::env::temp_dir().join(format!("nk-nest-restore-{}", std::process::id()));
+        let settings = json!({"data_mount": root.display().to_string()});
+        let place = crate::nest::Place::from_settings(&settings).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        assert!(!nest_at_work(&settings));
+        let mark = json!({"state": "running", "started_at": 1});
+        std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
+        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(nest_at_work(&settings));
+        drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
