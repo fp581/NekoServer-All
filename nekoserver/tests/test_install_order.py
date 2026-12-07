@@ -390,6 +390,29 @@ class BusyLockTests(unittest.TestCase):
             recovery_tools.wait_for(mine, True, sleep=finish)
             self.assertEqual(len(tries), 1)
 
+    def test_the_lock_set_aside_for_a_question_is_waited_for_as_long_as_it_takes(self):
+        """A monthly update that took the lock while setup waited at a question, and runs
+        longer than half an hour, never fails setup's step."""
+        import fcntl
+        import recovery_tools
+
+        with tempfile.NamedTemporaryFile() as f, open(f.name, 'a') as holder, open(f.name, 'a') as mine:
+            fcntl.flock(mine, fcntl.LOCK_EX)
+            waited = []
+
+            def later(seconds):
+                waited.append(seconds)
+                if sum(waited) > 3600:
+                    fcntl.flock(holder, fcntl.LOCK_UN)
+
+            with (
+                mock.patch.object(recovery_tools, 'HELD', [(mine, False)]),
+                mock.patch('time.sleep', later),
+                recovery_tools.set_aside(),
+            ):
+                fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertGreater(sum(waited), 3600)
+
 
 class SeerrPermissionCheckTests(unittest.TestCase):
     def test_seerr_is_checked_as_the_configured_user(self):
