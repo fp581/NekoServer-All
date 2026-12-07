@@ -907,6 +907,10 @@ class UpgradeTests(unittest.TestCase):
         # The previous release failing that cut-off step again does not fail the way back.
         self.assertEqual(self.upgrade(run(new_step, new_step)), 1)
         self.assertFalse(self.journal.exists())
+        # A step only a newer release has, failed and put back, failing again counts.
+        self.state({'storage': 'success', 'notifications': 'failed', 'foo': 'failed'})
+        newer_step = (installer.STEP_FAILED, 'FAILED foo: it does not work', alerts[1])
+        self.assertEqual(self.upgrade(run(newer_step, alerts)), 1)
         # At a start, an open record leaves that step out of the unfinished ones too.
         self.state({'storage': 'success', 'notifications': 'failed'})
         upgrade.record(

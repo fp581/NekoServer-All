@@ -289,8 +289,14 @@ def steps_unfinished(config):
 
 def steps_failed(config):
     """The setup steps whose last run failed, sorted. A step only cut off (left "running")
-    worked as far as anyone knows, so it failing in the next run counts."""
-    return sorted(name for name, status in step_states(config).items() if status == 'failed')
+    worked as far as anyone knows, so it failing in the next run counts, and so does one
+    only a newer release has (its upgrade failed and was put back): this release never
+    ran it, so it failing again in a newer release is that release's doing."""
+    return sorted(
+        name
+        for name, status in step_states(config).items()
+        if status == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
+    )
 
 
 def setup_profile(config, modules=None):
