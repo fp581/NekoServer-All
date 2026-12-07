@@ -4005,17 +4005,13 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             ),
         );
     }
-    let add = &s["add_apps"]["job"];
-    let card = s["add_apps"]["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|i| {
-            i["id"] == add["item"] && matches!(text(&i["state"]), "unfinished" | "needs_you")
-        });
-    if let Some(card) =
-        card.filter(|_| matches!(text(&add["status"]), "fail" | "stopped" | "needs_you"))
-    {
+    // The card of the last add that did not end well (last_add), which a refused Try
+    // again or a refused add of another part leaves as it was.
+    let add = &s["add_apps"];
+    let card = add["items"].as_array().into_iter().flatten().find(|i| {
+        i["id"] == add["last"] && matches!(text(&i["state"]), "unfinished" | "needs_you")
+    });
+    if let Some(card) = card {
         let title = text(&card["title"]);
         out.add(
             ADD_CHANGE.into(),
@@ -4504,7 +4500,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
-    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, setup_ran, &states, active)})
+    json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
+        "job": add_job(data, setup_ran, &states, active)})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -5183,12 +5180,12 @@ mod change_alert_tests {
         assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
         assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
     }
-    /// An add that failed, stopped or waits for a person is said too while its card shows
-    /// it; once the card is installed, the alert goes.
+    /// The last add that did not end well (last_add) is said too while its card shows it,
+    /// whatever add was refused since; once the card is installed, the alert goes.
     #[test]
     fn an_add_that_did_not_end_well_needs_attention() {
-        let raised = |status: &str, state: &str| {
-            let s = json!({"add_apps": {"job": {"item": "media_photos", "status": status},
+        let raised = |last: &str, state: &str| {
+            let s = json!({"add_apps": {"last": last, "job": {"item": "media_photos", "status": "refused"},
                 "items": [{"id": "media_photos", "title": "Photos", "state": state, "reason": "Docker could not pull Immich."}]}});
             alerts(&s)
                 .as_array()
@@ -5199,19 +5196,15 @@ mod change_alert_tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            raised("fail", "unfinished"),
+            raised("media_photos", "unfinished"),
             ["Adding Photos did not finish"]
         );
         assert_eq!(
-            raised("stopped", "unfinished"),
-            ["Adding Photos did not finish"]
-        );
-        assert_eq!(
-            raised("needs_you", "needs_you"),
+            raised("media_photos", "needs_you"),
             ["Photos was added and needs you"]
         );
-        assert!(raised("fail", "installed").is_empty());
-        assert!(raised("pass", "installed").is_empty());
+        assert!(raised("media_photos", "installed").is_empty());
+        assert!(raised("", "unfinished").is_empty());
         assert!(crate::notify::label_of(ADD_CHANGE).is_some());
     }
 }
