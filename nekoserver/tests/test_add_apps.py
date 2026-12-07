@@ -99,12 +99,13 @@ class CatalogueTests(unittest.TestCase):
         on would make every later upgrade and its way back fail on the same step."""
         import host
 
-        arch = SimpleNamespace(name='arch', installed=lambda wanted: False)
+        arch = SimpleNamespace(name='arch')
         with mock.patch.object(host, 'current', return_value=arch):
-            self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
-            self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
-            arch.installed = lambda wanted: True
-            self.assertIsNone(add_apps.nest_not_here())
+            with mock.patch.object(add_apps, 'find_program', return_value=None):
+                self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
+                self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
+            with mock.patch.object(add_apps, 'find_program', return_value='/usr/bin/restic'):
+                self.assertIsNone(add_apps.nest_not_here())
         with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
             self.assertIsNone(add_apps.nest_not_here())
 

@@ -43,6 +43,7 @@ from neko_common import (
     atomic_json,
     checked_settings,
     ensure_directory,
+    find_program,
     hold_operation,
     immich_wanted,
     read_settings,
@@ -192,7 +193,7 @@ def nest_not_here():
         family = host.current()
     except (host.Unsupported, OSError, RuntimeError):
         return None
-    if family.name == 'arch' and not family.installed(['restic', 'openssl']):
+    if family.name == 'arch' and not find_program('restic'):
         return 'restic is not installed yet. ' + host.ARCH_NEW_PACKAGES
     return None
 
