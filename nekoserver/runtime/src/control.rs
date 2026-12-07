@@ -1843,14 +1843,15 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let unit = "nekoserver-update-check.service";
     // The check is a oneshot: while it works, systemd calls it "activating".
     let running = crate::assist::unit_active(unit);
-    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours.
-    // It is looked at before the check starts, because the check takes it too.
+    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours,
+    // at most 3 hours (maintenance::job_lock). It is looked at before the check starts,
+    // because the check takes it too.
     let lock_held = crate::assist::held(&data.join("installer/recovery.lock"));
     let checking = can_start
         && !running
         && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
-        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), and offered here then.",
+        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), if that is within 3 hours, and offered here then; otherwise the next daily check offers it.",
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
         ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
