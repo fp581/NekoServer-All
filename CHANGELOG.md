@@ -4,6 +4,48 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Changed
+- **Leaner code, same behaviour:** about 480 fewer lines of code (SlimJim), with nothing changed in what NekoServer does.
+
+### Bug hunt fixes, round 5
+
+#### Add apps and the dashboard
+- **Try again stays after a failed add** when a later add is refused, an add cut off in its connecting steps shows **Not finished**, and Try again's tick starts from the saved choice.
+- An add no longer says it still needs you for waits shared by every app; a running update is no longer called "interrupted".
+- Check for updates, Join the beta and Neko's backup run are refused during a drive move or while a drive is away; the system updates count as an update job, not a backup.
+- Share all shown works with hundreds of titles; Save on the Family Nest page works right after typing; Media folders shows the last result; each nest keeps its own restore point; a new PIN starts with no old lockouts; the Drives page and its jobs name a disk the same way.
+
+#### Setup, logins and media
+- **Setup stopped before approval puts the first page's switches back**, and remembers backup times only once they are approved.
+- The first checkup runs once per setup; the backup count and the TMDB key are asked once.
+- A Docker timeout during a login check is "not checked", never "refused"; a verified login stays verified; Seerr is given time to see a new quality profile.
+- The nightly jobs wait, then postpone themselves, during a long Media folders copy; the extra-room timer leaves a waiting copy alone.
+
+#### Download VPN
+- Changing the VPN's kind sets qBittorrent up once, and a VPN that did not switch on says qBittorrent may be stopped.
+
+#### Upgrades
+- **A refused upgrade no longer stops the weekly security updates:** the update night runs them first, then tries the release again.
+- Changes keep being saved into your own my-config.json after an upgrade from 1.x; Steam on your TV is offered on Arch and CachyOS once Steam is installed.
+
+#### Backups
+- The nightly app backup leaves out picture caches that apps rebuild, and names the app when it is still too big; the settings backup leaves Steam out when its folders are too big.
+- The weekly USB copy goes on when a photo does not fit, and no longer calls app settings stale once the media apps are off; an app slow to stop gets the time it needs.
+
+#### Monthly check and system updates
+- **An app update checks the room it really uses,** on the app's own drive too, and an installed update whose apps reopen late is no longer called failed.
+- Debian and Ubuntu: a cut-off dpkg is finished first and keeps changed settings files, apt's own list refresh is waited for, and lists that could not be downloaded are said.
+- A needed restart is still said on a night with nothing to install; a night that ended during the wait is recorded; CentOS Stream and openSUSE Slowroll are handled as what they are.
+- The waiting Immich version is kept when its release cannot be looked up; the media apps' connections are checked only after a media app update.
+
+#### Family Nest
+- **Setup stops and asks again when its Family Nest restore did not finish**, so the apps never start on a half restore.
+- A warning when the nest's or library's Tailscale sign-in runs out; a waiting backup takes a newly pasted invite; the saved Recovery Kit is forgotten after pairing with a new invite; Seerr counts as gone once taken out.
+
+#### Drives and recovery
+- A mirror can take a replacement drive the same size as the lost one, and a Btrfs mirror that lost a drive is offered one.
+- A drive move from another release's folder is refused; every switched-on timer starts again after a drive check; an added drive that is unplugged is never called finished.
+
 ## v2.0.0-rc.7
 
 Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
