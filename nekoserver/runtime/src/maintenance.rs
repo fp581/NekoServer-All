@@ -5557,23 +5557,37 @@ pub fn update_apps(a: &Args) -> Result<()> {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
         // exactly the version you chose there, whatever the time, through the same steps.
-        let only = update_now_target(&a.value("app", ""), &names_or_none(&cfg)?)?;
-        // Both the USB drive's lock and the backups' one, never one held while waiting
-        // for the other (see both_locks): a weekly copy takes them in one order, the
-        // monthly run in the other.
-        common::stage("waiting for a weekly USB copy or another job at work to finish");
-        let locks = both_locks(
-            &data,
-            backup::hold_usb,
-            || common::lock(&data.join("installer/recovery.lock")),
-            || job_lock(&data),
-        )?;
-        common::stage("");
-        Ok((only, locks))
+        update_now_target(&a.value("app", ""), &names_or_none(&cfg)?)
     })();
-    let (only, (_usb, _lock)) = match ready {
-        Ok(ready) => ready,
+    let only = match ready {
+        Ok(only) => only,
         Err(e) => return reported(e),
+    };
+    // Both the USB drive's lock and the backups' one, never one held while waiting for
+    // the other (see both_locks): a weekly copy takes them in one order, the monthly run
+    // in the other.
+    common::stage("waiting for a weekly USB copy or another job at work to finish");
+    let locks = both_locks(
+        &data,
+        backup::hold_usb,
+        || common::lock(&data.join("installer/recovery.lock")),
+        || job_lock(&data),
+    );
+    common::stage("");
+    let (_usb, _lock) = match locks {
+        Ok(locks) => locks,
+        Err(e) if update_now => return reported(e),
+        // The night's wait gave up, or gave way to setup or a page's job: the Updates page
+        // says so, and the security updates (their own job, which waits for the lock
+        // itself) still start while the night lasts.
+        Err(e) => {
+            if crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
+                crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));
+            }
+            return backup::execute_with(Some(&data), "updates", &cfgpath, || {
+                crate::system_update::lock_given_up(e, "the next update night")
+            });
+        }
     };
     // Anything a cut-off run left is finished first (or undone). One this release can't
     // finish is finished by a newer release that is due (upgrade.py does that first), so
@@ -7031,10 +7045,19 @@ pub(crate) mod tests {
         // Every step before the run's own report goes through `reported`, which writes a
         // failed report for Update now.
         let early = &body[body.find("let ready = (|| {").unwrap()..body.find("})();").unwrap()];
-        for step in ["mounts(", "update_now_target(", "both_locks("] {
+        for step in ["mounts(", "update_now_target("] {
             assert!(early.contains(step), "{step}");
         }
         assert!(body.contains("Err(e) => return reported(e),"));
+        assert!(body.contains("Err(e) if update_now => return reported(e),"));
+        // The night's wait for the locks that ends is reported too, and the security
+        // updates still start.
+        let gave_up = &body[body
+            .find("Err(e) if update_now => return reported(e),")
+            .unwrap()..];
+        let gave_up = &gave_up[..gave_up.find("\n    };\n").unwrap()];
+        assert!(gave_up.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
+        assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
         let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
         assert!(resume[..resume.find("\n    }\n").unwrap()].ends_with("return reported(e);"));

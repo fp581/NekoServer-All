@@ -765,7 +765,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
 /// The result of a night whose wait for the jobs' lock gave up. A wait that gave way to
 /// setup or a page's job is a partial result: as an error it would leave the last report
 /// shown (`backup::gave_way`).
-fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
+pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
     let why = format!("{e}. The updates wait for {next}");
     if !common::postponed(&e) {
         return Err(Error::new(&why));
