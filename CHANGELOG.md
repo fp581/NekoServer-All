@@ -46,6 +46,42 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - A mirror can take a replacement drive the same size as the lost one, and a Btrfs mirror that lost a drive is offered one.
 - A drive move from another release's folder is refused; every switched-on timer starts again after a drive check; an added drive that is unplugged is never called finished.
 
+### Bug hunt fixes, round 6
+
+#### Add apps and the dashboard
+- **Try again is never said to have added an app that still needs you**, and a Needs you card stays Needs you after a later setup run.
+- Media folders shows fresh folders each time it opens; an alert is raised when a Drives or Media folders change ends badly, and an app alert during a move, add or media change says it may be expected.
+- Family Nest: Save for a second member is not dropped, Share all shown sends every title, a slot that is not mounted says Not mounted, and adding a member waits long enough for the library and the sign-ins.
+- Check for updates and Update now are refused while a drive is plugged in but not mounted; Steam on your TV is offered on Arch when Steam comes from Flatpak.
+
+#### Setup, logins and media
+- **Setup lets the backups' lock go while it waits for you** at any question or page, and the app logins step no longer holds it.
+- A setup run stopped part-way is listed on the dashboard, and the dashboard's VPN choice is kept when setup stops before the approval.
+- A busy Navidrome no longer marks the music listener's login refused.
+
+#### Download VPN
+- A VPN file given on the dashboard while another is being set up is kept, and slow Docker no longer hides the VPN card's buttons.
+
+#### Upgrades
+- An HDD setting changed to "unchanged" removes its unit; a newer release's failed steps stay off the old release's dashboard; an upgrade or add from the dashboard opens no "Setup stopped" window.
+
+#### Backups
+- **The weekly USB copy keeps 2 GB free** for the database copies and lists written after the photos.
+- The settings backup leaves Steam out when everything together passes the file limit, and says Steam is too big rather than open; the app backup leaves out Jellyfin's downloaded pictures and names the app that is too big, stopping its count at the limit.
+
+#### Monthly check and system updates
+- **A server without apps gets its update nights and monthly check**, the backup copies included.
+- A login that could not be checked no longer undoes a good update; an update stopped before its install says nothing changed; an app's own drive needs room only for its rollback copy.
+- A glibc or systemd update restarts Debian and Arch; an app Docker keeps restarting counts as not back; a failed step after the system install is reported without a restart too.
+- A Linux version past its end of support is said; the System tab says CentOS Stream gets its security fixes monthly; package lists are refreshed only on a night that may install.
+
+#### Family Nest
+- **A retried restore that cannot start yet stops setup**, and setup leaves a dashboard restore alone.
+- A new pairing starts without the old nest's backup results; a member can be changed after Jellyfin or Navidrome is taken out.
+
+#### Drives and recovery
+- Move back checks for room first; a drive that Family Nest slots are mounted from is not checked; a Btrfs mirror is offered only disks as big as the one it lost.
+
 ## v2.0.0-rc.7
 
 Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
