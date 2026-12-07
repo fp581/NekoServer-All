@@ -369,8 +369,8 @@ if "$apply"; then
       exit 1
     fi
   fi
-  # Is this folder the newest release? A folder never brought up to date (git pull)
-  # holds the release it was downloaded as, and setup then finds no update to offer
+  # Is this folder the newest release? A folder never brought up to date holds the
+  # release it was downloaded as, and setup then finds no update to offer
   # (release_folder.py). Asked at a terminal only: never in a dashboard upgrade
   # (NEKOSERVER_KEEP_SYSTEM), nor again after the folder was just updated.
   if ! "$recover" && ! "$finish" && [[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]] &&

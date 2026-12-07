@@ -287,6 +287,12 @@ def steps_unfinished(config):
     return sorted(name for name, status in step_states(config).items() if status in UNFINISHED)
 
 
+def steps_failed(config):
+    """The setup steps whose last run failed, sorted. A step only cut off (left "running")
+    worked as far as anyone knows, so it failing in the next run counts."""
+    return sorted(name for name, status in step_states(config).items() if status == 'failed')
+
+
 def setup_profile(config, modules=None):
     """The profile this server's setup runs ("full" from the guided setup; a smaller one,
     or None for the steps switched on in the settings, when set up so by hand), as setup
@@ -718,10 +724,7 @@ def upgrade_held(
             return 2
         out('The monthly update is finished; the upgrade goes on.')
     account = owner(config)
-    # A step only cut off in the last run (left "running") worked as far as anyone knows:
-    # it failing in the new release is the release's doing.
-    before = steps_done(config)
-    failing = sorted(name for name, status in step_states(config).items() if status == 'failed')
+    before, failing = steps_done(config), steps_failed(config)
     log_file = upgrade_log(work, tag)
     record(
         'downloading',
