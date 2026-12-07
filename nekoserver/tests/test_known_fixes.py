@@ -8,6 +8,7 @@ import argparse
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -380,6 +381,18 @@ class RetryAtTheEndTests(unittest.TestCase):
     def test_enter_alone_finishes_and_the_code_stays(self):
         code, retried, _ = self.end([self.FAILED], [''])
         self.assertEqual((code, retried), (5, []))
+
+    def test_a_list_left_unanswered_lets_setup_go_after_the_limit(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the list waits.
+        def left_open():
+            yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
+
+        started = time.monotonic()
+        with mock.patch.object(wizard, 'FINISH_WAIT', 1):
+            code, retried, said = self.end([self.FAILED], left_open())
+        self.assertEqual((code, retried), (5, []))
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertIn('No answer for an hour', said[-1])
 
     def test_a_step_is_retried_three_times_at_most_then_left_for_later(self):
         code, retried, said = self.end([self.FAILED] * 4, ['1', '1', '1', ''])
