@@ -4816,6 +4816,20 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Ok(unwell) => unwell,
         Err(e) => return if recover { Err(e) } else { reported(e) },
     };
+    // An app update put right at last, here or by the monthly check's own way back: its
+    // report says so, never the monthly check's.
+    if ours("update") {
+        if let Err(e) = finish_report(
+            &data.join("reports/jobs/updates.json"),
+            installed,
+            cut_in.as_deref(),
+            unwell.as_deref(),
+            true,
+            &Value::Null,
+        ) {
+            return if recover { Err(e) } else { reported(e) };
+        }
+    }
     if recover {
         let report = data.join("reports/jobs/maintenance.json");
         // The running report carries the count of the nights tried so far (running_row).
@@ -4831,16 +4845,6 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 false,
                 &journal["notes"],
             )?;
-        if ours("update") {
-            finish_report(
-                &data.join("reports/jobs/updates.json"),
-                installed,
-                cut_in.as_deref(),
-                unwell.as_deref(),
-                true,
-                &Value::Null,
-            )?;
-        }
         // A monthly check cut off after its commit passed: the month's system updates
         // start now, while the night lasts, as they do at the end of a run.
         if installed
@@ -7018,7 +7022,11 @@ pub(crate) mod tests {
         assert!(
             run.contains("let cut_off = ours(\"audit\")\n            && finish_report(\n                &report,")
         );
-        assert!(run.contains("if ours(\"update\") {\n            finish_report("));
+        // Also when the monthly check, not the resume service, puts it right.
+        let update = run
+            .find("if ours(\"update\") {\n        if let Err(e) = finish_report(")
+            .unwrap();
+        assert!(update < run.find("if recover {\n        let report").unwrap());
         // The monthly check never says it undid an update.
         assert!(!run.contains("\"rolled_back\", json!(true)"));
     }
