@@ -95,55 +95,83 @@ class RestorePointTests(unittest.TestCase):
             family_nest.waited_for_restore(ctx, Path('/nonexistent'))
         self.assertIn('Run  sudo bash install.sh  again then: it starts the apps.', said[-1])
 
+    def setup_run(self, ctx, folder, **patched):
+        """Family Nest's setup step on a paired server whose nest folder is `folder`."""
+        with (
+            # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
+            mock.patch.multiple(
+                family_nest,
+                nest_enabled=mock.Mock(return_value=True),
+                wanted_sides=mock.Mock(return_value=(False, True)),
+                definitions=mock.Mock(return_value=[]),
+                folders=mock.Mock(return_value=(folder / 'p', folder)),
+                nest_folder=mock.Mock(return_value=folder),
+                restore_running=mock.Mock(return_value=True),
+                **patched,
+                **dict.fromkeys(
+                    (
+                        'verify_storage',
+                        'restic_program',
+                        'ensure_directory',
+                        'backup_service',
+                        'atomic_json',
+                        'settings',
+                        'check_units',
+                        'write_units',
+                    ),
+                    mock.DEFAULT,
+                ),
+            ),
+            mock.patch.object(family_nest.os, 'geteuid', return_value=0),
+            mock.patch.dict(sys.modules, {'host': mock.Mock()}),
+            mock.patch.object(family_nest.native_runtime, 'deploy', return_value=Path('/bin/runtime')),
+            mock.patch.object(family_nest.subprocess, 'run'),
+            mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+        ):
+            family_nest.run(ctx)
+
+    def paired_folder(self, folder):
+        folder = Path(folder)
+        (folder / 'client').mkdir()
+        (folder / 'private').mkdir()
+        (folder / 'private' / 'client.json').write_text('{}')
+        return folder
+
     def test_setup_run_again_waits_for_a_restore_still_at_work(self):
         """Ctrl+C stopped setup while the restore ran; the server is paired by then, and
         setup run again waits for the restore before the apps start."""
         import json
 
         with tempfile.TemporaryDirectory() as folder:
-            folder = Path(folder)
-            (folder / 'client').mkdir()
+            folder = self.paired_folder(folder)
             (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'running', 'original': True}))
             (folder / 'client' / 'restore-original.json').write_text('{}')
-            (folder / 'private').mkdir()
-            (folder / 'private' / 'client.json').write_text('{}')
             said = []
             config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=said.append, config=config, apply=True)
-            with (
-                # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
-                mock.patch.multiple(
-                    family_nest,
-                    nest_enabled=mock.Mock(return_value=True),
-                    wanted_sides=mock.Mock(return_value=(False, True)),
-                    definitions=mock.Mock(return_value=[]),
-                    folders=mock.Mock(return_value=(folder / 'p', folder)),
-                    nest_folder=mock.Mock(return_value=folder),
-                    restore_running=mock.Mock(return_value=True),
-                    **dict.fromkeys(
-                        (
-                            'verify_storage',
-                            'restic_program',
-                            'ensure_directory',
-                            'backup_service',
-                            'atomic_json',
-                            'settings',
-                            'check_units',
-                            'write_units',
-                        ),
-                        mock.DEFAULT,
-                    ),
-                ),
-                mock.patch.object(family_nest.os, 'geteuid', return_value=0),
-                mock.patch.dict(sys.modules, {'host': mock.Mock()}),
-                mock.patch.object(family_nest.native_runtime, 'deploy', return_value=Path('/bin/runtime')),
-                mock.patch.object(family_nest.subprocess, 'run'),
-                mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
-                mock.patch.object(family_nest, 'wait_for_restore', return_value={'state': 'completed'}) as waited,
-            ):
-                family_nest.run(ctx)
+            waited = mock.Mock(return_value={'state': 'completed'})
+            self.setup_run(ctx, folder, wait_for_restore=waited)
             waited.assert_called_once()
             self.assertTrue(any('restored.' in line for line in said))
+
+    def test_a_paired_server_missing_its_backed_up_folders_is_offered_the_restore(self):
+        """A new disk for Linux, the app SSD kept: the folders that lived on the old disk
+        can go back into their own places."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            chosen = {'folders': [str(folder)]}
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+            offered = mock.Mock()
+            self.setup_run(ctx, folder, offer_restore=offered)
+            offered.assert_not_called()
+            chosen['folders'].append(str(folder / 'Documents'))
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            self.setup_run(ctx, folder, offer_restore=offered)
+            offered.assert_called_once()
 
     def test_a_restore_that_did_not_finish_stops_setup_and_is_offered_again(self):
         """Setup's restore into the folders' own places failed while nobody waited (a power

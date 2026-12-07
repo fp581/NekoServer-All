@@ -376,7 +376,10 @@ def run(ctx):
     if client and guided_setup.interactive(ctx):
         # A restore setup started that did not finish, or a nest that did not answer, sets
         # restore_offered to false: the paired server is asked again, so the folders can go
-        # back into their own places.
+        # back into their own places. So is one whose backed-up folders are missing (a new
+        # disk for Linux, with the app SSD kept).
+        if folders_missing(ctx.config) and not unfinished_restore(nest_folder(ctx.config)):
+            ctx.config.setdefault('family_nest', {})['restore_offered'] = False
         if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
             wait_for_running_restore(ctx)
         else:
@@ -398,6 +401,12 @@ def nest_folder(config):
 
 def paired(config):
     return (nest_folder(config) / 'private' / 'client.json').exists()
+
+
+def folders_missing(config):
+    """A folder chosen for the backups to the nest is not on this server."""
+    chosen = json_object(nest_folder(config) / 'client' / 'settings.json').get('folders') or []
+    return any(isinstance(folder, str) and not Path(folder).exists() for folder in chosen)
 
 
 def job(name, wait=True):
