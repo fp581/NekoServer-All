@@ -4241,7 +4241,15 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     common::directory(&data.join("backups/maintenance-work"), 0o700)?;
     common::directory(&work, 0o700)?;
     let (models, rows) = running_models(cfg, &names, &snapshot)?;
-    let waiting = integrations(cfgpath, cfg, None)?;
+    // The media apps' connections, when the run touches a media app: the monthly check,
+    // or an update of one of them. Immich and Nextcloud are in none, so a media app's
+    // hiccup during their update never undoes it.
+    let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());
+    let waiting = if media_run {
+        integrations(cfgpath, cfg, None)?
+    } else {
+        vec![]
+    };
     no_other_writers(&rows, data, media, &paths)?;
     // The new version was downloaded by the daily check, while the apps ran: the
     // running apps, the snapshot and a rollback use the current images by their IDs. The
@@ -4329,7 +4337,10 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
             if signed_in == Some(true) {
                 signed_in_again(data, &names[0])?;
             }
-            integrations(cfgpath, cfg, Some(&waiting)).and_then(|_| mounts(cfgpath, cfg, false))
+            if media_run {
+                integrations(cfgpath, cfg, Some(&waiting))?;
+            }
+            mounts(cfgpath, cfg, false)
         },
         || {
             // Persist successful image identities for installer reruns and reboot reproducibility.
@@ -6855,6 +6866,17 @@ pub(crate) mod tests {
         assert!(
             run.contains("Err(e) if installed => {\n                return Ok(backup::Outcome {")
         );
+    }
+    #[test]
+    fn a_media_apps_hiccup_never_undoes_an_immich_or_nextcloud_update() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("fn transaction(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains(
+            "let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());"
+        ));
+        assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 2);
+        assert_eq!(body.matches("if media_run {\n").count(), 2);
     }
     #[test]
     fn a_run_put_right_at_boot_finishes_only_its_own_report() {
