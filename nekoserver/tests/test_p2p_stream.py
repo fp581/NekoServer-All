@@ -500,6 +500,22 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertFalse(self.waiting.exists())
         self.assertFalse(self.needed.exists())
 
+    def test_a_key_pasted_again_while_jellyfin_is_busy_is_the_one_given(self):
+        jellyfin = Jellyfin()
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdee')
+        real = p2p_stream.connect
+
+        def pasted_again(*args, **kwargs):
+            if self.waiting.read_text().endswith('ee'):
+                self.waiting.write_text('0123456789abcdef0123456789abcdef')
+                raise RuntimeError('Jellyfin is restarting')
+            return real(*args, **kwargs)
+
+        with mock.patch.object(p2p_stream, 'connect', side_effect=pasted_again):
+            self.assertEqual(self.give(jellyfin, []), 0)
+        self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
+
     def test_a_busy_jellyfin_that_answers_on_a_later_try_takes_the_key(self):
         jellyfin = Jellyfin()
         self.waiting.parent.mkdir(parents=True)

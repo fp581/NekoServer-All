@@ -418,14 +418,14 @@ def give_key(config, log=print, factory=None, sleep=None):
         key_needed(root, False)
         log('Streaming in Jellyfin is switched off, so the key was not given')
         return 1
-    key = waiting_key(root)
-    if not key:
+    if not waiting_key(root):
         log('No TMDB key is waiting: paste it on the dashboard again')
         return 1
     for attempt in range(TRIES):
         if attempt:
             (sleep or time.sleep)(BETWEEN_TRIES)
-        checked, why = given_once(config, root, key, log, factory)
+        # Read on each try: a key pasted again while Jellyfin was busy is the one given.
+        checked, why = given_once(config, root, waiting_key(root), log, factory)
         if checked == REFUSED:
             forget_key(root)
             key_needed(root, True, NOT_ACCEPTED)
