@@ -395,7 +395,9 @@ def apply(config, log=print):
     for _ in range(ROUNDS):
         seen = asked(data)
         code = apply_once(config, log)
-        if asked(data) == seen:
+        # A file gone now is the round's own clean-up of the other kind's file: the
+        # dashboard only writes files, so only a file written since is a new press.
+        if all(now == before or now[1] is None for now, before in zip(asked(data), seen)):
             return code
         log('Downloads through a VPN: changed again on the dashboard while it was being set up; setting it up again')
     return code
