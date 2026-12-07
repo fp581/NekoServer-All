@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.8
+
+Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.
+
 ### Changed
 - **Leaner code, same behaviour:** about 480 fewer lines of code (SlimJim), with nothing changed in what NekoServer does.
 - **Choosing the disk Linux runs from says when that disk is kept in snapshots.** Seen on a real PC with CachyOS: Linux on Btrfs, with snapper taking a snapshot around every package update (Timeshift in its Btrfs mode does the same). The apps' part and the media's part are then folders inside what is snapshotted (`/var/lib/nekoserver`), so every snapshot would hold them too: files deleted later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day with Linux. The drive list, in the terminal and in the setup window, now says so with that disk, before it is chosen, and names the tool. Nothing is said where the folder is outside the snapshots (openSUSE, which keeps `/var` in a subvolume of its own, or a `/var/lib/nekoserver` made as a subvolume beforehand). Setup changes nothing about the snapshots themselves.

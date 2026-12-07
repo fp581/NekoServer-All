@@ -5,4 +5,4 @@ After=docker.service
 Wants=docker.service
 [Service]
 Type=oneshot
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.7/nekoserver-runtime preservation --config /etc/nekoserver-backups/storage.json --data /srv/nekoserver --media /mnt/nekoserver-media --min-age 600 --archive-dir photos/archive --db-keep 4
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.8/nekoserver-runtime preservation --config /etc/nekoserver-backups/storage.json --data /srv/nekoserver --media /mnt/nekoserver-media --min-age 600 --archive-dir photos/archive --db-keep 4
