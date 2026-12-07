@@ -119,6 +119,9 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(dashboard.setup_file('/srv/nekoserver', mine, tmp), mine)
             installed.unlink()
             self.assertIsNone(dashboard.setup_file('/srv/nekoserver', download, tmp))
+            # An upgrade from 1.1 or 1.2: only the Media folders service names the file.
+            (Path(tmp) / dashboard.MEDIA_FOLDERS).write_text(dashboard.media_folders_unit('/srv/nekoserver', mine))
+            self.assertEqual(dashboard.setup_file('/srv/nekoserver', download, tmp), mine)
 
 
 class SwitchTests(unittest.TestCase):
