@@ -125,6 +125,14 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(given, (p2p_stream.ACCEPTED, None))
         self.assertEqual(jellyfin.settings['TmdbApiKey'], 'key')
 
+    def test_a_prowlarr_switched_off_takes_its_sources_out(self):
+        theirs = {'Name': 'Mine', 'Url': 'http://mine/api', 'ApiKey': 'm', 'Enabled': True}
+        made = {'Name': 'Prowlarr: A', 'Url': p2p_stream.PROWLARR + '/1/api', 'ApiKey': 'pk', 'Enabled': True}
+        jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'k', 'Indexers': [theirs, made]})
+        [row] = self.connect(jellyfin, with_prowlarr=False)
+        self.assertEqual(jellyfin.settings['Indexers'], [theirs])
+        self.assertIn('only its own sources', row['reason'])
+
     def test_a_key_the_person_gave_jellyfin_is_used_and_not_asked_for(self):
         jellyfin = Jellyfin(own_tmdb=' their-key ')
         asked = []

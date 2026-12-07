@@ -141,7 +141,11 @@ def wanted_settings(current, sources, key, tmdb=None):
         **current,
         'DownloadPath': CACHE,
         'CatalogPath': CATALOG,
-        'Indexers': wanted_indexers(current.get('Indexers'), sources, key) if key else current.get('Indexers', []),
+        # No key (Prowlarr's settings not readable yet): the sources stay as they are. An
+        # empty key (Prowlarr switched off): the sources setup made are taken out.
+        'Indexers': wanted_indexers(current.get('Indexers'), sources, key)
+        if key is not None
+        else current.get('Indexers', []),
     }
     # The person's own limit is kept; a new plugin's is set (its own default is the same).
     wanted.setdefault('MaxDiskGb', MAX_DISK_GB)
@@ -272,7 +276,7 @@ def connect(
     current = client.call(settings_endpoint())
     if not isinstance(current, dict):
         raise RuntimeError('jellyfin: unsupported P2P Stream settings')
-    key = prowlarr_key(root) if with_prowlarr else None
+    key = prowlarr_key(root) if with_prowlarr else ''
     sources = prowlarr_sources(key) if key else []
     waiting = None if given else waiting_key(root)
     if waiting and tmdb_check(waiting) == REFUSED:
@@ -284,7 +288,8 @@ def connect(
     wanted_now = wanted_settings(current, sources, key, tmdb)
     if wanted_now != current:
         client.call(settings_endpoint(), 'POST', wanted_now)
-        log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
+        if with_prowlarr:
+            log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
     if waiting:
         forget_key(root)
     catalog_folders(root)
@@ -292,6 +297,8 @@ def connect(
     key_needed(root, not wanted_now.get('TmdbApiKey'))
     if not wanted_now.get('TmdbApiKey'):
         return [row(CHECK, 'needs_setup', NO_TMDB)]
+    if not with_prowlarr:
+        return [row(CHECK, 'pass', 'Installed; it uses only its own sources while the Downloads apps are switched off')]
     if not sources:
         return [row(CHECK, 'pass', 'Installed; it finds releases once Prowlarr has download sources')]
     return [row(CHECK, 'pass')]
