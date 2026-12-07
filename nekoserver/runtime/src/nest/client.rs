@@ -545,11 +545,16 @@ impl<'a> Backup<'a> {
         // The nest forgotten during the wait ("Stop backing up") ends this backup. A new
         // slot's invite pasted during the wait is the nest the next try goes to, with its
         // own tries and none of the old slot's results; the same slot at a new address, or
-        // with a bigger size, keeps them.
+        // with a bigger size, keeps them. A nest after the first with a new slot is another
+        // family member paired in the forgotten nest's place, with folders of its own: this
+        // backup of the old nest's folders ends.
         let Some(invite) = paired_now(self.place) else {
             return Ok(false);
         };
         if !invite.same_slot(&self.invite) {
+            if !self.place.nest.is_empty() {
+                return Ok(false);
+            }
             self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
         self.invite = invite;
@@ -1286,7 +1291,7 @@ mod tests {
         let moved = Invite {
             address: "100.64.0.9".into(),
             quota_gb: 900,
-            ..invite
+            ..invite.clone()
         };
         common::atomic_json(&place.pairing_file(), &moved.to_value()).unwrap();
         write(&place.client_file("run-now"), &json!({})).unwrap();
@@ -1306,6 +1311,19 @@ mod tests {
         // The nest forgotten during the wait ends the backup.
         std::fs::remove_file(place.pairing_file()).unwrap();
         write(&place.client_file("run-now"), &json!({})).unwrap();
+        assert!(!backup.try_again(&lost).unwrap());
+        // A second nest forgotten and another family member paired in its place: the
+        // backup of the old nest's folders ends instead of going to them.
+        let second = place.for_nest("n2");
+        std::fs::create_dir_all(second.client()).unwrap();
+        let lock = common::lock(&second.client_file("backup.lock")).unwrap();
+        let other = Invite {
+            user: "nest-other1".into(),
+            ..invite.clone()
+        };
+        let mut backup = Backup::new(&second, invite, json!({}), json!({}), lock);
+        common::atomic_json(&second.pairing_file(), &other.to_value()).unwrap();
+        write(&second.client_file("run-now"), &json!({})).unwrap();
         assert!(!backup.try_again(&lost).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
