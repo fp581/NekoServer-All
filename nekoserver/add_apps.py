@@ -194,18 +194,9 @@ def nest_not_here():
     except (host.Unsupported, OSError, RuntimeError):
         return None
     if family.name == 'arch' and not find_program('restic'):
-        return in_terminal('restic', 'Family Nest')
+        # Only Family Nest's own step installs restic, so it is switched on in that setup run.
+        return f'restic is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Family Nest on.'
     return None
-
-
-def in_terminal(program, part):
-    """Why a part whose step installs `program` waits for setup in a terminal on Arch, and
-    what to do: only that step installs it, so the part is switched on there."""
-    return (
-        f'{program} is not installed yet. On Arch new packages come only with a full system update, which the '
-        f'dashboard never does. Run  sudo bash install.sh  in a terminal and switch {part} on on its first page: '
-        f'setup updates the system first, then installs {program}.'
-    )
 
 
 def tv_not_here(config):
@@ -227,7 +218,9 @@ def tv_not_here(config):
         except (OSError, RuntimeError):
             flatpak = None
         if not flatpak:
-            return in_terminal('Steam', 'Steam on your TV')
+            return (
+                f'Steam is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Steam on your TV on.'
+            )
     return None if tv.has_desktop() else tv.NO_DESKTOP
 
 
@@ -406,9 +399,9 @@ def outcome(item, plan, states, config, ran, before=None):
     (each said with its reason, and the way the dashboard or Tailscale gives it); "fail":
     one failed, or setup never got to the steps (`ran` is then what it said instead of
     True). A connecting step that waited `before` the add as it waits now (the phone's
-    setup, say), logins left for the same other apps before it, and a step left for later
-    (a USB drive for the photo copy, as setup's own finishing screen says) are not the
-    add's doing and are left out."""
+    setup, say) and logins left for the same other apps before it are not the add's doing
+    and are left out; a step left for later (a USB drive for the photo copy, the TV's
+    tests) is said, and waits for nothing."""
     from wizard import title
 
     name = explanations.EXTRA_BY_ID[item]['title']
