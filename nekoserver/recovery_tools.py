@@ -228,9 +228,11 @@ def taken(stream, patient, limit, changes_apps):
 def set_aside():
     """While a question waits for the person, the lock taken with asking is let go: a
     nightly backup is not held up by a question left open overnight. It is taken again
-    (after a backup that started meanwhile) before the run goes on; Ctrl+C ends the run
-    without waiting for it. Not taken back, the whole run ends (SystemExit, which no
-    step's own error handling catches) rather than going on without the lock."""
+    before the run goes on, after a backup or monthly update that started meanwhile
+    however long that takes, so the step is not failed half-way; Ctrl+C ends the run
+    without waiting for it. Not taken back (an unfinished monthly update found once it
+    is held), the whole run ends (SystemExit, which no step's own error handling
+    catches) rather than going on without the lock."""
     held = list(HELD)
     for stream, _ in held:
         fcntl.flock(stream, fcntl.LOCK_UN)
@@ -242,11 +244,9 @@ def set_aside():
     finally:
         for stream, changes_apps in held:
             try:
-                taken(stream, True, 1800, changes_apps)
+                taken(stream, True, None, changes_apps)
             except RuntimeError as error:
-                raise SystemExit(
-                    f'Stopped before connecting anything else: a backup or update started while the question waited. {error}'
-                ) from None
+                raise SystemExit(str(error)) from None
 
 
 def guarded(context, step):
@@ -282,7 +282,8 @@ BUSY = (
 
 def wait_for(stream, patient, limit=1800, sleep=None):
     """Take the shared lock. Night-time backups hold it too: an interactive run waits
-    for them (up to 30 minutes, saying so) instead of failing with a puzzling error."""
+    for them (up to `limit` seconds, or with None as long as they take, saying so)
+    instead of failing with a puzzling error."""
     import time
 
     sleep = sleep or time.sleep
@@ -292,12 +293,12 @@ def wait_for(stream, patient, limit=1800, sleep=None):
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            if not patient or waited >= limit:
+            if not patient or (limit is not None and waited >= limit):
                 raise RuntimeError(BUSY) from None
             if waited == 0:
                 print(
-                    'Waiting for a NekoServer backup that is running right now to finish '
-                    f'(up to {limit // 60} minutes)...',
+                    'Waiting for a NekoServer backup or monthly update that is running right now to finish '
+                    + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
                     flush=True,
                 )
             sleep(5)

@@ -542,12 +542,17 @@ impl<'a> Backup<'a> {
             }
             std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
         }
-        // A new invite pasted during the wait is the nest the next try goes to, with its
-        // own tries and none of the old nest's results.
-        if let Some(invite) = paired_now(self.place).filter(|now| *now != self.invite) {
-            self.invite = invite;
+        // The nest forgotten during the wait ("Stop backing up") ends this backup. A new
+        // slot's invite pasted during the wait is the nest the next try goes to, with its
+        // own tries and none of the old slot's results; the same slot at a new address, or
+        // with a bigger size, keeps them.
+        let Some(invite) = paired_now(self.place) else {
+            return Ok(false);
+        };
+        if !invite.same_slot(&self.invite) {
             self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
+        self.invite = invite;
         Ok(true)
     }
 
@@ -835,6 +840,7 @@ fn restore_into(
     snapshot: &str,
     target: &Path,
     includes: &[String],
+    overwrite: &str,
 ) -> Result<Value> {
     if target != Path::new("/") {
         common::directory(target, 0o750)?;
@@ -842,8 +848,9 @@ fn restore_into(
     // The SELinux label belongs to this computer, not the backup, so restores leave it
     // alone: otherwise restic removes the label from files a backup from a system without
     // SELinux brings back, SELinux refuses, and the restore fails though every byte is in
-    // place. A file already there is kept, never overwritten. --exclude-xattr and
-    // --overwrite need restic 0.17 (minimum_restic).
+    // place. `overwrite` is "never" (a file already there is kept) or "if-changed" (a file
+    // that differs from the backup is written again). --exclude-xattr and --overwrite need
+    // restic 0.17 (minimum_restic).
     let mut args = restic::args(&[
         "restore",
         snapshot,
@@ -852,7 +859,7 @@ fn restore_into(
         "--exclude-xattr",
         "security.selinux",
         "--overwrite",
-        "never",
+        overwrite,
         "--target",
     ]);
     args.push(target.display().to_string());
@@ -860,7 +867,9 @@ fn restore_into(
         args.extend(["--include".to_string(), include_pattern(path)]);
     }
     let mut last = Value::Null;
-    let done = restic.stream(&args, Duration::from_secs(72 * 3600), &mut |line| {
+    // No time limit: hundreds of GB over a home upload take days, and a restore stopped
+    // part-way starts over in a new folder, so a limit would stop it every time.
+    let done = restic.stream(&args, Duration::MAX, &mut |line| {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["message_type"] == "status" || v["message_type"] == "summary" {
                 last = v;
@@ -928,6 +937,13 @@ pub fn restore(place: &Place) -> Result<()> {
     // not finish, so it offers that restore again.
     let mut state = json!({"state": "running", "snapshot": snapshot, "target": request["target"], "original": request["original"] == true, "started_at": super::now(), "message": "Restoring."});
     let result_path = place.client_file("restore.json");
+    // Setup's restore into the folders' own places that was cut off left the file restic
+    // was writing half written: restored again, files that differ from the backup are
+    // written again instead of kept.
+    let previous = read(&result_path);
+    let again = request["original"] == true
+        && previous["original"] == true
+        && previous["state"] != "completed";
     write(&result_path, &state)?;
     let outcome = (|| -> Result<Value> {
         if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -949,7 +965,8 @@ pub fn restore(place: &Place) -> Result<()> {
             (target, words)
         };
         let restic = restic_for(place, &invite);
-        let last = restore_into(&restic, &invite, &snapshot, &target, &paths)?;
+        let overwrite = if again { "if-changed" } else { "never" };
+        let last = restore_into(&restic, &invite, &snapshot, &target, &paths, overwrite)?;
         let files = last["files_restored"].as_u64().unwrap_or(0);
         let bytes = last["bytes_restored"].as_u64().unwrap_or(0);
         Ok(json!({"files": files, "bytes": bytes, "target": place_words}))
@@ -961,8 +978,13 @@ pub fn restore(place: &Place) -> Result<()> {
             state["files"] = done["files"].clone();
             state["bytes"] = done["bytes"].clone();
             state["message"] = json!(format!(
-                "Restored into {}. Nothing was overwritten.",
-                done["target"].as_str().unwrap_or("")
+                "Restored into {}. {}",
+                done["target"].as_str().unwrap_or(""),
+                if again {
+                    "Files the earlier restore had cut off were written again."
+                } else {
+                    "Nothing was overwritten."
+                }
             ));
             if request["original"] == true {
                 if let Err(e) = back_up_restored(place, &request["paths"]) {
@@ -1043,6 +1065,45 @@ mod tests {
         };
         common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
         (root, place, invite)
+    }
+
+    #[test]
+    fn a_restore_into_place_cut_off_writes_its_files_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-again");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\necho \"$@\" > {}/args\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let photos = root.join("photos").display().to_string();
+        let request = json!({"snapshot": "ab12", "paths": [photos], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        let args = || std::fs::read_to_string(root.join("args")).unwrap();
+        restore(&place).unwrap();
+        assert!(args().contains("--overwrite never"));
+        // Setup's earlier restore into the same places did not finish.
+        write(
+            &place.client_file("restore.json"),
+            &json!({"original": true, "state": "failed"}),
+        )
+        .unwrap();
+        restore(&place).unwrap();
+        assert!(args().contains("--overwrite if-changed"));
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "completed");
+        assert!(ended["message"].as_str().unwrap().contains("written again"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_has_no_time_limit() {
+        let source = include_str!("client.rs");
+        let body = &source[source.find("fn restore_into(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("restic.stream(&args, Duration::MAX,"));
     }
 
     #[test]
@@ -1217,6 +1278,39 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_waiting_to_try_again_keeps_its_history_when_the_nest_moves() {
+        let (root, place, invite) = paired_place("nest-moved");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let history = json!({"attempt": 3, "last_success": {"at": 5}, "last_scheduled_day": 9});
+        let mut backup = Backup::new(&place, invite.clone(), json!({}), history, lock);
+        let moved = Invite {
+            address: "100.64.0.9".into(),
+            quota_gb: 900,
+            ..invite
+        };
+        common::atomic_json(&place.pairing_file(), &moved.to_value()).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        let lost = Ended {
+            kind: Kind::Network,
+            snapshot: String::new(),
+            reason: "connection lost".into(),
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        };
+        assert!(backup.try_again(&lost).unwrap());
+        assert_eq!(backup.invite, moved);
+        assert_eq!(backup.status["last_success"]["at"], 5);
+        assert_eq!(backup.status["last_scheduled_day"], 9);
+        // The nest forgotten during the wait ends the backup.
+        std::fs::remove_file(place.pairing_file()).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        assert!(!backup.try_again(&lost).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_backup_out_of_tries_is_said_as_failed_at_once() {
         let root = std::env::temp_dir().join(format!("neko-nest-gave-up-{}", std::process::id()));
         let place =
@@ -1283,8 +1377,6 @@ mod tests {
         // never beside it a second time: restic keeps every file already there.
         let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
         assert!(original_places(&paths).is_ok());
-        let source = include_str!("client.rs");
-        assert!(source.contains("\"--overwrite\",\n        \"never\","));
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
         for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {

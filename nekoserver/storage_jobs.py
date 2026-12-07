@@ -1323,11 +1323,31 @@ def add_drive(job, name, uuid, fstype):
     """The commit point of "use": the settings name the drive; setup run again mounts it."""
     add_settings(job, name, uuid, fstype)
     job.progress('mount')
-    setup_again(job)
+    try:
+        setup_again(job)
+    except RuntimeError as error:
+        # The drive steps passed and the drive is mounted: another step failed (an image
+        # download), and the drive is added all the same.
+        if refused_place(job, None) or not os.path.ismount(extra_mount_root() / name):
+            raise
+        raise Stop(
+            f'{place_words(name)} is added and mounted, but setup, run again for it, ended with a step that does '
+            f'not use it failing: {error}',
+            'Run setup again (sudo bash install.sh) once that is fixed.',
+        ) from error
 
 
 def add_settings(job, name, uuid, fstype):
     job.commit('mount', [['storage', name, {'uuid': uuid, 'fstype': fstype, 'added': True}]], drive=name)
+
+
+def drive_let_go(folder):
+    """A drive given up: its own fstab line taken out, unmounted, and its empty mount
+    folder removed."""
+    drop_fstab_line(folder)
+    if os.path.ismount(folder):
+        run(['umount', str(folder)])
+    mount_folder_gone(folder)
 
 
 def mount_folder_gone(folder):
@@ -1361,8 +1381,7 @@ def release(job):
         # Before the commit point: a drive something still has open is refused as it is.
         run(['umount', str(folder)])
     job.commit('release', [['storage', name, None]], drive=name)
-    drop_fstab_line(folder)
-    mount_folder_gone(folder)
+    drive_let_go(folder)
     # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
     done = f'{place_words(name)} is no longer used. ' + (
         'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
@@ -1988,8 +2007,8 @@ BACKUP_STEPS = ('photo_backup', 'music_backup', 'backup_cards', 'app_backup', 'h
 
 
 def refused_place(job, kind):
-    """Whether the failed setup run of this move (its log, setup-<id>.log) refused the new
-    place: True unless it ran to its end and every one of the kind's and the drives' steps
+    """Whether the failed setup run of this move or added drive (its log, setup-<id>.log)
+    refused the new place: True unless it ran to its end and every one of the kind's and the drives' steps
     it had ended PASS (a step it did not have is not in its plan)."""
     try:
         text = (job.state / f'setup-{job.id}.log').read_text(errors='replace')
@@ -2486,9 +2505,7 @@ def give_up_drive(job, drive):
         return f'The job was given up. {place_words(drive)} holds your data now, so it stays in the settings.'
     (job.config.get('storage') or {}).pop(drive, None)
     job.save_settings()
-    drop_fstab_line(extra_mount_root() / drive)
-    if os.path.ismount(extra_mount_root() / drive):
-        run(['umount', str(extra_mount_root() / drive)])
+    drive_let_go(extra_mount_root() / drive)
     return (
         f'The job was given up: {place_words(drive)} was not added. Its disk is left as it is; '
         'add it again from the Drives page.'
@@ -2593,7 +2610,7 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         job.done()
         return 0
     saved = committed_before_docker(job, saved)
-    if job.action in ('move', 'back', 'use', 'mirror_add'):
+    if job.action in ('move', 'back', 'use', 'release', 'mirror_add'):
         if hand_off:
             hand_to_finish(settings_files)
         return 0
@@ -2773,8 +2790,6 @@ def finish_cut_off(job, saved):
         original = gone.with_name(gone.name.replace('nekoserver-deleting-', 'nekoserver-old-', 1))
         if original.name.startswith('nekoserver-old-') and original.exists():
             shutil.rmtree(original)
-    elif job.action == 'release':
-        drop_fstab_line(extra_mount_root() / saved['undo']['drive'])
     words, power_cut = finished_words(saved)
     job.result('resumed', words, power_cut=power_cut)
     job.done()
@@ -2823,9 +2838,10 @@ FINISH_LOCK_TRIES = 60
 
 
 def finish(config, settings_files, state=None, folder=None, out=print, sleep=time.sleep):
-    """After Docker, at the start: a cut-off move or added drive finished (setup run again,
-    then the old folders retired and the apps started), under the operation lock as the
-    job itself was, so the control service's app buttons wait for it too (control.rs)."""
+    """After Docker, at the start: a cut-off move, added drive or drive given up finished
+    (setup run again, then the old folders retired and the apps started), under the
+    operation lock as the job itself was, so the control service's app buttons wait for it
+    too (control.rs)."""
     from neko_common import OPERATION_LOCK, hold_operation
 
     saved = read_state(JOURNAL, state)
@@ -2847,7 +2863,9 @@ def finish_held(job, saved):
     try:
         if job.action == 'mirror_add':
             return finish_mirror(job, saved)
-        if job.action == 'use':
+        if job.action == 'release':
+            drive_let_go(extra_mount_root() / saved['undo']['drive'])
+        if job.action in ('use', 'release'):
             setup_again(job)
         else:
             finish_cut_move(job, saved)

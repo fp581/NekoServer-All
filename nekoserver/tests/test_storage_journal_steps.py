@@ -395,16 +395,20 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.resume(), 0)
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
 
-    def test_a_cut_release_takes_the_drives_line_out_at_the_start(self):
+    def test_a_cut_release_is_finished_after_docker_with_setup_run_again(self):
         dropped = []
         change = [['storage', 'd3', None]]
         self.committed('release', phase='release', drive='d3', change=change)
         with mock.patch.object(storage_jobs, 'drop_fstab_line', dropped.append):
             self.assertEqual(self.resume(), 0)
+            self.assertEqual(self.tools.call_args.args[0][0], 'systemd-run')
+            self.assertEqual(self.finish(), 0)
         self.assertEqual(dropped, [self.root / 'drives/d3'])
         self.assertNotIn('d3', self.saved(0)['storage'])
+        # Setup runs again without the drive, so the dashboard and the backups forget it too.
+        self.assertEqual(['d3' in setup['storage'] for setup in self.setups], [False])
+        self.assertFalse((self.root / 'drives/d3').exists())
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('resumed', True))
-        self.tools.assert_not_called()
 
     def test_an_erase_cut_after_the_format_adds_an_ext4_drive_with_the_erases_id(self):
         asked = []
@@ -611,11 +615,15 @@ class UseAndReleaseTests(Marked):
     def test_a_drive_given_up_is_unmounted_by_its_place(self):
         mounted = self.root / 'drives/d3'
         with (
-            mock.patch.object(storage_jobs.os.path, 'ismount', lambda path: Path(path) == mounted),
+            # Mounted until the job's umount.
+            mock.patch.object(
+                storage_jobs.os.path, 'ismount', lambda path: Path(path) == mounted and not self.tools.called
+            ),
             mock.patch.object(storage_jobs, 'drop_fstab_line', return_value=None),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 0)
-        self.tools.assert_called_once_with(['umount', str(mounted)])
+        self.assertEqual(self.tools.call_args_list[0], mock.call(['umount', str(mounted)]))
+        self.assertNotIn('umount', [c.args[0][0] for c in self.tools.call_args_list[1:]])
 
     def test_only_the_drives_own_line_leaves_fstab(self):
         fstab = self.root / 'fstab'

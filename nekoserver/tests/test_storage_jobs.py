@@ -330,6 +330,31 @@ class DriveTests(Jobs):
         # job says so, not "ready to use".
         self.assertIn('was set up, but it is not connected now', last_result(self.root)['message'])
 
+    def test_an_added_drive_whose_setup_fails_on_another_step_is_added(self):
+        log = self.root / 'state' / f'setup-{ID}.log'
+
+        def failed(passed):
+            def setup(job):
+                lines = ['PASS storage', 'PASS capacity', 'PASS docker' if passed else 'FAILED docker', 'FAILED media']
+                log.write_text('\n'.join([*lines, 'Finished: 30 of 32 steps done']) + '\n')
+                raise RuntimeError('the image download failed')
+
+            return setup
+
+        mounted = mock.patch.object(storage_jobs.os.path, 'ismount', return_value=True)
+        with mounted, mock.patch.object(storage_jobs, 'setup_again', failed(True)):
+            self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
+        self.assertEqual(last_result(self.root)['state'], 'problem')
+        self.assertIn('is added and mounted', last_result(self.root)['message'])
+        self.assertIsNone(saved_journal(self.root))
+        self.assertIn('d4', self.saved()['storage'])
+        # A drive step that failed keeps the job for the next start.
+        del self.config['storage']['d4']
+        with mounted, mock.patch.object(storage_jobs, 'setup_again', failed(False)):
+            self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
+        self.assertIn('stopped after the switch', last_result(self.root)['message'])
+        self.assertTrue(saved_journal(self.root)['committed'])
+
     def test_the_new_look_is_written_before_the_job_says_it_ended(self):
         """The page takes the look that is there when it sees the job's end, so the look is
         written before the result: otherwise, after a move, the page would show no "Move
