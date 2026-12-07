@@ -527,6 +527,11 @@ def added(item, choice, files, config, row, out, setup):
     from wizard import title
 
     settings, also = files
+    # A Try again after this item's own add did not end well judges every step afresh: a
+    # problem that add left is not one that was there before it.
+    earlier = last_report(config)
+    earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
+    retry = earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running')
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
     write_report(config, row)
@@ -534,7 +539,7 @@ def added(item, choice, files, config, row, out, setup):
     log_file = fresh_log(config)
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
-    before = upgrade.step_records(config)
+    before = {} if retry else upgrade.step_records(config)
     stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
