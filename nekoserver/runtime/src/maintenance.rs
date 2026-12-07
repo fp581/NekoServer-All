@@ -5584,9 +5584,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
         let _ = backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true));
     }
     // NekoServer's own new release, once it has waited the settle days: started after
-    // the apps' night went well, and after this run lets go of its locks (the upgrade
-    // takes them itself). It checks the result and puts the previous release back when
-    // it fails, as Upgrade NekoServer on the dashboard does.
+    // the apps' night, also when an app's update failed (that app is tried again next
+    // week, and the release does not depend on it), and after this run lets go of its
+    // locks (the upgrade takes them itself). It checks the result and puts the previous
+    // release back when it fails, as Upgrade NekoServer on the dashboard does.
     // Only while the night lasts: the apps' updates can take hours, and an upgrade started
     // after them (a build, two setup runs, every app restarted twice) began in the morning
     // while people used the server. A release not started now waits for the next night.
@@ -5595,7 +5596,7 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // their own job: not on a night that upgrades NekoServer itself (that one restarts
     // every service already), unless that release's last try was refused.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release = (only.is_none() && result.is_ok() && night(&cfg))
+    let release = (only.is_none() && night(&cfg))
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten()
         .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
@@ -6946,6 +6947,9 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("let system = only.is_none()").unwrap()..];
         assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
+        // Nor NekoServer's own release.
+        let release = &source[source.find("let release = (only.is_none()").unwrap()..];
+        assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
         // Past the night they are not started, and that is said (system_update::start).
         assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
         assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
