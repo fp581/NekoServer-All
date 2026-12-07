@@ -12,9 +12,10 @@
 //! On a system that updates as a whole only (Arch, openSUSE Tumbleweed and Slowroll)
 //! security updates alone do not exist, and the monthly update runs only after a snapshot
 //! of the system disk that can be started from the boot menu (snapper with grub-btrfs and
-//! its grub-btrfsd service, limine-snapper-sync, or openSUSE's own): without one, the updates are left for a
-//! person. A restart follows only when an update needs one (a new kernel), within the
-//! night. Afterwards every app that ran before must run again; one that does not is said.
+//! its grub-btrfsd service, limine-snapper-sync, or openSUSE's own): without one, the
+//! updates are left for a person. A restart follows only when an update needs one (a new
+//! kernel), within the night. Afterwards every app that ran before must run again; one
+//! that does not is said.
 use crate::{
     backup,
     common::{self, Error, Result},
@@ -348,7 +349,7 @@ fn hour_left(cfg: &Value) -> bool {
     let end = cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6);
     time.split_once(':')
         .and_then(|(h, m)| Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
-        .is_some_and(|at| at + NIGHT_LEFT as i64 <= end * 3600)
+        .is_some_and(|at| at + NIGHT_LEFT <= end * 3600)
 }
 
 pub fn run(a: &Args) -> Result<()> {
@@ -783,8 +784,8 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over or a Family Nest job or setup is at work: left for a
-    /// person, and said (RESTART_LATER).
+    /// One is needed, but the night is over, or a Family Nest job or setup is at work: left
+    /// for a person, and said (RESTART_LATER).
     Later,
     Nothing,
 }
@@ -809,7 +810,7 @@ pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
 }
 
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore or setup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or setup or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
