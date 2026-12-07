@@ -938,8 +938,8 @@ pub fn restore(place: &Place) -> Result<()> {
         .map_err(|_| Error::new("A restore is already running"))?;
     let request = read(&place.client_file("restore-request.json"));
     let snapshot = request["snapshot"].as_str().unwrap_or("").to_string();
-    // "original" tells setup run again that its own restore into the folders' places did
-    // not finish, so it offers that restore again.
+    // "original" tells setup run again that the last restore is its own restore into the
+    // folders' places, so it waits for it or says how it ended.
     let mut state = json!({"state": "running", "snapshot": snapshot, "target": request["target"], "original": request["original"] == true, "started_at": super::now(), "message": "Restoring."});
     let result_path = place.client_file("restore.json");
     // Setup's restore into the folders' own places keeps, until it completes, the folders
