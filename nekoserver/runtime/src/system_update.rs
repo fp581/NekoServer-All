@@ -330,10 +330,14 @@ pub fn run(a: &Args) -> Result<()> {
         Err(e) => return backup::execute_with(Some(&data), "system_updates", &cfgpath, || Err(e)),
     };
     common::stage("");
-    // The night that started this may have ended while another job held the lock.
+    // The night that started this may have ended while another job held the lock: recorded
+    // too, so the Backups page never keeps showing the last result.
     if !crate::maintenance::night(&cfg) {
-        println!("System updates: the night ended while another job was at work, so they wait for the next night");
-        return Ok(());
+        return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+            Ok(backup::Outcome {
+                partial: Some(json!(["Not installed: the night ended while another job was at work, so they wait for the next night"])),
+            })
+        });
     }
     let restarting = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
@@ -941,6 +945,8 @@ mod tests {
             "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
         ));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
+        // A night that ended during the wait is recorded in the job's report too.
+        assert!(body[first..first + 120].contains("return backup::execute_with("));
         let install = body.find("installing the system updates").unwrap();
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
