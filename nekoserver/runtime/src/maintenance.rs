@@ -4749,6 +4749,31 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         return Ok(());
     }
     mounts(&cfgpath, &cfg, false)?;
+    // Read before the run writes its own report: how many nights running it failed.
+    let tried = retries_made(&common::json(
+        &data.join("reports/jobs/maintenance.json"),
+        common::REPORT_LIMIT,
+    ));
+    // A failed run comes back the next night (a few nights), not next month: a month
+    // without a verified snapshot and the updates is too long for a passing trouble.
+    let retried = |failure: Error| -> Error {
+        if tried < RETRY_NIGHTS {
+            Error::new(&format!(
+                "{failure}; {}",
+                retry_next_night(&cfg, &cfgpath, &data, tried)
+            ))
+        } else {
+            Error::new(&format!(
+                "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
+            ))
+        }
+    };
+    // A night that fails before its report opens is still reported and still gets its
+    // next night; otherwise the dashboard would keep saying "tries again on <the night
+    // that failed>", and the next try would be next month.
+    let reported = |why: Error| -> Result<()> {
+        backup::execute_with(Some(&data), "maintenance", &cfgpath, || Err(why)).map_err(retried)
+    };
     let lock = data.join("installer/recovery.lock");
     let _lock = if recover && hourly_retry() {
         // The hourly retry of an unfinished update: when another job holds the lock (the
@@ -4777,7 +4802,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     again_next_night(&cfg)
                 )))
             }
-            Err(e) => return Err(e),
+            Err(e) => return reported(e),
         }
     };
     let installed = committed();
@@ -4786,19 +4811,6 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
     let cut_in = journal["phase"].as_str().map(str::to_string);
     let ours = |kind: &str| journal["kind"].as_str().is_none_or(|k| k == kind);
-    // A night that fails here, before its report opens, is still reported and still gets
-    // its next night; otherwise the dashboard would keep saying "tries again on <the night
-    // that failed>", and the next try would be next month.
-    let reported = |why: Error| -> Result<()> {
-        let said = format!("{why}; {}", again_next_night(&cfg));
-        backup::execute_with(
-            Some(&data),
-            "maintenance",
-            &cfgpath,
-            || -> Result<backup::Outcome> { Err(Error::new(&said)) },
-        )
-        .map(|_| ())
-    };
     let unwell = match resume_unwell(&cfgpath, &cfg) {
         Ok(unwell) => unwell,
         Err(e) => return if recover { Err(e) } else { reported(e) },
@@ -4838,16 +4850,18 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         }
         return Ok(());
     }
+    // The wait for the lock may have used the night up: nothing broke, it runs the next
+    // night.
     if !night(&cfg) {
-        return reported(Error::new(
-            "Maintenance runs only within the configured night window",
-        ));
+        return backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
+            Ok(backup::Outcome {
+                partial: Some(json!([format!(
+                    "Not started: the monthly check runs only at night, and the night was over when it could start; {}",
+                    again_next_night(&cfg)
+                )])),
+            })
+        });
     }
-    // Read before the run writes its own report: how many nights running it failed.
-    let tried = retries_made(&common::json(
-        &data.join("reports/jobs/maintenance.json"),
-        common::REPORT_LIMIT,
-    ));
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
@@ -4910,17 +4924,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         Err(failed_run(failure, None, unwell).0)
     });
     match result {
-        // A failed run comes back the next night (a few nights), not next month: a month
-        // without a verified snapshot and the updates is too long for a passing trouble.
-        Err(failure) if !common::postponed(&failure) && tried < RETRY_NIGHTS => {
-            Err(Error::new(&format!(
-                "{failure}; {}",
-                retry_next_night(&cfg, &cfgpath, &data, tried)
-            )))
-        }
-        Err(failure) if !common::postponed(&failure) => Err(Error::new(&format!(
-            "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
-        ))),
+        Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         // The system's own updates, all within this Linux version (system_update.rs):
         // after the month's snapshot and restore test went well, while the night lasts,
         // as their own job; not while its apps wait to be opened again (its journal kept).
@@ -8945,12 +8949,23 @@ pub(crate) mod tests {
         let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
         let run = &run[..run.find("\n}\n").unwrap()];
         assert!(
-            run.contains("tried < RETRY_NIGHTS => {") && run.contains("again_next_night(&cfg)")
+            run.contains("if tried < RETRY_NIGHTS {") && run.contains("again_next_night(&cfg)")
         );
         assert!(
-            run.contains("!common::postponed(&failure)"),
+            run.contains("Err(failure) if !common::postponed(&failure) => Err(retried(failure)),"),
             "a postponed run already has its night"
         );
+        // A failure before the run's report opens (a wait for the lock that gave up) is
+        // reported and counted the same way.
+        assert!(run.contains("|| Err(why)).map_err(retried)"));
+        let wait = &run[run.find("match common::nightly_lock_wait(").unwrap()..];
+        assert!(wait[..wait.find("\n    };\n").unwrap()]
+            .ends_with("Err(e) => return reported(e),\n        }"));
+        // A night used up by that wait broke nothing: done in part, tried the next night.
+        assert!(!run.contains("only within the configured night"));
+        let late = &run[run.find("if !night(&cfg) {").unwrap()..];
+        assert!(late[..late.find("\n    }\n").unwrap()]
+            .contains("partial: Some(json!([format!(\n                    \"Not started: "));
     }
     /// Nextcloud answering but unable to write its test file is no migration: the health
     /// check gives up after a short grace, not after the hour a migration may take.
