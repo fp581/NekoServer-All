@@ -703,6 +703,12 @@ class UseAndReleaseTests(Marked):
             SETUP_AGAIN(job)
         self.assertEqual(called, [((self.config, self.settings[-1], self.root / f'state/setup-{ID}.log'), True)])
 
+    def test_a_drive_given_up_does_not_count_a_step_that_was_already_failing(self):
+        called = []
+        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append(named['strict'])):
+            SETUP_AGAIN(self.job('release', drive='d3'))
+        self.assertEqual(called, [False])
+
 
 class MirrorJournalTests(Marked):
     """Job D's resume and finish are mirror_add.py's: this file turns their answers

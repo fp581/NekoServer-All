@@ -1450,13 +1450,15 @@ def drop_fstab_line(mountpoint, fstab=None):
 def setup_again(job):
     """Setup without questions, so every service and backup knows the new place
     (migrate.setup_again: the way an upgrade and a drive move run it). It waits for the
-    backups' lock instead of refusing its steps (upgrade.launch_setup)."""
+    backups' lock instead of refusing its steps (upgrade.launch_setup). It counts a step
+    that was already failing, as refused_place reads them, except for a drive given up,
+    which reads none: an unrelated step failing then is not the release's doing."""
     import migrate
 
     log = job.state / f'setup-{job.id}.log'
     try:
         with system_umask_held():
-            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out, strict=True)
+            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out, strict=job.action != 'release')
     finally:
         old_setup_logs_gone(job.state)
 
