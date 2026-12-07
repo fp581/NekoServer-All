@@ -505,12 +505,15 @@ def refuse_files_of_others(definitions):
 
 
 def hdd_policy_off(context):
-    """No HDD power setting: the one setup made before (its own unit) is switched off."""
+    """No HDD power setting: the one setup made before (its own unit) is switched off and
+    deleted. A file left behind would name an older release and fail an upgrade's last check."""
     previous = safe_path(SYSTEMD_UNITS / HDD_UNIT)
     if previous.exists():
         if 'Description=NekoServer verified media HDD standby policy\n' not in previous.read_text():
             raise RuntimeError('Unmanaged HDD unit preserved')
         subprocess.run(['systemctl', 'disable', '--now', HDD_UNIT], check=True, capture_output=True, timeout=30)
+        previous.unlink()
+        subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     context.log(
         'No HDD command issued; earlier managed boot policy disabled. Restore previously changed hardware settings explicitly if needed.'
     )

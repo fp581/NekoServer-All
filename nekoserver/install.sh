@@ -106,11 +106,12 @@ pacman_lock_abandoned() {
 # Why a step before the wizard stopped setup (the apps' packages: a site that could not
 # be reached, say). host.py writes it to this file; on the way out it is shown in the
 # setup window as well, on a PC with a desktop, since the window itself opens only once
-# these steps are done.
+# these steps are done. Never for an upgrade or an add from the dashboard
+# (NEKOSERVER_KEEP_SYSTEM): nobody is at the PC, and that page says what happened.
 stop_note=''
 show_stop_note() {
   local code=$?
-  if ((code != 0)) && [[ -s "$stop_note" ]]; then
+  if ((code != 0)) && [[ -s "$stop_note" && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
     python3 "$ROOT/setup_gui.py" stopped "$stop_note" || true
   fi
   rm -f -- "$stop_note"
