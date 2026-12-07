@@ -1685,7 +1685,6 @@ def goes_straight_on(found, choice):
     on a server whose last run finished with steps waiting for the person (the Tailscale
     sign-in, say). A run that was cut off goes the usual way: the steps after the cut have
     no state yet, and a cut-off update or drive move has a way of its own."""
-    found = found or {}
     return choice == 'continue' and bool(found.get('waiting')) and not found.get('job')
 
 
@@ -1729,7 +1728,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         output('Run it with sudo:  sudo bash install.sh')
         return 2
     # Something of NekoServer on this PC already: said first, with the choices that apply.
-    found = what_is_here(root, config, default_state)
+    found = what_is_here(root, config, default_state) or {}  # not found out: as on a new PC
     choice = chosen_here(found, prompt, output)
     if choice in (None, 'restore'):
         return 0

@@ -207,6 +207,16 @@ class WizardFlowTests(unittest.TestCase):
         self.assertFalse(any('keep running as they are' in line for line in out))
         self.assertTrue(any('apps is not connected. Connect it' in line for line in out))
 
+    def test_saying_no_when_this_pc_could_not_be_looked_at_says_nothing_was_changed(self):
+        out = []
+        with (
+            mock.patch.object(wizard.neko_common, 'server_exists', return_value=True),
+            mock.patch.object(wizard, 'what_is_here', return_value=None),
+        ):
+            code = wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
+        self.assertEqual(code, 0)
+        self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
+
     def test_a_settings_file_named_with_config_is_read_for_the_welcome(self):
         # --config FILE hands setup a path: the welcome reads the settings in it, so a PC
         # with no NekoServer yet gets the first install's welcome, not a traceback.
