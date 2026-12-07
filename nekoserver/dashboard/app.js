@@ -5096,7 +5096,9 @@ function tokenHeader() {
 }
 async function postControl(op, body = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000); // longer than the server waits for the control service (15 s)
+  // Longer than the server waits for the control service (serve.rs CONTROL_WAIT, NEST_WAIT).
+  const wait = op.startsWith('nest-library') || op === 'nest-machine-sign-in' ? 200000 : 20000;
+  const timer = setTimeout(() => controller.abort(), wait);
   try {
     const response = await fetch('/api/control/' + op, {
       method: 'POST',
