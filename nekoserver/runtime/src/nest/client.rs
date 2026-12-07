@@ -1004,7 +1004,12 @@ pub fn restore(place: &Place) -> Result<()> {
                     .collect();
                 write(&unfinished, &json!({"filled": filled}))?;
             }
-            (PathBuf::from("/"), paths.join(", "))
+            let words = if paths.is_empty() {
+                "none of its folders".to_string()
+            } else {
+                paths.join(", ")
+            };
+            (PathBuf::from("/"), words)
         } else {
             let target = restore_target(request["target"].as_str().unwrap_or(""))?;
             room_for(&restic, &invite, &snapshot, &paths, &target)?;
@@ -1245,6 +1250,31 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert!(ended["message"].as_str().unwrap().contains("written again"));
         assert!(!place.client_file("restore-original.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_into_place_with_every_folder_left_out_restores_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-none-here");
+        let restic = root.join("no-restic");
+        let script = format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display());
+        std::fs::write(&restic, script).unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Never the whole backup into "/": only its folders were asked for.
+        let gone = "/home/an-old-user-not-here/Documents";
+        let request = json!({"snapshot": "ab12", "paths": [gone], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        assert!(!root.join("args").exists());
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "completed");
+        let message = ended["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("Restored into none of its folders."),
+            "{message}"
+        );
+        assert!(message.contains(gone), "{message}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
