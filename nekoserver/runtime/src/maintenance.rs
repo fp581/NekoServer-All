@@ -4431,20 +4431,37 @@ fn room(
     let one = common::same_filesystem(data, media);
     let mut checks = space_checks(one, (data, ssd), (media, hdd));
     // An update of an app kept on another drive copies its rollback copy there too
-    // (stage_on_drive), beside the folder there now.
+    // (stage_on_drive), beside the folder there now. That drive often holds media that
+    // fills it, so it needs only room for that copy, not the reserve.
     let own = if audit {
         None
     } else {
         common::installed_base(cfg, &names[0])?
     };
-    checks.extend(
-        own.as_deref()
-            .map(|base| (base, app_bytes, "drive the app is kept on")),
-    );
+    checks.extend(own.as_deref().map(|base| {
+        (
+            base,
+            app_bytes.saturating_add(1 << 30),
+            "drive the app is kept on",
+        )
+    }));
     for (root, needed, what) in checks {
         let (mut have, drive) = drive_space(root)?;
-        let reserve = reserve_for(setting, drive);
+        let own_drive = Some(root) == own.as_deref();
+        let reserve = if own_drive {
+            0
+        } else {
+            reserve_for(setting, drive)
+        };
         let wanted = needed.saturating_add(reserve);
+        if have < wanted && own_drive {
+            return Err(Error::new(&format!(
+                "Not enough space on the {what} ({}) for the copy of its settings that can undo the update: {} GB free, about {} GB needed. Free up space there",
+                root.display(),
+                have.div_ceil(1_000_000_000),
+                wanted.div_ceil(1_000_000_000)
+            )));
+        }
         let snapshots_here = root == media;
         if have < wanted && snapshots_here && audit {
             have = make_room(media, &mut retention, wanted)?;
@@ -9171,10 +9188,16 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let room = &source[source.find("fn room(").unwrap()..];
         assert!(room.contains("common::same_filesystem(data, media)"));
-        // An app kept on another drive: that drive too, for its rollback copy.
+        // An app kept on another drive: that drive too, for its rollback copy only, without
+        // the reserve and without removing snapshots that are not on it.
         let room = &room[..room.find("\n}\n").unwrap()];
         assert!(room.contains("common::installed_base(cfg, &names[0])?"));
-        assert!(room.contains(".map(|base| (base, app_bytes, \"drive the app is kept on\"))"));
+        assert!(room.contains("app_bytes.saturating_add(1 << 30),"));
+        assert!(room.contains("let reserve = if own_drive {\n            0\n"));
+        assert!(
+            room.find("if have < wanted && own_drive {").unwrap()
+                < room.find("make_update_room").unwrap()
+        );
     }
     /// The Music group installed on a drive of its own (d3), its
     /// music and downloads there, and the person's own folders (library/existing) of both
