@@ -1127,7 +1127,8 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
             )));
         }
     }
-    if let (Some(seerr), Some(key)) = (member["seerr"].as_u64(), apps.seerr_key()) {
+    let key = apps.seerr_key().filter(|_| apps.has("seerr"));
+    if let (Some(seerr), Some(key)) = (member["seerr"].as_u64(), key) {
         save_seerr_limits(apps, &key, seerr, &name, chosen)?;
     }
     match clean_stale(apps, member) {
@@ -1363,7 +1364,7 @@ fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> V
         }
     }
     if let Some(id) = member["seerr"].as_u64() {
-        match apps.seerr_key() {
+        match apps.seerr_key().filter(|_| !gone_from(cfg, "seerr")) {
             // Seerr is not set up here any more: its users went with it.
             None => member["seerr"] = Value::Null,
             Some(key) => match gone(apps.seerr(&key, "DELETE", &format!("/user/{id}"), None)) {
@@ -1738,6 +1739,30 @@ mod tests {
         assert_eq!(member["jellyfin"], Value::Null);
         assert_eq!(member["navidrome"], Value::Null);
         assert_eq!(member["marked"], json!([]));
+    }
+
+    #[test]
+    fn a_member_with_requests_is_removed_and_changed_once_seerr_is_not_set_up_any_more() {
+        // Seerr's settings stay on the SSD after it is taken out of the media apps.
+        let data = std::env::temp_dir().join(format!("neko-library-seerr-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("appdata/seerr")).unwrap();
+        std::fs::write(
+            data.join("appdata/seerr/settings.json"),
+            r#"{"main": {"apiKey": "k"}}"#,
+        )
+        .unwrap();
+        let apps = Apps { data, ..silent() };
+        let mut member = hiding();
+        member["jellyfin"] = Value::Null;
+        member["navidrome"] = Value::Null;
+        let mut chosen = Chosen::from_request(&asked(), &choices(), false).unwrap();
+        chosen.libraries.clear();
+        assert!(change_member(&apps, &chosen, &json!({}), &mut member).is_ok());
+        let cfg = json!({"media": {"services": ["sonarr"]}});
+        let left = remove_member(&apps, &json!({}), &cfg, &mut member);
+        let _ = std::fs::remove_dir_all(&apps.data);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(member["seerr"], Value::Null);
     }
 
     #[test]

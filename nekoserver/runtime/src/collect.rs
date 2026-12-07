@@ -3305,6 +3305,26 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
             &format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe."),
         );
     }
+    for machine in s["nest"]["machines"].as_array().into_iter().flatten() {
+        let (what, login) = (text(&machine["what"]), &machine["login"]);
+        let signed_out = (login["state"] == "NeedsLogin" && login["signed_in_before"] == true)
+            || signed_in_until_past(login);
+        let soon = login["days_left"]
+            .as_f64()
+            .is_some_and(|d| d <= EXPIRY_WARNING_DAYS);
+        if signed_out || soon {
+            out.add(
+                format!("nest:machine:{}", text(&machine["suffix"])),
+                if signed_out { "critical" } else { "warning" },
+                if signed_out {
+                    format!("{what}'s Tailscale machine is signed out")
+                } else {
+                    format!("{what}'s Tailscale sign-in runs out soon")
+                },
+                "Family members reach it through Tailscale, so their backups or streaming stop when its sign-in runs out. Sign it in again on the Family Nest page if it asks, then in the Tailscale admin console (Machines) choose Disable key expiry for it.",
+            );
+        }
+    }
 }
 /// The alerts the dashboard shows, in the order they are raised.
 #[derive(Default)]
@@ -4231,6 +4251,20 @@ pub fn run(a: &Args) -> Result<()> {
         if let Ok(place) = crate::nest::Place::from_settings(&settings) {
             if place.host_enabled() {
                 result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+                // The nest's and the library's own Tailscale machines: their sign-in runs
+                // out like the server's, and family members then reach neither.
+                result["nest"]["machines"] =
+                    json!([crate::nest::machine::NEST, crate::nest::machine::LIBRARY]
+                        .iter()
+                        .filter_map(|m| {
+                            let said = m.tailscale(&["status", "--json"], 10)?;
+                            let login = login_state(
+                                &serde_json::from_str(&said).unwrap_or(Value::Null),
+                                now,
+                            );
+                            Some(json!({"suffix": m.suffix, "what": m.what, "login": login}))
+                        })
+                        .collect::<Vec<_>>());
             }
             if place.client_enabled() {
                 // This home's backups to each nest, so Needs attention and the phone say when
@@ -8534,6 +8568,32 @@ mod split_tests {
             crate::notify::label_of("nest:late:ab12").unwrap(),
             "Family Nest: a family member's backups have stopped"
         );
+    }
+
+    #[test]
+    fn the_nest_s_own_tailscale_machines_are_said_when_their_sign_in_runs_out() {
+        let machine = |suffix: &str, what: &str, status: Value| json!({"suffix": suffix, "what": what, "login": login_state(&status, 0.0)});
+        let gone = json!({"BackendState": "NeedsLogin", "Self": {"DNSName": "home-nest.ts.net."}});
+        let soon =
+            json!({"BackendState": "Running", "Self": {"KeyExpiry": "1970-01-05T00:00:00Z"}});
+        let never = json!({"BackendState": "NeedsLogin", "Self": {}});
+        let s = json!({"nest": {"machines": [machine("nest", "The nest", gone),
+            machine("library", "The library", soon), machine("nest", "The nest", never)]}});
+        let mut out = Alerts::default();
+        nest_alerts(&mut out, &s);
+        let said: Vec<_> = out
+            .0
+            .iter()
+            .map(|a| (text(&a["level"]), text(&a["title"])))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("critical", "The nest's Tailscale machine is signed out"),
+                ("warning", "The library's Tailscale sign-in runs out soon")
+            ]
+        );
+        assert!(crate::notify::label_of("nest:machine:library").is_some());
     }
 
     #[test]

@@ -141,6 +141,27 @@ class RestorePointTests(unittest.TestCase):
             waited.assert_called_once()
             self.assertTrue(any('restored.' in line for line in said))
 
+    def test_a_restore_that_did_not_finish_stops_setup_and_is_offered_again(self):
+        """Setup's restore into the folders' own places failed while nobody waited (a power
+        cut): setup run again stops before the apps start, and asks about the restore again."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            failed = {'state': 'failed', 'original': True, 'message': 'connection lost'}
+            (folder / 'client' / 'restore.json').write_text(json.dumps(failed))
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': True}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest.guided_setup, 'save_settings'),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                family_nest.wait_for_running_restore(ctx)
+        self.assertIs(ctx.config['family_nest']['restore_offered'], False)
+        self.assertIn('the restore did not finish (connection lost). Setup stops here', said[-1])
+
     def test_setup_waits_for_the_restore_and_says_how_it_goes(self):
         import json
 

@@ -511,6 +511,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         "check.json",
         "snapshots.json",
         "restore.json",
+        "kit.json",
     ] {
         let _ = std::fs::remove_file(place.client_file(old));
     }
@@ -941,6 +942,23 @@ mod tests {
         assert!(refused(json!({"slot": "nest-aa", "change": "shrink"})).contains("not supported"));
         // Nothing was asked of the slot job.
         assert!(!p.host_file("slot-request.json").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_pairing_asks_for_the_recovery_kit_again() {
+        // The kit saved earlier holds the old invite, which no longer reaches the backups.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-pair-kit-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        write(
+            &p.client_file("kit.json"),
+            &json!({"saved_at": "2026-12-01"}),
+        )
+        .unwrap();
+        paired_with(&p, &crate::nest::invite::tests::sample().to_text()).unwrap();
+        assert!(!p.client_file("kit.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

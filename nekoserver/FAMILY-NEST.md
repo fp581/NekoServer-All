@@ -152,7 +152,10 @@ reach those and nothing else of your server: no SSH, no dashboard, no other app.
 On the Family Nest page, under **Share your library**:
 
 1. **Sign the library in to Tailscale**, once (as the nest's machine): open the link, sign
-   in with your server's Tailscale account and press Connect.
+   in with your server's Tailscale account and press Connect. Then, in Tailscale's
+   **Machines** page, open the library machine's (and the nest machine's) **⋯** menu and
+   choose **Disable key expiry**: otherwise its sign-in runs out after 180 days and the
+   family's streaming and backups stop. The dashboard warns two weeks before.
 2. **Add a family member**: their name (their login is made from it), their Tailscale
    login (email), the libraries to share, which films and shows they see, how many of
    their devices may be signed in at once (Jellyfin counts devices signed in, not films
@@ -329,7 +332,10 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    the apps start with their files in place. Ctrl+C stops setup there and lets the restore
    go on in the background: the dashboard's Family Nest page says when it has finished,
    and running `sudo bash install.sh` again then starts the apps (run before that, it
-   waits for the restore first).
+   waits for the restore first). A restore that stops before it has finished (the
+   connection lost, a power cut, a drive not plugged in) stops setup before the apps
+   start; run `sudo bash install.sh` again and it asks again, to restore into the same
+   places. What was restored so far is kept.
 6. Backups go on to the same slot, with the same folders.
 
 Missed the question? The dashboard does the same: paste the kit under **Invite or

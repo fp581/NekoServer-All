@@ -643,11 +643,10 @@ class CheckStopsTheTimersTests(unittest.TestCase):
         ran, said = [], []
 
         def run(argv, **_):
-            ran.append(argv[:2] if argv[:2] == ['systemctl', 'list-units'] else argv)
-            listed = argv[:2] == ['systemctl', 'list-units']
-            return mock.Mock(
-                returncode=0, stdout='nekoserver-app-backup.timer loaded active waiting x\n' if listed else ''
-            )
+            ran.append(argv[:2] if argv[:2] == ['systemctl', 'list-unit-files'] else argv)
+            listed = argv[:2] == ['systemctl', 'list-unit-files']
+            # Switched on, whether an earlier check left it stopped or not.
+            return mock.Mock(returncode=0, stdout='nekoserver-app-backup.timer enabled enabled\n' if listed else '')
 
         rows = [('the media drive', '/mnt/nekoserver-media', {'uuid': 'abcd-1234-ef', 'fstype': 'ext4'})]
         with (

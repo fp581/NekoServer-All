@@ -158,7 +158,7 @@ impl Machine {
 
     /// `tailscale <words>` in the machine's container: what it said, or None when it
     /// failed (no container, or Tailscale refused).
-    fn tailscale(&self, words: &[&str], seconds: u64) -> Option<String> {
+    pub fn tailscale(&self, words: &[&str], seconds: u64) -> Option<String> {
         let mut command = vec!["docker", "exec", self.container, "tailscale"];
         command.extend_from_slice(words);
         match common::probe(&command, seconds) {

@@ -149,7 +149,7 @@ class Md(unittest.TestCase):
         self.assertTrue(array['degraded'])
         self.assertEqual(array['like'], '/dev/sdb1')
         # A partition member: the same partition, where it is, and the table's room.
-        self.assertEqual(array['min_bytes'], (2048 + 8 * GIB // 512 + 4096) * 512 + (1 << 20))
+        self.assertEqual(array['min_bytes'], (2048 + 8 * GIB // 512 + 4096 + 33) * 512)
         whole = mirror_add.md_array(md_sys(self.root / 'w', partition=False), 'md0')
         self.assertEqual(whole['like'], '/dev/sdb')
         self.assertEqual(whole['min_bytes'], 264192 * 512 + 8 * GIB, "the array's used size, not the old disk's")

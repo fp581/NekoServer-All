@@ -3976,7 +3976,10 @@ function machineCard(m, w) {
   card.append(cardHeading(w.title, badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
   if (on) {
     card.append(
-      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : '')))
+      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : ''))),
+      hint(
+        'In the Tailscale admin console (Machines), open its menu and choose Disable key expiry, so it stays signed in.'
+      )
     );
     return card;
   }
