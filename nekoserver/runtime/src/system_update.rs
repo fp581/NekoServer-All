@@ -301,7 +301,7 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
-// The time limits of the job's parts. Together they stay well within the 7 hours its
+// The time limits of the job's parts. Together they stay within the 7 hours its
 // service may run (modules/maintenance.py), so systemd never stops a package tool
 // part-way through an install, which would leave half-installed packages behind.
 /// The longest wait for another job's lock: long enough for the night's backups that
