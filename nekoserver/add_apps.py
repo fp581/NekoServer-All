@@ -114,10 +114,10 @@ def choice_of(extra, now, config):
     part switched on already (`now`), the default is its saved tick, so a Try again never
     switches on what the person turned off."""
     which = CHOICES.get(extra['id'])
-    on = now[extra['id']] is True
+    on = now[extra['id']]
     if which == 'downloads':
         finding = explanations.FINDING_SWITCH[extra['key']]
-        default = now[finding['id']] is True if on else finding['on_default']
+        default = now[finding['id']] if on else finding['on_default']
         return {'label': finding['title'], 'hint': finding['explanation'], 'default': default}
     if which == 'big_picture':
         import questions

@@ -8935,7 +8935,7 @@ async function mediaOpen() {
   MEDIA.asked = true;
   const answer = await mediaState();
   const change = object(object(answer.result).asked).change;
-  if (!answer.ok || answer.working || !change || change === 'look') {
+  if (!answer.ok || !change || change === 'look') {
     mediaLook();
   }
 }
