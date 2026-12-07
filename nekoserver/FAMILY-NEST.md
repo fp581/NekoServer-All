@@ -336,7 +336,8 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    waits for the restore first). A restore that stops before it has finished (the
    connection lost, a power cut, a drive not plugged in) stops setup before the apps
    start; run `sudo bash install.sh` again and it asks again, to restore into the same
-   places. What was restored so far is kept, and a file it cut off part-way is written again.
+   places. What was restored so far is kept. In a folder that was missing or empty before the
+   first try, a file it cut off part-way is written again; a folder that held files keeps them.
 6. Backups go on to the same slot, with the same folders.
 
 Missed the question? The dashboard does the same: paste the kit under **Invite or

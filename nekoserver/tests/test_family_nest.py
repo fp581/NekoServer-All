@@ -101,6 +101,7 @@ class RestorePointTests(unittest.TestCase):
             folder = Path(folder)
             (folder / 'client').mkdir()
             (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'running', 'original': True}))
+            (folder / 'client' / 'restore-original.json').write_text('{}')
             (folder / 'private').mkdir()
             (folder / 'private' / 'client.json').write_text('{}')
             said = []
@@ -151,6 +152,7 @@ class RestorePointTests(unittest.TestCase):
             (folder / 'client').mkdir()
             failed = {'state': 'failed', 'original': True, 'message': 'connection lost'}
             (folder / 'client' / 'restore.json').write_text(json.dumps(failed))
+            (folder / 'client' / 'restore-original.json').write_text('{}')
             said = []
             ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': True}})
             with (
@@ -169,6 +171,7 @@ class RestorePointTests(unittest.TestCase):
             folder = Path(folder)
             (folder / 'client').mkdir()
             (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'failed'}))
+            (folder / 'client' / 'restore-original.json').write_text('{}')
             said = []
             ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': False}})
             with (
@@ -217,6 +220,7 @@ class RestorePointTests(unittest.TestCase):
             (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'ok'}))
             listed = {'snapshots': [{'id': 'ab12', 'paths': ['/srv/photos']}]}
             (folder / 'client' / 'snapshots.json').write_text(json.dumps(listed))
+            (folder / 'client' / 'restore-original.json').write_text('{}')
             said = []
             ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': False}})
             with (
@@ -230,6 +234,73 @@ class RestorePointTests(unittest.TestCase):
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
             started.assert_not_called()
+        self.assertIn('Setup stops here', said[-1])
+
+    def test_a_nest_still_away_after_its_first_try_lets_setup_go_on(self):
+        """The nest did not answer at the first run, so no restore started: the apps run on
+        the folders by now, and a nest still away does not stop setup."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'failed'}))
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'job'),
+                mock.patch.object(family_nest, 'invite_from_kit') as kit,
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
+                mock.patch.object(family_nest.guided_setup, 'save_settings'),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            kit.assert_not_called()
+        self.assertIn('offers the restore into the folders\' own places again', said[-1])
+
+    def test_a_dashboard_restore_does_not_hide_setups_unfinished_one(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'restore-original.json').write_text('{}')
+            (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'completed'}))
+            ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': True}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest.guided_setup, 'save_settings'),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                family_nest.wait_for_running_restore(ctx)
+        self.assertIs(ctx.config['family_nest']['restore_offered'], False)
+
+    def test_setup_does_not_restore_while_the_dashboards_restore_runs(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'ok'}))
+            listed = {'snapshots': [{'id': 'ab12', 'paths': ['/srv/photos']}]}
+            (folder / 'client' / 'snapshots.json').write_text(json.dumps(listed))
+            (folder / 'client' / 'restore-original.json').write_text('{}')
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'job'),
+                mock.patch.object(family_nest, 'restore_running', return_value=True),
+                mock.patch.object(family_nest, 'start_restore') as started,
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
+                mock.patch.object(family_nest.questions, 'ask', return_value='1'),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            started.assert_not_called()
+        self.assertIs(ctx.config['family_nest']['restore_offered'], False)
         self.assertIn('Setup stops here', said[-1])
 
     def test_a_dashboard_restore_into_a_new_folder_does_not_hold_setup(self):

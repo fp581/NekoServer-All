@@ -1325,6 +1325,11 @@ def add_drive(job, name, uuid, fstype):
     """The commit point of "use": the settings name the drive; setup run again mounts it."""
     add_settings(job, name, uuid, fstype)
     job.progress('mount')
+    drive_setup(job, name)
+
+
+def drive_setup(job, name):
+    """Setup run again for the drive `name` added, live or at the start after a power cut."""
     try:
         setup_again(job)
     except RuntimeError as error:
@@ -1396,9 +1401,15 @@ def release(job):
     done = f'{place_words(name)} is no longer used. ' + (
         'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
     )
-    # The dashboard, the backups and the checks each keep their own copy of the drives, and
-    # setup writes them (as it does when a drive is added). Without it they keep the drive
-    # until setup next runs, and the Drives page goes on showing a drive given up as in use.
+    told_every_service(job, done)
+    return done
+
+
+def told_every_service(job, done):
+    """Setup run again for a drive given up, live or at the start after a power cut. The
+    dashboard, the backups and the checks each keep their own copy of the drives, and setup
+    writes them (as it does when a drive is added). Without it they keep the drive until
+    setup next runs, and the Drives page goes on showing a drive given up as in use."""
     try:
         setup_again(job)
     except RuntimeError as problem:
@@ -1407,7 +1418,6 @@ def release(job):
             'page may still show the drive as in use.',
             'Run  sudo bash install.sh  on the server.',
         ) from problem
-    return done
 
 
 def extra_mount_root():  # read when used: tests point it elsewhere
@@ -2873,10 +2883,12 @@ def finish_held(job, saved):
     try:
         if job.action == 'mirror_add':
             return finish_mirror(job, saved)
+        name = (saved.get('undo') or {}).get('drive')
         if job.action == 'release':
-            drive_let_go(extra_mount_root() / saved['undo']['drive'])
-        if job.action in ('use', 'release'):
-            setup_again(job)
+            drive_let_go(extra_mount_root() / name)
+            told_every_service(job, f'{place_words(name)} is no longer used.')
+        elif job.action == 'use':
+            drive_setup(job, name)
         else:
             finish_cut_move(job, saved)
     except Stop as stop:
@@ -2889,9 +2901,8 @@ def finish_held(job, saved):
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
-    drive = (saved.get('undo') or {}).get('drive') if job.action == 'use' else None
-    if drive and not os.path.ismount(extra_mount_root() / drive):
-        words = f'{words} {NOT_CONNECTED.format(drive=place_words(drive))}'
+    if job.action == 'use' and name and not os.path.ismount(extra_mount_root() / name):
+        words = f'{words} {NOT_CONNECTED.format(drive=place_words(name))}'
     looked_again(job)
     job.result('resumed', words, power_cut=power_cut)
     job.done()

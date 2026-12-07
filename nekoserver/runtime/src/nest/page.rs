@@ -504,8 +504,8 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     let invite = Invite::from_text(text)?;
     let same_slot = client::paired(place).is_some_and(|now| now.same_slot(&invite));
     // A backup at work would write the old nest's results over the new pairing's clean
-    // state; one waiting to try again goes to the new nest instead, or ends there for a
-    // nest after the first (client.rs try_again).
+    // state; one waiting to try again goes to the new nest instead, or ends when its nest
+    // was forgotten during the wait (client.rs try_again).
     let lock = place.client_file("backup.lock");
     if lock.exists()
         && common::lock(&lock).is_err()

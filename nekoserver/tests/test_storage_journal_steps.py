@@ -552,6 +552,27 @@ class FinishedAtTheStartTests(Marked):
         self.assertIn('Give it up', last_result(self.root)['advice'])
         self.assertIsNotNone(saved_journal(self.root))
 
+    def test_a_finish_whose_setup_fails_on_a_step_without_the_drive_ends_the_job(self):
+        """As the live job: a drive added (and mounted) or given up is done, and a setup step
+        that does not use it failing is a problem to fix, not a stuck job."""
+        log = self.root / 'state' / f'setup-{ID}.log'
+
+        def setup(job):
+            log.write_text('PASS storage\nPASS capacity\nFAILED tailscale\nFinished: 30 of 32 steps done\n')
+            raise RuntimeError('the Tailscale sign-in has expired')
+
+        for action, change in (('use', {'uuid': 'u'}), ('release', None)):
+            self.committed(action, phase='mount', drive='d4', change=[['storage', 'd4', change]])
+            with (
+                mock.patch.object(storage_jobs, 'setup_again', setup),
+                mock.patch.object(storage_jobs, 'drop_fstab_line'),
+                mock.patch.object(storage_jobs.os.path, 'ismount', return_value=True),
+            ):
+                self.assertEqual(self.finish(), 1)
+            self.assertEqual(last_result(self.root)['state'], 'problem', action)
+            self.assertIn('the Tailscale sign-in has expired', last_result(self.root)['message'])
+            self.assertIsNone(saved_journal(self.root))
+
 
 class OldCopiesTests(Marked):
     def test_only_real_folders_with_an_old_copys_name_are_offered_or_deleted(self):
