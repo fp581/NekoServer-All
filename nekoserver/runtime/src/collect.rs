@@ -2086,17 +2086,10 @@ fn service_failure(unit: &str, show: &str) -> Option<String> {
         }
     ))
 }
-/// The stage of the monthly run that starts the updated apps (maintenance.rs). A failure
-/// there is rolled back: the apps get their previous version and data again, and are
-/// checked to answer. When putting them back failed too, the reason goes on with "; then: ".
-const UPDATED_APPS_STAGE: &str = "starting the updated apps";
+/// A failed app update that was undone: the run says so itself ("rolled_back": true in
+/// its report).
 fn rolled_back(saved: &Value) -> bool {
-    // The monthly run says so itself ("rolled_back": true in its report); an older report
-    // without that flag is read by its stage and reason.
-    saved["status"] == "fail"
-        && (saved["rolled_back"] == true
-            || (saved["stage"] == UPDATED_APPS_STAGE
-                && !text(&saved["reason"]).contains("; then: ")))
+    saved["status"] == "fail" && saved["rolled_back"] == true
 }
 /// An update the monthly run or the weekly app updates (and Update now) put back as it was.
 fn undone(key: &str, saved: &Value) -> bool {
@@ -7494,7 +7487,7 @@ mod user_panel_tests {
     /// failed too stays a failure.
     #[test]
     fn a_rolled_back_update_says_the_apps_are_back_and_working() {
-        let saved = json!({"status": "fail", "stage": "starting the updated apps",
+        let saved = json!({"status": "fail", "stage": "starting the updated apps", "rolled_back": true,
             "reason": "jellyfin was not ready after 5 minutes (Container not healthy). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"});
         assert!(rolled_back(&saved));
         // The monthly run's own flag decides at any stage.
@@ -7514,17 +7507,10 @@ mod user_panel_tests {
         assert!(undone_reason("maintenance", &soon).contains(
             "work as before. The monthly update tries again on 2026-11-03 02:30:00 Europe/Lisbon. Why:"
         ));
-        let mut worse = saved.clone();
-        worse["reason"] = json!("jellyfin was not ready; then: Rollback state incomplete");
-        assert!(!rolled_back(&worse));
-        let mut earlier = saved.clone();
-        earlier["stage"] = json!("writing the snapshot");
-        assert!(
-            !rolled_back(&earlier),
-            "no update was installed: the backup failed"
-        );
+        // Without the flag nothing was undone, whatever the stage: the monthly check
+        // starts its apps again at that stage and installs nothing.
         assert!(!rolled_back(
-            &json!({"status": "pass", "stage": UPDATED_APPS_STAGE})
+            &json!({"status": "fail", "stage": "starting the updated apps"})
         ));
         // Its alert is a warning that says so, not an urgent failure.
         let shown = alerts(

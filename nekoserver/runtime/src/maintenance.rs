@@ -4323,7 +4323,11 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     mounts(cfgpath, cfg, false)?;
     set_phase("updating")?;
     put_new_files(data, immich_files.as_deref(), nextcloud_step)?;
-    common::stage("starting the updated apps");
+    common::stage(if audit {
+        "starting the apps again"
+    } else {
+        "starting the updated apps"
+    });
     // Originals have remained stopped since the consistent backup; no writes are lost.
     let wait = cfg["maintenance"]["health_wait_seconds"]
         .as_u64()
@@ -4800,13 +4804,20 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // Only the report of the run the journal belongs to: an app update put right must
         // never rewrite the monthly check's own failure, nor the other way round.
         let cut_off = ours("audit")
-            && finish_report(&report, installed, cut_in.as_deref(), unwell.as_deref())?;
+            && finish_report(
+                &report,
+                installed,
+                cut_in.as_deref(),
+                unwell.as_deref(),
+                false,
+            )?;
         if ours("update") {
             finish_report(
                 &data.join("reports/jobs/updates.json"),
                 installed,
                 cut_in.as_deref(),
                 unwell.as_deref(),
+                true,
             )?;
         }
         if cut_off {
@@ -4831,7 +4842,6 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         &data.join("reports/jobs/maintenance.json"),
         common::REPORT_LIMIT,
     ));
-    let undone = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
@@ -4849,7 +4859,6 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         println!("Monthly update: {failure}");
         let installed = committed();
         let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
-        let phase = journal["phase"].as_str().map(str::to_string);
         let unwell = match resume_unwell(&cfgpath, &cfg) {
             Ok(unwell) => unwell,
             // The check passed and stands: the resume service opens the apps once this
@@ -4891,15 +4900,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
             });
         }
-        let (failure, was_undone) = failed_run(failure, phase.as_deref(), unwell);
-        undone.set(was_undone);
-        Err(failure)
+        // The monthly check installs nothing, so a failure never undid an update.
+        Err(failed_run(failure, None, unwell).0)
     });
-    if result.is_err() && undone.get() {
-        // For the dashboard: the update was undone and the apps run as before.
-        let _ =
-            backup::note_failed_report(&cfgpath, &data, "maintenance", "rolled_back", json!(true));
-    }
     match result {
         // A failed run comes back the next night (a few nights), not next month: a month
         // without a verified snapshot and the updates is too long for a passing trouble.
@@ -5797,13 +5800,15 @@ fn install_due(
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
 /// installed (it stands), else a failure saying when it was cut off.
-/// `unwell`: what an app that did not come back healthy said. Whether it closed the run
-/// as a failure.
+/// `unwell`: what an app that did not come back healthy said. `undoes`: whether the run
+/// could undo an update (an app's update can; the monthly check installs nothing).
+/// Whether it closed the run as a failure.
 fn finish_report(
     report: &Path,
     installed: bool,
     cut_in: Option<&str>,
     unwell: Option<&str>,
+    undoes: bool,
 ) -> Result<bool> {
     if !report.exists() {
         return Ok(false);
@@ -5813,7 +5818,8 @@ fn finish_report(
     // kept) and is done now, with every app well: the report says the update was undone
     // after all.
     let reason = value["reason"].as_str().unwrap_or("").to_string();
-    if value["status"] == "fail"
+    if undoes
+        && value["status"] == "fail"
         && value["rolled_back"] != true
         && reason.contains("; then: ")
         && cut_in.is_some()
@@ -5841,7 +5847,7 @@ fn finish_report(
             unwell.map(str::to_string),
         );
         value["reason"] = json!(reason.to_string());
-        if undone {
+        if undone && undoes {
             value["rolled_back"] = json!(true);
         }
     }
@@ -6929,9 +6935,11 @@ pub(crate) mod tests {
         let run = &run[..run.find("\n}\n").unwrap()];
         assert!(run.contains("journal[\"kind\"].as_str().is_none_or(|k| k == kind)"));
         assert!(
-            run.contains("let cut_off = ours(\"audit\")\n            && finish_report(&report,")
+            run.contains("let cut_off = ours(\"audit\")\n            && finish_report(\n                &report,")
         );
         assert!(run.contains("if ours(\"update\") {\n            finish_report("));
+        // The monthly check never says it undid an update.
+        assert!(!run.contains("\"rolled_back\", json!(true)"));
     }
     #[test]
     fn an_immich_release_not_looked_up_keeps_the_version_waiting() {
@@ -9794,9 +9802,7 @@ pub(crate) mod tests {
             assert!(!rolled_back(before), "{before:?}");
         }
         let source = include_str!("maintenance.rs");
-        assert!(
-            source.contains("note_failed_report(&cfgpath, &data, \"maintenance\", \"rolled_back\"")
-        );
+        assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
     }
     /// The monthly check fails while its apps are started again, and one of them does
     /// not come back healthy: the report must not say "rolled_back" (the page would read
@@ -9821,21 +9827,27 @@ pub(crate) mod tests {
         for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
             // Closed as a failure once; a report no longer running is left as it is.
-            assert!(finish_report(&report, false, Some("updating"), unwell).unwrap());
-            assert!(!finish_report(&report, false, Some("updating"), unwell).unwrap());
+            assert!(finish_report(&report, false, Some("updating"), unwell, true).unwrap());
+            assert!(!finish_report(&report, false, Some("updating"), unwell, true).unwrap());
             // A way back that failed in the run and was finished at a later try.
             let broken = r#"{"status":"fail","reason":"immich: refused; then: not ready"}"#;
             fs::write(&report, broken).unwrap();
             // Without a journal nothing was put back now (an app left unwell in the run).
-            finish_report(&report, false, None, unwell).unwrap();
+            finish_report(&report, false, None, unwell, true).unwrap();
             assert!(load(&report).unwrap()["rolled_back"].is_null());
-            finish_report(&report, false, Some("restoring"), unwell).unwrap();
+            // Nor for the monthly check, which installs nothing.
+            finish_report(&report, false, Some("restoring"), unwell, false).unwrap();
+            assert!(load(&report).unwrap()["rolled_back"].is_null());
+            finish_report(&report, false, Some("restoring"), unwell, true).unwrap();
             assert_eq!(
                 load(&report).unwrap()["rolled_back"] == true,
                 unwell.is_none()
             );
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
-            finish_report(&report, false, Some("updating"), unwell).unwrap();
+            finish_report(&report, false, Some("updating"), unwell, false).unwrap();
+            assert!(load(&report).unwrap()["rolled_back"].is_null());
+            fs::write(&report, r#"{"status":"running"}"#).unwrap();
+            finish_report(&report, false, Some("updating"), unwell, true).unwrap();
             let saved = load(&report).unwrap();
             assert_eq!(saved["rolled_back"] == true, undone, "{unwell:?}");
             assert_eq!(
