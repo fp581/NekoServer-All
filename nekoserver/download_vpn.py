@@ -347,8 +347,7 @@ def deployed(data):
     # The SSD's path comes from the settings file: the file is read only once it is
     # proved to lie on the SSD with every link followed.
     try:
-        with open(path, encoding='utf-8') as manifest:
-            return path.startswith(root + os.sep) and BEHIND_VPN in manifest.read()
+        return path.startswith(root + os.sep) and BEHIND_VPN in Path(path).read_text(encoding='utf-8')
     except OSError:
         return False
 
