@@ -176,9 +176,14 @@ def ask_tmdb_key(ask=None):
     if ask is False or (ask is None and not sys.stdin.isatty()):
         return None
     try:
-        return (questions.ask(TMDB_QUESTION, ask or getpass.getpass) or '').strip() or None
+        key = (questions.ask(TMDB_QUESTION, ask or getpass.getpass) or '').strip() or None
     except EOFError:
         return None
+    # Typed unseen, a wrong paste is caught here: refused, the dashboard keeps asking.
+    if key and tmdb_check(key) == REFUSED:
+        print(NOT_ACCEPTED)
+        return None
+    return key
 
 
 # ---- The libraries its search results go into ----------------------------------------------
