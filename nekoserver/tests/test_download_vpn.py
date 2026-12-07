@@ -647,6 +647,11 @@ class ApplyTests(unittest.TestCase):
         files = download_vpn.folder(self.folder)
         download_vpn.choose(self.folder, True)
         newer = files / download_vpn.KINDS['openvpn']
+        # The OpenVPN login kept from before: given again without it, the file uses it.
+        login = [files / download_vpn.FACTS[key] for key in ('user', 'password')]
+        for path in login:
+            path.write_text('kept\n')
+            os.utime(path, (1, 1))
         asked = []
 
         def redeploy(step, app, vpn):
@@ -663,6 +668,7 @@ class ApplyTests(unittest.TestCase):
             download_vpn.apply(self.config, lambda line: None)
         self.assertEqual(asked, ['wireguard', 'openvpn'])
         self.assertTrue(newer.exists())
+        self.assertTrue(all(path.exists() for path in login))
         self.assertFalse((files / download_vpn.KINDS['wireguard']).exists())
 
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
