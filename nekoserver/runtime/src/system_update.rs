@@ -301,18 +301,22 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
-// The time limits of the job's parts. Together they stay well within the 6 hours its
+// The time limits of the job's parts. Together they stay within the 7 hours its
 // service may run (modules/maintenance.py), so systemd never stops a package tool
 // part-way through an install, which would leave half-installed packages behind.
-/// The longest wait for another job's lock; after it the updates wait for the next night.
-const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The longest wait for another job's lock: long enough for the night's backups that
+/// queued behind the monthly check (and are let in first) to finish.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
 /// The longest wait for another refresh of the package lists to finish.
 pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// The longest wait for another apt or dpkg install to finish (Debian only, so it shares
+/// the snapshot's place in the time budget: snapshots are for rolling Linux only).
+const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Seconds the package lists may take to refresh.
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
-/// The longest wait for a Family Nest backup to finish before the restart.
+/// The longest wait for a Family Nest backup or restore to finish before the restart.
 const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
@@ -331,11 +335,20 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
+    // Only a monthly check that went well starts the monthly kind.
+    let next = match kind {
+        Kind::Security => "the next night",
+        Kind::All => "next month's check",
+    };
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         Ok(lock) => lock,
         // Recorded, so the Backups page never keeps showing the last result for a night
         // whose updates were not installed.
-        Err(e) => return backup::execute_with(Some(&data), "system_updates", &cfgpath, || Err(e)),
+        Err(e) => {
+            return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+                Err(Error::new(&format!("{e}. The updates wait for {next}")))
+            })
+        }
     };
     common::stage("");
     // The night that started this may have ended while another job held the lock: recorded
@@ -343,7 +356,7 @@ pub fn run(a: &Args) -> Result<()> {
     if !crate::maintenance::night(&cfg) {
         return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
             Ok(backup::Outcome {
-                partial: Some(json!(["Not installed: the night ended while another job was at work, so they wait for the next night"])),
+                partial: Some(json!([format!("Not installed: the night ended while another job was at work, so they wait for {next}")])),
             })
         });
     }
@@ -370,7 +383,7 @@ pub fn run(a: &Args) -> Result<()> {
             && matches!(plan(family, rolling, kind, &[], snapshot_ok), Plan::Skip(_));
         let mut not_fetched = None;
         if !refresh.is_empty() && !skips {
-            wait_for_lists(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
+            wait_for_lock(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
             if code != 0 {
@@ -382,8 +395,14 @@ pub fn run(a: &Args) -> Result<()> {
             not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
         }
         // An install that was cut off left packages half set up, and apt refuses to run
-        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up.
-        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
+        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up. An install
+        // still at work leaves the same files, so it is waited for first.
+        if family == "debian" {
+            wait_for_lock(Path::new(DPKG_LOCK), DPKG_WAIT);
+        }
+        if family == "debian"
+            && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
+        {
             common::stage("setting up the packages an install that was cut off left");
             let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
             if code != 0 {
@@ -466,18 +485,21 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
-        // A Family Nest backup takes none of the jobs' locks and can run for hours: the
-        // restart waits a while for it, and is left for later rather than cut it off.
+        // A Family Nest backup or restore takes none of the jobs' locks and can run for
+        // hours: the restart waits a while for it, and is left for later rather than cut it off.
+        let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
         let waited = std::time::Instant::now();
-        while restart && nest_backup_at_work() && waited.elapsed() < NEST_WAIT {
-            common::stage("waiting for a Family Nest backup to finish before the restart");
+        while restart && nest_at_work(&nest) && waited.elapsed() < NEST_WAIT {
+            common::stage(
+                "waiting for a Family Nest backup or restore to finish before the restart",
+            );
             std::thread::sleep(std::time::Duration::from_secs(60));
         }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !nest_backup_at_work(),
+            crate::maintenance::night(&cfg) && !nest_at_work(&nest),
         );
         let scheduled = match after {
             After::Restart => {
@@ -570,25 +592,29 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
 
 /// apt's lock on its package lists, held while it refreshes them.
 pub(crate) const APT_LISTS_LOCK: &str = "/var/lib/apt/lists/lock";
+/// dpkg's lock, held by apt or dpkg while it installs.
+const DPKG_LOCK: &str = "/var/lib/dpkg/lock-frontend";
 
-/// Waits, up to `max`, while another program refreshes apt's package lists (Ubuntu's own
-/// apt-daily, at random times, also at night): apt-get waits for dpkg's lock only
-/// (DPkg::Lock::Timeout) and fails at once on this one. Without apt there is no such lock.
-pub(crate) fn wait_for_lists(lock: &Path, max: std::time::Duration) {
+/// Waits, up to `max`, while another apt or dpkg (Ubuntu's own apt-daily and automatic
+/// updates, at random times, also at night, or a person) holds `lock`: apt-get waits for
+/// dpkg's lock only (DPkg::Lock::Timeout) and fails at once on the lists' one, and dpkg
+/// itself never waits. Without apt there is no such lock.
+pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
     let started = std::time::Instant::now();
     while started.elapsed() < max && common::operation_elsewhere(lock) {
-        common::stage("waiting for the system's own refresh of the package lists");
+        common::stage("waiting for the system's own apt or dpkg run to finish");
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
 
-/// Whether a Family Nest backup is at work: this home's own, or a relative's into one of
-/// this server's slots (none when Family Nest is off).
-fn nest_backup_at_work() -> bool {
-    use crate::nest::host;
-    let settings = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-    crate::nest::Place::from_settings(&settings).is_ok_and(|place| {
-        (place.client_enabled() && crate::nest::client::backup_at_work(&place))
+/// Whether a Family Nest job is at work, by its `settings`: this home's own backup or
+/// restore, or a relative's backup into one of this server's slots (none when Family Nest
+/// is off).
+fn nest_at_work(settings: &Value) -> bool {
+    use crate::nest::{client, host};
+    crate::nest::Place::from_settings(settings).is_ok_and(|place| {
+        client::restore_at_work(&place)
+            || (place.client_enabled() && client::backup_at_work(&place))
             || (place.host_enabled()
                 && host::slots(&place).iter().any(|slot| {
                     host::backup_at_work(&host::mount_of(&place, slot["id"].as_str().unwrap_or("")))
@@ -596,9 +622,9 @@ fn nest_backup_at_work() -> bool {
     })
 }
 
-/// A step after the install that failed while the package tool still ended with 0: a
-/// pacman hook ("error: command failed to execute correctly") or an rpm scriptlet
-/// ("scriptlet failed", "Non-fatal POSTTRANS scriptlet failure"). A new kernel's boot
+/// A step after the install that failed while the package tool still ended with 0 (zypper
+/// with 107): a pacman hook ("error: command failed to execute correctly") or an rpm
+/// scriptlet ("scriptlet failed", "Non-fatal POSTTRANS scriptlet failure"). A new kernel's boot
 /// files are written in such a step.
 fn step_failed(said: &str) -> Option<String> {
     said.lines()
@@ -621,9 +647,10 @@ const DPKG_REPAIR: [&str; 5] = [
 ];
 
 /// Whether dpkg was cut off part-way: it left files in its `updates` folder, which apt
-/// refuses to run beside.
-fn dpkg_interrupted(updates: &Path) -> bool {
-    std::fs::read_dir(updates).is_ok_and(|mut files| files.next().is_some())
+/// refuses to run beside, and no apt or dpkg holds its `lock` (one at work has them too).
+fn dpkg_interrupted(updates: &Path, lock: &Path) -> bool {
+    !common::operation_elsewhere(lock)
+        && std::fs::read_dir(updates).is_ok_and(|mut files| files.next().is_some())
 }
 
 /// pacman's lock, removed when a pacman that was cut off left it behind (no program has
@@ -661,6 +688,8 @@ fn ended(tool: &str, code: i32) -> Ended {
         (_, 0) => Ended::Done,
         ("zypper", 102) => Ended::NeedsRestart,
         ("zypper", 103) => Ended::RunAgain,
+        // Everything installed, but a package's script failed: found by step_failed.
+        ("zypper", 107) => Ended::Done,
         _ => Ended::Failed,
     }
 }
@@ -715,7 +744,7 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over or a Family Nest backup is at work: left for a
+    /// One is needed, but the night is over or a Family Nest job is at work: left for a
     /// person, and said (RESTART_LATER).
     Later,
     Nothing,
@@ -728,7 +757,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
     }
 }
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
@@ -962,9 +991,9 @@ mod tests {
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
             .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
-        assert!(body.contains(
-            "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
-        ));
+        assert!(body.contains("Err(Error::new(&format!(\"{e}. The updates wait for {next}\")))"));
+        // A monthly run that did not start says it waits a month.
+        assert!(body.contains("Kind::All => \"next month's check\","));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
         // A night that ended during the wait is recorded in the job's report too.
         assert!(body[first..first + 120].contains("return backup::execute_with("));
@@ -972,7 +1001,7 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !nest_backup_at_work(),")
+            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest),")
             .unwrap();
         assert!(install < guard && guard < restart);
         assert!(body[guard..restart].contains("After::Restart => {"));
@@ -1000,22 +1029,24 @@ mod tests {
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the wait for another refresh, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (10 minutes), one install, the minute of checks, the wait for a Family Nest
+        // (rolling Linux only) or the wait for another dpkg (Debian only), one install, the minute of checks, the wait for a Family Nest
         // backup and the wait for the restart,
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
-        assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
+        assert!(unit[at..at + 600].contains("'TimeoutStartSec=7h\\n'"));
         let longest = LOCK_WAIT.as_secs()
             + LISTS_WAIT.as_secs()
             + REFRESH_LIMIT
             + 600
-            + 600
+            + DPKG_WAIT.as_secs().max(600)
             + INSTALL_LIMIT
             + 60
             + NEST_WAIT.as_secs()
             + RESTART_WAIT;
-        assert!(longest < 6 * 3600, "{longest} seconds");
+        assert!(longest < 7 * 3600, "{longest} seconds");
+        // Long enough for the night's backups queued behind the monthly check.
+        assert!(LOCK_WAIT.as_secs() >= 90 * 60);
     }
     #[test]
     fn a_kernel_security_update_is_found_on_the_weekly_night() {
@@ -1095,7 +1126,7 @@ mod tests {
         let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
         let free = std::time::Instant::now();
-        wait_for_lists(&lock, std::time::Duration::from_secs(5));
+        wait_for_lock(&lock, std::time::Duration::from_secs(5));
         assert!(free.elapsed().as_secs() < 2);
         let mut holder = std::process::Command::new("flock")
             .arg(&lock)
@@ -1106,7 +1137,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let held = std::time::Instant::now();
-        wait_for_lists(&lock, std::time::Duration::from_secs(2));
+        wait_for_lock(&lock, std::time::Duration::from_secs(2));
         assert!(held.elapsed().as_secs() >= 2);
         holder.kill().unwrap();
         holder.wait().unwrap();
@@ -1118,6 +1149,11 @@ mod tests {
         assert_eq!(ended("zypper", 103), Ended::RunAgain);
         assert_eq!(ended("zypper", 0), Ended::Done);
         assert_eq!(ended("zypper", 104), Ended::Failed);
+        // Installed, with a failed package script that rpm names, as for dnf.
+        assert_eq!(ended("zypper", 107), Ended::Done);
+        let zypper =
+            "warning: %post(kernel-default-6.12.0-1.1.x86_64) scriptlet failed, exit status 1\n";
+        assert!(step_failed(zypper).is_some());
         // Other tools have no such codes.
         assert_eq!(ended("apt-get", 102), Ended::Failed);
         assert_eq!(ended("dnf", 0), Ended::Done);
@@ -1162,18 +1198,33 @@ mod tests {
         // A dpkg that was cut off is found by the files it left behind.
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(!dpkg_interrupted(&dir));
-        assert!(!dpkg_interrupted(&dir.join("absent")));
+        let absent = dir.join("absent");
+        assert!(!dpkg_interrupted(&dir, &absent));
+        assert!(!dpkg_interrupted(&absent, &absent));
         // pacman's lock left behind is removed; one a program has open is kept.
         let lock = dir.join("db.lck");
         let held = std::fs::File::create(&lock).unwrap();
         clear_stale_lock(&lock);
         assert!(lock.exists());
-        assert!(dpkg_interrupted(&dir));
+        assert!(dpkg_interrupted(&dir, &absent));
         drop(held);
         clear_stale_lock(&lock);
         assert!(!lock.exists());
-        std::fs::remove_dir(&dir).unwrap();
+        // An apt or dpkg still at work has the same files, and holds dpkg's lock.
+        let frontend = dir.join("lock-frontend");
+        std::fs::write(&frontend, "").unwrap();
+        let mut dpkg = std::process::Command::new("flock")
+            .arg(&frontend)
+            .args(["sleep", "30"])
+            .spawn()
+            .unwrap();
+        while !common::operation_elsewhere(&frontend) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!dpkg_interrupted(&dir, &frontend));
+        dpkg.kill().unwrap();
+        dpkg.wait().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn a_failed_boot_files_step_stops_the_restart() {
@@ -1317,5 +1368,20 @@ mod tests {
             &json!({"maintenance": {"system_updates_monthly": false}}),
             Kind::All
         ));
+    }
+    #[test]
+    fn the_restart_waits_for_a_family_nest_restore() {
+        // The home's own restore holds only its own lock and may run for many hours.
+        let root = std::env::temp_dir().join(format!("nk-nest-restore-{}", std::process::id()));
+        let settings = json!({"data_mount": root.display().to_string()});
+        let place = crate::nest::Place::from_settings(&settings).unwrap();
+        std::fs::create_dir_all(place.client()).unwrap();
+        assert!(!nest_at_work(&settings));
+        let mark = json!({"state": "running", "started_at": 1});
+        std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
+        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(nest_at_work(&settings));
+        drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
