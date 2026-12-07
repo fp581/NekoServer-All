@@ -1825,14 +1825,15 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
 fn choose_channel(config: &Path, channel: &str) -> Value {
     let cfg = common::json(config, 64000);
-    let kept = guarded_ssd(config, &cfg)
-        .and_then(|data| crate::updates::choose_channel(&data, channel, common::now()));
-    if kept.is_err() {
+    let kept = guarded_ssd(config, &cfg).and_then(|data| {
+        crate::updates::choose_channel(&data, channel, common::now()).map(|()| data)
+    });
+    let Ok(data) = kept else {
         return refuse(
             "E47",
             "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
-    }
+    };
     // The release check needs every drive (drive_missing) and no unfinished job (its unit
     // starts Docker): otherwise the answer says the newest beta comes with a later daily
     // check. A check already at work looked on the old channel as it began, and starting
@@ -1842,12 +1843,12 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let unit = "nekoserver-update-check.service";
     // The check is a oneshot: while it works, systemd calls it "activating".
     let running = crate::assist::unit_active(unit);
+    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours.
+    // It is looked at before the check starts, because the check takes it too.
+    let lock_held = crate::assist::held(&data.join("installer/recovery.lock"));
     let checking = can_start
         && !running
         && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
-    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours.
-    let lock_held = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .is_ok_and(|data| crate::assist::held(&data.join("installer/recovery.lock")));
     let message = match (channel, checking, running) {
         ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), and offered here then.",
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
@@ -1943,9 +1944,9 @@ fn start_add(config: &Path, request: &Value) -> Value {
 /// would say "started" and then nothing, so the button is refused first (joining the beta
 /// keeps the choice and leaves the release check to a later daily one). A folder a NAS
 /// shares, or a folder of the system disk, has no disk to look for; a folder of the one
-/// drive both roles share (common::ONE_DRIVE) is looked for as that drive. A drive that is there
-/// but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a check)
-/// stops the services the same way.
+/// drive both roles share (common::ONE_DRIVE) is looked for as that drive. A drive that
+/// is there but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a
+/// check) stops the services the same way.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [
         ("data_ssd", "data_mount", "application SSD"),
@@ -2586,10 +2587,9 @@ mod tests {
         // Joining the beta asks whether a check is at work already before starting one.
         let joining = &source[source.find("fn choose_channel(").unwrap()..];
         assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
-        // It says the check waits while a job holds the jobs' lock, not "in a minute or two".
-        assert!(
-            joining.find("assist::held(").unwrap() < joining.find("in a minute or two").unwrap()
-        );
+        // It says the check waits while a job holds the jobs' lock, looked at before the
+        // check starts and takes that lock itself.
+        assert!(joining.find("assist::held(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, openrgb: &Path) -> Arc<Service> {

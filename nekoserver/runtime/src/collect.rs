@@ -4025,10 +4025,11 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             } else {
                 format!("Adding {title} did not finish")
             },
-            &format!(
+            format!(
                 "{} Open the Add apps page to see what to do.",
                 card["reason"].as_str().unwrap_or("")
-            ),
+            )
+            .trim_start(),
         );
     }
 }
