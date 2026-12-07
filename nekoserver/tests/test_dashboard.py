@@ -918,6 +918,11 @@ class HostBackupUserTests(unittest.TestCase):
             (home / '.local/share').mkdir(parents=True)
             (home / '.local/share/Steam').symlink_to(games)
             self.assertEqual(host_backup.steam_paths(home)[0], Path(games).resolve() / 'config')
+            # A link to a folder the desktop user does not own is refused, with the way out.
+            (home / '.local/share/Steam').unlink()
+            (home / '.local/share/Steam').symlink_to('/usr')
+            with self.assertRaisesRegex(RuntimeError, 'set "steam" to false'):
+                host_backup.steam_paths(home)
 
 
 class RemoteAccessLaterTests(unittest.TestCase):

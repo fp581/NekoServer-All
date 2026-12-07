@@ -159,7 +159,7 @@ fn newest_complete(root: &Path) -> Option<String> {
 /// What the dashboard and the job report say when Steam's files were left out.
 const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time; everything else was. They are backed up on a night Steam is closed (it is never closed for you)";
 /// What they say when Steam's folders and the other settings together hold more than one
-/// snapshot holds.
+/// snapshot holds, and Steam's are the bigger part.
 const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Proton game) hold so many files that the settings backup cannot hold them as well, so Steam's settings and saves were not backed up; everything else was. Uninstall the games you no longer play, or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
 /// What they say when the other folders (mostly "extra_paths") are the bigger part.
 const EXTRAS_TOO_BIG: &str = "The folders under \"extra_paths\" in \"host_backup\" in my-config.json hold so many files that the settings backup cannot hold Steam's as well, so Steam's settings and saves were not backed up; everything else was. Take very big folders out of \"extra_paths\"";
