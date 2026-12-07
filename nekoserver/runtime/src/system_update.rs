@@ -62,6 +62,9 @@ pub fn family(os_release: &str) -> Option<(&'static str, bool)> {
         Some(("debian", false))
     } else if is("fedora") && !is("rhel") && id != "rhel" && !is("centos") {
         Some(("fedora", false))
+    } else if id == "centos" {
+        // CentOS Stream: as RHEL, but it publishes no security notices.
+        Some(("centos", false))
     } else if is("rhel") || is("centos") || is("rocky") || is("almalinux") {
         Some(("rhel", false))
     } else if is("suse") || is("opensuse") || id.starts_with("opensuse") {
@@ -144,7 +147,8 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         ("fedora" | "rhel", Kind::Security) => {
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
         }
-        ("fedora" | "rhel", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
+        ("centos", Kind::Security) => return Plan::Skip("CentOS Stream publishes no security notices, so its security updates cannot be told apart from the others: the monthly night installs every update".into()),
+        ("fedora" | "rhel" | "centos", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
         ("suse", Kind::Security) => vec![zypper(&["patch", "--category", "security"])],
         ("suse", Kind::All) if rolling => vec![zypper(&["dist-upgrade"])],
         ("suse", Kind::All) => vec![zypper(&["update"])],
@@ -340,7 +344,7 @@ pub fn run(a: &Args) -> Result<()> {
         };
         let refresh: &[&str] = match family {
             "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
-            "fedora" | "rhel" => &["dnf", "-q", "makecache"],
+            "fedora" | "rhel" | "centos" => &["dnf", "-q", "makecache"],
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
         };
@@ -752,6 +756,10 @@ mod tests {
             Some(("rhel", false))
         );
         assert_eq!(
+            family("ID=\"centos\"\nID_LIKE=\"rhel fedora\"\n"),
+            Some(("centos", false))
+        );
+        assert_eq!(
             family("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"),
             Some(("suse", true))
         );
@@ -792,6 +800,11 @@ mod tests {
             plan("fedora", false, Kind::Security, &[], false),
             Plan::Run(vec![words(&["dnf", "-y", "upgrade", "--security"])])
         );
+        // CentOS Stream's dnf finds no security update ever: never said as installed.
+        assert!(matches!(
+            plan("centos", false, Kind::Security, &[], false),
+            Plan::Skip(_)
+        ));
     }
 
     #[test]
