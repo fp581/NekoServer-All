@@ -9,9 +9,9 @@
 //!   update within this Linux version. Never a jump to a new version (Debian 12 to 13,
 //!   Fedora 42 to 43): the dashboard says when one is out, and a person does it.
 //!
-//! On a system that updates as a whole only (Arch, openSUSE Tumbleweed) security updates
-//! alone do not exist, and the monthly update runs only after a snapshot of the system
-//! disk that can be started from the boot menu (snapper with grub-btrfs or
+//! On a system that updates as a whole only (Arch, openSUSE Tumbleweed and Slowroll)
+//! security updates alone do not exist, and the monthly update runs only after a snapshot
+//! of the system disk that can be started from the boot menu (snapper with grub-btrfs or
 //! limine-snapper-sync, or openSUSE's own): without one, the updates are left for a
 //! person. A restart follows only when an update needs one (a new kernel), within the
 //! night. Afterwards every app that ran before must run again; one that does not is said.
@@ -62,10 +62,13 @@ pub fn family(os_release: &str) -> Option<(&'static str, bool)> {
         Some(("debian", false))
     } else if is("fedora") && !is("rhel") && id != "rhel" && !is("centos") {
         Some(("fedora", false))
+    } else if id == "centos" {
+        // CentOS Stream: as RHEL, but it publishes no security notices.
+        Some(("centos", false))
     } else if is("rhel") || is("centos") || is("rocky") || is("almalinux") {
         Some(("rhel", false))
     } else if is("suse") || is("opensuse") || id.starts_with("opensuse") {
-        Some(("suse", id.contains("tumbleweed")))
+        Some(("suse", id.contains("tumbleweed") || id.contains("slowroll")))
     } else {
         None
     }
@@ -144,7 +147,8 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         ("fedora" | "rhel", Kind::Security) => {
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
         }
-        ("fedora" | "rhel", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
+        ("centos", Kind::Security) => return Plan::Skip("CentOS Stream publishes no security notices, so its security updates cannot be told apart from the others: the monthly night installs every update".into()),
+        ("fedora" | "rhel" | "centos", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
         ("suse", Kind::Security) => vec![zypper(&["patch", "--category", "security"])],
         ("suse", Kind::All) if rolling => vec![zypper(&["dist-upgrade"])],
         ("suse", Kind::All) => vec![zypper(&["update"])],
@@ -161,14 +165,15 @@ fn security_simulation() -> Vec<String> {
     apt(&["-s", "upgrade", "--with-new-pkgs"])
 }
 
-/// The security updates waiting, from the dry run's answer (`security_simulation`): a
-/// dry run that failed or did not end is a failure, never "none waiting".
-fn security_listed(answer: Result<(i32, String)>) -> Result<Vec<String>> {
+/// The security updates waiting, from the dry run's answer (`security_simulation`) and its
+/// error output (`err`): a dry run that failed or did not end is a failure, never "none
+/// waiting".
+fn security_listed(answer: Result<(i32, String)>, err: &str) -> Result<Vec<String>> {
     match answer {
         Ok((0, said)) => Ok(security_packages(&said)),
         Ok((code, said)) => Err(Error::new(&format!(
             "The security updates waiting could not be listed (apt-get exit code {code}): {}",
-            last_line(&said)
+            reason(&said, err)
         ))),
         Err(e) => Err(Error::new(&format!(
             "The security updates waiting could not be listed: {e}"
@@ -293,6 +298,8 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
 // part-way through an install, which would leave half-installed packages behind.
 /// The longest wait for another job's lock; after it the updates wait for the next night.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The longest wait for another refresh of the package lists to finish.
+pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// Seconds the package lists may take to refresh.
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
@@ -323,10 +330,14 @@ pub fn run(a: &Args) -> Result<()> {
         Err(e) => return backup::execute_with(Some(&data), "system_updates", &cfgpath, || Err(e)),
     };
     common::stage("");
-    // The night that started this may have ended while another job held the lock.
+    // The night that started this may have ended while another job held the lock: recorded
+    // too, so the Backups page never keeps showing the last result.
     if !crate::maintenance::night(&cfg) {
-        println!("System updates: the night ended while another job was at work, so they wait for the next night");
-        return Ok(());
+        return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+            Ok(backup::Outcome {
+                partial: Some(json!(["Not installed: the night ended while another job was at work, so they wait for the next night"])),
+            })
+        });
     }
     let restarting = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
@@ -339,12 +350,13 @@ pub fn run(a: &Args) -> Result<()> {
         };
         let refresh: &[&str] = match family {
             "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
-            "fedora" | "rhel" => &["dnf", "-q", "makecache"],
+            "fedora" | "rhel" | "centos" => &["dnf", "-q", "makecache"],
             "suse" => &["zypper", "--non-interactive", "refresh"],
             _ => &[],
         };
         let mut not_fetched = None;
         if !refresh.is_empty() {
+            wait_for_lists(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
             common::stage("refreshing the package lists");
             let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
             if code != 0 {
@@ -355,18 +367,34 @@ pub fn run(a: &Args) -> Result<()> {
             }
             not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
         }
+        // An install that was cut off left packages half set up, and apt refuses to run
+        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up.
+        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
+            common::stage("setting up the packages an install that was cut off left");
+            let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
+            if code != 0 {
+                return Err(Error::new(&format!(
+                    "dpkg could not finish an install that was cut off: {}",
+                    reason(&said, &common::last_stderr())
+                )));
+            }
+        }
         let security = if family == "debian" && kind == Kind::Security {
             let simulation = security_simulation();
             let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
-            security_listed(common::command(&argv, 600))?
+            security_listed(common::command(&argv, 600), &common::last_stderr())?
         } else {
             vec![]
         };
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
-        let mut commands = match plan(family, rolling, kind, &security, snapshot_ok) {
+        let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
-                return Ok(backup::Outcome { partial: None });
+                // A restart an earlier run left for later is still said until it happens.
+                let restart = crate::system_check::restart_required(family);
+                return Ok(backup::Outcome {
+                    partial: restart.then(|| json!([RESTART_STILL])),
+                });
             }
             Plan::Run(commands) => commands,
         };
@@ -379,12 +407,6 @@ pub fn run(a: &Args) -> Result<()> {
         }
         if family == "arch" {
             clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
-        }
-        // An install that was cut off left packages half set up, and apt refuses to run
-        // ("dpkg was interrupted") until dpkg sets them up. Only then: dpkg, unlike apt,
-        // never waits for another install at work (Ubuntu's own automatic updates).
-        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
-            commands.insert(0, words(&["dpkg", "--configure", "-a"]));
         }
         let mut tool_asks_restart = false;
         let mut printed = String::new();
@@ -399,7 +421,7 @@ pub fn run(a: &Args) -> Result<()> {
                     .saturating_sub(started.elapsed().as_secs())
                     .max(60);
                 let (code, said) = common::command(&argv, left)?;
-                printed.push_str(&format!("{said}\n{}\n", common::last_stderr()));
+                printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
                 match ended(argv[0], code) {
                     Ended::Done => break,
                     Ended::NeedsRestart => {
@@ -485,7 +507,9 @@ pub fn run(a: &Args) -> Result<()> {
                 30,
             );
         }
-        let left = left_over(&after, &scheduled, &missing);
+        let mut left = left_over(&after, &scheduled, &missing);
+        // apt-get update still ends with 0 then, and the updates from there wait.
+        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -523,6 +547,20 @@ fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
     }
 }
 
+/// apt's lock on its package lists, held while it refreshes them.
+pub(crate) const APT_LISTS_LOCK: &str = "/var/lib/apt/lists/lock";
+
+/// Waits, up to `max`, while another program refreshes apt's package lists (Ubuntu's own
+/// apt-daily, at random times, also at night): apt-get waits for dpkg's lock only
+/// (DPkg::Lock::Timeout) and fails at once on this one. Without apt there is no such lock.
+pub(crate) fn wait_for_lists(lock: &Path, max: std::time::Duration) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < max && common::operation_elsewhere(lock) {
+        common::stage("waiting for the system's own refresh of the package lists");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
 /// Whether a Family Nest backup is at work: this home's own, or a relative's into one of
 /// this server's slots (none when Family Nest is off).
 fn nest_backup_at_work() -> bool {
@@ -549,6 +587,17 @@ fn step_failed(said: &str) -> Option<String> {
         })
         .map(str::to_string)
 }
+
+/// dpkg setting up the packages an install that was cut off left half set up, keeping a
+/// settings file a person changed as apt does: without an answer to its question about
+/// such a file, dpkg fails, and so would every later night.
+const DPKG_REPAIR: [&str; 5] = [
+    "dpkg",
+    "--force-confdef",
+    "--force-confold",
+    "--configure",
+    "-a",
+];
 
 /// Whether dpkg was cut off part-way: it left files in its `updates` folder, which apt
 /// refuses to run beside.
@@ -660,6 +709,10 @@ fn after_updates(restart: bool, in_night: bool) -> After {
 /// Said when the restart an update needs is left for a person.
 const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
+/// Said when nothing is installed but the restart an earlier run left for later is still
+/// needed.
+const RESTART_STILL: &str = "the computer still needs a restart to finish earlier updates. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+
 fn last_line(said: &str) -> String {
     said.trim()
         .lines()
@@ -726,7 +779,15 @@ mod tests {
             Some(("rhel", false))
         );
         assert_eq!(
+            family("ID=\"centos\"\nID_LIKE=\"rhel fedora\"\n"),
+            Some(("centos", false))
+        );
+        assert_eq!(
             family("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"),
+            Some(("suse", true))
+        );
+        assert_eq!(
+            family("ID=\"opensuse-slowroll\"\nID_LIKE=\"opensuse suse\"\n"),
             Some(("suse", true))
         );
         assert_eq!(
@@ -762,6 +823,11 @@ mod tests {
             plan("fedora", false, Kind::Security, &[], false),
             Plan::Run(vec![words(&["dnf", "-y", "upgrade", "--security"])])
         );
+        // CentOS Stream's dnf finds no security update ever: never said as installed.
+        assert!(matches!(
+            plan("centos", false, Kind::Security, &[], false),
+            Plan::Skip(_)
+        ));
     }
 
     #[test]
@@ -774,7 +840,7 @@ mod tests {
         let simulated = "Inst libssl3 [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])\n\
             Inst libnew1 (1.0-1 Debian-Security:12/stable-security [amd64])\n\
             Inst openssl [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])\n";
-        let security = security_listed(Ok((0, simulated.into()))).unwrap();
+        let security = security_listed(Ok((0, simulated.into())), "").unwrap();
         // The fix is counted; the new package it needs comes with it.
         assert_eq!(security, ["libssl3", "openssl"]);
         match plan("debian", false, Kind::Security, &security, false) {
@@ -787,17 +853,21 @@ mod tests {
 
     #[test]
     fn a_dry_run_that_failed_is_never_nothing_waiting() {
-        let failed = security_listed(Ok((100, "E: Could not get lock /var/lib/dpkg/lock".into())));
+        // apt writes its error to the error output, after "Reading package lists..."
+        let failed = security_listed(
+            Ok((100, "Reading package lists...\n".into())),
+            "E: Could not get lock /var/lib/dpkg/lock\n",
+        );
         let said = failed.unwrap_err().to_string();
         assert!(
             said.contains("could not be listed (apt-get exit code 100)"),
             "{said}"
         );
         assert!(said.contains("Could not get lock"), "{said}");
-        let cut = security_listed(Err(Error::new("Command timeout or oversized output")));
+        let cut = security_listed(Err(Error::new("Command timeout or oversized output")), "");
         assert!(cut.unwrap_err().to_string().contains("could not be listed"));
         assert_eq!(
-            security_listed(Ok((0, String::new()))).unwrap(),
+            security_listed(Ok((0, String::new())), "").unwrap(),
             Vec::<String>::new()
         );
     }
@@ -875,6 +945,8 @@ mod tests {
             "Err(e) => return backup::execute_with(Some(&data), \"system_updates\", &cfgpath, || Err(e)),"
         ));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
+        // A night that ended during the wait is recorded in the job's report too.
+        assert!(body[first..first + 120].contains("return backup::execute_with("));
         let install = body.find("installing the system updates").unwrap();
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
@@ -906,7 +978,7 @@ mod tests {
     }
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
-        // The lock wait, the refresh, the simulated upgrade (10 minutes), the snapshot
+        // The lock wait, the wait for another refresh, the refresh, the simulated upgrade (10 minutes), the snapshot
         // (10 minutes), one install, the minute of checks, the wait for a Family Nest
         // backup and the wait for the restart,
         // against the unit's limit.
@@ -914,6 +986,7 @@ mod tests {
         let at = unit.find("'nekoserver-system-update@.service'").unwrap();
         assert!(unit[at..at + 600].contains("'TimeoutStartSec=6h\\n'"));
         let longest = LOCK_WAIT.as_secs()
+            + LISTS_WAIT.as_secs()
             + REFRESH_LIMIT
             + 600
             + 600
@@ -971,6 +1044,36 @@ mod tests {
         assert_eq!(known_skip(why.clone(), None).unwrap(), why);
     }
     #[test]
+    fn lists_that_could_not_be_downloaded_are_said_after_an_install() {
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let report = &run[run.find("let mut left = left_over(").unwrap()..];
+        assert!(report[..report.find("Ok(backup::Outcome").unwrap()]
+            .contains("left.extend(not_fetched.map("));
+    }
+    #[test]
+    fn a_refresh_of_the_lists_at_work_is_waited_for() {
+        let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
+        std::fs::write(&lock, "").unwrap();
+        let free = std::time::Instant::now();
+        wait_for_lists(&lock, std::time::Duration::from_secs(5));
+        assert!(free.elapsed().as_secs() < 2);
+        let mut holder = std::process::Command::new("flock")
+            .arg(&lock)
+            .args(["sleep", "30"])
+            .spawn()
+            .unwrap();
+        while !common::operation_elsewhere(&lock) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let held = std::time::Instant::now();
+        wait_for_lists(&lock, std::time::Duration::from_secs(2));
+        assert!(held.elapsed().as_secs() >= 2);
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        std::fs::remove_file(&lock).unwrap();
+    }
+    #[test]
     fn zyppers_restart_and_run_again_answers_are_not_failures() {
         assert_eq!(ended("zypper", 102), Ended::NeedsRestart);
         assert_eq!(ended("zypper", 103), Ended::RunAgain);
@@ -1005,7 +1108,19 @@ mod tests {
                 "{c:?}"
             );
         }
-        // A dpkg that was cut off is finished first, only then (dpkg never waits).
+        // Before the dry run of the security updates, which apt refuses until then.
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(
+            run.find("common::command(&DPKG_REPAIR").unwrap()
+                < run.find("security_simulation()").unwrap()
+        );
+        // Without a question about a settings file a person changed.
+        assert!(
+            DPKG_REPAIR.contains(&"--force-confold")
+                && DPKG_REPAIR.ends_with(&["--configure", "-a"])
+        );
+        // A dpkg that was cut off is found by the files it left behind.
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(!dpkg_interrupted(&dir));
@@ -1031,6 +1146,9 @@ mod tests {
         let dnf = "Non-fatal POSTTRANS scriptlet failure in rpm package kernel-core\n";
         assert!(step_failed(dnf).is_some());
         assert_eq!(step_failed("(2/4) Updating linux initcpios...\n"), None);
+        // Found among every line of the error output, not only its last one.
+        common::command(&["sh", "-c", "echo 'warning: %posttrans(kernel-core) scriptlet failed' >&2; echo 'warning: another line' >&2"], 10).unwrap();
+        assert!(step_failed(&common::last_errors()).is_some());
         // Looked at before the restart, only when one is needed.
         let source = include_str!("system_update.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
@@ -1120,6 +1238,19 @@ mod tests {
             .unwrap();
         assert!(baseline < run.find("take_snapshot()").unwrap());
         assert!(baseline < run.find("installing the system updates").unwrap());
+    }
+
+    #[test]
+    fn a_restart_still_needed_is_said_when_nothing_is_installed() {
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let skip = &run[run.find("Plan::Skip(why) => {").unwrap()..];
+        let skip = &skip[..skip.find("Plan::Run(").unwrap()];
+        assert!(skip.contains("restart_required(family)"), "{skip}");
+        assert!(
+            skip.contains("restart.then(|| json!([RESTART_STILL]))"),
+            "{skip}"
+        );
     }
 
     #[test]

@@ -293,7 +293,7 @@ fn update_query(family: &str) -> Option<Query<Vec<Value>>> {
             &[0],
             apt_updates,
         )),
-        "fedora" | "rhel" => Some(query(
+        "fedora" | "rhel" | "centos" => Some(query(
             &["dnf", "-q", "check-update"],
             &[0, 100],
             dnf_updates,
@@ -339,9 +339,13 @@ fn security_query(family: &str) -> Option<Query<HashSet<String>>> {
 }
 
 /// Why it is not known on a family without a security query: openSUSE's list of security
-/// patches names patches, not the packages in them.
+/// patches names patches, not the packages in them, and CentOS Stream publishes none.
 fn security_unknown(family: &str) -> Option<&'static str> {
-    (family == "suse").then_some("openSUSE lists security patches, not the packages in them")
+    match family {
+        "suse" => Some("openSUSE lists security patches, not the packages in them"),
+        "centos" => Some("CentOS Stream publishes no security notices"),
+        _ => None,
+    }
 }
 
 /// Runs a read-only query: (exit code, output).
@@ -434,7 +438,7 @@ impl RestartCheck {
 /// only with the verdict printed.
 fn restart_check(family: &str) -> Option<RestartCheck> {
     match family {
-        "fedora" | "rhel" => Some(RestartCheck {
+        "fedora" | "rhel" | "centos" => Some(RestartCheck {
             argv: &["dnf", "needs-restarting", "-r"],
             yes: 1,
             no: 0,
@@ -504,8 +508,8 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
     let (mut needed, mut unknown, mut partly) = (Vec::new(), Vec::new(), Vec::new());
     let check = restart_check(family);
     let own = check.as_ref().map(|check| asked_restart(check, call));
-    let compared =
-        family == "debian" || (matches!(family, "fedora" | "rhel") && matches!(own, Some(Err(_))));
+    let compared = family == "debian"
+        || (matches!(family, "fedora" | "rhel" | "centos") && matches!(own, Some(Err(_))));
     let running = kernels.running;
     let mut kernels_answer = false;
     if !kernels.modules.is_dir() {
@@ -641,7 +645,7 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     };
     let (found, why) = match refreshed {
         Ok(mut found) => {
-            if matches!(family, "fedora" | "rhel") {
+            if matches!(family, "fedora" | "rhel" | "centos") {
                 dnf_installed(&mut found, call);
             }
             if let Some(note) = mark_security(family, &mut found, call) {
@@ -723,6 +727,10 @@ pub fn run(a: &Args) -> Result<()> {
     let held = common::expect_drive(&data)?;
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let running = common::probe(&["uname", "-r"], 10).1.trim().to_string();
+    system_update::wait_for_lists(
+        Path::new(system_update::APT_LISTS_LOCK),
+        system_update::LISTS_WAIT,
+    );
     let result = status(&os_release, &call, &this_pc(&running), common::now());
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;
@@ -866,6 +874,18 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             [("openssl-libs", json!(true)), ("bash", json!(false))]
         );
         assert!(found.get("security_note").is_none());
+        // CentOS Stream publishes no security notices: "not known", never "no".
+        let found = status(
+            "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\n",
+            &dnf,
+            &no_kernels(),
+            0.0,
+        );
+        assert!(found["updates"][0]["security"].is_null());
+        assert!(found["security_note"]
+            .as_str()
+            .unwrap()
+            .contains("CentOS Stream"));
         // Arch without arch-audit, and openSUSE: "not known", never "no".
         let arch = |argv: &[&str], _: u64| match argv[0] {
             "checkupdates" => (0, "openssl 3.4.0-1 -> 3.4.1-1\n".into()),

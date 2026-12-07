@@ -487,7 +487,7 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
     }
     let shown = release_shown(data, current);
     let tag = shown["available"]["tag"].as_str()?;
-    if put_back(data, tag) || refused_before_security_updates(cfg, data, tag) {
+    if put_back(data, tag) {
         return None;
     }
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
@@ -507,12 +507,11 @@ pub(crate) fn put_back(data: &Path, tag: &str) -> bool {
         && last["nothing_changed"] != true
         && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
 }
-/// Whether the last upgrade to `tag` was refused before it changed anything (too little
-/// room, a restart pending, a job at work) and the system's security updates have not
-/// run since. A night that starts a release skips them, so that night runs them instead:
-/// a refused release would otherwise skip them every night, and the restart they bring
-/// is often what clears the refusal. The night after, the release is tried again.
-fn refused_before_security_updates(cfg: &Value, data: &Path, tag: &str) -> bool {
+/// Whether the last upgrade to `tag` was refused before it changed anything (a restart
+/// waiting, a full SSD) and the system updates have not run since: the update night then
+/// runs the weekly security updates instead, so a release refused every week never stops
+/// them, and the restart they bring may be what the release waits for.
+pub(crate) fn refused_since_system_updates(data: &Path, tag: &str) -> bool {
     let report = |job: &str| {
         common::json(
             &data.join(format!("reports/jobs/{job}.json")),
@@ -520,11 +519,9 @@ fn refused_before_security_updates(cfg: &Value, data: &Path, tag: &str) -> bool 
         )
     };
     let (last, system) = (report("upgrade"), report("system_updates"));
-    let finished = |row: &Value| row["finished_at"].as_f64().unwrap_or(0.0);
     last["tag"] == tag
         && last["nothing_changed"] == true
-        && finished(&last) > finished(&system)
-        && crate::system_update::wanted(cfg, crate::system_update::Kind::Security)
+        && last["finished_at"].as_f64() > system["finished_at"].as_f64()
 }
 /// What the NekoServer tab shows: names, dates and a link only.
 pub(crate) fn release_for_dashboard(data: &Path) -> Value {
@@ -603,20 +600,26 @@ mod tests {
         std::fs::create_dir_all(report.parent().unwrap()).unwrap();
         std::fs::write(&report, r#"{"tag": "v1.3.0", "status": "partial"}"#).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
-        // Refused, or its download failed: nothing changed, so it is tried again once the
-        // security updates, which a night that starts a release skips, have run since.
+        // Refused, or its download failed: nothing changed, so it is still due. The update
+        // night runs the security updates instead until they have run since, then the release.
+        std::fs::write(
+            &report,
+            r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true}"#,
+        )
+        .unwrap();
+        assert!(!refused_since_system_updates(&data, "v1.3.0"));
         let refused =
             r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true, "finished_at": 5}"#;
         std::fs::write(&report, refused).unwrap();
-        assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
-        let no_security = json!({"maintenance": {"security_updates": false}});
-        assert!(release_due_for(&no_security, &data, NOW + 7.0 * DAY, "1.2.1").is_some());
-        let system = data.join("reports/jobs/system_updates.json");
-        std::fs::write(&system, r#"{"finished_at": 6}"#).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
             Some("v1.3.0")
         );
+        assert!(refused_since_system_updates(&data, "v1.3.0"));
+        let system = data.join("reports/jobs/system_updates.json");
+        std::fs::write(&system, r#"{"status": "pass", "finished_at": 6}"#).unwrap();
+        assert!(!refused_since_system_updates(&data, "v1.3.0"));
+        std::fs::remove_file(&system).unwrap();
         std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
