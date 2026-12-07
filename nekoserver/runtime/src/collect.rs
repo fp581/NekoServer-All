@@ -4438,7 +4438,8 @@ type LastAdd = (String, &'static str, Option<String>);
 /// the first thing it said). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
 /// it). It holds until a later add replaces the report, or setup runs again: its state file
-/// (`setup_ran`, when it last changed) is newer than the add's end. An add a restart cut
+/// (`setup_ran`, when it last changed) is newer than the add's end. A refused add leaves the
+/// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
 /// off shows "unfinished" while a step of it is still left "running" in `states`: its own
 /// step may be done while its address, backup or tile is not.
 fn last_add(
@@ -4448,7 +4449,10 @@ fn last_add(
     active: &dyn Fn(&str) -> bool,
 ) -> Option<LastAdd> {
     let facts = &common::SHARED["add_apps"];
-    let report = common::json(&data.join(text(&facts["report"])), 200_000);
+    let mut report = common::json(&data.join(text(&facts["report"])), 200_000);
+    if report["status"] == "refused" {
+        report = report["earlier"].take();
+    }
     if report["format"] != facts["format"] {
         return None;
     }
@@ -4743,6 +4747,14 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         report("media_music", "fail", setup_ran - 60.0);
         assert_eq!(shown(0)["state"], "installed");
+        // A Try again refused (a backup was running) leaves the failed add's state.
+        let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
+            "finished_at": setup_ran + 20.0, "said": ["A backup is running."],
+            "earlier": {"format": "neko-add-v1", "item": "media_music", "status": "fail",
+                "finished_at": setup_ran + 5.0, "said": ["Home addresses: it failed"]}});
+        fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        assert_eq!(shown(0)["reason"], "Home addresses: it failed");
         // Without an add: an app whose step failed after its Compose file was written.
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         fs::write(

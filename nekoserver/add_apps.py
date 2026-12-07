@@ -308,16 +308,15 @@ def write_report(config, row):
     upgrade.keep_report(report_path(config), row)
 
 
-def add_at_work(config):
-    """The add's report is that of an add still at work (another request's, holding the
-    lock): a refused request never replaces it."""
+def last_report(config):
+    """The add's report as it is now ({} when there is none)."""
     import json
 
     try:
         report = json.loads(safe_path(report_path(config)).read_text())
     except (OSError, ValueError, RuntimeError):
-        return False
-    return isinstance(report, dict) and report.get('status') == 'running'
+        return {}
+    return report if isinstance(report, dict) else {}
 
 
 def busy(config):
@@ -484,10 +483,15 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         row.update(
             status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
         )
-        if held is None and add_at_work(config):
+        earlier = last_report(config)
+        if held is None and earlier.get('status') == 'running':
             # The page shows the add at work from its report: the refusal is said here only.
             out(f'{extra["title"]} was not added: {row["said"][0]}')
         else:
+            # An add that did not end well (or was cut off) stays its card's state behind the
+            # refusal, with its Try again (collect.rs last_add).
+            unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
+            row['earlier'] = earlier if unwell else earlier.get('earlier')
             write_report(config, row)
         return row
     with held:

@@ -389,6 +389,22 @@ class AddRunTests(unittest.TestCase):
         # With no add at work (a drive move holds the lock), the refusal is the page's report.
         self.assertEqual(self.report()['status'], 'refused')
 
+    def test_a_refused_try_again_keeps_the_failed_add_behind_it(self):
+        # The failed add's card keeps its Try again (collect.rs reads "earlier"), through a
+        # second refusal too; an add that ended well is no card state to keep.
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        failed = {'item': 'nextcloud', 'status': 'fail', 'said': ['Home addresses: it failed']}
+        report.write_text(json.dumps(failed))
+        with mock.patch.object(add_apps, 'busy', return_value='A backup or an app update is running'):
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+            self.assertEqual((self.report()['status'], self.report()['earlier']), ('refused', failed))
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+            self.assertEqual(self.report()['earlier'], failed)
+            report.write_text(json.dumps({'item': 'nextcloud', 'status': 'pass'}))
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+            self.assertIsNone(self.report()['earlier'])
+
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}
 
