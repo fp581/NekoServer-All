@@ -633,7 +633,8 @@ def said_how_it_ended(ctx, ended):
         ctx.log(
             f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). Setup stops here, '
             'so the apps do not start on half-restored folders. Run  sudo bash install.sh  again to restore into '
-            'the same places once more: the files restored so far are kept.'
+            'the same places once more: the files restored so far are kept, and any file cut off part-way is '
+            'written again.'
         )
         raise KeyboardInterrupt
 

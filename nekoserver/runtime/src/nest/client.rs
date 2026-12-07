@@ -835,6 +835,7 @@ fn restore_into(
     snapshot: &str,
     target: &Path,
     includes: &[String],
+    overwrite: &str,
 ) -> Result<Value> {
     if target != Path::new("/") {
         common::directory(target, 0o750)?;
@@ -842,8 +843,9 @@ fn restore_into(
     // The SELinux label belongs to this computer, not the backup, so restores leave it
     // alone: otherwise restic removes the label from files a backup from a system without
     // SELinux brings back, SELinux refuses, and the restore fails though every byte is in
-    // place. A file already there is kept, never overwritten. --exclude-xattr and
-    // --overwrite need restic 0.17 (minimum_restic).
+    // place. `overwrite` is "never" (a file already there is kept) or "if-changed" (a file
+    // that differs from the backup is written again). --exclude-xattr and --overwrite need
+    // restic 0.17 (minimum_restic).
     let mut args = restic::args(&[
         "restore",
         snapshot,
@@ -852,7 +854,7 @@ fn restore_into(
         "--exclude-xattr",
         "security.selinux",
         "--overwrite",
-        "never",
+        overwrite,
         "--target",
     ]);
     args.push(target.display().to_string());
@@ -928,6 +930,13 @@ pub fn restore(place: &Place) -> Result<()> {
     // not finish, so it offers that restore again.
     let mut state = json!({"state": "running", "snapshot": snapshot, "target": request["target"], "original": request["original"] == true, "started_at": super::now(), "message": "Restoring."});
     let result_path = place.client_file("restore.json");
+    // Setup's restore into the folders' own places that was cut off left the file restic
+    // was writing half written: restored again, files that differ from the backup are
+    // written again instead of kept.
+    let previous = read(&result_path);
+    let again = request["original"] == true
+        && previous["original"] == true
+        && previous["state"] != "completed";
     write(&result_path, &state)?;
     let outcome = (|| -> Result<Value> {
         if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -949,7 +958,8 @@ pub fn restore(place: &Place) -> Result<()> {
             (target, words)
         };
         let restic = restic_for(place, &invite);
-        let last = restore_into(&restic, &invite, &snapshot, &target, &paths)?;
+        let overwrite = if again { "if-changed" } else { "never" };
+        let last = restore_into(&restic, &invite, &snapshot, &target, &paths, overwrite)?;
         let files = last["files_restored"].as_u64().unwrap_or(0);
         let bytes = last["bytes_restored"].as_u64().unwrap_or(0);
         Ok(json!({"files": files, "bytes": bytes, "target": place_words}))
@@ -961,8 +971,13 @@ pub fn restore(place: &Place) -> Result<()> {
             state["files"] = done["files"].clone();
             state["bytes"] = done["bytes"].clone();
             state["message"] = json!(format!(
-                "Restored into {}. Nothing was overwritten.",
-                done["target"].as_str().unwrap_or("")
+                "Restored into {}. {}",
+                done["target"].as_str().unwrap_or(""),
+                if again {
+                    "Files the earlier restore had cut off were written again."
+                } else {
+                    "Nothing was overwritten."
+                }
             ));
             if request["original"] == true {
                 if let Err(e) = back_up_restored(place, &request["paths"]) {
@@ -1043,6 +1058,37 @@ mod tests {
         };
         common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
         (root, place, invite)
+    }
+
+    #[test]
+    fn a_restore_into_place_cut_off_writes_its_files_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-again");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\necho \"$@\" > {}/args\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let photos = root.join("photos").display().to_string();
+        let request = json!({"snapshot": "ab12", "paths": [photos], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        let args = || std::fs::read_to_string(root.join("args")).unwrap();
+        restore(&place).unwrap();
+        assert!(args().contains("--overwrite never"));
+        // Setup's earlier restore into the same places did not finish.
+        write(
+            &place.client_file("restore.json"),
+            &json!({"original": true, "state": "failed"}),
+        )
+        .unwrap();
+        restore(&place).unwrap();
+        assert!(args().contains("--overwrite if-changed"));
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "completed");
+        assert!(ended["message"].as_str().unwrap().contains("written again"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
