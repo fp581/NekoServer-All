@@ -346,7 +346,7 @@ pub fn run(a: &Args) -> Result<()> {
         // whose updates were not installed.
         Err(e) => {
             return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
-                Err(Error::new(&format!("{e}. The updates wait for {next}")))
+                lock_given_up(e, next)
             })
         }
     };
@@ -759,6 +759,19 @@ fn after_updates(restart: bool, in_night: bool) -> After {
         (false, _) => After::Nothing,
     }
 }
+/// The result of a night whose wait for the jobs' lock gave up. A wait that gave way to
+/// setup or a page's job is a partial result: as an error it would leave the last report
+/// shown (`backup::gave_way`).
+fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
+    let why = format!("{e}. The updates wait for {next}");
+    if !common::postponed(&e) {
+        return Err(Error::new(&why));
+    }
+    Ok(backup::Outcome {
+        partial: Some(json!([format!("Not installed: {why}")])),
+    })
+}
+
 /// Said when the restart an update needs is left for a person.
 const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
@@ -994,7 +1007,7 @@ mod tests {
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
             .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
-        assert!(body.contains("Err(Error::new(&format!(\"{e}. The updates wait for {next}\")))"));
+        assert!(body.contains("lock_given_up(e, next)"));
         // A run that did not start says it waits for the next run of its kind, a week or
         // a month away.
         assert!(body.contains("Kind::Security => \"the next update night\","));
@@ -1362,6 +1375,20 @@ mod tests {
         assert!(!run.contains("/usr/lib/modules"), "no rules of its own");
     }
 
+    #[test]
+    fn a_wait_that_gave_way_is_recorded_as_not_installed() {
+        let gave = lock_given_up(
+            Error::new(common::POSTPONED_FOR_WORK),
+            "the next update night",
+        );
+        let line = gave.unwrap().partial.unwrap()[0].to_string();
+        assert!(line.contains("Not installed: ") && line.contains("the next update night"));
+        let timed_out = lock_given_up(Error::new("Timed out"), "next month's check");
+        assert!(timed_out
+            .unwrap_err()
+            .to_string()
+            .ends_with("wait for next month's check"));
+    }
     #[test]
     fn both_kinds_are_on_unless_switched_off() {
         assert!(wanted(&json!({}), Kind::Security));
