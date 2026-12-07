@@ -804,7 +804,31 @@ pub fn restore_target(target: &str) -> Result<PathBuf> {
     if path.exists() && (!path.is_dir() || std::fs::read_dir(&path)?.next().is_some()) {
         return Err(Error::new("That folder is not empty. Restored files go into a new or empty folder, so nothing is overwritten"));
     }
+    if let Some(drive) = drive_not_mounted(&path) {
+        return Err(Error::new(&format!(
+            "That folder is on the drive of {}, which is not mounted now: the files would go onto the system disk, under its empty folder. Connect that drive, or choose a folder on a drive that is mounted",
+            drive.display()
+        )));
+    }
     Ok(path)
+}
+
+/// The drive /etc/fstab mounts at a folder holding `path`, when it is not mounted now.
+fn drive_not_mounted(path: &Path) -> Option<PathBuf> {
+    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    drive_not_mounted_in(&fstab, &table, path)
+}
+fn drive_not_mounted_in(fstab: &str, table: &str, path: &Path) -> Option<PathBuf> {
+    fstab
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .map(|field| PathBuf::from(common::mount_table_name(field)))
+        .filter(|mount| mount != Path::new("/") && path.starts_with(mount))
+        .find(|mount| {
+            common::mount_table_entry_in(table, mount, Path::new("/dev/disk/by-uuid")).is_none()
+        })
 }
 
 /// The folders of a backup that may go back to their own places on a new server (setup's
@@ -826,10 +850,11 @@ pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
                 "The backup names {path}, one of the system's own folders: Family Nest never backs those up, so this restore is refused"
             )));
         }
-        // Its folder's parent missing: the drive it lived on (or the account) is not on this
-        // server. Restored in its place, restic would make the whole path on the system
-        // disk and could fill it, so it is left out, and the other folders still go back.
-        if folder.parent().is_some_and(Path::is_dir) {
+        // Its folder's parent missing, or its drive not mounted: the drive it lived on (or
+        // the account) is not on this server now. Restored in its place, restic would write
+        // it onto the system disk and could fill it, so it is left out, and the other
+        // folders still go back.
+        if folder.parent().is_some_and(Path::is_dir) && drive_not_mounted(folder).is_none() {
             kept.push(path.clone());
         } else {
             left_out.push(path.clone());
@@ -1583,6 +1608,19 @@ mod tests {
             original_places(&both).unwrap(),
             (vec!["/tmp/Photos".to_string()], vec![elsewhere])
         );
+    }
+
+    #[test]
+    fn a_restore_never_goes_under_a_drive_that_is_not_mounted() {
+        let fstab = "# media\nUUID=a /srv/media ext4 defaults 0 2\nUUID=b /mnt/extra\\040one ext4 nofail 0 2\nUUID=c / ext4 defaults 0 1\n";
+        let table = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n40 22 8:17 / /mnt/extra\\040one rw - ext4 /dev/sdb1 rw\n";
+        let away = |path: &str| drive_not_mounted_in(fstab, table, Path::new(path));
+        assert_eq!(
+            away("/srv/media/Restored from Family Nest"),
+            Some(PathBuf::from("/srv/media"))
+        );
+        assert_eq!(away("/mnt/extra one/Restored"), None);
+        assert_eq!(away("/home/anna/Restored"), None);
     }
 
     #[test]
