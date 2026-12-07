@@ -4353,7 +4353,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     };
     let state_file = data.join("installer/state/state.json");
     let states = common::json(&state_file, 2_000_000);
-    let last = last_add(data, modified_at(&state_file));
+    let last = last_add(data, modified_at(&state_file), &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4438,21 +4438,38 @@ type LastAdd = (String, &'static str, Option<String>);
 /// the first thing it said). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
 /// it). It holds until a later add replaces the report, or setup runs again: its state file
-/// (`setup_ran`, when it last changed) is newer than the add's end.
-fn last_add(data: &Path, setup_ran: Option<f64>) -> Option<LastAdd> {
+/// (`setup_ran`, when it last changed) is newer than the add's end. An add a restart cut
+/// off shows "unfinished" while a step of it is still left "running" in `states`: its own
+/// step may be done while its address, backup or tile is not.
+fn last_add(
+    data: &Path,
+    setup_ran: Option<f64>,
+    states: &Value,
+    active: &dyn Fn(&str) -> bool,
+) -> Option<LastAdd> {
     let facts = &common::SHARED["add_apps"];
     let report = common::json(&data.join(text(&facts["report"])), 200_000);
     if report["format"] != facts["format"] {
         return None;
     }
+    let cut_off = report["status"] == "running"
+        && !add_at_work(&report, active)
+        && report["plan"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| states[text(&row[0])]["status"] == "running");
     let state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
+        _ if cut_off => "unfinished",
         _ => return None,
     };
-    let ended = report["finished_at"].as_f64()?;
-    if setup_ran.is_some_and(|ran| ran > ended) {
-        return None;
+    if !cut_off {
+        let ended = report["finished_at"].as_f64()?;
+        if setup_ran.is_some_and(|ran| ran > ended) {
+            return None;
+        }
     }
     let said = report["said"]
         .as_array()
@@ -4474,14 +4491,8 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     if report["format"] != facts["format"] {
         return Value::Null;
     }
-    let unit = text(&report["unit"]);
-    let own = unit.starts_with(text(&facts["unit"]))
-        && unit.ends_with(".service")
-        && unit
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_@:.".contains(&b));
     let mut status = text(&report["status"]);
-    if status == "running" && !(own && active(unit)) {
+    if status == "running" && !add_at_work(&report, active) {
         status = "stopped";
     }
     let plan = report["plan"]
@@ -4534,6 +4545,16 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     json!({"item": report["item"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
         "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
         "said": said, "links": links, "guide": guide, "log": log})
+}
+/// Whether the add of `report` is still at work: its service, one of the add services, is.
+fn add_at_work(report: &Value, active: &dyn Fn(&str) -> bool) -> bool {
+    let unit = text(&report["unit"]);
+    unit.starts_with(text(&common::SHARED["add_apps"]["unit"]))
+        && unit.ends_with(".service")
+        && unit
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_@:.".contains(&b))
+        && active(unit)
 }
 /// The last `lines` lines of a log, each cut short, with what looks like a secret taken
 /// out (common::sanitize); empty when it can't be read.
@@ -4734,6 +4755,24 @@ mod add_apps_tests {
         // A step a power cut stopped part-way stays "running": not finished either.
         fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
+        // An add a power cut stopped in its gateway step, after its own step was done: not
+        // finished, until setup finishes that step.
+        let cut_off = json!({"format": "neko-add-v1", "item": "media_music", "status": "running",
+            "unit": "nekoserver-add@media_music.service", "started_at": 1.0, "plan": [["media", "Apps"],
+            ["gateway_lan", "Home addresses"]], "said": []});
+        fs::write(data.join("reports/jobs/add.json"), cut_off.to_string()).unwrap();
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "running"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "success"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "installed");
         fs::remove_dir_all(&data).unwrap();
     }
 
