@@ -55,7 +55,7 @@ sudo journalctl -u nekoserver-hdd-policy.service --no-pager
 
 Keeping a NAS-rated drive spinning may suit an always-on workload and avoid repeated standby/wake transitions. It is not a universal promise of longer life; drive design, access patterns, temperature and power use matter. Use the actual model's guidance. SMART health/temperature monitoring remains enabled where supported and continues avoiding unnecessary wake requests.
 
-Set `hdd_policy` to `unchanged` if you want manual/vendor power management. Reapplying that choice disables an earlier managed boot job without guessing replacement hardware settings. It does not restore a previous timer already changed in hardware; review the original settings and model guidance explicitly.
+Set `hdd_policy` to `unchanged` if you want manual/vendor power management. Reapplying that choice disables and deletes an earlier managed boot job without guessing replacement hardware settings. It does not restore a previous timer already changed in hardware; review the original settings and model guidance explicitly.
 
 ### System log bounds
 
