@@ -725,6 +725,21 @@ pub(crate) fn restart_required(family: &str) -> bool {
     restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
 }
 
+/// A package an install upgraded, as apt ("Setting up libc6:amd64 (...)") or pacman
+/// ("upgrading glibc...") says it, whose update needs a restart (REBOOT): Debian and Arch
+/// have no check of their own that sees a new glibc or systemd.
+pub(crate) fn restart_package(said: &str) -> Option<&str> {
+    said.lines()
+        .filter_map(|line| {
+            let (_, rest) = line
+                .split_once("Setting up ")
+                .or_else(|| line.split_once("upgrading "))?;
+            rest.split([' ', ':']).next()
+        })
+        .map(|name| name.trim_end_matches('.'))
+        .find(|name| REBOOT.is_match(name))
+}
+
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -1048,6 +1063,15 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         );
         // systemd-dev is not systemd, and needs no restart.
         assert!(!REBOOT.is_match("systemd-dev") && REBOOT.is_match("systemd"));
+        // An install that upgraded one, as apt and pacman say it.
+        let apt =
+            "Setting up docker.io (26.1.5) ...\nSetting up libc6:amd64 (2.36-9+deb12u9) ...\n";
+        assert_eq!(restart_package(apt), Some("libc6"));
+        assert_eq!(restart_package("(2/3) upgrading glibc...\n"), Some("glibc"));
+        assert_eq!(
+            restart_package("Setting up systemd-dev (252.33-1) ...\n"),
+            None
+        );
         // Arch without pacman-contrib: said how to see them.
         let why = pending(&update_query("arch").unwrap(), &|_: &[&str], _: u64| {
             (MISSING, String::new())

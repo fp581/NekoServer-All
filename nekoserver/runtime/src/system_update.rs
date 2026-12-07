@@ -442,7 +442,10 @@ pub fn run(a: &Args) -> Result<()> {
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
-        let restart = tool_asks_restart || crate::system_check::restart_required(family);
+        // On Debian and Arch also a new glibc or systemd, which no check there sees.
+        let restart = tool_asks_restart
+            || crate::system_check::restart_required(family)
+            || crate::system_check::restart_package(&printed).is_some();
         let failed_step = step_failed(&printed);
         if let Some(line) = failed_step.as_ref().filter(|_| restart) {
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
