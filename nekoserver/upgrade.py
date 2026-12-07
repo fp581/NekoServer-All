@@ -361,7 +361,7 @@ def launch_setup(project, arguments, account, log_file, run=subprocess.run, env=
         ).returncode
 
 
-def setup_problem(setup, project, settings, account, log_file):
+def setup_problem(setup, project, settings, account, log_file, failing=()):
     """Why a release's setup did not work, or None. Setup that could not be started or
     that ran past its time (six hours) is a failure like any other, never an exception
     that would skip putting the previous release back. Exit code 1 alone says little:
@@ -371,7 +371,9 @@ def setup_problem(setup, project, settings, account, log_file):
     setup lock held by another run, its preflight, a missing prerequisite). So what the
     run wrote to the log decides: a FAILED line is a failed step (even one new in the
     release, which the check never looks at), and without any START or Finished line of
-    the installer the steps never ran (a refusal with any exit code, which changed nothing)."""
+    the installer the steps never ran (a refusal with any exit code, which changed nothing).
+    A step in `failing` already failed before the upgrade: it failing again is not the
+    release's doing and does not count."""
     import installer
 
     log_file = Path(log_file)
@@ -388,9 +390,10 @@ def setup_problem(setup, project, settings, account, log_file):
         return None
     said = log_since(log_file, written)
     failed = FAILED_LINE.findall(said)
-    if code == installer.STEP_FAILED or failed:
-        return f'its setup ended with a failed step ({"; ".join(failed) or f"exit code {code}"}; the log: {log_file})'
-    if code == installer.WAITING and FINISHED_LINE.search(said):
+    new = [line for line in failed if line[len('FAILED ') :].split(':')[0] not in failing]
+    if new or (code == installer.STEP_FAILED and not failed):
+        return f'its setup ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
+    if code in (installer.WAITING, installer.STEP_FAILED) and FINISHED_LINE.search(said):
         return None
     if not STARTED_LINE.search(said):
         last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
@@ -715,7 +718,7 @@ def upgrade_held(
             return 2
         out('The monthly update is finished; the upgrade goes on.')
     account = owner(config)
-    before = steps_done(config)
+    before, failing = steps_done(config), steps_unfinished(config)
     log_file = upgrade_log(work, tag)
     record(
         'downloading',
@@ -724,6 +727,7 @@ def upgrade_held(
         previous=str(previous),
         log=str(log_file),
         before=sorted(before),
+        failing=failing,
         units=[unit.name for unit in installed_units()],
     )
     try:
@@ -738,7 +742,7 @@ def upgrade_held(
     # ready-built one, taken in seconds (seen on a real server: 2 minutes 41 in all).
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
-    problem = setup_problem(setup, project, settings, account, log_file)
+    problem = setup_problem(setup, project, settings, account, log_file, failing)
     if problem and problem.startswith(REFUSED):
         # Nothing was changed, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
@@ -816,7 +820,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    problem = setup_problem(setup, previous, settings, account, log_file)
+    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing') or ())
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
@@ -934,12 +938,17 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
         # those services gone, so the way back is finished instead. Set up again by hand,
         # the newer release has them back.
         return False
-    if not by_hand and saved.get('phase') != 'verifying' and steps_unfinished(config):
+    if (
+        not by_hand
+        and saved.get('phase') != 'verifying'
+        and set(steps_unfinished(config)) - set(saved.get('failing') or ())
+    ):
         # At a start, the release running this may be the failed one itself: the way back
         # cut off (a power cut) before the older setup rewrote the resume service. A step
         # new in it that failed is not among those checked, so the check alone could pass
         # a release that failed. A person's setup that ended whole leaves no such step; one
-        # that did not finish is put back like the upgrade. Cut off while it was checked,
+        # that did not finish is put back like the upgrade. A step that already failed
+        # before the upgrade does not count. Cut off while it was checked,
         # setup had ended whole: a step that failed then failed before the upgrade too, and
         # the check decides.
         return False

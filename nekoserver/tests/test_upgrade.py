@@ -879,6 +879,35 @@ class UpgradeTests(unittest.TestCase):
         )
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 0)
 
+    def test_a_step_that_failed_before_the_upgrade_fails_neither_the_upgrade_nor_the_way_back(self):
+        """A step already failing before the upgrade (phone alerts, an outside site down)
+        failing again is not the release's doing: the upgrade passes, and a way back put in
+        motion by another failure passes too, instead of leaving the server needing you."""
+        import installer
+
+        self.state({'storage': 'success', 'notifications': 'failed'})
+        alerts = (installer.STEP_FAILED, 'FAILED notifications: the push site does not answer')
+
+        def run(*answers):
+            answers = iter(answers)
+
+            def setup(project, settings, account, log_file):
+                code, *lines = next(answers)
+                self.installer_wrote(log_file, *lines, FINISHED)
+                return code
+
+            return setup
+
+        self.assertEqual(self.upgrade(run(alerts)), 0)
+        new_step = (installer.STEP_FAILED, 'FAILED shows: the image could not be pulled', alerts[1])
+        self.assertEqual(self.upgrade(run(new_step, alerts)), 1)
+        self.assertFalse(self.journal.exists())
+        # At a start, an open record leaves that step out of the unfinished ones too.
+        upgrade.record(
+            'back_failed', self.journal, to='v' + VERSION, previous=str(self.previous), failing=['notifications']
+        )
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, run(), self.journal), 0)
+
     def test_the_log_is_named_by_a_release_tag_only_and_stays_in_the_upgrades_folder(self):
         """The record's `to` is read back from a file at a start: only a release tag names
         the log, anything else gets resume.log, and a link at the log's name to a file
