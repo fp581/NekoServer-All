@@ -1282,8 +1282,9 @@ fn restore_tool() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 9] = [
+/// The app controls that start, stop, update or move an app (or Docker with it). The
+/// update check and joining the beta start the check, whose unit starts Docker.
+const CHANGES_APPS: [&str; 11] = [
     "app_restart",
     "app_add",
     "app_update_now",
@@ -1293,6 +1294,8 @@ const CHANGES_APPS: [&str; 9] = [
     "app_recommended_sources",
     "app_streaming_key",
     "app_download_vpn",
+    "app_update_check",
+    "app_release_channel",
 ];
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
@@ -1328,10 +1331,11 @@ fn held_words(adding: bool) -> &'static str {
 }
 
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
-/// stands for (a backup run has its own check, assist::job_blocked; an update check looks).
+/// stands for (a backup run has its own check, assist::job_blocked).
 fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
     let op = match kind {
         "restart_app" => "app_restart",
+        "update_check" => "app_update_check",
         "update_app" => "app_update_run",
         _ => return None,
     };
@@ -1815,16 +1819,18 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
             "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
     }
-    // The release check needs every drive (drive_missing): with one unplugged it would
-    // never start, so the answer says the newest beta comes with a later daily check. A
-    // check already at work looked on the old channel as it began, and starting it again
-    // only joins it, so the answer says to look again once it has finished.
-    let drives = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none();
+    // The release check needs every drive (drive_missing) and no unfinished job (its unit
+    // starts Docker): otherwise the answer says the newest beta comes with a later daily
+    // check. A check already at work looked on the old channel as it began, and starting
+    // it again only joins it, so the answer says to look again once it has finished.
+    let can_start = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none()
+        && apps::unfinished_job(&apps::journals()).is_none();
     let unit = "nekoserver-update-check.service";
     // The check is a oneshot: while it works, systemd calls it "activating".
     let running = crate::assist::unit_active(unit);
-    let checking =
-        drives && !running && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    let checking = can_start
+        && !running
+        && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
@@ -2972,24 +2978,21 @@ mod tests {
         for op in [
             "app_storage_state",
             "app_storage_look",
-            "app_update_check",
             "app_media_state",
             "desktop_close",
         ] {
             assert!(apps_held(op, &lock).is_none(), "{op}");
         }
-        // Ask Neko: an approved restart or update is refused too; asking and checking a
-        // repair only look, and a backup run has job_blocked of its own.
-        for kind in ["restart_app", "update_app"] {
+        // Ask Neko: an approved restart, update or update check is refused too; asking
+        // and checking a repair only look, and a backup run has job_blocked of its own.
+        for kind in ["restart_app", "update_app", "update_check"] {
             assert_eq!(
                 repair_held(kind, &lock).expect(kind)["error"],
                 "E47",
                 "{kind}"
             );
         }
-        for kind in ["update_check", "run_job"] {
-            assert!(repair_held(kind, &lock).is_none(), "{kind}");
-        }
+        assert!(repair_held("run_job", &lock).is_none());
         for op in ["app_ask", "app_assist_check"] {
             assert!(apps_held(op, &lock).is_none(), "{op}");
         }
