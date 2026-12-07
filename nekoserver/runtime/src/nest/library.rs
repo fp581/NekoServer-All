@@ -1127,11 +1127,8 @@ fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) 
             )));
         }
     }
-    if let (Some(seerr), true, Some(key)) = (
-        member["seerr"].as_u64(),
-        apps.has("seerr"),
-        apps.seerr_key(),
-    ) {
+    let key = apps.seerr_key().filter(|_| apps.has("seerr"));
+    if let (Some(seerr), Some(key)) = (member["seerr"].as_u64(), key) {
         save_seerr_limits(apps, &key, seerr, &name, chosen)?;
     }
     match clean_stale(apps, member) {
