@@ -3565,7 +3565,13 @@ pub(crate) fn app_history(media: &Path, app: &str) -> Value {
         .fold(None, |best: Option<f64>, t| {
             Some(best.map_or(t, |b| b.max(t)))
         });
+    // The run still at work is left out: its result is not written yet.
+    let active = load(Path::new(*JOURNAL)).ok();
     let last = own.iter().rev().find_map(|r| {
+        let run = r.file_name()?.to_str()?;
+        if journal_names(active.as_ref(), run) {
+            return None;
+        }
         let at = made(r)?;
         let how = if r.join("result.json").is_file() {
             "installed"
@@ -5758,15 +5764,17 @@ fn install_due(
                     break;
                 }
                 tidy_after_failure(cfg);
+                // Nothing was installed: its snapshot goes, so the Updates page never lists
+                // it as an update that was undone.
+                if !installed && !rolled_back(phase) {
+                    if let Some(snapshot) = journal["snapshot"].as_str() {
+                        let _ = fs::remove_dir_all(snapshot);
+                    }
+                }
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
                 } else if failure.to_string().starts_with("Night window ended") {
-                    // Nothing was installed: its snapshot goes, so the Updates page never
-                    // lists it as an update that was undone.
-                    if let Some(snapshot) = journal["snapshot"].as_str() {
-                        let _ = fs::remove_dir_all(snapshot);
-                    }
                     failed.push(format!(
                         "{app}: the night ended first; it is updated on the next update night"
                     ));
@@ -6353,6 +6361,15 @@ pub(crate) mod tests {
             app_history(&media, "jellyfin")["last_update"]["result"],
             "undone"
         );
+        // An update still at work (its journal names its snapshot) is not called undone.
+        let source = include_str!("maintenance.rs");
+        let history = &source[source.find("fn app_history(").unwrap()..];
+        let last = &history[history.find("let last = ").unwrap()..];
+        assert!(
+            last.find("if journal_names(active.as_ref(), run) {\n            return None;")
+                .unwrap()
+                < last.find("\"undone\"").unwrap()
+        );
         assert_eq!(
             app_history(&media, "sonarr"),
             json!({"last_snapshot": null, "last_update": null})
@@ -6890,7 +6907,13 @@ pub(crate) mod tests {
             .find("} else if failure.to_string().starts_with(\"Night window ended\") {")
             .unwrap();
         assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
-        assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
+        // Nor is that of any other update that installed nothing.
+        let gone = due
+            .find(
+                "if !installed && !rolled_back(phase) {\n                    if let Some(snapshot)",
+            )
+            .unwrap();
+        assert!(gone < deferred && due[gone..deferred].contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its install (no journal yet, or while the app was being
         // stopped) changed nothing, and says so.
         assert!(due.contains("let after = match rolled_back(phase) {"));
