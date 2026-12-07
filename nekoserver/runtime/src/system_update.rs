@@ -355,16 +355,20 @@ pub fn run(a: &Args) -> Result<()> {
         Kind::All => "next month's check",
     };
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
-        Ok(lock) => lock,
+        // Setup lets go of this lock while it waits at a question, and keeps running: the
+        // updates give way to it then too (Docker's own update restarts every app, a new
+        // kernel restarts the computer).
+        Ok(lock) if !common::setup_running() => lock,
         // Recorded, so the Backups page never keeps showing the last result for a night
         // whose updates were not installed.
-        Err(e) => {
+        held => {
+            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));
             return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
                 let given_up = lock_given_up(e, next)?;
                 Ok(backup::Outcome {
                     partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
                 })
-            })
+            });
         }
     };
     common::stage("");
@@ -515,7 +519,7 @@ pub fn run(a: &Args) -> Result<()> {
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !nest_at_work(&nest),
+            crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),
         );
         let scheduled = match after {
             After::Restart => {
@@ -763,7 +767,7 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over or a Family Nest job is at work: left for a
+    /// One is needed, but the night is over or a Family Nest job or setup is at work: left for a
     /// person, and said (RESTART_LATER).
     Later,
     Nothing,
@@ -789,7 +793,7 @@ pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
 }
 
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore or setup was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
@@ -1041,7 +1045,7 @@ mod tests {
         let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
-            .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
+            .contains("held => {\n            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));"));
         assert!(body.contains("lock_given_up(e, next)"));
         // A run that did not start says it waits for the next run of its kind, a week or
         // a month away.
@@ -1068,9 +1072,11 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest),")
+            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),")
             .unwrap();
         assert!(install < guard && guard < restart);
+        // Nor while setup runs, though it let go of the lock at a question.
+        assert!(body[lock..].contains("Ok(lock) if !common::setup_running() => lock,"));
         assert!(body[guard..restart].contains("After::Restart => {"));
     }
     #[test]
