@@ -662,23 +662,23 @@ class UserPanelFindingsTests(unittest.TestCase):
     def test_a_rolled_back_update_is_a_warning_that_opens_the_updates_guide(self):
         # The collector marks it "partial" with rolled_back; the page says so.
         job = {
-            'id': 'maintenance',
-            'name': 'Monthly backup and updates',
+            'id': 'updates',
+            'name': 'Weekly app updates',
             'status': 'partial',
             'rolled_back': True,
-            'last_success': time.time() - 33 * 86400,
+            'last_success': time.time() - 8 * 86400,
             'timer': {'installed': True, 'active': True},
             'reason': 'The update was undone: your apps are back on their previous version and work as before.',
         }
-        issues, guide = page(('issueDetails', status(backups=[job])), ('guideFor', 'job:maintenance'))
+        issues, guide = page(('issueDetails', status(backups=[job])), ('guideFor', 'job:updates'))
         self.assertEqual(
             issues,
             [
                 {
-                    'id': 'job:maintenance',
+                    'id': 'job:updates',
                     'level': 'warning',
                     'guide': 'updates',
-                    'title': 'Monthly backup and updates · Update undone',
+                    'title': 'Weekly app updates · Update undone',
                     'detail': job['reason'],
                 }
             ],

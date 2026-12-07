@@ -33,7 +33,7 @@ const TIMED_OUT: i32 = 124;
 
 /// Packages whose update needs a restart of the computer to take effect.
 static REBOOT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(linux|linux-(lts|zen|hardened)|linux-image-\S+|kernel(-core|-default)?|systemd|glibc|libc6|intel-ucode|amd-ucode|linux-firmware)$")
+    Regex::new(r"^(linux(-(lts|zen|hardened|rt|rt-lts))?|linux-cachyos(-(lts|bore|eevdf|bmq|rc|rt-bore|server|hardened|deckify))?|linux-image-\S+|kernel(-core|-default)?|systemd|glibc|libc6|intel-ucode|amd-ucode|linux-firmware)$")
         .expect("the restart pattern is valid")
 });
 /// Packages whose update restarts a service NekoServer's apps depend on: Docker stops and
@@ -1063,6 +1063,9 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         );
         // systemd-dev is not systemd, and needs no restart.
         assert!(!REBOOT.is_match("systemd-dev") && REBOOT.is_match("systemd"));
+        // The CachyOS kernels need a restart too, their headers do not.
+        assert!(REBOOT.is_match("linux-cachyos") && REBOOT.is_match("linux-cachyos-lts"));
+        assert!(!REBOOT.is_match("linux-cachyos-headers") && !REBOOT.is_match("linux-api-headers"));
         // An install that upgraded one, as apt and pacman say it.
         let apt =
             "Setting up docker.io (26.1.5) ...\nSetting up libc6:amd64 (2.36-9+deb12u9) ...\n";

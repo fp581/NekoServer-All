@@ -307,6 +307,8 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
 /// The longest wait for another job's lock: long enough for the night's backups that
 /// queued behind the monthly check (and are let in first) to finish.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
+/// The least night left for the install to start.
+const NIGHT_LEFT: libc::time_t = 60 * 60;
 /// The longest wait for another refresh of the package lists to finish.
 pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The longest wait for another apt or dpkg install to finish (Debian only, so it shares
@@ -337,7 +339,7 @@ pub fn run(a: &Args) -> Result<()> {
     common::stage("waiting for a backup or another job at work to finish");
     // Only a monthly check that went well starts the monthly kind.
     let next = match kind {
-        Kind::Security => "the next night",
+        Kind::Security => "the next update night",
         Kind::All => "next month's check",
     };
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
@@ -346,17 +348,18 @@ pub fn run(a: &Args) -> Result<()> {
         // whose updates were not installed.
         Err(e) => {
             return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
-                Err(Error::new(&format!("{e}. The updates wait for {next}")))
+                lock_given_up(e, next)
             })
         }
     };
     common::stage("");
-    // The night that started this may have ended while another job held the lock: recorded
-    // too, so the Backups page never keeps showing the last result.
-    if !crate::maintenance::night(&cfg) {
+    // The night that started this may have ended, or nearly, while another job held the
+    // lock: recorded too, so the Backups page never keeps showing the last result. An
+    // install begun at the very end would restart Docker and the apps in the morning.
+    if !crate::maintenance::night_in(&cfg, NIGHT_LEFT) {
         return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
             Ok(backup::Outcome {
-                partial: Some(json!([format!("Not installed: the night ended while another job was at work, so they wait for {next}")])),
+                partial: Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])),
             })
         });
     }
@@ -613,7 +616,10 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
 fn nest_at_work(settings: &Value) -> bool {
     use crate::nest::{client, host};
     crate::nest::Place::from_settings(settings).is_ok_and(|place| {
-        client::restore_at_work(&place)
+        place
+            .nests()
+            .iter()
+            .any(|id| client::restore_at_work(&place.for_nest(id)))
             || (place.client_enabled() && client::backup_at_work(&place))
             || (place.host_enabled()
                 && host::slots(&place).iter().any(|slot| {
@@ -756,6 +762,19 @@ fn after_updates(restart: bool, in_night: bool) -> After {
         (false, _) => After::Nothing,
     }
 }
+/// The result of a night whose wait for the jobs' lock gave up. A wait that gave way to
+/// setup or a page's job is a partial result: as an error it would leave the last report
+/// shown (`backup::gave_way`).
+fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
+    let why = format!("{e}. The updates wait for {next}");
+    if !common::postponed(&e) {
+        return Err(Error::new(&why));
+    }
+    Ok(backup::Outcome {
+        partial: Some(json!([format!("Not installed: {why}")])),
+    })
+}
+
 /// Said when the restart an update needs is left for a person.
 const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
@@ -991,10 +1010,15 @@ mod tests {
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
             .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
-        assert!(body.contains("Err(Error::new(&format!(\"{e}. The updates wait for {next}\")))"));
-        // A monthly run that did not start says it waits a month.
+        assert!(body.contains("lock_given_up(e, next)"));
+        // A run that did not start says it waits for the next run of its kind, a week or
+        // a month away.
+        assert!(body.contains("Kind::Security => \"the next update night\","));
         assert!(body.contains("Kind::All => \"next month's check\","));
-        let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
+        // The install starts only with an hour of the night left.
+        let first = body
+            .find("if !crate::maintenance::night_in(&cfg, NIGHT_LEFT)")
+            .unwrap();
         // A night that ended during the wait is recorded in the job's report too.
         assert!(body[first..first + 120].contains("return backup::execute_with("));
         let install = body.find("installing the system updates").unwrap();
@@ -1358,6 +1382,20 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_that_gave_way_is_recorded_as_not_installed() {
+        let gave = lock_given_up(
+            Error::new(common::POSTPONED_FOR_WORK),
+            "the next update night",
+        );
+        let line = gave.unwrap().partial.unwrap()[0].to_string();
+        assert!(line.contains("Not installed: ") && line.contains("the next update night"));
+        let timed_out = lock_given_up(Error::new("Timed out"), "next month's check");
+        assert!(timed_out
+            .unwrap_err()
+            .to_string()
+            .ends_with("wait for next month's check"));
+    }
+    #[test]
     fn both_kinds_are_on_unless_switched_off() {
         assert!(wanted(&json!({}), Kind::Security));
         assert!(wanted(
@@ -1380,6 +1418,16 @@ mod tests {
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        assert!(nest_at_work(&settings));
+        drop(held);
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        // A restore from the second nest counts too.
+        let second = place.for_nest("n2");
+        std::fs::create_dir_all(second.private()).unwrap();
+        std::fs::write(second.pairing_file(), "{}").unwrap();
+        std::fs::create_dir_all(second.client()).unwrap();
+        std::fs::write(second.client_file("restore.json"), mark.to_string()).unwrap();
+        let held = common::lock(&second.client_file("restore.lock")).unwrap();
         assert!(nest_at_work(&settings));
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();

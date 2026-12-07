@@ -1926,7 +1926,7 @@ fn job_reason(
     if status == "fail" {
         Some(with_full_usb_advice(key, failure_reason(saved)))
     } else if undone {
-        Some(undone_reason(key, saved))
+        Some(undone_reason(saved))
     } else if status == "partial" {
         Some(partial_reason(&saved["missing"]))
     } else if never_succeeded && stale {
@@ -2086,36 +2086,18 @@ fn service_failure(unit: &str, show: &str) -> Option<String> {
         }
     ))
 }
-/// The stage of the monthly run that starts the updated apps (maintenance.rs). A failure
-/// there is rolled back: the apps get their previous version and data again, and are
-/// checked to answer. When putting them back failed too, the reason goes on with "; then: ".
-const UPDATED_APPS_STAGE: &str = "starting the updated apps";
-fn rolled_back(saved: &Value) -> bool {
-    // The monthly run says so itself ("rolled_back": true in its report); an older report
-    // without that flag is read by its stage and reason.
-    saved["status"] == "fail"
-        && (saved["rolled_back"] == true
-            || (saved["stage"] == UPDATED_APPS_STAGE
-                && !text(&saved["reason"]).contains("; then: ")))
-}
-/// An update the monthly run or the weekly app updates (and Update now) put back as it was.
+/// A weekly app update (or Update now) that was undone: its run says so itself
+/// ("rolled_back": true in its report). The monthly check installs nothing, so it never
+/// undoes an update.
 fn undone(key: &str, saved: &Value) -> bool {
-    ["maintenance", "updates"].contains(&key) && rolled_back(saved)
+    key == "updates" && saved["status"] == "fail" && saved["rolled_back"] == true
 }
 /// "The update was undone: …", in plain words, with why in short (the first sentence of
 /// the reason; the advice for engineers after it is left to the guide).
-fn undone_reason(key: &str, saved: &Value) -> String {
+fn undone_reason(saved: &Value) -> String {
     let said = text(&saved["reason"]);
     let why = said.split(". ").next().unwrap_or("").trim_end_matches('.');
-    // A failed run that was set to try again says when (the next night, a few nights).
-    let again = match saved["retry_at"].as_str() {
-        Some(when) if !when.trim().is_empty() => format!("{}.", capitalised(&whole(when, 200))),
-        _ if key == "updates" => "It is tried again next week.".to_string(),
-        _ => "It is tried again next month.".to_string(),
-    };
-    let mut out = format!(
-        "The update was undone: your apps are back on their previous version and work as before. {again}"
-    );
+    let mut out = "The update was undone: your apps are back on their previous version and work as before. It is tried again next week.".to_string();
     if !why.trim().is_empty() {
         out += &format!(" Why: {}.", capitalised(&whole(why, 200)));
     }
@@ -7527,56 +7509,8 @@ mod user_panel_tests {
         assert!(integrity(&data, true, None, "")[0]["blocked"].is_null());
         let _ = fs::remove_dir_all(data);
     }
-    /// A monthly update undone after the updated apps did not start is said in plain words
-    /// (apps back on their previous version, working), not as a failure; one whose undoing
-    /// failed too stays a failure.
-    #[test]
-    fn a_rolled_back_update_says_the_apps_are_back_and_working() {
-        let saved = json!({"status": "fail", "stage": "starting the updated apps",
-            "reason": "jellyfin was not ready after 5 minutes (Container not healthy). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"});
-        assert!(rolled_back(&saved));
-        // The monthly run's own flag decides at any stage.
-        assert!(rolled_back(
-            &json!({"status": "fail", "stage": "restoring the previous version", "rolled_back": true})
-        ));
-        assert!(!rolled_back(
-            &json!({"status": "pass", "rolled_back": true})
-        ));
-        let said = undone_reason("maintenance", &saved);
-        assert_eq!(said, "The update was undone: your apps are back on their previous version and work as before. It is tried again next month. Why: Jellyfin was not ready after 5 minutes (Container not healthy).");
-        assert!(!said.contains("health_wait_seconds"));
-        // A run set to try again the next night says so instead of "next month".
-        let mut soon = saved.clone();
-        soon["retry_at"] =
-            json!("the monthly update tries again on 2026-11-03 02:30:00 Europe/Lisbon");
-        assert!(undone_reason("maintenance", &soon).contains(
-            "work as before. The monthly update tries again on 2026-11-03 02:30:00 Europe/Lisbon. Why:"
-        ));
-        let mut worse = saved.clone();
-        worse["reason"] = json!("jellyfin was not ready; then: Rollback state incomplete");
-        assert!(!rolled_back(&worse));
-        let mut earlier = saved.clone();
-        earlier["stage"] = json!("writing the snapshot");
-        assert!(
-            !rolled_back(&earlier),
-            "no update was installed: the backup failed"
-        );
-        assert!(!rolled_back(
-            &json!({"status": "pass", "stage": UPDATED_APPS_STAGE})
-        ));
-        // Its alert is a warning that says so, not an urgent failure.
-        let shown = alerts(
-            &json!({"backups": [{"id": "maintenance", "name": "Monthly backup and updates",
-            "status": "partial", "rolled_back": true, "reason": said}]}),
-        );
-        assert_eq!(shown[0]["level"], "warning");
-        assert_eq!(
-            shown[0]["title"],
-            "Monthly backup and updates: the update was undone, your apps work"
-        );
-    }
-    /// A weekly app update (or Update now) whose app did not start is undone as the monthly
-    /// one is, and the page says so the same way: the apps work, the update is tried again
+    /// A weekly app update (or Update now) whose app did not start is undone, and the page
+    /// says so in plain words, not as a failure: the apps work, the update is tried again
     /// next week, and a reason the report cut at 300 characters still reads well.
     #[test]
     fn a_rolled_back_weekly_update_says_the_apps_are_back_and_working() {
@@ -7589,20 +7523,25 @@ mod user_panel_tests {
         ));
         let saved = json!({"status": "fail", "rolled_back": true, "reason": said});
         assert!(undone("updates", &saved));
-        assert!(undone("maintenance", &saved));
+        // The monthly check installs nothing, so it never undid an update.
+        assert!(!undone("maintenance", &saved));
         assert!(!undone("applications", &saved), "only an update is undone");
         assert!(!undone(
             "updates",
             &json!({"status": "fail", "reason": said})
         ));
+        assert!(!undone(
+            "updates",
+            &json!({"status": "pass", "rolled_back": true})
+        ));
         assert_eq!(
-            undone_reason("updates", &saved),
+            undone_reason(&saved),
             "The update was undone: your apps are back on their previous version and work as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
         let shown = alerts(
             &json!({"backups": [{"id": "updates", "name": "Weekly app updates",
-            "status": "partial", "rolled_back": true, "reason": undone_reason("updates", &saved)}]}),
+            "status": "partial", "rolled_back": true, "reason": undone_reason(&saved)}]}),
         );
         assert_eq!(shown[0]["level"], "warning");
         assert_eq!(
@@ -8474,8 +8413,8 @@ mod split_helpers {
             Some(partial_reason(&saved["missing"]))
         );
         assert_eq!(
-            job_reason("maintenance", &saved, ("partial", true), true, true),
-            Some(undone_reason("maintenance", &saved))
+            job_reason("updates", &saved, ("partial", true), true, true),
+            Some(undone_reason(&saved))
         );
         assert_eq!(
             job_reason("external", &saved, ("fail", true), true, true),
@@ -8511,7 +8450,7 @@ mod job_pins {
         );
         // An update undone after the apps did not start well.
         report(
-            "maintenance",
+            "updates",
             json!({"status": "fail", "rolled_back": true, "reason": "Jellyfin did not start", "started_at": 900.0}),
         );
         // The upgrade's own instance, from its report.
@@ -8543,9 +8482,9 @@ mod job_pins {
             archive["reason"],
             json!(with_full_usb_advice("archive", failure_reason(&saved)))
         );
-        let monthly = row("maintenance");
-        assert_eq!(monthly["rolled_back"], true);
-        assert!(monthly.get("usb_away").is_none() && monthly.get("blocked").is_none());
+        let updates = row("updates");
+        assert_eq!(updates["rolled_back"], true);
+        assert!(updates.get("usb_away").is_none() && updates.get("blocked").is_none());
         let upgrade = row("upgrade");
         assert_eq!(upgrade["unit"], "nekoserver-upgrade@v0.52.2.service");
         // The upgrade has no schedule of its own; the page is told so.
