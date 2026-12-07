@@ -651,9 +651,11 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
             if answer == STOPPED:
                 return False
     finally:
-        # Stopped (Ctrl+C too): the switches saved meanwhile are put back.
-        if not approved and before and read_json(path) != before:
-            setup_gui.save_choices(path, before, {})
+        # Stopped (Ctrl+C too): the switches saved meanwhile are put back, and the
+        # dashboard's VPN choice too, even when the presses left the file as it was.
+        if not approved and before:
+            if read_json(path) != before:
+                setup_gui.save_choices(path, before, {})
             if vpn is not None and download_vpn.dashboard_choice(data) is None:
                 download_vpn.choose(data, vpn)
 
