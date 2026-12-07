@@ -329,7 +329,10 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    the apps start with their files in place. Ctrl+C stops setup there and lets the restore
    go on in the background: the dashboard's Family Nest page says when it has finished,
    and running `sudo bash install.sh` again then starts the apps (run before that, it
-   waits for the restore first).
+   waits for the restore first). A restore that stops before it has finished (the
+   connection lost, a power cut, a drive not plugged in) stops setup before the apps
+   start; run `sudo bash install.sh` again and it asks again, to restore into the same
+   places. What was restored so far is kept.
 6. Backups go on to the same slot, with the same folders.
 
 Missed the question? The dashboard does the same: paste the kit under **Invite or
