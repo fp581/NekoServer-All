@@ -2328,13 +2328,11 @@ pub fn copy_cloud(
         &common::free_bytes,
     )
 }
-/// Room the photo and Nextcloud file passes leave free on the USB drive, for what is
-/// written after them: the checksum lists, the database copies, the password list and
-/// the notes. Without it a full drive fails those, and with them the whole weekly copy.
-const USB_RESERVE: u128 = 2 << 30;
-/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left.
+/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left. The
+/// reserve keeps room for the checksum lists, database copies and password list written
+/// after the photos and Nextcloud files; without it a full drive fails the weekly copy.
 fn no_room_for(size: u64, free: u128) -> bool {
-    u128::from(size) + USB_RESERVE > free
+    u128::from(size) + common::RESERVE > free
 }
 /// What the job says about the files in `files` that the USB drive has no room for.
 fn no_room_said(files: &[String], free: Option<u128>) -> String {
@@ -7857,7 +7855,7 @@ mod tests {
         write(&cloud.join("alice/files/z-letter.txt"), b"letter");
         // A drive with 1000 bytes left beside the reserve: the film can't go there, the
         // two texts can.
-        let nearly_full = |_: &Path| -> Result<u128> { Ok(USB_RESERVE + 1000) };
+        let nearly_full = |_: &Path| -> Result<u128> { Ok(common::RESERVE + 1000) };
         let run = || {
             copy_cloud_with(&cloud, &usb, true, false, Check::Quick, None, &nearly_full).unwrap()
         };
@@ -8575,8 +8573,10 @@ mod tests {
         write(&src.join("photo"), b"jpg");
         keep(&src.join("photo"), &hdd, "library/u1/a.jpg");
         fs::create_dir_all(&usb).unwrap();
-        let (copied, report) =
-            mirror_on(&hdd, &usb, true, Check::Quick, false, |_| Ok(USB_RESERVE)).unwrap();
+        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, false, |_| {
+            Ok(common::RESERVE)
+        })
+        .unwrap();
         assert_eq!(
             (copied, report.no_room.as_slice()),
             (0, ["library/u1/a.jpg".to_string()].as_slice())

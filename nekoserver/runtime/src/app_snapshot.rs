@@ -222,6 +222,11 @@ fn entries(
     out: &mut Vec<Value>,
     skipped: &mut Vec<Value>,
 ) -> Result<()> {
+    // Past the limit the walk stops at once; `listing` then names the folders that hold
+    // the most.
+    if out.len() > MOST_FILES {
+        return Ok(());
+    }
     // Check the parents for symlinks; the entry itself may be one (and is then skipped).
     let path = root.join(relative);
     common::safe(path.parent().ok_or_else(|| Error::new("Invalid path"))?)?;
@@ -253,10 +258,6 @@ fn entries(
     // snapshot that recorded them would be refused whole at restore.
     let mode = m.mode() & if m.is_file() { 0o1777 } else { 0o7777 };
     out.push(json!({"path":name,"kind":if m.is_dir(){"directory"}else{"file"},"mode":mode,"uid":m.uid(),"gid":m.gid(),"size":if m.is_file(){m.len()}else{0},"mtime":m.mtime(),"mtime_nsec":m.mtime_nsec()}));
-    // Past the limit the walk stops; `listing` then names the folders that hold the most.
-    if out.len() > MOST_FILES {
-        return Ok(());
-    }
     if m.is_dir() {
         let mut children = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
         children.sort_by_key(fs::DirEntry::file_name);
@@ -590,9 +591,6 @@ fn current_checkpoint(saved: &Value, version: &str, root: &str) -> Option<Value>
     updated["docker_version"] = json!(version);
     Some(updated)
 }
-/// Space kept free on the HDD after a nightly app backup (2 GB, as the settings backup
-/// keeps by default): the HDD also holds the media library and the other backups.
-const RESERVE: u128 = 2 << 30;
 /// The nightly app backup's message when the HDD is too full: what is free and what is
 /// needed. `backup::make_room` adds what became of the older app backups.
 fn short_of_space(media: &Path, have: u128, needed: u128) -> String {
@@ -823,7 +821,7 @@ fn snapshot(
             .iter()
             .map(|r| r["size"].as_u64().unwrap_or(0) as u128)
             .sum::<u128>()
-            + RESERVE;
+            + common::RESERVE;
         let removed =
             backup::make_room(&root, needed, &|have| short_of_space(media, have, needed))?;
         // From here a failure comes after older snapshots may have been removed for room:
@@ -1376,6 +1374,7 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.starts_with("The apps'"), "{error}");
+        assert_eq!(files.len(), MOST_FILES + 1, "the walk stops at the limit");
         assert!(error.contains(&format!("{} (", data.join("appdata/jellyfin").display())));
         fs::remove_dir_all(data).unwrap();
     }
