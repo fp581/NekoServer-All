@@ -103,6 +103,8 @@ class CatalogueTests(unittest.TestCase):
         with mock.patch.object(host, 'current', return_value=arch):
             with mock.patch.object(add_apps, 'find_program', return_value=None):
                 self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
+                # Only Family Nest's own step installs restic: it is switched on there too.
+                self.assertIn('switch Family Nest on', add_apps.nest_not_here())
                 self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
             with mock.patch.object(add_apps, 'find_program', return_value='/usr/bin/restic'):
                 self.assertIsNone(add_apps.nest_not_here())
@@ -122,7 +124,7 @@ class CatalogueTests(unittest.TestCase):
         ):
             with mock.patch('modules.tv.find_program', return_value=None):
                 with mock.patch('modules.tv.flatpak_steam', return_value=None):
-                    self.assertIn('sudo bash install.sh', add_apps.tv_not_here({}))
+                    self.assertIn('switch Steam on your TV on', add_apps.tv_not_here({}))
                 # Steam from Flathub is Steam: the TV step uses it.
                 with mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'):
                     self.assertIsNone(add_apps.tv_not_here({}))
@@ -271,6 +273,11 @@ class StepsTests(unittest.TestCase):
         waiting = {**done, 'tv': {'status': 'needs_setup', 'reason': 'Sign in to Steam on the TV'}}
         status, said, _ = add_apps.outcome('tv', plan, waiting, config, True)
         self.assertEqual(status, 'needs_you')
+        self.assertIn('Steam on your TV: Sign in to Steam on the TV', said)
+        # Its tests left for later (an add has no terminal to confirm them in): added, and said.
+        later = {**done, 'tv': {**waiting['tv'], 'later': True}}
+        status, said, _ = add_apps.outcome('tv', plan, later, config, True)
+        self.assertEqual(status, 'pass')
         self.assertIn('Steam on your TV: Sign in to Steam on the TV', said)
         failed = {**done, 'music': {'status': 'failed', 'reason': 'Navidrome did not start'}}
         status, said, _ = add_apps.outcome('media_music', plan, failed, config, True)
@@ -512,6 +519,9 @@ class AddRunTests(unittest.TestCase):
             row = add_apps.add('media_music', None, self.settings, out=lambda _: None, setup=setup)
         self.assertEqual(self.report()['before']['gateway_tailnet'], phone)
         self.assertFalse(any('phone' in line for line in row['said']))
+        # The item's own step is not kept: a later setup run that leaves it as it was does
+        # not make the card look installed (the collector's last_add reads this).
+        self.assertNotIn('media', self.report()['before'])
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

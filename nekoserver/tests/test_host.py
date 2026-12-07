@@ -122,6 +122,21 @@ class InstallTest(unittest.TestCase):
         self.assertIn(['pacman', '-S', '--needed', '--noconfirm', 'mesa', 'libva-utils'], pacman.calls)
         self.assertEqual(said, ['Video drivers for the AMD graphics chip: libva-mesa-driver, libva-utils'])
 
+    def test_video_drivers_arch_cannot_install_from_the_dashboard_do_not_fail_the_step(self):
+        # An add from the dashboard (NEKOSERVER_KEEP_SYSTEM) can't install new packages on
+        # Arch: the step goes on with the apps' own drivers and says how to add these.
+        pacman = FakePacman(offered={'mesa', 'libva-utils'})
+        with (
+            mock.patch.object(host, 'current', return_value=host.Arch(pacman)),
+            mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'}),
+        ):
+            from modules import hardware_video
+
+            said = []
+            hardware_video.install_drivers('amd', said.append)
+        self.assertIn('sudo bash install.sh', said[0])
+        self.assertFalse(any(call[:2] == ['pacman', '-S'] for call in pacman.calls))
+
     def test_a_video_driver_not_offered_is_named_not_called_built_in(self):
         # Fedora without RPM Fusion has no intel-media-driver: the log names what is missing
         # instead of calling the drivers "built into the system".

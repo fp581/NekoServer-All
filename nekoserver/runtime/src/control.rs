@@ -1501,6 +1501,9 @@ fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Va
 /// Ask Neko's three requests (the PIN is already checked). The app SSD must be the one
 /// setup chose, and the assistant set up on it.
 fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
+    // One time limit for making a question ready, the SSD's check included, well inside
+    // the web service's wait for this answer.
+    let until = Instant::now() + assist::PREPARE;
     let cfg = common::json(config, 64000);
     let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse("E42", "The app SSD is not connected, so Neko can't look");
@@ -1510,9 +1513,6 @@ fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -
     };
     let status = common::json(Path::new(assist::STATUS), 2_000_000);
     if op == "app_ask" {
-        // One time limit for making the question ready, well inside the web service's
-        // wait for this answer.
-        let until = Instant::now() + assist::PREPARE;
         // Downloaded during setup, never shipped with NekoServer: when it is not there
         // (yet), say so rather than ask Ollama for it.
         let have = assist::ollama_models(assist::OLLAMA);
@@ -1656,15 +1656,23 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         guarded_ssd(config, &cfg).and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({} night), with a snapshot first.", update_night(&cfg))})
+            let next = crate::collect::timer_of("nekoserver-updates").0["next_run_at"].as_f64();
+            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), with a snapshot first.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }
 }
-/// The day of the weekly update night, as people say it: setup's "update_day" (Mon to Sun,
-/// Wednesday when it is not set), which the update timer runs on.
-fn update_night(cfg: &Value) -> &'static str {
-    match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
+/// When the weekly update night next runs, as people say it: from its timer's next run
+/// (`next_run_at`), which is not tonight once the night's run is past and skips the 1st of
+/// the month; else the day setup's "update_day" names (Mon to Sun, Wednesday when it is
+/// not set).
+fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
+    use chrono::TimeZone;
+    if let Some(at) = next_run_at.and_then(|at| chrono::Local.timestamp_opt(at as i64, 0).single())
+    {
+        return at.format("%H:%M on %A %-d %B").to_string();
+    }
+    let day = match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
         "Mon" => "Monday",
         "Tue" => "Tuesday",
         "Thu" => "Thursday",
@@ -1672,7 +1680,8 @@ fn update_night(cfg: &Value) -> &'static str {
         "Sat" => "Saturday",
         "Sun" => "Sunday",
         _ => "Wednesday",
-    }
+    };
+    format!("{day} night")
 }
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
@@ -1843,14 +1852,15 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let unit = "nekoserver-update-check.service";
     // The check is a oneshot: while it works, systemd calls it "activating".
     let running = crate::assist::unit_active(unit);
-    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours.
-    // It is looked at before the check starts, because the check takes it too.
+    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours,
+    // at most 3 hours (maintenance::job_lock). It is looked at before the check starts,
+    // because the check takes it too.
     let lock_held = crate::assist::held(&data.join("installer/recovery.lock"));
     let checking = can_start
         && !running
         && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
-        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), and offered here then.",
+        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), if that is within 3 hours, and offered here then; otherwise the next daily check offers it.",
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
         ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
@@ -2515,20 +2525,19 @@ mod tests {
 
     #[test]
     fn install_at_the_next_update_night_names_the_day_it_is_set_to() {
-        assert_eq!(update_night(&json!({})), "Wednesday");
+        assert_eq!(update_night(&json!({}), None), "Wednesday night");
         assert_eq!(
-            update_night(&json!({"maintenance": {"update_day": "Sat"}})),
-            "Saturday"
+            update_night(&json!({"maintenance": {"update_day": "Sat"}}), None),
+            "Saturday night"
         );
-        assert_eq!(
-            update_night(&json!({"maintenance": {"update_day": "Mon"}})),
-            "Monday"
-        );
+        // The timer's next run says the date: next week's, once tonight's run is past.
+        let next = update_night(&json!({}), Some(1_797_422_400.0)); // 16 December 2026, noon UTC
+        assert!(next.contains(" on Wednesday 16 December"), "{next}");
         // The answer uses it, not a fixed day.
         let source = include_str!("control.rs");
         let answer = &source[source.find("fn update_now(").unwrap()..];
         let answer = &answer[..answer.find("\n}\n").unwrap()];
-        assert!(answer.contains("update_night(&cfg)"));
+        assert!(answer.contains("update_night(&cfg, next)"));
         assert!(!answer.contains(concat!("(Wednes", "day night)")));
     }
     #[test]

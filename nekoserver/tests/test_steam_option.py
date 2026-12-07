@@ -115,7 +115,7 @@ class AutostartTests(unittest.TestCase):
         self.user = mock.Mock(pw_uid=me.pw_uid, pw_gid=me.pw_gid, pw_name=me.pw_name)
         self.autostart = self.home / tv.AUTOSTART
 
-    def run_step(self, big_picture):
+    def run_step(self, big_picture, rows=()):
         opts = {'wanted': True, 'big_picture': big_picture, 'desktop_shortcuts': False}
         ctx = Ctx({'tv': {**opts, 'bluetooth': False, 'keep_awake': False}})
         with (
@@ -129,10 +129,10 @@ class AutostartTests(unittest.TestCase):
             mock.patch.object(tv, 'find_program', return_value=None),
             mock.patch.object(tv, 'browser', return_value=None),
             mock.patch.object(tv, 'programs_are_there'),
-            mock.patch.object(tv, 'confirmed_rows', return_value=[]),
+            mock.patch.object(tv, 'confirmed_rows', return_value=list(rows)),
             mock.patch.object(guided_setup, 'interactive', return_value=False),
         ):
-            tv.run(ctx)
+            self.result = tv.run(ctx)
         return ctx
 
     def recorded(self):
@@ -144,6 +144,13 @@ class AutostartTests(unittest.TestCase):
         self.assertIn('X-NekoServer-Managed=true', OURS)
         self.assertTrue(os.access(self.autostart, os.X_OK))
         self.assertIn(tv.AUTOSTART, self.recorded())
+
+    def test_tests_not_confirmed_are_left_for_later(self):
+        # An add from the dashboard has no terminal to confirm the tests in: the step's own
+        # work is done, and the tests wait for the person (no Try again can do them).
+        self.run_step(False, [{'check': 'tv:steam', 'status': 'needs_setup'}])
+        self.assertIs(self.result['later'], True)
+        self.assertIn('sudo bash install.sh', self.result['reason'])
 
     def test_taken_away_when_off(self):
         self.run_step(True)
