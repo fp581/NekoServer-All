@@ -901,9 +901,14 @@ class HostBackupUserTests(unittest.TestCase):
             flatpak = home / '.var/app/com.valvesoftware.Steam/.local/share/Steam'
             flatpak.mkdir(parents=True)
             self.assertEqual(host_backup.steam_paths(home)[0], flatpak / 'config')
-            # Native Steam beside it stays the one backed up.
+            # An old native Steam left beside it is backed up too, and its usual link once.
             (home / '.local/share/Steam').mkdir(parents=True)
-            self.assertEqual(host_backup.steam_paths(home)[0], home / '.local/share/Steam/config')
+            (home / '.steam').mkdir()
+            (home / '.steam/steam').symlink_to(home / '.local/share/Steam')
+            paths = host_backup.steam_paths(home)
+            self.assertEqual(len(paths), 6)
+            self.assertIn(flatpak / 'config', paths)
+            self.assertIn(home / '.local/share/Steam/config', paths)
 
 
 class RemoteAccessLaterTests(unittest.TestCase):

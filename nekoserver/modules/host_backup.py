@@ -135,19 +135,19 @@ def owned_home(user):
 
 
 def steam_paths(home):
-    """Native Steam, or Flatpak Steam in its own folder. Root symlinks are resolved only
-    here, within this home."""
+    """Every Steam folder in this home, native and Flatpak alike: a person who switched
+    keeps the old one beside the new, and only one of them holds the current saves. Root
+    symlinks are resolved only here, within this home."""
     roots = [
         home / '.local/share/Steam',
         home / '.steam/steam',
         home / '.var/app/com.valvesoftware.Steam/.local/share/Steam',
     ]
-    steam = next((root for root in roots if root.exists()), roots[0])
-    if steam.exists():
-        steam = steam.resolve(strict=True)
+    found = dict.fromkeys(root.resolve(strict=True) for root in roots if root.exists())
+    for steam in found:
         if home not in steam.parents:
             raise RuntimeError('Steam root outside selected home; configure explicit extra paths')
-    return [steam / name for name in ('config', 'userdata', 'steamapps/compatdata')]
+    return [steam / name for steam in found or [roots[0]] for name in ('config', 'userdata', 'steamapps/compatdata')]
 
 
 def extra_path(config, home, value):
