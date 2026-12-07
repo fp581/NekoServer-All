@@ -237,6 +237,8 @@ def retire_all(ctx):
     from modules._schedules import retire
 
     retire([SYSTEMD_UNITS / name for name in (TICK_TIMER, MOUNTS)], subprocess.run)
+    # A job at work or waiting to try again (for hours) would otherwise go on uploading.
+    subprocess.run(['systemctl', 'stop', NEST['unit'] + '*.service'], capture_output=True, timeout=300, check=False)
     job = safe_path(SYSTEMD_UNITS / JOB)
     if job.exists():
         job.unlink()
@@ -374,7 +376,10 @@ def run(ctx):
     if client and guided_setup.interactive(ctx):
         # A restore setup started that did not finish, or a nest that did not answer, sets
         # restore_offered to false: the paired server is asked again, so the folders can go
-        # back into their own places.
+        # back into their own places. So is one whose backed-up folders are missing (a new
+        # disk for Linux, with the app SSD kept).
+        if folders_missing(ctx.config) and not unfinished_restore(nest_folder(ctx.config)):
+            ctx.config.setdefault('family_nest', {})['restore_offered'] = False
         if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
             wait_for_running_restore(ctx)
         else:
@@ -396,6 +401,12 @@ def nest_folder(config):
 
 def paired(config):
     return (nest_folder(config) / 'private' / 'client.json').exists()
+
+
+def folders_missing(config):
+    """A folder chosen for the backups to the nest is not on this server."""
+    chosen = json_object(nest_folder(config) / 'client' / 'settings.json').get('folders') or []
+    return any(isinstance(folder, str) and not Path(folder).exists() for folder in chosen)
 
 
 def job(name, wait=True):
@@ -554,6 +565,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
     if not points:
         mark_restore_offered(ctx)
+        (folder / 'client' / 'restore-original.json').unlink(missing_ok=True)
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
@@ -672,10 +684,13 @@ def mark_restore_offered(ctx, offered=True):
 
 
 def start_restore(folder, point):
-    """Ask the nest job to restore `point` into its folders' places."""
+    """Ask the nest job to restore `point` into its folders' places. It is marked running
+    first, as the dashboard's restore is, so the wait never takes an earlier restore's end
+    for this one's."""
     client = folder / 'client'
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
+    atomic_json(client / 'restore.json', {'state': 'running', 'original': True, 'started_at': int(time.time())})
     job('restore', wait=False)
 
 
@@ -696,7 +711,7 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
     result = folder / 'client' / 'restore.json'
     started = clock()
     said = started
-    sleep(5)  # the job writes "running" first
+    sleep(5)  # the job's unit takes a moment to start
     while True:
         found = json_object(result)
         if found.get('state') in ('completed', 'failed'):

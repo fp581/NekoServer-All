@@ -1316,8 +1316,8 @@ def use(job):
 
 
 NOT_CONNECTED = (
-    '{drive} was set up, but it is not connected now. Plug it in again and it is used; '
-    'if you no longer have it, press Stop using this drive.'
+    '{drive} was set up, but it is not connected now. Plug it in again and run  sudo bash install.sh  on the '
+    'server, which mounts it; if you no longer have it, press Stop using this drive.'
 )
 
 
@@ -1456,7 +1456,7 @@ def setup_again(job):
     log = job.state / f'setup-{job.id}.log'
     try:
         with system_umask_held():
-            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out)
+            migrate.setup_again(job.config, job.settings_files[-1], log, out=job.out, strict=True)
     finally:
         old_setup_logs_gone(job.state)
 

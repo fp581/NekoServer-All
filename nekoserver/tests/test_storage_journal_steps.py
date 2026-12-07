@@ -671,9 +671,9 @@ class UseAndReleaseTests(Marked):
     def test_setup_runs_again_with_the_persons_settings_and_a_log_of_its_own(self):
         called = []
         job = self.job('move', kind='photos', to='media')
-        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append(given)):
+        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append((given, named['strict']))):
             SETUP_AGAIN(job)
-        self.assertEqual(called, [(self.config, self.settings[-1], self.root / f'state/setup-{ID}.log')])
+        self.assertEqual(called, [((self.config, self.settings[-1], self.root / f'state/setup-{ID}.log'), True)])
 
 
 class MirrorJournalTests(Marked):

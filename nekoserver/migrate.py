@@ -699,16 +699,18 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
-def setup_again(config, settings, log_file, out=print, said=None):
+def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     """This release's setup, without questions and without a system update, so every
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
     what it tells first (home_address.py says why it runs). RuntimeError with why when it
     did not work. A step that failed or was cut off before this run failing again is not
-    the drive change's doing, so it does not count."""
+    the drive change's doing, so it does not count, unless `strict`: the Drives page's
+    jobs need every failed step, because their refused_place reads them to undo a refused
+    move."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    unfinished = upgrade.steps_unfinished(config)
+    unfinished = [] if strict else upgrade.steps_unfinished(config)
     out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
     problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, unfinished)
     if problem:
