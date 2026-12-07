@@ -21,6 +21,7 @@ The checks, the mounting, the libraries and the copy are existing_media.py's.
 import existing_media
 import placement
 import questions
+import source_import
 from neko_common import FINDING, media_group, typed_folder
 
 # The kinds asked about, each with the group whose apps play it and its words.
@@ -368,7 +369,7 @@ def copied_one(ctx, config, folder):
         # Asked for again, a folder copied before brings in what is new in it: the copy
         # only adds files, so it is safe to repeat.
         row = existing_media.copy_now(config, kind, path, again=True, **told)
-    except (RuntimeError, OSError, TypeError) as problem:
+    except (RuntimeError, OSError, TypeError, source_import.DriveGone) as problem:
         ctx.log(f'Your own folder {path} was not copied: {problem}. Setup tries again at its next run.')
         return False
     if row.get('status') not in COPIED:
