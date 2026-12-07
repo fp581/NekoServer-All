@@ -529,17 +529,13 @@ pub fn run(a: &Args) -> Result<()> {
         backup::no_unfinished_update()?;
         // The media apps first; then Nextcloud, which runs whether
         // their backup went well or not, and whose failure leaves theirs as it is.
-        let apps = if names.is_empty() {
-            Ok(backup::Outcome { partial: None })
+        let apps =
+            (!names.is_empty()).then(|| snapshot(&job.cfgpath, &job.data, &job.media, &names));
+        let note = if cloud {
+            nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
         } else {
-            snapshot(&job.cfgpath, &job.data, &job.media, &names)
+            Ok(None)
         };
-        let note = cloud
-            .then(|| {
-                nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
-                    .unwrap_or_else(|e| Some(nextcloud_nightly::not_saved(&e)))
-            })
-            .flatten();
         with_cloud(apps, note)
     });
     if result.is_ok() {
@@ -547,12 +543,22 @@ pub fn run(a: &Args) -> Result<()> {
     }
     result
 }
-/// The night's result with what became of Nextcloud's backup: one that was not made, or
-/// that removed older ones for room (`missed`, said in plain words), makes the night
-/// "done in part", or is added to the media apps' own failure.
-fn with_cloud(apps: Result<backup::Outcome>, missed: Option<String>) -> Result<backup::Outcome> {
-    let Some(missed) = missed else {
-        return apps;
+/// The night's result with what became of Nextcloud's backup (`cloud`: Some(words) when
+/// it removed older ones for room). With media apps (`apps`), a Nextcloud backup that was
+/// not made, or that removed older ones, makes the night "done in part", or is added to
+/// the media apps' own failure. Without them, Nextcloud's failure is the night's failure.
+fn with_cloud(
+    apps: Option<Result<backup::Outcome>>,
+    cloud: Result<Option<String>>,
+) -> Result<backup::Outcome> {
+    let Some(apps) = apps else {
+        let partial = cloud?.map(|words| json!([words]));
+        return Ok(backup::Outcome { partial });
+    };
+    let missed = match cloud {
+        Ok(None) => return apps,
+        Ok(Some(words)) => words,
+        Err(e) => nextcloud_nightly::not_saved(&e),
     };
     println!("{missed}");
     match apps {
@@ -917,36 +923,52 @@ mod tests {
     /// words; the media apps' outcome is kept as it was.
     #[test]
     fn a_missed_nextcloud_backup_leaves_the_other_apps_backup_as_it_is() {
-        let ok = || Ok(backup::Outcome { partial: None });
-        assert!(with_cloud(ok(), None).unwrap().partial.is_none());
-        let missed = Some("Nextcloud was not backed up tonight: disk full".to_string());
+        let ok = || Some(Ok(backup::Outcome { partial: None }));
+        let full = || Err(Error::new("disk full"));
+        let missed = "Nextcloud was not backed up tonight: disk full. The other apps' backup is not affected; the next night tries again";
+        assert!(with_cloud(ok(), Ok(None)).unwrap().partial.is_none());
         assert_eq!(
-            with_cloud(ok(), missed.clone()).unwrap().partial,
-            Some(json!(["Nextcloud was not backed up tonight: disk full"]))
+            with_cloud(ok(), full()).unwrap().partial,
+            Some(json!([missed]))
         );
-        let short = Ok(backup::Outcome {
+        let short = Some(Ok(backup::Outcome {
             partial: Some(json!(["2 older backups were removed for room"])),
-        });
+        }));
         assert_eq!(
-            with_cloud(short, missed.clone()).unwrap().partial,
-            Some(json!([
-                "2 older backups were removed for room",
-                "Nextcloud was not backed up tonight: disk full"
-            ]))
+            with_cloud(short, full()).unwrap().partial,
+            Some(json!(["2 older backups were removed for room", missed]))
         );
         let failed = with_cloud(
-            Err(Error::new("Application did not shut down cleanly")),
-            missed,
+            Some(Err(Error::new("Application did not shut down cleanly"))),
+            full(),
         );
         assert_eq!(
             failed.unwrap_err().to_string(),
-            "Application did not shut down cleanly. Also: Nextcloud was not backed up tonight: disk full"
+            format!("Application did not shut down cleanly. Also: {missed}")
         );
         assert_eq!(
-            with_cloud(Err(Error::new("x")), None)
+            with_cloud(Some(Err(Error::new("x"))), Ok(None))
                 .unwrap_err()
                 .to_string(),
             "x"
+        );
+    }
+    /// With Nextcloud alone, its failure fails the night, so the job turns overdue and
+    /// no words speak of other apps.
+    #[test]
+    fn nextcloud_alone_fails_the_night_when_its_backup_fails() {
+        assert_eq!(
+            with_cloud(None, Err(Error::new("Database dump failed")))
+                .unwrap_err()
+                .to_string(),
+            "Database dump failed"
+        );
+        assert!(with_cloud(None, Ok(None)).unwrap().partial.is_none());
+        assert_eq!(
+            with_cloud(None, Ok(Some("1 older backup was removed for room".into())))
+                .unwrap()
+                .partial,
+            Some(json!(["1 older backup was removed for room"]))
         );
     }
     /// An app that stops the night's backup is named, so the person knows which to look at.
