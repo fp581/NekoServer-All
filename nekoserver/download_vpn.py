@@ -416,9 +416,9 @@ def apply_once(config, log):
     if 'qbittorrent' not in media_services(config):
         report(config, False, 'qBittorrent is not one of the apps on this server.', asked_at)
         return 0
-    vpn = kept(data) if wanted(config, data) else None
     try:
         with lock(config, patient=True, limit=LOCK_WAIT_SECONDS):
+            vpn = kept(data) if wanted(config, data) else None  # as it stands once the wait is over
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
@@ -434,10 +434,14 @@ def apply_once(config, log):
                 return 1
             if vpn:
                 # Set up with the new file: the other kind's, and the OpenVPN login once
-                # WireGuard is used, are bound no more.
+                # WireGuard is used, are bound no more. One kept on the dashboard after
+                # that file is the next change (apply sets it up): it stays.
+                used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
                 login = [FACTS['user'], FACTS['password']] if vpn == 'wireguard' else []
                 for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
-                    (folder(data) / name).unlink(missing_ok=True)
+                    path = folder(data) / name
+                    if path.is_file() and path.stat().st_mtime_ns <= used:
+                        path.unlink()
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
         said = (
             f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '

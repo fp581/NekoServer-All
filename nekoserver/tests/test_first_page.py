@@ -329,6 +329,18 @@ class TerminalTests(Base):
         self.assertIn(' [x]  8. Send alerts to my phone', said)
         self.assertEqual(saved, settings())
 
+    def test_the_vpn_switch_pressed_and_then_no_keeps_the_dashboard_choice(self):
+        import download_vpn
+
+        data = self.path.parent / 'data'
+        data.mkdir()
+        self.path.write_text(json.dumps(settings(data_mount=str(data))))
+        download_vpn.choose(data, True)
+        started, asked, said, saved = self.run_page('11', '', 'no')
+        self.assertIn(' [ ] 11. Downloads through a VPN', said)
+        self.assertFalse(started)
+        self.assertIs(download_vpn.dashboard_choice(data), True)
+
     def test_yes_approves_only_what_was_shown(self):
         """A switch changed in another window while the review waits: yes typed there
         approves nothing yet; the pages are shown again as they stand."""

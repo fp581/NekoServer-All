@@ -285,8 +285,8 @@ def main():
             file=sys.stderr,
         )
         return 2
+    account_store.collect(config, apps)  # asked without the lock the backups wait for
     with lock(config):
-        account_store.collect(config, apps)
         pending = account_setup.provision(config, apps)
     pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending)
     passed_on = pass_on_qbittorrent(args.config, config, apps, before)

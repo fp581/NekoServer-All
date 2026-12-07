@@ -218,6 +218,21 @@ class KeptSettingsTests(unittest.TestCase):
             )
         update.assert_called_once_with(self.config, 'jellyfin', state='needs_setup')
 
+    def test_a_busy_music_check_after_the_listener_signed_in_refuses_nothing(self):
+        import music_client
+
+        entry = {'username': 'listener', 'password': 'x', 'state': 'verified', 'allow_create': False}
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value={'username': 'neko-admin'}),
+            mock.patch.object(account_setup, 'listener'),
+            mock.patch.object(
+                music_client, 'inspect', side_effect=RuntimeError('Music authentication or API check failed')
+            ),
+            self.assertRaises(account_setup.HTTPFailure) as raised,
+        ):
+            account_setup.account_step(self.config, 'navidrome_listener', None, entry, mock.Mock(), [])
+        self.assertFalse(account_setup.answered(raised.exception))
+
     def test_only_a_container_docker_could_not_show_counts_as_not_running(self):
         """A failed `docker inspect` asked no app; a failed occ in Nextcloud (an unknown
         user, say) is Nextcloud's answer, so it is not taken for an app not running."""

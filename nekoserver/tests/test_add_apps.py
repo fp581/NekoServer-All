@@ -603,7 +603,6 @@ class WithoutAKeyboardTests(unittest.TestCase):
             mock.patch.object(account_store, 'selected', return_value=['jellyfin', 'lidarr']),
             mock.patch.object(account_store, 'load', return_value={'apps': {'jellyfin': {}}}),
             mock.patch.object(account_store, 'fresh', return_value=True),
-            mock.patch.object(account_credentials, 'lock'),
             mock.patch.object(account_store, 'made_for_you') as made,
             mock.patch.object(account_store, 'collect', side_effect=AssertionError('asked')),
         ):
@@ -625,7 +624,6 @@ class WithoutAKeyboardTests(unittest.TestCase):
                 mock.patch.object(account_store, 'selected', return_value=['jellyfin']),
                 mock.patch.object(account_store, 'load', return_value={'apps': {}}),
                 mock.patch.object(account_store, 'fresh', return_value=True),
-                mock.patch.object(account_credentials, 'lock'),
                 mock.patch.object(account_store, 'made_for_you') as made,
                 mock.patch.object(account_store, 'collect', side_effect=AssertionError('asked')),
             ):

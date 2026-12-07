@@ -1826,6 +1826,14 @@ function vpnState(v) {
       ],
       [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
       [
+        v.state === 'no_answer',
+        [
+          'unknown',
+          'Not known',
+          'Docker did not answer just now, so whether the VPN is connected is looked at again shortly.'
+        ]
+      ],
+      [
         v.state === 'down',
         [
           'critical',

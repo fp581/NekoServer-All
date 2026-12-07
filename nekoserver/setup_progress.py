@@ -276,7 +276,10 @@ def page(form, fields, **options):
     which, "backup_times"): the window shows every field with its current value and
     may answer all of them at once, while the terminal is still asked one at a time.
     Before each prompt, page_asks names the field; page_answer gives what the window
-    sent for a field, so that prompt is not asked."""
+    sent for a field, so that prompt is not asked. While the page waits for the person,
+    the shared lock taken with asking is let go (recovery_tools.set_aside)."""
+    from recovery_tools import set_aside
+
     global _page
     # A password or the backup times begin the access stage: its heading, in the terminal
     # alone (in no question's context in the window, which shows the stage at its top).
@@ -292,7 +295,8 @@ def page(form, fields, **options):
             'looking_again': False,
         }
     try:
-        yield
+        with set_aside():
+            yield
     finally:
         with _lock:
             _page = None

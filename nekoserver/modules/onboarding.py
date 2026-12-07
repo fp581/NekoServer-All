@@ -111,8 +111,9 @@ def connected_with_you(ctx, settings, cmd):
     from recovery_tools import lock
 
     # Inside setup's own process (setup_progress.run_program): its questions about
-    # download sources and sign-ins are asked in the setup window too.
-    with lock(ctx.config):
+    # download sources and sign-ins are asked in the setup window too, and the lock is
+    # let go while one waits for the person (the TMDB key, a site's account).
+    with lock(ctx.config, asking=True):
         return setup_progress.run_program(cmd[1], cmd[2:])
 
 

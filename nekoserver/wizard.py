@@ -16,6 +16,7 @@ import select
 import sys
 import termios
 
+import download_vpn
 import explanations
 import guided_setup
 import neko_common
@@ -628,6 +629,10 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     window reads them from the file), and nothing is to change until the approval."""
     asking = (prompt, output, window, stdin)
     before, approved = read_json(path), False
+    # Pressing the VPN switch takes the dashboard's choice away (setup_gui.save_choices):
+    # stopped, it is put back with the settings.
+    data = before.get('data_mount') if before else None
+    vpn = download_vpn.dashboard_choice(data) if data else None
     try:
         while True:
             if not first_page(path, asking):
@@ -649,6 +654,8 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
         # Stopped (Ctrl+C too): the switches saved meanwhile are put back.
         if not approved and before and read_json(path) != before:
             setup_gui.save_choices(path, before, {})
+            if vpn is not None and download_vpn.dashboard_choice(data) is None:
+                download_vpn.choose(data, vpn)
 
 
 def checked_path(value):
