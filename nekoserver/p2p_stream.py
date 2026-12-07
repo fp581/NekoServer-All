@@ -332,8 +332,8 @@ def refresh_sources(config, log=print, factory=None):
     libraries made, the sources brought up to date), signed in with Jellyfin's saved login.
     An upgrade without a terminal (the dashboard's, the update night's) connects nothing
     else, so this is where it gets done there. The TMDB key is never asked here: the step
-    that connects Jellyfin asks it at a terminal, and the dashboard otherwise. Never fails the step that calls it: what could not be
-    done is said, and done by the next run."""
+    that connects Jellyfin asks it at a terminal, and the dashboard otherwise. Never fails
+    the step that calls it: what could not be done is said, and done by the next run."""
     root = config['data_mount']
     if not wanted(config):
         key_needed(root, False)

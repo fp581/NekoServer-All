@@ -441,7 +441,9 @@ class TunnelWindowTests(unittest.TestCase):
             mock.patch.object(wizard.setup_progress, 'has_window', return_value=False),
             mock.patch.object(wizard.setup_progress, 'event'),
         ):
-            wizard.finish_once(0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None))
+            wizard.finish_once(
+                0, Path('/x/my-config.json'), Path('/x/state'), lambda line='': None, window, ((), None), {}
+            )
             wizard.keep_window_open.assert_called_once()
 
 

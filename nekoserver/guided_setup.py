@@ -1359,11 +1359,12 @@ def keep_counts(ctx, chosen, output):
     succeeds."""
     import backup_plan
 
-    changed = False
-    # An earlier count (outside 1 to 7) not reviewed yet is shown here with its review.
-    review = ctx.config.get(backup_plan.REVIEWED) is not True and any(
-        backup_plan.count(ctx.config, group)[1] for group in chosen
-    )
+    # Every earlier count (outside 1 to 7) was shown on this page with its review, so the
+    # run after the approval does not ask about it again (installer.review_backup_counts).
+    earlier = set(backup_plan.earlier_groups(ctx.config))
+    changed = bool(earlier) and earlier <= set(chosen) and ctx.config.get(backup_plan.REVIEWED) is not True
+    if changed:
+        ctx.config[backup_plan.REVIEWED] = True
     for group, answer in chosen.items():
         if not answer:
             continue
@@ -1374,11 +1375,6 @@ def keep_counts(ctx, chosen, output):
             what = backup_plan.COUNTED[group][0]
             output(f'The newest {answer} {what} are kept from now on. {backup_plan.rule(group)}')
             ctx.log(f'Backups kept: {answer} {what}')
-    # Once each one was shown (one_backup_question asks each then), the run after the
-    # approval does not ask about it again (installer.review_backup_counts).
-    if review and not set(backup_plan.earlier_groups(ctx.config)) - set(chosen):
-        ctx.config[backup_plan.REVIEWED] = True
-        changed = True
     if changed:
         save_settings(ctx)
 

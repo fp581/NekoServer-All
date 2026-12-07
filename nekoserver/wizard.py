@@ -1524,7 +1524,7 @@ def after_setup(code, path, default_state, output, window, retry=None):
         code = 0 if settled(states, steps or list(states)) else 1
 
 
-def finish_once(code, path, default_state, output, window, ran, checked=None):
+def finish_once(code, path, default_state, output, window, ran, checked):
     """The first checkup (when every step finished), the finishing screen and the window's
     finishing page. Returns (the exit code, the step the window asked to try again or None).
     `ran`: (the run's steps, when it began). `checked`: the first checkup's verdict once it
@@ -1534,7 +1534,6 @@ def finish_once(code, path, default_state, output, window, ran, checked=None):
     states = read_json(state_file(config, default_state))
     # The optional assistant needing a look is not "a step did not finish".
     finished_all = code == 0 or (bool(config) and only_optional_left(config, states, steps))
-    checked = {} if checked is None else checked
     if finished_all and config and 'verdict' not in checked:
         checked['verdict'] = first_checkup_now(config, output)
     checkup = checked.get('verdict') if finished_all else None

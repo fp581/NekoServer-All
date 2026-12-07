@@ -1204,11 +1204,6 @@ def one_at_a_time(folder):
         yield
 
 
-def not_now():
-    """Why no change may be made now: setup at work (run holds the operation lock itself)."""
-    return held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)])
-
-
 def apps_lock(config):
     """The lock backups and monthly updates hold: the apps are not restarted under them."""
     from recovery_tools import lock
@@ -1359,7 +1354,7 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             look = asked['change'] == 'look'
             held = None if look else hold_operation(OPERATION_LOCK)
             with held or contextlib.nullcontext():
-                reason = not_now() or (None if look or held else OPERATION_RUNNING)
+                reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (None if held else OPERATION_RUNNING)
                 if reason and not look:
                     raise Refusal(reason)
                 settings = Settings(settings_path, also)

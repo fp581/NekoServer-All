@@ -1406,7 +1406,7 @@ fn lock_wait_giving_way(
                     "{POSTPONED} (sudo bash install.sh holds the backups' lock, perhaps waiting at a question); this run did not fail and runs again at its next time"
                 )),
                 Holder::Work => Error::new(&format!(
-                    "{POSTPONED_FOR_WORK} (the Drives page or the Updates page shows it); this run did not fail and runs again at its next time"
+                    "{POSTPONED_FOR_WORK} (the Drives, Media folders or Updates page shows it); this run did not fail and runs again at its next time"
                 )),
                 Holder::Other => still_held(path, max),
             });
