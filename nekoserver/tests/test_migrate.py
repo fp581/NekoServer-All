@@ -1288,7 +1288,7 @@ class MoveTests(unittest.TestCase):
         with open(self.dir / 'operation.lock', 'a') as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.move(), 2)
-            self.assertIn('A NekoServer upgrade or another drive move is at work', self.said[-1])
+            self.assertIn('a drive move or an upgrade)', self.said[-1])
             self.assertEqual(self.calls, [])
         # The upgrade holds the same lock, and refuses while a move's record is there. Its
         # app drive is this test's (an upgrade tidies installer/upgrades on it), never the

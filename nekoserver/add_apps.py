@@ -37,6 +37,7 @@ import explanations
 from neko_common import (
     APP_GROUPS,
     FINDING,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     SETUP_LOCK,
     SHARED,
@@ -56,9 +57,6 @@ ITEMS = tuple(FACTS['items'])
 CHOICES = FACTS['choices']
 FORMAT = FACTS['format']
 UNIT = FACTS['unit']
-# Why an add can't start while another one holds the operation lock.
-BUSY_OPERATION = 'Another app is being added, or a drive move (migrate.py) or an upgrade is at work'
-
 # The steps whose result is the item's own: what the page says came of the add. An app is
 # also given its addresses, its backup and its tile on the dashboard (CONNECTING). An
 # extra's page or card is set up by the dashboard's step, so that step is its own too.
@@ -516,7 +514,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
     }
     held = hold_operation(OPERATION_LOCK)
-    why = BUSY_OPERATION if held is None else busy(config)
+    why = OPERATION_BUSY if held is None else busy(config)
     if why:
         if held is not None:
             held.close()

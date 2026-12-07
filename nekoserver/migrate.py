@@ -44,6 +44,7 @@ from neko_common import (
     read_settings,
     MAINTENANCE_JOURNAL,
     VERSION,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     RECOVERY,
     SETUP_LOCK,
@@ -723,7 +724,6 @@ def server_check(config, before):
     return upgrade.verify(config, 'v' + VERSION, before)
 
 
-BUSY = 'A NekoServer upgrade or another drive move is at work'
 TRY_LATER = '; nothing was changed. Try again later.'
 
 
@@ -731,7 +731,7 @@ def with_operation(out, work, wait=False):
     """`work()` holding the operation lock (shared with upgrade.py) from start to end."""
     held = hold_operation(OPERATION_LOCK, wait)
     if held is None:
-        out(BUSY + TRY_LATER)
+        out(OPERATION_BUSY + TRY_LATER)
         return 2
     with held:
         return work()

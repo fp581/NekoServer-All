@@ -43,6 +43,7 @@ from neko_common import (
     DRIVE_NAME,
     SETTINGS_HELP,
     SETUP_LOCK,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     SHARED,
     answered_within,
@@ -88,7 +89,6 @@ AWAY = FACTS['away']  # ... and this, when a share does not answer the folder pi
 SETUP_RUNNING = (
     'Setup is running on the server right now and may change the same folders. Try again once it has finished.'
 )
-OPERATION_RUNNING = 'NekoServer is being upgraded or a drive is being moved. Try again once that has finished.'
 BACKUP_RUNNING = (
     'A NekoServer backup or monthly update is running right now (the Backups page shows which one). Your folders '
     'were not changed. Try again once it has finished.'
@@ -1372,7 +1372,9 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             look = asked['change'] == 'look'
             held = None if look else hold_operation(OPERATION_LOCK)
             with held or contextlib.nullcontext():
-                reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (None if held else OPERATION_RUNNING)
+                reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (
+                    None if held else OPERATION_BUSY + '. Try again once that has finished.'
+                )
                 if reason and not look:
                     raise Refusal(reason)
                 settings = Settings(settings_path, also)

@@ -47,6 +47,7 @@ from neko_common import (
     DASHBOARD_DEFAULT_PORT,
     LOCK_WAIT,
     MAINTENANCE_JOURNAL,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     RELEASE_IN_PATH,
     RELEASE_NUMBER,
@@ -620,13 +621,6 @@ def units_before(saved, units=None):
     return {u.name for u in installed_units(units)}
 
 
-# Said when another holder of the operation lock is at work.
-BUSY_MOVE = (
-    'Another job that changes the server is at work (adding an app, a Drives page or Media folders change, '
-    'a drive check, a drive move or another upgrade)'
-)
-
-
 def upgrade(tag, settings, out=print, **more):
     """The whole upgrade (see the top of this file), holding the operation lock from start
     to end, so a drive move started meanwhile (from a terminal too) waits. Returns 0 when
@@ -634,7 +628,7 @@ def upgrade(tag, settings, out=print, **more):
     you (its record stays) or when nothing was changed (refused, or the download failed)."""
     held = hold_operation(OPERATION_LOCK)
     if held is None:
-        out(BUSY_MOVE + '; the upgrade did not start, nothing was changed. Try again later.')
+        out(OPERATION_BUSY + '; the upgrade did not start, nothing was changed. Try again later.')
         return 2
     with held:
         work = upgrades_folder(settings)

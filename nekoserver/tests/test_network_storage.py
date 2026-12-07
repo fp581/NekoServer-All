@@ -1027,7 +1027,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
         self.lock = None  # a drive move or an upgrade holds the operation lock
         self.check([])
         self.assertEqual(self.calls, [])
-        self.assertIn('drive move or a NekoServer upgrade is at work', self.said[-1])
+        self.assertIn('a drive move or an upgrade)', self.said[-1])
         self.lock = contextlib.nullcontext()
         self.busy = 'nekoserver-photo-backup.service is at work'
         self.check(['y'])

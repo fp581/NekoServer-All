@@ -383,10 +383,14 @@ RECOVERY = {job: (Path(r['journal']), r['service']) for job, r in SHARED['recove
 MAINTENANCE_JOURNAL = RECOVERY['maintenance'][0]
 # Held by a running setup (install.sh keeps it open); the runtime checks the same file.
 SETUP_LOCK = Path(SHARED['setup_lock'])
-# Held for the whole of a NekoServer upgrade (upgrade.py) and a drive move (migrate.py),
-# also while they finish one that was cut off: the two never run at the same time,
-# whether started from the dashboard or a terminal. In /run: a restart lets it go.
+# Held for the whole of every job that changes the server, also while one that was cut off
+# is finished, so two never run at the same time, whether started from the dashboard or a
+# terminal. In /run: a restart lets it go. OPERATION_BUSY is said when it is held.
 OPERATION_LOCK = Path(SHARED['operation_lock'])
+OPERATION_BUSY = (
+    'Another job that changes the server is at work (adding an app, a Drives page or Media folders change, '
+    'a drive check, a drive move or an upgrade)'
+)
 
 
 # Set by a Drives job for the setup it runs again: recovery_tools.lock waits this

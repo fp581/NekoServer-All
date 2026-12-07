@@ -42,6 +42,7 @@ from neko_common import (
     cards_enabled,
     take_places,
     nextcloud_enabled,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     SHARED,
     hold_operation,
@@ -3210,7 +3211,7 @@ def check_read_only(
     and upgrades take too) from start to end, so none of them can start meanwhile."""
     held = (hold or hold_operation)(OPERATION_LOCK)
     if held is None:
-        output('A drive move or a NekoServer upgrade is at work; choose this again once it has finished.')
+        output(OPERATION_BUSY + '; choose this again once it has finished.')
         return
     with held:
         checked_drive(config, prompt, output, run, writes, errors, action)
