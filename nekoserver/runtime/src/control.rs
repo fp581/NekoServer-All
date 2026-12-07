@@ -1222,7 +1222,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
-        if let Some(refused) = apps_held(op, Path::new(*common::OPERATION_LOCK)) {
+        let held = apps_held(op, Path::new(*common::OPERATION_LOCK));
+        if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
             return refused;
         }
         // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
@@ -1345,6 +1346,14 @@ fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
             held_words(adding.0 == 0 && !adding.1.trim().is_empty()),
         )
     })
+}
+
+/// A Family Nest job also waits for a job left unfinished with no lock held (a Drives
+/// change stopped part-way, a cut-off drive move, upgrade or app update): a restore or a
+/// slot written now would land where that job copies or gives up a drive.
+fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
+    let job = apps::unfinished_job(journals).filter(|_| NEST_JOBS.contains(&op))?;
+    Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
 /// What a refused app change says: an app being added (the Add apps page shows how far it
@@ -3078,6 +3087,26 @@ mod tests {
             apps_held("app_restart", &lock).is_none(),
             "no lock file: nothing at work"
         );
+    }
+
+    #[test]
+    fn no_nest_job_starts_while_a_drives_job_waits_to_be_finished() {
+        let journal =
+            std::env::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        let journals = [none, none, none, none, none, none, journal.as_path()];
+        assert!(nest_waits("nest_restore", &journals).is_none());
+        fs::write(&journal, "{}").unwrap();
+        for op in NEST_JOBS {
+            let refused = nest_waits(op, &journals).expect(op);
+            assert_eq!(refused["error"], "E47", "{op}");
+            assert!(refused["message"].as_str().unwrap().contains("Give it up"));
+        }
+        assert!(
+            nest_waits("nest_state", &journals).is_none(),
+            "looking goes on"
+        );
+        fs::remove_file(&journal).unwrap();
     }
 
     #[test]
