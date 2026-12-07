@@ -13,6 +13,7 @@ from pathlib import Path
 import pwd
 import re
 import select
+import signal
 import sys
 import termios
 
@@ -630,9 +631,11 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     asking = (prompt, output, window, stdin)
     before, approved = read_json(path), False
     # Pressing the VPN switch takes the dashboard's choice away (setup_gui.save_choices):
-    # stopped, it is put back with the settings.
+    # stopped, it is put back with the settings, unchanged: a newer time would make the
+    # dashboard's VPN card say "Changing" until setup next applies the VPN.
     data = before.get('data_mount') if before else None
-    vpn = download_vpn.dashboard_choice(data) if data else None
+    choice = download_vpn.folder(data) / download_vpn.FACTS['choice'] if data else None
+    kept_choice = read_json(choice) if choice else {}
     try:
         while True:
             if not first_page(path, asking):
@@ -656,8 +659,8 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
         if not approved and before:
             if read_json(path) != before:
                 setup_gui.save_choices(path, before, {})
-            if vpn is not None and download_vpn.dashboard_choice(data) is None:
-                download_vpn.choose(data, vpn)
+            if kept_choice and download_vpn.dashboard_choice(data) is None:
+                atomic_json(choice, kept_choice)
 
 
 def checked_path(value):
@@ -1616,27 +1619,43 @@ def window_finish_page(config, summary, judged=None, run=None):
 
 
 # Said under the finishing screen while the window is open for its buttons.
-STAY_SAID = 'The setup window stays open for its buttons. Press Enter here when you are done with it.'
+STAY_SAID = (
+    'The setup window stays open for its buttons for an hour at most; until then upgrades, Add apps '
+    'and drive returns wait for setup. Press Enter here when you are done with it.'
+)
+FINISH_WAIT = 3600  # seconds setup waits for the finishing page's buttons, holding setup's lock
 
 
 def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
-    Enter in the terminal ends it. With nobody at the terminal it ends at once.
-    `retries`: the steps the page offers to try again; returns the one its button chose
-    (the window answers the same question as the terminal), else None."""
+    Enter in the terminal ends it, and so does FINISH_WAIT passing, since setup's lock
+    holds up upgrades and drive returns meanwhile. With nobody at the terminal it ends
+    at once. `retries`: the steps the page offers to try again; returns the one its
+    button chose (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
+
+    def waited_enough(*_):
+        raise EOFError  # as Ctrl+D does: the window's question passes it on (an OSError it would not)
+
+    before = None
     try:
         if not stdin.isatty():
             return None
         output('')
         output(STAY_SAID)
+        before = signal.signal(signal.SIGALRM, waited_enough)
+        signal.alarm(FINISH_WAIT)
         if not retries:
             stdin.readline()
             return None
         answer = (ask or asked_in_window)('')
     except (OSError, ValueError, KeyboardInterrupt, EOFError):
         return None
+    finally:
+        if before is not None:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
     return answer if answer in retries else None
 
 
@@ -1666,7 +1685,6 @@ def goes_straight_on(found, choice):
     on a server whose last run finished with steps waiting for the person (the Tailscale
     sign-in, say). A run that was cut off goes the usual way: the steps after the cut have
     no state yet, and a cut-off update or drive move has a way of its own."""
-    found = found or {}
     return choice == 'continue' and bool(found.get('waiting')) and not found.get('job')
 
 
@@ -1710,7 +1728,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         output('Run it with sudo:  sudo bash install.sh')
         return 2
     # Something of NekoServer on this PC already: said first, with the choices that apply.
-    found = what_is_here(root, config, default_state)
+    found = what_is_here(root, config, default_state) or {}  # not found out: as on a new PC
     choice = chosen_here(found, prompt, output)
     if choice in (None, 'restore'):
         return 0

@@ -547,6 +547,32 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
         self.assertFalse(self.waiting.exists())
 
+    def test_a_key_another_job_gave_while_jellyfin_was_busy_is_not_called_refused(self):
+        jellyfin = Jellyfin()
+        self.waiting.parent.mkdir(parents=True)
+        self.waiting.write_text('0123456789abcdef0123456789abcdef')
+        real = p2p_stream.connect
+
+        def given_meanwhile(*args, **kwargs):
+            if self.waiting.exists():  # an upgrade gives the key and removes its file
+                self.waiting.unlink()
+                raise RuntimeError('Jellyfin is restarting')
+            return real(*args, **kwargs)
+
+        with (
+            mock.patch('account_store.get', return_value={'username': 'u', 'password': 'p'}),
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+            mock.patch.object(p2p_stream, 'connect', side_effect=given_meanwhile),
+            mock.patch.object(
+                p2p_stream, 'tmdb_check', side_effect=lambda key: key and p2p_stream.ACCEPTED or p2p_stream.REFUSED
+            ),
+        ):
+            self.assertEqual(
+                p2p_stream.give_key(self.config, [].append, factory=lambda app: jellyfin, sleep=lambda s: None), 0
+            )
+        self.assertFalse(self.needed.exists())
+
     def test_a_key_left_where_older_releases_put_it_is_taken_too(self):
         old = self.root.joinpath(*p2p_stream.KEY_OLD)
         old.parent.mkdir(parents=True)

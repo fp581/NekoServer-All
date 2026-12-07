@@ -420,6 +420,17 @@ class ProwlarrTests(unittest.TestCase):
             self.assertIn('sent through the VPN once setup', download_vpn.prowlarr_proxy(config, True))
             self.assertEqual(download_vpn.prowlarr_proxy(config, False), '')
 
+    def test_a_prowlarr_that_does_not_answer_fails_no_search_on_a_server_that_never_had_the_vpn(self):
+        unreachable = mock.Mock(open=mock.Mock(side_effect=OSError('connection refused')))
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            with mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'):
+                self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, unreachable), '')
+                download_vpn.folder(folder).mkdir(parents=True)
+                (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+                said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
+        self.assertIn('its searches fail', said)
+
     def test_the_settings_are_saved_whole(self):
         sent = []
 
@@ -497,6 +508,18 @@ class SetupSaysTests(unittest.TestCase):
                 media._run(ctx)
             proxy.assert_called_once_with(config, False, ctx.log)
             report.assert_called_once_with(config, False, 'said')
+            # qBittorrent not set up again with the VPN as it was: it still runs behind it.
+            stack.enter_context(
+                mock.patch.object(media, 'deploy_manifests', return_value=['qbittorrent: pull refused'])
+            )
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
+            stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
+            proxy.reset_mock()
+            report.reset_mock()
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            proxy.assert_called_once_with(config, True, ctx.log)
+            report.assert_called_once_with(config, True, 'said')
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))

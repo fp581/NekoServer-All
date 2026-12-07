@@ -33,6 +33,7 @@ from installer import validate_config
 from modules import docker as docker_module
 import native_runtime
 import selinux_policy
+import setup_progress
 from neko_common import mounted_here
 
 # The settings file, next to the installer and in its preserved copy on the SSD.
@@ -231,8 +232,9 @@ def set_aside():
     before the run goes on, after a backup or monthly update that started meanwhile
     however long that takes, so the step is not failed half-way; Ctrl+C ends the run
     without waiting for it. Not taken back (an unfinished monthly update found once it
-    is held), the whole run ends (SystemExit, which no step's own error handling
-    catches) rather than going on without the lock."""
+    is held), the whole run ends (setup_progress.RunEnds, which no step's own error
+    handling and no program run inside setup catches) rather than going on without
+    the lock."""
     held = list(HELD)
     for stream, _ in held:
         fcntl.flock(stream, fcntl.LOCK_UN)
@@ -246,7 +248,7 @@ def set_aside():
             try:
                 taken(stream, True, None, changes_apps)
             except RuntimeError as error:
-                raise SystemExit(str(error)) from None
+                raise setup_progress.RunEnds(str(error)) from None
 
 
 def guarded(context, step):
