@@ -208,6 +208,30 @@ class RestorePointTests(unittest.TestCase):
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
         self.assertIn('offers the restore into the folders\' own places again', said[-1])
 
+    def test_a_retried_restore_skipped_at_the_restore_point_stops_setup(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'ok'}))
+            listed = {'snapshots': [{'id': 'ab12', 'paths': ['/srv/photos']}]}
+            (folder / 'client' / 'snapshots.json').write_text(json.dumps(listed))
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'family_nest': {'restore_offered': False}})
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'job'),
+                mock.patch.object(family_nest, 'start_restore') as started,
+                mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
+                mock.patch.object(family_nest.questions, 'ask', return_value=''),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                family_nest.offer_restore(ctx, '/bin/runtime')
+            started.assert_not_called()
+        self.assertIn('Setup stops here', said[-1])
+
     def test_a_dashboard_restore_into_a_new_folder_does_not_hold_setup(self):
         import json
 

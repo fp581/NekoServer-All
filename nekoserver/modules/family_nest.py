@@ -566,6 +566,8 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
             break
         ctx.log('Type one of the numbers listed, or s to skip the restore.')
     if answer not in chosen:
+        if retry:
+            return not_restored(ctx, retry, 'no restore point was chosen')
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
     point = chosen[answer]
