@@ -452,24 +452,29 @@ class AddRunTests(unittest.TestCase):
             self.assertIsNone(self.report()['earlier'])
 
     def test_a_try_again_that_fails_the_same_way_is_not_said_to_be_added(self):
-        # The first add left Home addresses failed; the Try again fails it the same way.
+        # The first add left Home addresses failed; the Try again fails it the same way. The
+        # phone's setup already waited before the first add, so it is not the add's doing.
         state = self.data / 'installer/state'
         state.mkdir(parents=True)
+        phone = {'status': 'needs_setup', 'reason': 'set up your phone'}
         steps = {'media': {'status': 'success'}, 'gateway_lan': {'status': 'failed', 'reason': 'no address'}}
-        (state / 'state.json').write_text(json.dumps(steps))
+        (state / 'state.json').write_text(json.dumps({**steps, 'gateway_tailnet': phone}))
         report = self.data / 'reports/jobs/add.json'
         report.parent.mkdir(parents=True)
-        report.write_text(json.dumps({'item': 'media_music', 'status': 'fail'}))
+        report.write_text(json.dumps({'item': 'media_music', 'status': 'fail', 'before': {'gateway_tailnet': phone}}))
 
         def setup(project, settings, account, log_file, profile):
             with open(log_file, 'a') as log:
                 log.write('[2026-12-04T10:00:00+00:00] Finished: 1 of 2 steps done\n')
             return 0
 
-        with mock.patch.object(add_apps, 'profile_for', return_value=('full', ['media', 'gateway_lan'])):
+        plan = ['media', 'gateway_lan', 'gateway_tailnet']
+        with mock.patch.object(add_apps, 'profile_for', return_value=('full', plan)):
             row = add_apps.add('media_music', None, self.settings, out=lambda _: None, setup=setup)
         self.assertEqual(row['status'], 'fail')
-        self.assertIn('Access at home: no address', row['said'])
+        self.assertEqual(row['said'][0], 'Access at home: no address')
+        self.assertFalse(any('phone' in line for line in row['said']))
+        self.assertEqual(self.report()['before'], {'gateway_tailnet': phone})
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

@@ -533,20 +533,24 @@ def added(item, choice, files, config, row, out, setup):
     from wizard import title
 
     settings, also = files
-    # A Try again after this item's own add did not end well judges every step afresh: a
-    # problem that add left is not one that was there before it.
-    earlier = last_report(config)
-    earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
-    retry = earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running')
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
     row['steps'] = own_steps(item, plan)
+    # The item's steps as they were before its add, kept in the report: a Try again after
+    # this item's add did not end well compares with the first add's "before", because a
+    # problem that add left is not one that was there before it.
+    earlier = last_report(config)
+    earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
+    if earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running'):
+        row['before'] = earlier.get('before') or {}
+    else:
+        records = upgrade.step_records(config)
+        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in row['steps'] if s in records}
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)
     out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
-    before = {} if retry else upgrade.step_records(config)
     stopped = []
     try:
         setup(ROOT, run_with, upgrade.owner(read_settings(settings)), log_file, profile)
@@ -557,7 +561,7 @@ def added(item, choice, files, config, row, out, setup):
         stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
-    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, before)
+    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, row['before'])
     row.update(status=status, said=stopped + said, links=links)
 
 
