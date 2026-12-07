@@ -1323,7 +1323,18 @@ def add_drive(job, name, uuid, fstype):
     """The commit point of "use": the settings name the drive; setup run again mounts it."""
     add_settings(job, name, uuid, fstype)
     job.progress('mount')
-    setup_again(job)
+    try:
+        setup_again(job)
+    except RuntimeError as error:
+        # The drive steps passed and the drive is mounted: another step failed (an image
+        # download), and the drive is added all the same.
+        if refused_place(job, None) or not os.path.ismount(extra_mount_root() / name):
+            raise
+        raise Stop(
+            f'{place_words(name)} is added and mounted, but setup, run again for it, ended with a step that does '
+            f'not use it failing: {error}',
+            'Run setup again (sudo bash install.sh) once that is fixed.',
+        ) from error
 
 
 def add_settings(job, name, uuid, fstype):
@@ -1996,8 +2007,8 @@ BACKUP_STEPS = ('photo_backup', 'music_backup', 'backup_cards', 'app_backup', 'h
 
 
 def refused_place(job, kind):
-    """Whether the failed setup run of this move (its log, setup-<id>.log) refused the new
-    place: True unless it ran to its end and every one of the kind's and the drives' steps
+    """Whether the failed setup run of this move or added drive (its log, setup-<id>.log)
+    refused the new place: True unless it ran to its end and every one of the kind's and the drives' steps
     it had ended PASS (a step it did not have is not in its plan)."""
     try:
         text = (job.state / f'setup-{job.id}.log').read_text(errors='replace')
