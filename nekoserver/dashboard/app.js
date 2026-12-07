@@ -781,7 +781,9 @@ function appIssues(s, add) {
     notSetUp = apps.filter(a => appState(a) === 'not_set_up');
   for (const app of apps) {
     const st = appState(app);
-    if (!APP_OK.has(st) && st !== 'not_set_up' && !heldByDrive(app)) {
+    // As the collector does, a reading Docker did not answer in time ("unknown") and a
+    // health check still starting (an app restarted by a backup or an update) raise nothing.
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
       add(
         'app:' + app.id,
         appSpec(app.id, app).name + ' · ' + (LABELS[st] || 'Status unknown'),
@@ -2529,7 +2531,8 @@ function backupBadge(job, fresh) {
   if (!fresh) {
     return badge('unknown', 'Old reading');
   }
-  const notSetUp = !job.timer?.installed && !numeric(job.last_success);
+  // Only a job that has never run says so: a first upgrade running or failed shows that.
+  const notSetUp = job.status === 'unknown' && !job.timer?.installed && !numeric(job.last_success);
   if (job.status === 'disabled') {
     return badge('disabled', 'Switched off');
   }
@@ -4017,7 +4020,7 @@ function machineCard(m, w) {
         m.state === 'off'
           ? 'The ' +
               w.short +
-              '’s Tailscale machine is not running: run setup again (sudo bash install.sh) to start it.'
+              '’s Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Look again in a minute. If this lasts, run setup again (sudo bash install.sh).'
           : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
       )
     );
@@ -4095,7 +4098,8 @@ function nestMachineShareHelp(slot, machine) {
         ' runs only the backup service, so nothing else of this server is shared.'
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
-    rule
+    // The rule names the machine's address, known only while it is on.
+    machine.state === 'on' ? rule : ''
   );
   return box;
 }
@@ -4115,7 +4119,9 @@ function outsideLink(label, address) {
    its Copy button). Open until backups have come in, then folded away. */
 function nestReachHelp(h, slot) {
   const machine = object(h.machine);
-  if (slot.own_machine === true && machine.state === 'on') {
+  // A slot invited at the nest machine keeps its one step while that machine is not on for
+  // a moment: sharing this whole server instead would not reach it anyway.
+  if (slot.own_machine === true) {
     return nestMachineShareHelp(slot, machine);
   }
   const who = text(slot.name, 'the family member');
@@ -5122,7 +5128,7 @@ function tokenHeader() {
 async function postControl(op, body = {}) {
   const controller = new AbortController();
   // Longer than the server waits for the control service (serve.rs CONTROL_WAIT, NEST_WAIT).
-  const wait = op.startsWith('nest-library') || op === 'nest-machine-sign-in' ? 200000 : 20000;
+  const wait = op.startsWith('nest-library') || ['nest-machine-sign-in', 'nest-state'].includes(op) ? 200000 : 20000;
   const timer = setTimeout(() => controller.abort(), wait);
   try {
     const response = await fetch('/api/control/' + op, {

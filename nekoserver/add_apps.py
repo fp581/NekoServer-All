@@ -43,6 +43,7 @@ from neko_common import (
     atomic_json,
     checked_settings,
     ensure_directory,
+    find_program,
     hold_operation,
     immich_wanted,
     read_settings,
@@ -177,9 +178,24 @@ REMOVE = (
 
 def not_here_reasons(config, tv_reason=None):
     """{id: why it can't be on this PC} for the parts that depend on the PC: Steam on your
-    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way)."""
-    reason = tv_reason() if tv_reason else tv_not_here(config)
-    return {'tv': reason} if reason else {}
+    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way),
+    and Family Nest on Arch needs restic already installed."""
+    reasons = {'tv': tv_reason() if tv_reason else tv_not_here(config), 'family_nest': nest_not_here()}
+    return {item: reason for item, reason in reasons.items() if reason}
+
+
+def nest_not_here():
+    """Why Family Nest can't be added on this PC, or None. Its step installs restic, and an
+    add on Arch can't install a new package (host.Arch refuses without a full update)."""
+    import host
+
+    try:
+        family = host.current()
+    except (host.Unsupported, OSError, RuntimeError):
+        return None
+    if family.name == 'arch' and not find_program('restic'):
+        return 'restic is not installed yet. ' + host.ARCH_NEW_PACKAGES
+    return None
 
 
 def tv_not_here(config):
@@ -541,8 +557,12 @@ def added(item, choice, files, config, row, out, setup):
     # problem that add left is not one that was there before it.
     earlier = last_report(config)
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
-    if earlier.get('item') == item and earlier.get('status') in ('fail', 'needs_you', 'running'):
-        row['before'] = earlier.get('before') or {}
+    if (
+        earlier.get('item') == item
+        and earlier.get('status') in ('fail', 'needs_you', 'running')
+        and 'before' in earlier
+    ):
+        row['before'] = earlier['before']
     else:
         records = upgrade.step_records(config)
         row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in row['steps'] if s in records}

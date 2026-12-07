@@ -3969,8 +3969,9 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
     }
 }
 /// A Drives page or Media folders change that did not end well in the last three days,
-/// or a Drives page change left unfinished: their pages may well be closed (they say so),
-/// so it is said where problems are looked for, and to the phone.
+/// a Drives page change left unfinished, or an add whose card still shows it did not end
+/// well: their pages may well be closed (they say so), so it is said where problems are
+/// looked for, and to the phone.
 fn change_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0);
     let recent = |at: &Value| at.as_f64().is_some_and(|at| now - at < 3.0 * 86400.0);
@@ -4004,11 +4005,40 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             ),
         );
     }
+    let add = &s["add_apps"]["job"];
+    let card = s["add_apps"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|i| {
+            i["id"] == add["item"] && matches!(text(&i["state"]), "unfinished" | "needs_you")
+        });
+    if let Some(card) =
+        card.filter(|_| matches!(text(&add["status"]), "fail" | "stopped" | "needs_you"))
+    {
+        let title = text(&card["title"]);
+        out.add(
+            ADD_CHANGE.into(),
+            "warning",
+            if card["state"] == "needs_you" {
+                format!("{title} was added and needs you")
+            } else {
+                format!("Adding {title} did not finish")
+            },
+            format!(
+                "{} Open the Add apps page to see what to do.",
+                card["reason"].as_str().unwrap_or("")
+            )
+            .trim_start(),
+        );
+    }
 }
 /// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
 /// gives them their phone labels).
 pub(crate) const STORAGE_CHANGE: &str = "drives:change";
 pub(crate) const MEDIA_CHANGE: &str = "media-folders:change";
+/// The alert of an add from the Add apps page that did not end well.
+pub(crate) const ADD_CHANGE: &str = "add-apps:add";
 /// The alert of streaming in Jellyfin without its TMDB key (notify.rs gives it its phone
 /// label).
 pub(crate) const STREAMING_KEY_NEEDED: &str = "jellyfin:streaming-key";
@@ -4445,7 +4475,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     };
     let state_file = data.join("installer/state/state.json");
     let states = common::json(&state_file, 2_000_000);
-    let last = last_add(data, modified_at(&state_file), &states, active);
+    let setup_ran = modified_at(&state_file);
+    let last = last_add(data, setup_ran, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4473,7 +4504,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
-    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, &states, active)})
+    json!({"items": items, "remove": cfg["add_apps"]["remove"], "job": add_job(data, setup_ran, &states, active)})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -4551,11 +4582,7 @@ fn last_add(
     }
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
-        && report["plan"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|row| states[text(&row[0])]["status"] == "running");
+        && step_left_running(&report, states);
     let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
@@ -4569,12 +4596,18 @@ fn last_add(
     if !cut_off && setup_ran.is_some_and(|ran| ran > report["finished_at"].as_f64().unwrap_or(0.0))
     {
         // Setup ran again since: the card keeps its state while one of the item's own
-        // steps still waits, failed or was cut off, and says that step's reason.
+        // steps still waits, failed or was cut off, and says that step's reason. A step
+        // that waits as it did before the add (another app's login, say) is not the add's.
+        let before = &report["before"];
         let open = report["steps"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|step| &states[text(step)])
+            .map(|step| (&states[text(step)], &before[text(step)]))
+            .filter(|(now, then)| {
+                now["status"] != then["status"] || now["reason"] != then["reason"]
+            })
+            .map(|(now, _)| now)
             .find(|r| {
                 matches!(
                     text(&r["status"]),
@@ -4594,11 +4627,26 @@ fn last_add(
         said.map(|s| chars(s, 400)),
     ))
 }
+/// Whether a step of the add's plan is still left "running" in `states`.
+fn step_left_running(report: &Value, states: &Value) -> bool {
+    report["plan"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| states[text(&row[0])]["status"] == "running")
+}
 /// The add at work, or the last one, from its report (add_apps.py): what is added and how
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
 /// runs) with the last lines setup said. `active`: whether its service is still at work;
-/// an add a restart cut off left its report saying "running", and is "stopped".
-fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value {
+/// an add a restart cut off left its report saying "running", and is "stopped". Once
+/// setup has run since (`setup_ran`) and left none of its steps "running", that stop is
+/// over and no add is shown.
+fn add_job(
+    data: &Path,
+    setup_ran: Option<f64>,
+    states: &Value,
+    active: &dyn Fn(&str) -> bool,
+) -> Value {
     let facts = &common::SHARED["add_apps"];
     let report = common::json(&data.join(text(&facts["report"])), 200_000);
     if report["format"] != facts["format"] {
@@ -4606,6 +4654,10 @@ fn add_job(data: &Path, states: &Value, active: &dyn Fn(&str) -> bool) -> Value 
     }
     let mut status = text(&report["status"]);
     if status == "running" && !add_at_work(&report, active) {
+        let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
+        if setup_ran.is_some_and(|ran| ran > began) && !step_left_running(&report, states) {
+            return Value::Null;
+        }
         status = "stopped";
     }
     let plan = report["plan"]
@@ -4864,6 +4916,17 @@ mod add_apps_tests {
             "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "needs_you");
         assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        // A login that waited for another app before the add is not the add's doing.
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"},
+            "accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}}"#,
+        )
+        .unwrap();
+        let mut earlier = waiting.clone();
+        earlier["before"] = json!({"accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}});
+        fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
         fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
         // A Try again refused (a backup was running) leaves the failed add's state.
         let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
@@ -4903,6 +4966,8 @@ mod add_apps_tests {
         )
         .unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // Its box at the top goes too: no "press Try again" for a card that has none.
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -4956,10 +5021,10 @@ mod add_apps_tests {
         // A step left "running" by a run before this add (started at 100) is not its step.
         let left =
             json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
-        assert_eq!(add_job(&data, &left, &at_work)["step"], Value::Null);
+        assert_eq!(add_job(&data, None, &left, &at_work)["step"], Value::Null);
         let states = json!({"system": {"status": "success"},
             "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
-        let job = add_job(&data, &states, &at_work);
+        let job = add_job(&data, None, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
@@ -4972,7 +5037,7 @@ mod add_apps_tests {
         assert_eq!(job["links"], json!([]), "only https links");
         assert!(job["guide"].as_str().unwrap().ends_with("MUSIC.md"));
         // Its service gone (a restart cut it off): stopped, with no step to show.
-        let cut = add_job(&data, &states, &|_| false);
+        let cut = add_job(&data, None, &states, &|_| false);
         assert_eq!(cut["status"], "stopped");
         assert_eq!(cut["step"], Value::Null);
         assert_eq!(cut["choice"], Value::Null, "this add had no tick");
@@ -4982,7 +5047,7 @@ mod add_apps_tests {
             "said": ["Steam on your TV: Sign in to Steam on the TV"],
             "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
         fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
-        let ended = add_job(&data, &states, &|_| false);
+        let ended = add_job(&data, None, &states, &|_| false);
         assert_eq!(ended["status"], "needs_you");
         assert_eq!(ended["choice"], false);
         assert_eq!(
@@ -4994,14 +5059,14 @@ mod add_apps_tests {
         let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
             "said": ["A backup or an app update is running. Nothing was changed."]});
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
-        assert_eq!(add_job(&data, &states, &|_| false)["log"], json!([]));
+        assert_eq!(add_job(&data, None, &states, &|_| false)["log"], json!([]));
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
             r#"{"format":"x","status":"running"}"#,
         )
         .unwrap();
-        assert_eq!(add_job(&data, &states, &|_| true), Value::Null);
+        assert_eq!(add_job(&data, None, &states, &|_| true), Value::Null);
         fs::remove_dir_all(&data).unwrap();
     }
 }
@@ -5112,6 +5177,37 @@ mod change_alert_tests {
         );
         assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
         assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
+    }
+    /// An add that failed, stopped or waits for a person is said too while its card shows
+    /// it; once the card is installed, the alert goes.
+    #[test]
+    fn an_add_that_did_not_end_well_needs_attention() {
+        let raised = |status: &str, state: &str| {
+            let s = json!({"add_apps": {"job": {"item": "media_photos", "status": status},
+                "items": [{"id": "media_photos", "title": "Photos", "state": state, "reason": "Docker could not pull Immich."}]}});
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["id"] == ADD_CHANGE)
+                .map(|a| text(&a["title"]).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            raised("fail", "unfinished"),
+            ["Adding Photos did not finish"]
+        );
+        assert_eq!(
+            raised("stopped", "unfinished"),
+            ["Adding Photos did not finish"]
+        );
+        assert_eq!(
+            raised("needs_you", "needs_you"),
+            ["Photos was added and needs you"]
+        );
+        assert!(raised("fail", "installed").is_empty());
+        assert!(raised("pass", "installed").is_empty());
+        assert!(crate::notify::label_of(ADD_CHANGE).is_some());
     }
 }
 #[cfg(test)]

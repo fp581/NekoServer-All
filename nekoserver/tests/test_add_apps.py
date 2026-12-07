@@ -90,8 +90,24 @@ class CatalogueTests(unittest.TestCase):
         listed = {i['id']: i for i in settings['add_apps']['items']}
         self.assertEqual(listed['tv']['not_here'], 'No desktop')
         self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
-        self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
-        self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
+        with mock.patch.object(add_apps, 'nest_not_here', return_value=None):
+            self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
+            self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
+
+    def test_family_nest_is_not_offered_on_arch_before_restic_is_there(self):
+        """Its step installs restic, which an add on Arch can't: the switch it would leave
+        on would make every later upgrade and its way back fail on the same step."""
+        import host
+
+        arch = SimpleNamespace(name='arch')
+        with mock.patch.object(host, 'current', return_value=arch):
+            with mock.patch.object(add_apps, 'find_program', return_value=None):
+                self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
+                self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
+            with mock.patch.object(add_apps, 'find_program', return_value='/usr/bin/restic'):
+                self.assertIsNone(add_apps.nest_not_here())
+        with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
+            self.assertIsNone(add_apps.nest_not_here())
 
     def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
@@ -475,6 +491,27 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(row['said'][0], 'Access at home: no address')
         self.assertFalse(any('phone' in line for line in row['said']))
         self.assertEqual(self.report()['before'], {'gateway_tailnet': phone})
+
+    def test_a_try_again_after_a_report_without_before_takes_it_from_the_records(self):
+        # A report from an earlier release, or from an add that stopped before it kept its
+        # "before": the phone's setup that waited already is still not the add's doing.
+        state = self.data / 'installer/state'
+        state.mkdir(parents=True)
+        phone = {'status': 'failed', 'reason': 'set up your phone'}
+        (state / 'state.json').write_text(json.dumps({'media': {'status': 'success'}, 'gateway_tailnet': phone}))
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        report.write_text(json.dumps({'item': 'media_music', 'status': 'fail'}))
+
+        def setup(project, settings, account, log_file, profile):
+            with open(log_file, 'a') as log:
+                log.write('[2026-12-04T10:00:00+00:00] Finished: 1 of 2 steps done\n')
+            return 0
+
+        with mock.patch.object(add_apps, 'profile_for', return_value=('full', ['media', 'gateway_tailnet'])):
+            row = add_apps.add('media_music', None, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(self.report()['before']['gateway_tailnet'], phone)
+        self.assertFalse(any('phone' in line for line in row['said']))
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

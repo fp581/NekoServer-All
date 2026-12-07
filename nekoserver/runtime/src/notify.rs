@@ -49,6 +49,9 @@ fn label(id: &str) -> Option<String> {
         crate::collect::MEDIA_CHANGE => {
             return Some("A change on the Media folders page did not end well".into())
         }
+        crate::collect::ADD_CHANGE => {
+            return Some("An app added from the dashboard needs you".into())
+        }
         crate::collect::STREAMING_KEY_NEEDED => {
             return Some("Streaming in Jellyfin needs a free TMDB key".into())
         }

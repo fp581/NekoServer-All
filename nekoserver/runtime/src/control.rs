@@ -1202,6 +1202,17 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
+        // Writing, checking and taking cards back run the card service, which needs the
+        // media drive too.
+        let starts_job = matches!(op, "cards_write" | "cards_take_back" | "cards_check");
+        if let Some(refused) = service
+            .config
+            .as_deref()
+            .filter(|_| starts_job)
+            .and_then(|c| job_drive_missing(&common::json(c, 64000)))
+        {
+            return refused;
+        }
         return crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request);
     }
     // The Family Nest page: every request needs the PIN, on the server too, like
@@ -1814,14 +1825,15 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
 fn choose_channel(config: &Path, channel: &str) -> Value {
     let cfg = common::json(config, 64000);
-    let kept = guarded_ssd(config, &cfg)
-        .and_then(|data| crate::updates::choose_channel(&data, channel, common::now()));
-    if kept.is_err() {
+    let kept = guarded_ssd(config, &cfg).and_then(|data| {
+        crate::updates::choose_channel(&data, channel, common::now()).map(|()| data)
+    });
+    let Ok(data) = kept else {
         return refuse(
             "E47",
             "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
         );
-    }
+    };
     // The release check needs every drive (drive_missing) and no unfinished job (its unit
     // starts Docker): otherwise the answer says the newest beta comes with a later daily
     // check. A check already at work looked on the old channel as it began, and starting
@@ -1831,10 +1843,14 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let unit = "nekoserver-update-check.service";
     // The check is a oneshot: while it works, systemd calls it "activating".
     let running = crate::assist::unit_active(unit);
+    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours.
+    // It is looked at before the check starts, because the check takes it too.
+    let lock_held = crate::assist::held(&data.join("installer/recovery.lock"));
     let checking = can_start
         && !running
         && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
+        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), and offered here then.",
         ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
         ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
         ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
@@ -1927,9 +1943,10 @@ fn start_add(config: &Path, request: &Value) -> Value {
 /// starts the service while `systemctl start --no-block` still succeeds, and the page
 /// would say "started" and then nothing, so the button is refused first (joining the beta
 /// keeps the choice and leaves the release check to a later daily one). A folder a NAS
-/// shares, or a folder of the system disk, has no disk to look for. A drive that is there
-/// but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a check)
-/// stops the services the same way.
+/// shares, or a folder of the system disk, has no disk to look for; a folder of the one
+/// drive both roles share (common::ONE_DRIVE) is looked for as that drive. A drive that
+/// is there but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a
+/// check) stops the services the same way.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [
         ("data_ssd", "data_mount", "application SSD"),
@@ -1939,7 +1956,9 @@ fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     .find(|(key, mount, _)| {
         let record = &cfg["storage"][*key];
         let uuid = record["uuid"].as_str().unwrap_or("");
-        let own_disk = record["folder"].is_null()
+        let own_disk = record["folder"]
+            .as_str()
+            .is_none_or(|f| Path::new(f).starts_with(common::ONE_DRIVE))
             && !uuid.is_empty()
             && !uuid.contains('/')
             && !common::is_nfs_identity(uuid);
@@ -2531,6 +2550,10 @@ mod tests {
         let folder = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/var/lib/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
         assert_eq!(drive_missing(&folder, &by_uuid), None);
+        // One drive of its own for both roles: away, it is missing.
+        let one = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/mnt/nekoserver-drives/one/nekoserver/apps"},
+            "media_hdd": {"uuid": "hdd-1"}}});
+        assert_eq!(drive_missing(&one, &by_uuid), Some("application SSD"));
         // Plugged in but not mounted (a Btrfs mirror that lost a disk): refused too.
         let unmounted = json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}},
             "data_mount": "/", "media_mount": by_uuid});
@@ -2556,9 +2579,17 @@ mod tests {
                 assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
             }
         }
+        // The Backup cards page's buttons that start the card service ask first as well.
+        let cards = &source[source.find("if op.starts_with(\"cards_\")").unwrap()..];
+        assert!(
+            cards.find("job_drive_missing(").unwrap() < cards.find("cards::page::answer(").unwrap()
+        );
         // Joining the beta asks whether a check is at work already before starting one.
         let joining = &source[source.find("fn choose_channel(").unwrap()..];
         assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
+        // It says the check waits while a job holds the jobs' lock, looked at before the
+        // check starts and takes that lock itself.
+        assert!(joining.find("assist::held(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
     fn service(board: &fans::tests::Board, pin: Option<&str>, openrgb: &Path) -> Arc<Service> {
