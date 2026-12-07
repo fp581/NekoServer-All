@@ -561,16 +561,19 @@ def planned_copies(
     goes into `links` as (file, where it goes, its stat, where the first name goes), to
     be made a hard link in the library, so it is neither counted for room nor copied twice.
     `known`: the names (relative to the source) of the files copied by earlier imports,
-    which are not copied again, even when Sonarr, Radarr or Lidarr renamed, replaced or
-    deleted them in the library since; each file listed now is added to it."""
+    which are not copied again while their show, movie or artist folder is still in the
+    library, even when Sonarr, Radarr or Lidarr renamed, replaced or deleted them there
+    since. With that folder gone (a new library drive), they are copied again. Each file
+    listed now is added to it."""
     found = listed_files(folder, unfinished_files(folder, downloading, leftovers))
     entries, first, stable = [], {}, {}
     known = set() if known is None else known
     for found_path, _ in sorted(found):
         current = safe_path(found_path)
         dest = safe_path(target / current.relative_to(folder))
-        name = shown_name(current.relative_to(folder))
-        copied_before = name in known
+        relative = current.relative_to(folder)
+        name = shown_name(relative)
+        copied_before = name in known and (target / relative.parts[0]).exists()
         known.add(name)
         # lstat: the file itself (strict_files found it a regular file, never a symlink).
         stat = current.lstat()
