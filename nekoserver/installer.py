@@ -225,7 +225,7 @@ def step_stopped(states, name, state_path, log, reason):
     found an unfinished monthly update): recorded as such, not "running", which would say
     a power cut, so the next run starts this step again; the setup then ends without a
     traceback. The step keeps its start, so an add cut off this way is seen as cut off
-    (collect.rs step_left_running)."""
+    (collect.rs step_cut_off)."""
     states[name] = {'status': 'failed', 'reason': reason, 'started_at': states[name].get('started_at')}
     atomic_json_write(state_path, states)
     log(f'STOPPED {name}: {reason}')

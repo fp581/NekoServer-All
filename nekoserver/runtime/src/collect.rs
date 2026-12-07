@@ -4580,7 +4580,7 @@ type LastAdd = (String, &'static str, Option<String>);
 /// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
 /// (the report's "steps") done. A refused add leaves the
 /// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
-/// off shows "unfinished" while a step of it is still left "running" in `states`: its own
+/// off shows "unfinished" while a step of it is cut off in `states` (step_cut_off): its own
 /// step may be done while its address, backup or tile is not.
 fn last_add(
     data: &Path,
@@ -4598,7 +4598,7 @@ fn last_add(
     }
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
-        && step_left_running(&report, states);
+        && step_cut_off(&report, states);
     let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
@@ -4647,7 +4647,7 @@ fn last_add(
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
 /// `states` (a power cut), or one stopped since the add began (a restart or shutdown stops
 /// setup as Ctrl+C does: the step is recorded "failed" and keeps its start).
-fn step_left_running(report: &Value, states: &Value) -> bool {
+fn step_cut_off(report: &Value, states: &Value) -> bool {
     let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
     report["plan"]
         .as_array()
@@ -4665,7 +4665,7 @@ fn started_since(record: &Value, began: f64) -> bool {
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
 /// runs) with the last lines setup said. `active`: whether its service is still at work;
 /// an add a restart cut off left its report saying "running", and is "stopped". Once
-/// setup has run since (`setup_ran`) and left none of its steps "running", that stop is
+/// setup has run since (`setup_ran`) and left none of its steps cut off, that stop is
 /// over and no add is shown.
 fn add_job(
     data: &Path,
@@ -4681,7 +4681,7 @@ fn add_job(
     let mut status = text(&report["status"]);
     if status == "running" && !add_at_work(&report, active) {
         let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
-        if setup_ran.is_some_and(|ran| ran > began) && !step_left_running(&report, states) {
+        if setup_ran.is_some_and(|ran| ran > began) && !step_cut_off(&report, states) {
             return Value::Null;
         }
         status = "stopped";
