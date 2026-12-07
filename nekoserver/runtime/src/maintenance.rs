@@ -4206,6 +4206,12 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let in_window = || matches!(plan, Plan::Update(c) if c.anytime) || night(cfg);
     let data_root = Path::new(string(cfg, "data_mount")?);
     let (notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
+    // A server without apps has nothing to snapshot: its copies are checked, and the
+    // monthly system updates still start.
+    if audit && names_or_none(cfg)?.is_empty() {
+        println!("Monthly update: no apps to snapshot");
+        return Ok(notes);
+    }
     // A weekly USB copy at work (also when the check above was left out, or the USB
     // drive was not checked) is waited for before any app stops; a later one sees this
     // run and does not start (backup::no_weekly_copy).
@@ -4824,11 +4830,6 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     let undone = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
-        // A server without apps has nothing to snapshot, but still gets its system updates.
-        if names_or_none(&cfg)?.is_empty() {
-            println!("Monthly update: no apps to check");
-            return Ok(backup::Outcome::default());
-        }
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
             Ok(deferred) if deferred.is_empty() => return Ok(backup::Outcome::default()),
             // Updated, with one part left for next month (a new Immich release that
@@ -9146,7 +9147,7 @@ pub(crate) mod tests {
         assert!(names_or_none(&json!({})).unwrap().is_empty());
         let source = include_str!("maintenance.rs");
         assert!(!source.contains(&["&names(&", "cfg)?)?;"].concat()));
-        assert!(source.contains("if names_or_none(&cfg)?.is_empty() {"));
+        assert!(source.contains("if audit && names_or_none(cfg)?.is_empty() {"));
         assert!(names_or_none(&cfg(json!([7]))).is_err());
         let all = json!({"media": {"services": ["navidrome"]}, "photos": {"deploy_immich": true}, "nextcloud": {"enabled": true}});
         assert_eq!(names(&all).unwrap(), ["navidrome", "immich", "nextcloud"]);
