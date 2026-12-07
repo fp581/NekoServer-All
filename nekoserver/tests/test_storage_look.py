@@ -51,7 +51,7 @@ class LookTests(unittest.TestCase):
     def look(self, *disks, sizes=None, arrays=None):
         sizes = sizes or {}
         measure = lambda paths: sum(sizes.get(str(p), 0) for p in paths)  # noqa: E731
-        return storage_jobs.look(self.config, world(*disks), measure=measure, arrays=arrays or {})
+        return storage_jobs.look(self.config, world(*disks), measure=measure, arrays=arrays or [])
 
     def test_each_disk_says_what_it_offers_and_what_is_on_it(self):
         ext4 = disk('sdc', serial='S-AAAA', children=[part('sdc1', fstype='ext4', label='old', uuid='u-c', size=TB4)])
@@ -161,9 +161,22 @@ class LookTests(unittest.TestCase):
     def test_an_array_that_lost_a_drive_is_offered_the_disks_big_enough(self):
         small = disk('sdc', serial='S-AAAA', size=GB * 100)
         big = disk('sdd', serial='S-BBBB', size=TB4)
-        offers = self.look(small, big, arrays={'md-md0': 2 * 10**12})['mirror_offers']['md-md0']
+        offers = self.look(small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12}])['mirror_offers']['md-md0']
         self.assertEqual([o['ok'] for o in offers], [False, True])
         self.assertEqual(offers[0]['words'], 'It is too small: at least 2 TB is needed.')
+
+    def test_a_btrfs_pool_that_lost_a_drive_is_offered_the_disks_big_enough(self):
+        from tests.test_mirror_add import SHOW, UUID
+
+        said = {'btrfs filesystem show': SHOW, 'findmnt': '/mnt/nekoserver-media\n', 'btrfs replace': 'Never started\n'}
+
+        def ran(argv, timeout=None):
+            return 0, next(words for start, words in said.items() if ' '.join(argv).startswith(start))
+
+        big = disk('sdd', serial='S-BBBB', size=TB4)
+        with mock.patch.object(storage_jobs, 'ran', ran), mock.patch('mirror_add.SYS_BLOCK', '/nonexistent'):
+            offers = storage_jobs.look(self.config, world(big), measure=lambda paths: 0)['mirror_offers']
+        self.assertEqual([o['ok'] for o in offers[f'btrfs-{UUID}']], [True])
 
 
 class WordsTests(unittest.TestCase):

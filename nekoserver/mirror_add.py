@@ -25,6 +25,8 @@ from pathlib import Path
 from neko_common import SHARED
 
 FACTS = SHARED['storage_jobs']
+# Each disk with its partitions inside it (/sys/class/block lists them side by side).
+SYS_BLOCK = '/sys/block'
 ARRAY = re.compile(r'(md)-([A-Za-z0-9_-]{1,64})|(btrfs)-([0-9a-fA-F-]{8,64})')
 # md's sync_action: only an idle (or frozen) array takes a new member; recover, resync,
 # repair, reshape, check, or a word not known yet, counts as at work (nothing offered).
@@ -601,7 +603,7 @@ class Context:
         journal,
         progress,
         clear,
-        sys_block='/sys/block',
+        sys_block=SYS_BLOCK,
         dev='/dev',
         sleep=time.sleep,
         away=None,

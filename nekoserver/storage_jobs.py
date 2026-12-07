@@ -980,22 +980,6 @@ def drives_away(config, disks, copies):
     return away
 
 
-def degraded_arrays(sys_block=SYS_BLOCK):
-    """{"md-<name>": the size each member needs, in bytes} of every md array that lost a
-    drive and is not rebuilding."""
-    found = {}
-    for md in sorted(Path(sys_block).glob('md*/md')):
-        try:
-            degraded = int((md / 'degraded').read_text().strip() or 0)
-            action = (md / 'sync_action').read_text().strip()
-            size = int((md / 'component_size').read_text().strip()) * 1024
-        except (OSError, ValueError):
-            continue
-        if degraded and action == 'idle':
-            found[f'md-{md.parent.name}'] = size
-    return found
-
-
 def offer_of(why, fs):
     """What the page offers for a disk: nothing when it is refused, else take it over as it
     is (one filesystem NekoServer can use) or erase it."""
@@ -1016,13 +1000,9 @@ def look(config, world=None, measure=du, arrays=None):
         size = measure([root / folder for folder in kind_folders(kind)])
         sizes[kind] = {'bytes': size, 'at': time.time()}
         kinds_targets[kind] = targets(config, kind, size)
-    mirrors = {
-        array: [
-            {'by_id': d['by_id'], 'ok': refusal(d, size) is None, 'words': (refusal(d, size) or {}).get('words')}
-            for d in disks
-        ]
-        for array, size in (degraded_arrays() if arrays is None else arrays).items()
-    }
+    import mirror_add
+
+    mirrors = mirror_add.offers(disks, mirror_add.degraded(ran, mirror_add.SYS_BLOCK) if arrays is None else arrays, refusal)
     minimum = FACTS['min_bytes']
     return {
         'at': time.time(),
@@ -2226,14 +2206,19 @@ WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old'
 # ---- D: a mirror's replacement drive (mirror_add.py, with this file's erase) ---------------
 
 
+def ran(argv, timeout=None):
+    """(exit code, what it said) of a command, for mirror_add: a missing tool says so."""
+    import subprocess
+
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    except OSError as error:
+        return 127, str(error)
+    return done.returncode, done.stdout + done.stderr
+
+
 def mirror_context(job):
     import mirror_add
-
-    def ran(argv, timeout=None):
-        import subprocess
-
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-        return done.returncode, done.stdout + done.stderr
 
     named = {
         'run': ran,
