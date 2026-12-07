@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 import backup_plan  # noqa: E402
 import guided_setup  # noqa: E402
+import installer  # noqa: E402
 import setup_progress  # noqa: E402
 
 
@@ -78,7 +79,12 @@ class BackupsPageTests(unittest.TestCase):
             chosen = guided_setup.ask_backup_counts([field], lambda question='': '', said.append)
         self.assertIn(field['review'], said)
         guided_setup.keep_counts(ctx, chosen, said.append)
-        self.assertEqual((backup_plan.count(config, 'app_backup'), ctx.saved), ((14, True), []))
+        self.assertEqual(backup_plan.count(config, 'app_backup'), (14, True))
+        # Kept after its review on this page: the run after the approval does not ask again.
+        self.assertIs(config[backup_plan.REVIEWED], True)
+        asked = []
+        installer.review_backup_counts(config, ask=asked.append)
+        self.assertEqual(asked, [])
         # Chosen: written, and no longer an earlier count.
         guided_setup.keep_counts(ctx, {'app_backup': '3'}, said.append)
         self.assertEqual(backup_plan.count(config, 'app_backup'), (3, False))
