@@ -165,9 +165,16 @@ const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Pro
 /// small in tests, so a test can pass it.
 const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
 const TOO_MANY: &str = "The folders the settings backup copies hold more files than one backup holds; take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
-/// Whether all the sources together, Steam's among them, hold more than one snapshot holds.
-fn steam_too_big(all: &[Source]) -> bool {
-    all.iter().any(|s| s.3) && inventory(all).is_err_and(|e| e.to_string() == TOO_MANY)
+/// Why Steam's sources are left out tonight, if they are. Too many files comes first,
+/// because it holds on the nights Steam is closed as well.
+fn steam_left_out(all: &[Source], steam_open: bool) -> Option<&'static str> {
+    if all.iter().any(|s| s.3) && inventory(all).is_err_and(|e| e.to_string() == TOO_MANY) {
+        Some(STEAM_TOO_BIG)
+    } else if steam_open {
+        Some(STEAM_LEFT_OUT)
+    } else {
+        None
+    }
 }
 /// The sources to copy now: Steam's are left out (`leave_steam`) while Steam is open
 /// (never closed for you: the PC may be streaming a game) or too big for one snapshot, so
@@ -570,13 +577,7 @@ fn snapshot(
     media: &Path,
     all: &[Source],
 ) -> Result<backup::Outcome> {
-    let steam_out = if steam_open(cfg)? {
-        Some(STEAM_LEFT_OUT)
-    } else if steam_too_big(all) {
-        Some(STEAM_TOO_BIG)
-    } else {
-        None
-    };
+    let steam_out = steam_left_out(all, steam_open(cfg)?);
     let (chosen, left_out) = copied_now(all, steam_out.is_some());
     let selected = &chosen[..];
     let steam_included = selected.iter().any(|s| s.3);
@@ -755,13 +756,15 @@ mod tests {
             ("source0".into(), etc.clone(), true, false),
             ("source1".into(), compatdata.clone(), true, true),
         ];
-        assert!(!steam_too_big(&all));
+        assert_eq!(steam_left_out(&all, false), None);
+        assert_eq!(steam_left_out(&all, true), Some(STEAM_LEFT_OUT));
         // Neither folder passes the limit alone; together they do.
         for n in 0..MOST_ENTRIES * 3 / 5 {
             fs::write(compatdata.join(n.to_string()), b"").unwrap();
             fs::write(etc.join(n.to_string()), b"").unwrap();
         }
-        assert!(steam_too_big(&all));
+        assert_eq!(steam_left_out(&all, false), Some(STEAM_TOO_BIG));
+        assert_eq!(steam_left_out(&all, true), Some(STEAM_TOO_BIG));
         assert!(inventory(&all[..1]).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
