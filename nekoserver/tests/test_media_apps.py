@@ -9,6 +9,7 @@ on its own."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -388,6 +389,25 @@ class StepTests(unittest.TestCase):
             self.assertIs(options['nextcloud'], True)
             config['nextcloud']['enabled'] = False
             self.assertIs(app_backup.guard_config(config)['nextcloud'], False)
+
+    def test_a_setup_run_leaves_the_nightly_backups_settings_alone_when_unchanged(self):
+        """Their change time tells the weekly USB copy when the apps last changed, so a
+        setup run (an upgrade) that changes nothing does not touch them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            guard = Path(tmp) / 'applications.json'
+            with (
+                mock.patch.object(app_backup, 'GUARD', guard),
+                mock.patch.object(app_backup, 'verify_storage'),
+                mock.patch.object(app_backup.native_runtime, 'deploy_on_ssd', return_value='/bin/x'),
+                mock.patch.object(app_backup, 'guard_config', return_value={'media': {'services': ['sonarr']}}),
+                mock.patch.object(app_backup, 'write_units'),
+                mock.patch.object(app_backup.subprocess, 'run'),
+            ):
+                app_backup.run(context(settings()))
+                self.assertEqual(json.loads(guard.read_text()), {'media': {'services': ['sonarr']}})
+                os.utime(guard, (1, 1))
+                app_backup.run(context(settings()))
+                self.assertEqual(guard.stat().st_mtime, 1)
 
     def test_no_logins_are_made_for_the_apps_left_out(self):
         plan = ['media', 'photos', 'nextcloud']
