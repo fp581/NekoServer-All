@@ -1900,7 +1900,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     let mut journals = apps::journals();
     journals[0] = Path::new("");
     if let Some(job) = apps::unfinished_job(&journals) {
-        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected or not mounted, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
@@ -1947,11 +1947,8 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse("E42", &format!("It can't be added on this server: {why}"));
     }
-    if Path::new(*crate::maintenance::UPGRADE_JOURNAL).exists() {
-        return refuse("E47", "A NekoServer upgrade is at work; add it once the upgrade has finished. Nothing was changed.");
-    }
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected or not mounted, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
@@ -2030,7 +2027,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is at work or waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
     update_job_answer(op, app, started)

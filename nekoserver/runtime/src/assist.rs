@@ -1020,7 +1020,7 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
         return Some("A NekoServer upgrade or a move to a new drive is under way".into());
     }
     if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return Some(format!("{job} is at work or waiting to be finished"));
+        return Some(job);
     }
     collect::JOBS
         .iter()
