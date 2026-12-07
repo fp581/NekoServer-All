@@ -2449,6 +2449,20 @@ class ImportLayoutTests(unittest.TestCase):
         row = source_import.import_one(self.entry, self.media, True, (None, None), None, dict(finished), again=True)
         self.assertEqual(row['status'], 'copied')
 
+    def test_a_copy_asked_again_brings_back_nothing_the_apps_renamed_or_deleted(self):
+        import source_import
+
+        finished, files = {}, {}
+        source_import.import_one(self.entry, self.media, True, (None, None), None, finished, files=files)
+        (self.media / 'library/tv/Show B/e1.mkv').rename(self.media / 'library/tv/Show B/Show B - e1.mkv')
+        (self.media / 'library/tv/Show A/Season 01/e1.mkv').unlink()
+        (self.source / 'Show B/e2.mkv').write_bytes(b'b two')  # new on the drive since
+        row = source_import.import_one(self.entry, self.media, True, (None, None), None, finished, True, files=files)
+        self.assertEqual(row['copied'], 1)
+        self.assertTrue((self.media / 'library/tv/Show B/e2.mkv').is_file())
+        self.assertFalse((self.media / 'library/tv/Show B/e1.mkv').exists())
+        self.assertFalse((self.media / 'library/tv/Show A/Season 01/e1.mkv').exists())
+
     def test_moving_up_never_replaces_what_appeared_meanwhile(self):
         import neko_common
 
