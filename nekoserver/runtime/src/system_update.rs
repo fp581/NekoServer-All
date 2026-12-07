@@ -351,7 +351,10 @@ pub fn run(a: &Args) -> Result<()> {
         // whose updates were not installed.
         Err(e) => {
             return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
-                lock_given_up(e, next)
+                let given_up = lock_given_up(e, next)?;
+                Ok(backup::Outcome {
+                    partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
+                })
             })
         }
     };
@@ -384,7 +387,7 @@ pub fn run(a: &Args) -> Result<()> {
             || (hour_left && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));
         if late && !skips {
             return Ok(backup::Outcome {
-                partial: Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])),
+                partial: restart_still(Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])), Some(family)),
             });
         }
         let mut not_fetched = None;
@@ -428,10 +431,8 @@ pub fn run(a: &Args) -> Result<()> {
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
-                // A restart an earlier run left for later is still said until it happens.
-                let restart = crate::system_check::restart_required(family);
                 return Ok(backup::Outcome {
-                    partial: restart.then(|| json!([RESTART_STILL])),
+                    partial: restart_still(None, Some(family)),
                 });
             }
             Plan::Run(commands) => commands,
@@ -784,6 +785,18 @@ const RESTART_LATER: &str = "the computer needs a restart to finish them, but it
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
 const RESTART_STILL: &str = "the computer still needs a restart to finish earlier updates. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+
+/// The `partial` lines of a night that installs nothing, with RESTART_STILL while the
+/// restart an earlier run left for later is still needed: said until it happens.
+fn restart_still(partial: Option<Value>, family: Option<&str>) -> Option<Value> {
+    let mut lines = partial
+        .and_then(|p| p.as_array().cloned())
+        .unwrap_or_default();
+    if family.is_some_and(crate::system_check::restart_required) {
+        lines.push(json!(RESTART_STILL));
+    }
+    (!lines.is_empty()).then(|| json!(lines))
+}
 
 fn last_line(said: &str) -> String {
     said.trim()
@@ -1376,11 +1389,18 @@ mod tests {
         let run = &source[source.find("pub fn run(").unwrap()..];
         let skip = &run[run.find("Plan::Skip(why) => {").unwrap()..];
         let skip = &skip[..skip.find("Plan::Run(").unwrap()];
-        assert!(skip.contains("restart_required(family)"), "{skip}");
         assert!(
-            skip.contains("restart.then(|| json!([RESTART_STILL]))"),
+            skip.contains("partial: restart_still(None, Some(family)),"),
             "{skip}"
         );
+        // Nor when the wait for the lock gave way, or too little night was left.
+        assert!(run.contains("partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),"));
+        assert!(
+            run.contains("partial: restart_still(Some(json!([format!(\"Not installed: too little")
+        );
+        // Without a family nothing is asked, and nothing is added.
+        assert_eq!(restart_still(None, None), None);
+        assert_eq!(restart_still(Some(json!(["x"])), None), Some(json!(["x"])));
     }
 
     #[test]
