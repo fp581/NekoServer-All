@@ -130,7 +130,8 @@ const DETAILED = new Set([
   'streamingKeyCard',
   'lightsInTurn',
   'nestTwoAsks',
-  'nestRestorePick'
+  'nestRestorePick',
+  'nestTypedSave'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -178,7 +179,9 @@ const ASK_PAGE = [
   // Back up now on two nests (nestTwoAsks below).
   'askFor',
   // A nest's Restore card (nestRestorePick below).
-  'nestRestoreCard'
+  'nestRestoreCard',
+  // The Family Nest page drawn while someone types (nestTypedSave below).
+  'renderNest'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -852,6 +855,27 @@ SPECIAL.nestRestorePick = ({ first, second, choose }) => {
   pick.value = choose;
   pick.clicked();
   return [pickOf(first).value, pickOf(second).value];
+};
+
+/* Someone types in a box of the Family Nest page while the page has news, then presses
+   Save with the mouse: whether the page was drawn again when the box was left (at
+   mouse-down, before the click), and after the pointer was let go. */
+SPECIAL.nestTypedSave = async () => {
+  const byId = keptPage();
+  const box = Object.assign(document.createElement('input'), { tagName: 'INPUT' });
+  const ups = [];
+  byId('nest-page').contains = () => true;
+  Object.assign(document, { activeElement: box, addEventListener: (type, run) => ups.push([type, run]) });
+  app.state.status = { nest: { enabled: true } };
+  Object.assign(app.NEST, { asked: true, answer: null, refused: 'Locked.', drawn: '' });
+  app.renderNest();
+  document.activeElement = document.body;
+  box.clicked(); // the box is left: mouse-down on Save
+  await settle();
+  const atBlur = app.NEST.drawn !== '';
+  for (const [type, run] of ups) if (type === 'pointerup') run();
+  await settle();
+  return [atBlur, app.NEST.drawn !== ''];
 };
 
 /* All off with three lights: the most requests at work at once, and the lights sent. */

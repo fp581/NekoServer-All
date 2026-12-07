@@ -4740,10 +4740,13 @@ function renderNest() {
   }
   // Not while someone types on the page: during an upload the state changes every few
   // seconds, and every redraw wiped the Folders box, the restore folder and the kit's
-  // passphrase. The page is drawn again once the box is left.
+  // passphrase. The page is drawn again once the box is left and the pointer let go: a
+  // press on Save leaves the box at mouse-down and clicks at mouse-up, and a redraw in
+  // between would replace the button and lose the press.
   const typing = nestTypingIn();
   if (typing) {
-    typing.addEventListener('blur', () => setTimeout(renderNest, 0), { once: true });
+    const later = () => document.addEventListener('pointerup', () => setTimeout(renderNest, 0), { once: true });
+    typing.addEventListener('blur', later, { once: true });
     return;
   }
   NEST.drawn = drawn;

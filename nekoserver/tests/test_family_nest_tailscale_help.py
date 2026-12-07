@@ -274,6 +274,11 @@ class EachNestTests(unittest.TestCase):
         )
         self.assertEqual((busy, idle), (True, False))
 
+    def test_a_save_pressed_right_after_typing_is_not_lost_to_a_redraw(self):
+        # Drawn again only once the pointer is let go, after Save's click.
+        [drawn] = page(('nestTypedSave', {}))
+        self.assertEqual(drawn, [False, True])
+
     def test_a_restore_point_chosen_on_one_nest_is_not_taken_to_another(self):
         def nest(id_, *points):
             return {'id': id_, 'snapshots': {'snapshots': [{'id': p, 'time': 0, 'paths': ['/srv']} for p in points]}}
