@@ -398,6 +398,11 @@ def password_page(what, **rules):
         yield
 
 
+class RunEnds(SystemExit):
+    """The whole setup run ends here: a program run inside setup (run_program) does not
+    end with it alone, so setup does not go on with that program's step."""
+
+
 def run_program(script, args=()):
     """One of NekoServer's own programs (onboard.py, media-connect.py, music-setup.py)
     run inside this process, as `python3 script args` would run it. What it prints is
@@ -413,6 +418,8 @@ def run_program(script, args=()):
     try:
         runpy.run_path(str(script), run_name='__main__')
         return 0
+    except RunEnds:
+        raise
     # The program's own end (sys.exit), run inside setup: that program ends, setup goes on.
     except SystemExit as stop:  # NOSONAR
         if stop.code is None or isinstance(stop.code, int):
