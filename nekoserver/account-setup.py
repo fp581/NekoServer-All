@@ -193,9 +193,7 @@ def signin(settings, app, output=print):
             return NO_LOGIN
         answer = account_setup.signs_in(config, app)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        if isinstance(exc, (account_setup.NotRunning, account_setup.NotAnswering)) or (
-            isinstance(exc, account_setup.HTTPFailure) and exc.code in account_setup.NO_ANSWER
-        ):
+        if not account_setup.answered(exc):
             output(app + ': its login could not be checked now (' + (str(exc) or type(exc).__name__) + ')')
             return NOT_CHECKED
         output(app + ': the saved login was not accepted (' + (str(exc) or type(exc).__name__) + ')')
