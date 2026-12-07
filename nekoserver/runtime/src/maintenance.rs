@@ -7387,7 +7387,7 @@ pub(crate) mod tests {
         // Once the wait is over its stage is cleared, in both runs that wait.
         let source = include_str!("maintenance.rs");
         assert!(source.contains("backup::no_weekly_copy()?;\n        // Waited: a later failure is not said to be \"while waiting\" (deep check 314).\n        common::stage(\"\");"));
-        assert!(source.contains("|| job_lock(&data),\n        )?;\n        common::stage(\"\");"));
+        assert!(source.contains("|| job_lock(&data),\n    );\n    common::stage(\"\");"));
     }
     use std::os::unix::fs::DirBuilderExt;
     fn scratch(name: &str) -> PathBuf {
