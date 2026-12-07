@@ -7389,7 +7389,11 @@ function waitingRow(app, name, w, waiting = [w]) {
 }
 /* How the app's last update ended: installed, or undone (its previous version runs). */
 function lastUpdate(last) {
-  const said = { installed: 'last update installed ', undone: 'last update undone ' }[last.result];
+  const said = {
+    installed: 'last update installed ',
+    undone: 'last update undone ',
+    unfinished: 'last update not finished yet, started '
+  }[last.result];
   return said ? said + ago(last.at) : '';
 }
 /* "Update night: passed", in the words the Backups page uses for the same job (it said

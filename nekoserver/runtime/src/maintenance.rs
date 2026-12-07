@@ -3539,7 +3539,8 @@ fn reclaim_ssd_copies(
 }
 /// For the Updates page: when the newest snapshot holding `app` was made (its own update
 /// snapshot, or a monthly one: every app is in those), and how its last update ended
-/// ("installed", or "undone" for one rolled back or cut off). Times and words only.
+/// ("installed", "undone" for one rolled back or cut off, or "unfinished" for the one its
+/// journal still names: at work, or waiting to be put back). Times and words only.
 pub(crate) fn app_history(media: &Path, app: &str) -> Value {
     let made =
         |run: &Path| common::json(&run.join("manifest.json"), 2_000_000)["created_at"].as_f64();
@@ -3565,15 +3566,13 @@ pub(crate) fn app_history(media: &Path, app: &str) -> Value {
         .fold(None, |best: Option<f64>, t| {
             Some(best.map_or(t, |b| b.max(t)))
         });
-    // The run still at work is left out: its result is not written yet.
     let active = load(Path::new(*JOURNAL)).ok();
     let last = own.iter().rev().find_map(|r| {
         let run = r.file_name()?.to_str()?;
-        if journal_names(active.as_ref(), run) {
-            return None;
-        }
         let at = made(r)?;
-        let how = if r.join("result.json").is_file() {
+        let how = if journal_names(active.as_ref(), run) {
+            "unfinished"
+        } else if r.join("result.json").is_file() {
             "installed"
         } else {
             "undone"
@@ -6404,15 +6403,15 @@ pub(crate) mod tests {
             app_history(&media, "jellyfin")["last_update"]["result"],
             "undone"
         );
-        // An update still at work (its journal names its snapshot) is not called undone.
+        // An update its journal still names (at work, or left broken and waiting to be put
+        // back) is not called undone, nor passed over for an older one.
         let source = include_str!("maintenance.rs");
         let history = &source[source.find("fn app_history(").unwrap()..];
         let last = &history[history.find("let last = ").unwrap()..];
-        assert!(
-            last.find("if journal_names(active.as_ref(), run) {\n            return None;")
-                .unwrap()
-                < last.find("\"undone\"").unwrap()
-        );
+        assert!(last.contains(
+            "let how = if journal_names(active.as_ref(), run) {\n            \"unfinished\""
+        ));
+        assert!(!last[..last.find("let how").unwrap()].contains("return None"));
         assert_eq!(
             app_history(&media, "sonarr"),
             json!({"last_snapshot": null, "last_update": null})

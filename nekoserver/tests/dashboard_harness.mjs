@@ -34,6 +34,7 @@ const CALLS = new Set([
   'appSpec',
   'panelAlerts',
   'jobLine',
+  'lastUpdate',
   'gettingStarted',
   'companionWords',
   'upgradeAtWork',

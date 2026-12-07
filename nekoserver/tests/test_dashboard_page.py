@@ -292,6 +292,13 @@ class DashboardPageTests(unittest.TestCase):
         source = (ROOT / 'runtime/src/collect.rs').read_text()
         self.assertIn('row["scheduled"] = json!(false)', source)
 
+    def test_an_app_card_names_its_update_still_waiting_to_be_put_back(self):
+        """An update its journal still names (left broken, tried again each hour) is the
+        card's last one, not the older update before it."""
+        said = page(('lastUpdate', {'result': 'unfinished', 'at': 1000.0}), ('lastUpdate', {}))
+        self.assertTrue(said[0].startswith('last update not finished yet, started '), said[0])
+        self.assertEqual(said[1], '')
+
     def test_the_updates_page_says_a_jobs_state_in_the_pages_words(self):
         """An update night that has not run yet is said to be still to come, not "unknown"
         or "No recorded successful run"."""
