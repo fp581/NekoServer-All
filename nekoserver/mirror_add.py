@@ -29,8 +29,8 @@ ARRAY = re.compile(r'(md)-([A-Za-z0-9_-]{1,64})|(btrfs)-([0-9a-fA-F-]{8,64})')
 # md's sync_action: only an idle (or frozen) array takes a new member; recover, resync,
 # repair, reshape, check, or a word not known yet, counts as at work (nothing offered).
 MD_QUIET = ('idle', 'frozen')
-# A partition table needs room beyond the partition itself (GPT's copy at the end).
-TABLE_ROOM = 1 << 20
+# GPT keeps a copy of its table in the last 33 sectors of a disk, after every partition.
+GPT_BACKUP = 33
 # mdadm metadata 0.90 and 1.0 keep their superblock at the end of a member, past the data.
 END_ROOM = 4 << 20
 END_METADATA = ('0.90', '1.0')
@@ -145,8 +145,11 @@ def md_need(sys_block, md, kname, offset, component):
     partition = Path(sys_block) / disk_of(kname) / kname
     start = number(partition / 'start') if partition.is_dir() else None
     if start is not None:
-        # A partition: the new drive gets one of the same size at the same place.
-        return (start + (number(partition / 'size') or 0)) * 512 + TABLE_ROOM
+        # A partition: the new drive gets one of the same size at the same place, and room
+        # for GPT's copy after it; never more than the member's own disk holds, so a disk of
+        # the same size always fits.
+        end = start + (number(partition / 'size') or 0) + GPT_BACKUP
+        return min(end, number(partition.parent / 'size') or end) * 512
     version = (line(md / 'metadata_version') or '').split(':')[-1]
     return offset * 512 + component * 1024 + (END_ROOM if version in END_METADATA else 0)
 
