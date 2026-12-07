@@ -1927,7 +1927,8 @@ fn start_add(config: &Path, request: &Value) -> Value {
 /// starts the service while `systemctl start --no-block` still succeeds, and the page
 /// would say "started" and then nothing, so the button is refused first (joining the beta
 /// keeps the choice and leaves the release check to a later daily one). A folder a NAS
-/// shares, or a folder of the system disk, has no disk to look for. A drive that is there
+/// shares, or a folder of the system disk, has no disk to look for; a folder of the one
+/// drive both roles share (common::ONE_DRIVE) is looked for as that drive. A drive that is there
 /// but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a check)
 /// stops the services the same way.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
@@ -1939,7 +1940,9 @@ fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     .find(|(key, mount, _)| {
         let record = &cfg["storage"][*key];
         let uuid = record["uuid"].as_str().unwrap_or("");
-        let own_disk = record["folder"].is_null()
+        let own_disk = record["folder"]
+            .as_str()
+            .is_none_or(|f| Path::new(f).starts_with(common::ONE_DRIVE))
             && !uuid.is_empty()
             && !uuid.contains('/')
             && !common::is_nfs_identity(uuid);
@@ -2531,6 +2534,10 @@ mod tests {
         let folder = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/var/lib/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
         assert_eq!(drive_missing(&folder, &by_uuid), None);
+        // One drive of its own for both roles: away, it is missing.
+        let one = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/mnt/nekoserver-drives/one/nekoserver/apps"},
+            "media_hdd": {"uuid": "hdd-1"}}});
+        assert_eq!(drive_missing(&one, &by_uuid), Some("application SSD"));
         // Plugged in but not mounted (a Btrfs mirror that lost a disk): refused too.
         let unmounted = json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}},
             "data_mount": "/", "media_mount": by_uuid});
