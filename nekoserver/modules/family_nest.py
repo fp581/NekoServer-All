@@ -673,10 +673,13 @@ def mark_restore_offered(ctx, offered=True):
 
 
 def start_restore(folder, point):
-    """Ask the nest job to restore `point` into its folders' places."""
+    """Ask the nest job to restore `point` into its folders' places. It is marked running
+    first, as the dashboard's restore is, so the wait never takes an earlier restore's end
+    for this one's."""
     client = folder / 'client'
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
+    atomic_json(client / 'restore.json', {'state': 'running', 'original': True, 'started_at': int(time.time())})
     job('restore', wait=False)
 
 
