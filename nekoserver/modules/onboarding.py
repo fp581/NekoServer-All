@@ -407,10 +407,9 @@ def extras_without_a_terminal(ctx, settings):
         if 'seerr' in services:
             rows += media_libraries.search_and_request_rows(client, root, True, wanted['jellyfin:search_and_request'])
         rows += media_libraries.streamyfin_rows(client, root, True, wanted['jellyfin:streamyfin'], 'seerr' in services)
-        streaming = media_libraries.streaming_rows(
+        return rows + media_libraries.streaming_rows(
             client, root, True, wanted['jellyfin:streaming'], 'prowlarr' in services
         )
-        return rows + streaming
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
         return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS if wanted[check]]
     finally:

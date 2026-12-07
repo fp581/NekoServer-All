@@ -944,7 +944,7 @@ def not_verified(config, app, entry, exc, output, pending):
     advice = what_to_do(app, entry, answered=login_refused)
     if isinstance(exc, WaitsForLogin):
         admin = store.APPS[WAITS_FOR[app]][0]
-        advice = f'Correct the login of {admin} first, as its own line says: this one is then tried again by itself.'
+        advice = f'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')

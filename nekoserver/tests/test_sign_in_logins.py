@@ -366,7 +366,7 @@ class StepTests(unittest.TestCase):
             account_setup.not_verified(
                 {}, 'navidrome_listener', {'state': 'verified'}, account_setup.WaitsForLogin('waits'), said.append, []
             )
-        self.assertIn('Correct the login of Navidrome administrator first', said[0])
+        self.assertIn('Do what the line of Navidrome administrator says first', said[0])
         self.assertNotIn('answers', said[0])
         # No "Finish" page for the listener while Navidrome's own login is still not right.
         ctx = SimpleNamespace(config={}, apply=True, log=said.append)
