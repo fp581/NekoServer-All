@@ -131,6 +131,22 @@ class WordsTests(unittest.TestCase):
                 seen.append(free(held))
         self.assertEqual(seen, [True, False, True, False])
 
+    def test_a_lock_not_taken_back_after_a_question_ends_the_whole_run(self):
+        # Steps catch RuntimeError and go on to the next one: without the lock they must not.
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.object(recovery_tools, 'wait_for', side_effect=[None, RuntimeError(recovery_tools.BUSY)]),
+        ):
+            Path(data, 'installer').mkdir()
+            with recovery_tools.lock({'data_mount': data}, patient=False, changes_apps=False, asking=True):
+                with self.assertRaises(SystemExit) as stopped:
+                    try:
+                        with setup_progress.page('confirm_step', {'answer': ''}):
+                            pass
+                    except RuntimeError:
+                        self.fail('caught like any step error')
+        self.assertIn('A NekoServer backup or monthly update is running', str(stopped.exception))
+
     def test_a_page_leaves_input_as_it_was(self):
         """lab/real_sources.py answers the download sources step with its own input(): a
         page that loaded installer.py (own_prompts) put the real one back, read at EOF."""
