@@ -167,7 +167,7 @@ const TOO_MANY: &str = "Host inventory limit exceeded";
 /// Whether Steam's own folders alone hold more than one snapshot holds.
 fn steam_too_big(all: &[Source]) -> bool {
     let steam: Vec<Source> = all.iter().filter(|s| s.3).cloned().collect();
-    !steam.is_empty() && inventory(&steam).is_err_and(|e| e.to_string() == TOO_MANY)
+    inventory(&steam).is_err_and(|e| e.to_string() == TOO_MANY)
 }
 /// The sources to copy now: Steam's are left out (`leave_steam`) while Steam is open
 /// (never closed for you: the PC may be streaming a game) or too big for one snapshot, so
