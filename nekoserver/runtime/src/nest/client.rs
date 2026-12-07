@@ -255,7 +255,7 @@ struct Backup<'a> {
     invite: Invite,
     settings: Value,
     status: Value,
-    _lock: File,
+    lock: File,
 }
 
 /// What one restic run ended with.
@@ -276,7 +276,7 @@ impl<'a> Backup<'a> {
             invite,
             settings,
             status,
-            _lock: lock,
+            lock,
         }
     }
 
@@ -542,11 +542,16 @@ impl<'a> Backup<'a> {
             }
             std::thread::sleep(Duration::from_secs(5).min(until - Instant::now()));
         }
-        // The nest forgotten during the wait ("Stop backing up") ends this backup. A new
-        // slot's invite pasted during the wait is the nest the next try goes to, with its
-        // own tries and none of the old slot's results; the same slot at a new address, or
-        // with a bigger size, keeps them.
-        let Some(invite) = paired_now(self.place) else {
+        // The nest forgotten during the wait ("Stop backing up") ends this backup: its
+        // folder went with the lock this job holds, and a nest paired in its place since is
+        // another one, with its own folders. A new slot's invite pasted during the wait is
+        // the nest the next try goes to, with its own tries and none of the old slot's
+        // results; the same slot at a new address, or with a bigger size, keeps them.
+        use std::os::unix::fs::MetadataExt;
+        let held = self.lock.metadata()?;
+        let kept = std::fs::metadata(self.place.client_file("backup.lock"))
+            .is_ok_and(|now| (now.dev(), now.ino()) == (held.dev(), held.ino()));
+        let Some(invite) = paired_now(self.place).filter(|_| kept) else {
             return Ok(false);
         };
         if !invite.same_slot(&self.invite) {
@@ -1324,10 +1329,15 @@ mod tests {
         };
         assert!(backup.try_again(&lost).unwrap());
         assert_eq!(
-            (backup.invite, backup.status["attempt"].clone()),
+            (backup.invite.clone(), backup.status["attempt"].clone()),
             (new, json!(0))
         );
         assert!(backup.status["last_success"].is_null());
+        // "Stop backing up" during the wait, and another nest paired in the same place.
+        std::fs::remove_dir_all(place.client()).unwrap();
+        let _other = common::lock(&place.client_file("backup.lock")).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        assert!(!backup.try_again(&lost).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 
