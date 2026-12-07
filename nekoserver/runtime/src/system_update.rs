@@ -161,14 +161,15 @@ fn security_simulation() -> Vec<String> {
     apt(&["-s", "upgrade", "--with-new-pkgs"])
 }
 
-/// The security updates waiting, from the dry run's answer (`security_simulation`): a
-/// dry run that failed or did not end is a failure, never "none waiting".
-fn security_listed(answer: Result<(i32, String)>) -> Result<Vec<String>> {
+/// The security updates waiting, from the dry run's answer (`security_simulation`) and its
+/// error output (`err`): a dry run that failed or did not end is a failure, never "none
+/// waiting".
+fn security_listed(answer: Result<(i32, String)>, err: &str) -> Result<Vec<String>> {
     match answer {
         Ok((0, said)) => Ok(security_packages(&said)),
         Ok((code, said)) => Err(Error::new(&format!(
             "The security updates waiting could not be listed (apt-get exit code {code}): {}",
-            last_line(&said)
+            reason(&said, err)
         ))),
         Err(e) => Err(Error::new(&format!(
             "The security updates waiting could not be listed: {e}"
@@ -355,15 +356,27 @@ pub fn run(a: &Args) -> Result<()> {
             }
             not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
         }
+        // An install that was cut off left packages half set up, and apt refuses to run
+        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up.
+        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
+            common::stage("setting up the packages an install that was cut off left");
+            let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
+            if code != 0 {
+                return Err(Error::new(&format!(
+                    "dpkg could not finish an install that was cut off: {}",
+                    reason(&said, &common::last_stderr())
+                )));
+            }
+        }
         let security = if family == "debian" && kind == Kind::Security {
             let simulation = security_simulation();
             let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
-            security_listed(common::command(&argv, 600))?
+            security_listed(common::command(&argv, 600), &common::last_stderr())?
         } else {
             vec![]
         };
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
-        let mut commands = match plan(family, rolling, kind, &security, snapshot_ok) {
+        let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 println!("System updates: {}", known_skip(why, not_fetched)?);
                 return Ok(backup::Outcome { partial: None });
@@ -379,12 +392,6 @@ pub fn run(a: &Args) -> Result<()> {
         }
         if family == "arch" {
             clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
-        }
-        // An install that was cut off left packages half set up, and apt refuses to run
-        // ("dpkg was interrupted") until dpkg sets them up. Only then: dpkg, unlike apt,
-        // never waits for another install at work (Ubuntu's own automatic updates).
-        if family == "debian" && dpkg_interrupted(Path::new("/var/lib/dpkg/updates")) {
-            commands.insert(0, words(&DPKG_REPAIR));
         }
         let mut tool_asks_restart = false;
         let mut printed = String::new();
@@ -789,7 +796,7 @@ mod tests {
         let simulated = "Inst libssl3 [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])\n\
             Inst libnew1 (1.0-1 Debian-Security:12/stable-security [amd64])\n\
             Inst openssl [3.0.15-1] (3.0.16-1~deb12u1 Debian-Security:12/stable-security [amd64])\n";
-        let security = security_listed(Ok((0, simulated.into()))).unwrap();
+        let security = security_listed(Ok((0, simulated.into())), "").unwrap();
         // The fix is counted; the new package it needs comes with it.
         assert_eq!(security, ["libssl3", "openssl"]);
         match plan("debian", false, Kind::Security, &security, false) {
@@ -802,17 +809,21 @@ mod tests {
 
     #[test]
     fn a_dry_run_that_failed_is_never_nothing_waiting() {
-        let failed = security_listed(Ok((100, "E: Could not get lock /var/lib/dpkg/lock".into())));
+        // apt writes its error to the error output, after "Reading package lists..."
+        let failed = security_listed(
+            Ok((100, "Reading package lists...\n".into())),
+            "E: Could not get lock /var/lib/dpkg/lock\n",
+        );
         let said = failed.unwrap_err().to_string();
         assert!(
             said.contains("could not be listed (apt-get exit code 100)"),
             "{said}"
         );
         assert!(said.contains("Could not get lock"), "{said}");
-        let cut = security_listed(Err(Error::new("Command timeout or oversized output")));
+        let cut = security_listed(Err(Error::new("Command timeout or oversized output")), "");
         assert!(cut.unwrap_err().to_string().contains("could not be listed"));
         assert_eq!(
-            security_listed(Ok((0, String::new()))).unwrap(),
+            security_listed(Ok((0, String::new())), "").unwrap(),
             Vec::<String>::new()
         );
     }
@@ -1020,12 +1031,19 @@ mod tests {
                 "{c:?}"
             );
         }
+        // Before the dry run of the security updates, which apt refuses until then.
+        let source = include_str!("system_update.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(
+            run.find("common::command(&DPKG_REPAIR").unwrap()
+                < run.find("security_simulation()").unwrap()
+        );
         // Without a question about a settings file a person changed.
         assert!(
             DPKG_REPAIR.contains(&"--force-confold")
                 && DPKG_REPAIR.ends_with(&["--configure", "-a"])
         );
-        // A dpkg that was cut off is finished first, only then (dpkg never waits).
+        // A dpkg that was cut off is found by the files it left behind.
         let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(!dpkg_interrupted(&dir));
