@@ -376,14 +376,19 @@ def setup_file(data, settings, units=SYSTEMD_UNITS):
     """The settings file setup was run from, which the dashboard's services save into too.
     A setup run from NekoServer's own folders on the SSD (an upgrade's download, which goes
     once the upgrade has passed, or a kept release) keeps the file the installed add service
-    names instead, so the person's own file stays the one kept up to date."""
+    names instead, so the person's own file stays the one kept up to date. Before 2.0 there
+    is no add service: the Media folders service, which 1.x also gave the file, names it
+    then. A file under installer/ is never the person's own (a 1.x upgrade's download)."""
     if not data or not isinstance(settings, (str, Path)) or Path(data) / 'installer' not in Path(settings).parents:
         return settings
-    try:
-        found = re.search(r' --also "([^"]*)"', (Path(units) / ADD_UNIT).read_text())
-    except OSError:
-        return None
-    return found.group(1).replace('%%', '%') if found else None
+    for unit in (ADD_UNIT, MEDIA_FOLDERS):
+        try:
+            found = re.search(r' --also "([^"]*)"', (Path(units) / unit).read_text())
+        except OSError:
+            continue
+        if found and Path(data) / 'installer' not in Path(found.group(1)).parents:
+            return found.group(1).replace('%%', '%')
+    return None
 
 
 def unit_word(value):

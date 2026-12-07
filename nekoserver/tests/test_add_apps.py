@@ -93,6 +93,21 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(add_apps.not_here_reasons(lambda: None), {})
         self.assertEqual(add_apps.not_here_reasons(lambda: 'No desktop'), {'tv': 'No desktop'})
 
+    def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
+        """An add never updates the system, and Arch installs new packages only with a full
+        update: without Steam the page sends the person to install.sh instead."""
+        import host
+
+        arch = SimpleNamespace(name='arch', release={})
+        with (
+            mock.patch.object(host, 'current', return_value=arch),
+            mock.patch('modules.tv.has_desktop', return_value=True),
+        ):
+            with mock.patch('modules.tv.find_program', return_value=None):
+                self.assertIn('sudo bash install.sh', add_apps.tv_not_here())
+            with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
+                self.assertIsNone(add_apps.tv_not_here())
+
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
         self.assertIn('Type=oneshot', unit)
@@ -127,6 +142,13 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(dashboard.setup_file('/srv/nekoserver', mine, tmp), mine)
             installed.unlink()
             self.assertIsNone(dashboard.setup_file('/srv/nekoserver', download, tmp))
+            # An upgrade from 1.x: only the Media folders service names the file, and one
+            # that names an earlier upgrade's download names none of the person's own.
+            media = Path(tmp) / dashboard.MEDIA_FOLDERS
+            media.write_text(dashboard.media_folders_unit('/srv/nekoserver', download))
+            self.assertIsNone(dashboard.setup_file('/srv/nekoserver', download, tmp))
+            media.write_text(dashboard.media_folders_unit('/srv/nekoserver', mine))
+            self.assertEqual(dashboard.setup_file('/srv/nekoserver', download, tmp), mine)
 
 
 class SwitchTests(unittest.TestCase):
