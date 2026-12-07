@@ -3022,14 +3022,14 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     println!("USB: {label} database copy {name} ({label} {version})");
     Ok((!problems.is_empty()).then(|| problems.join("; ")))
 }
-/// Runs `copy`; when the drive is full, runs `make_room` and tries once more. False when
+/// Runs `copy`; when the drive is full, runs `free_up` and tries once more. False when
 /// the copy still does not fit.
 fn copied_making_room(
     copy: impl Fn() -> Result<bool>,
-    make_room: impl FnOnce() -> Result<Vec<String>>,
+    free_up: impl FnOnce() -> Result<Vec<String>>,
 ) -> Result<bool> {
     match copy() {
-        Err(e) if common::drive_full(&e) => make_room()?,
+        Err(e) if common::drive_full(&e) => free_up()?,
         other => return other.map(|_| true),
     };
     match copy() {
