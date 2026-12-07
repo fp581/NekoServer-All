@@ -208,8 +208,9 @@ const REBUILT: [&str; 5] = [
     "appdata/radarr/MediaCover",
     "appdata/lidarr/MediaCover",
 ];
-/// Most files and folders one snapshot holds (snapshot_restore.py refuses more).
-const MOST_FILES: usize = 200000;
+/// Most files and folders one snapshot holds (snapshot_restore.py refuses more);
+/// small in tests, so a test can pass it.
+const MOST_FILES: usize = if cfg!(test) { 100 } else { 200000 };
 /// Collect regular files and directories. Symlinks, sockets, FIFOs, devices and
 /// nested filesystems are not application state worth restoring; they are skipped
 /// and listed in the manifest rather than failing the whole night's backup.
@@ -252,11 +253,9 @@ fn entries(
     // snapshot that recorded them would be refused whole at restore.
     let mode = m.mode() & if m.is_file() { 0o1777 } else { 0o7777 };
     out.push(json!({"path":name,"kind":if m.is_dir(){"directory"}else{"file"},"mode":mode,"uid":m.uid(),"gid":m.gid(),"size":if m.is_file(){m.len()}else{0},"mtime":m.mtime(),"mtime_nsec":m.mtime_nsec()}));
+    // Past the limit the walk stops; `listing` then names the folders that hold the most.
     if out.len() > MOST_FILES {
-        return Err(Error::new(&format!(
-            "the apps' settings folders hold more than {MOST_FILES} files and folders, more than one backup holds, so no app settings were copied tonight. Look in {} for a folder with very many files, and report it on NekoServer's issue page",
-            root.join(relative.iter().take(2).collect::<PathBuf>()).display()
-        )));
+        return Ok(());
     }
     if m.is_dir() {
         let mut children = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -364,7 +363,32 @@ fn listing(
             skipped,
         )?;
     }
+    if files.len() > MOST_FILES {
+        return Err(too_many(data, files));
+    }
     Ok(())
+}
+/// The error for a listing past `MOST_FILES`. The count is shared by all apps, so it
+/// names the two app folders that hold the most, not the one read when the limit passed.
+fn too_many(data: &Path, files: &[Value]) -> Error {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for row in files {
+        let path = row["path"].as_str().unwrap_or("");
+        *counts
+            .entry(path.split('/').take(2).collect::<Vec<_>>().join("/"))
+            .or_default() += 1;
+    }
+    let mut biggest: Vec<_> = counts.into_iter().collect();
+    biggest.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let names: Vec<String> = biggest
+        .iter()
+        .take(2)
+        .map(|(folder, count)| format!("{} ({count})", data.join(folder).display()))
+        .collect();
+    Error::new(&format!(
+        "The apps' settings folders hold more than {MOST_FILES} files and folders, more than one backup holds, so no app settings were copied tonight. Most of those counted are in {}: look there for a folder with very many files, and report it on NekoServer's issue page",
+        names.join(" and ")
+    ))
 }
 fn unchanged_since_listing(
     data: &Path,
@@ -1321,6 +1345,39 @@ mod tests {
         );
         drop(socket);
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn too_many_files_names_the_app_that_holds_them() {
+        let data = scratch("too-many");
+        dir(&data.join("appdata/jellyfin/metadata"));
+        dir(&data.join("appdata/sonarr"));
+        dir(&data.join("compose/jellyfin"));
+        dir(&data.join("compose/sonarr"));
+        for n in 0..MOST_FILES - 10 {
+            fs::write(
+                data.join("appdata/jellyfin/metadata").join(n.to_string()),
+                b"",
+            )
+            .unwrap();
+        }
+        for n in 0..20 {
+            fs::write(data.join("appdata/sonarr").join(n.to_string()), b"").unwrap();
+        }
+        let names = vec!["jellyfin".to_string(), "sonarr".to_string()];
+        let device = fs::metadata(&data).unwrap().dev();
+        let (mut files, mut skipped) = (vec![], vec![]);
+        let error = listing(
+            &data,
+            &names,
+            &Devices::plain(device),
+            &mut files,
+            &mut skipped,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("The apps'"), "{error}");
+        assert!(error.contains(&format!("{} (", data.join("appdata/jellyfin").display())));
+        fs::remove_dir_all(data).unwrap();
     }
     #[test]
     fn jellyfin_downloaded_pictures_are_left_out() {
