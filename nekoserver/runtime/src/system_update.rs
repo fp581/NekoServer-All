@@ -337,7 +337,7 @@ pub fn run(a: &Args) -> Result<()> {
     common::stage("waiting for a backup or another job at work to finish");
     // Only a monthly check that went well starts the monthly kind.
     let next = match kind {
-        Kind::Security => "the next night",
+        Kind::Security => "the next update night",
         Kind::All => "next month's check",
     };
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
@@ -995,7 +995,9 @@ mod tests {
         assert!(body[lock..]
             .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
         assert!(body.contains("Err(Error::new(&format!(\"{e}. The updates wait for {next}\")))"));
-        // A monthly run that did not start says it waits a month.
+        // A run that did not start says it waits for the next run of its kind, a week or
+        // a month away.
+        assert!(body.contains("Kind::Security => \"the next update night\","));
         assert!(body.contains("Kind::All => \"next month's check\","));
         let first = body.find("if !crate::maintenance::night(&cfg)").unwrap();
         // A night that ended during the wait is recorded in the job's report too.
