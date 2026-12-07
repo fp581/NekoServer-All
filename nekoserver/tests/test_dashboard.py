@@ -893,6 +893,18 @@ class HostBackupUserTests(unittest.TestCase):
             # A user named in the settings always wins.
             self.assertIs(host_backup.choose_user({}, {'user': 'admin2'}, first), admin)
 
+    def test_flatpak_steam_is_backed_up_from_its_own_folder(self):
+        from modules import host_backup
+
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d).resolve()
+            flatpak = home / '.var/app/com.valvesoftware.Steam/.local/share/Steam'
+            flatpak.mkdir(parents=True)
+            self.assertEqual(host_backup.steam_paths(home)[0], flatpak / 'config')
+            # Native Steam beside it stays the one backed up.
+            (home / '.local/share/Steam').mkdir(parents=True)
+            self.assertEqual(host_backup.steam_paths(home)[0], home / '.local/share/Steam/config')
+
 
 class RemoteAccessLaterTests(unittest.TestCase):
     def test_remote_access_set_up_later_reaches_the_web_service(self):
