@@ -10,6 +10,7 @@ import json
 import subprocess
 import os
 import re
+import shutil
 import sys
 import tempfile
 import urllib.parse
@@ -2462,6 +2463,11 @@ class ImportLayoutTests(unittest.TestCase):
         self.assertTrue((self.media / 'library/tv/Show B/e2.mkv').is_file())
         self.assertFalse((self.media / 'library/tv/Show B/e1.mkv').exists())
         self.assertFalse((self.media / 'library/tv/Show A/Season 01/e1.mkv').exists())
+        # A new, empty library drive: everything is copied in again.
+        shutil.rmtree(self.media / 'library/tv')
+        row = source_import.import_one(self.entry, self.media, True, (None, None), None, finished, True, files=files)
+        self.assertTrue((self.media / 'library/tv/Show B/e1.mkv').is_file())
+        self.assertTrue((self.media / 'library/tv/Show A/Season 01/e1.mkv').is_file())
 
     def test_moving_up_never_replaces_what_appeared_meanwhile(self):
         import neko_common

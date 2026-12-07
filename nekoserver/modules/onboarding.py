@@ -49,12 +49,20 @@ def docker_running(run=subprocess.run):
 
 def logins_not_verified(ctx):
     """In a run that sets up the accounts: a login this step signs in with (Jellyfin's for
-    the libraries, qBittorrent's for the download clients) that is not verified yet. The
-    other apps are reached with their API keys, so their logins do not hold it up."""
+    the libraries, qBittorrent's for the download clients) that is not verified yet, or
+    one setup has still to make: connected first, Seerr's first-run page would be
+    finished by hand, with an account setup can never sign in to afterwards, and the
+    music check would ask for a Navidrome listener made by hand.
+    The other apps are reached with their API keys, and a login changed in the app
+    itself (one setup made before) does not hold it up either."""
     if not (account_store.enabled(ctx.config) and 'accounts' in getattr(ctx, 'plan', ())):
         return False
-    required = {'jellyfin', 'qbittorrent'} & set(account_store.selected(ctx.config, ['media']))
-    return any(not account_store.get(ctx.config, app, verified=True) for app in required)
+    apps = set(account_store.selected(ctx.config, ['media']))
+    required = {'jellyfin', 'qbittorrent'} & apps
+    to_make = [account_store.get(ctx.config, app) for app in {'seerr', 'navidrome_listener'} & apps]
+    return any(not account_store.get(ctx.config, app, verified=True) for app in required) or any(
+        entry and entry['allow_create'] and entry['state'] != 'verified' for entry in to_make
+    )
 
 
 def connecting(ctx, settings, cmd):

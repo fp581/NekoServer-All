@@ -40,7 +40,6 @@ from neko_common import (
     app_port,
     atomic_json,
     checked_settings,
-    json_object,
     default_settings,
     held_lock_reason,
     local_opener,
@@ -284,6 +283,9 @@ def proxy_settings(current, on):
 PROWLARR_LATER = (
     'Prowlarr could not be changed now: once it answers, press Try again on the Downloads through a VPN card'
 )
+# Seconds Prowlarr is given to answer: setup and the weekly updates have often only just
+# started it again, and a Prowlarr still starting is no reason to say it was not changed.
+PROWLARR_WAIT = 180
 
 
 def prowlarr_proxy(config, on, log=print, opener=None):
@@ -300,7 +302,15 @@ def prowlarr_proxy(config, on, log=print, opener=None):
             else ''
         )
     try:
-        current = host_settings(key, opener=opener)
+        deadline = time.monotonic() + PROWLARR_WAIT
+        while True:
+            try:
+                current = host_settings(key, opener=opener)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(5)
         changed = proxy_settings(current, on)
         if changed is None:
             if on and current.get('proxyEnabled') and not ours(current):
@@ -327,14 +337,19 @@ def streaming_on(config):
 
 
 def deployed(data):
-    """qBittorrent was last set up behind the VPN (the report below says so)."""
+    """qBittorrent is set up behind the VPN: its Compose file on the SSD says so. A start
+    that failed after the old project was taken down leaves the new file there, and the
+    old project's containers (the VPN's among them) are gone."""
+    from modules.media import BEHIND_VPN
+
     root = os.path.realpath(data)
-    path = os.path.realpath(os.path.join(root, FACTS['report']))
-    # The SSD's path comes from the settings file: the report is read only once it is
+    path = os.path.realpath(os.path.join(root, 'compose/qbittorrent/compose.yaml'))
+    # The SSD's path comes from the settings file: the file is read only once it is
     # proved to lie on the SSD with every link followed.
-    if not path.startswith(root + os.sep):
+    try:
+        return path.startswith(root + os.sep) and BEHIND_VPN in Path(path).read_text(encoding='utf-8')
+    except OSError:
         return False
-    return json_object(path).get('on') is True
 
 
 def report(config, on, message='', asked_at=None):
@@ -438,8 +453,7 @@ def apply_once(config, log):
                 # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
                 # stops sending its searches to it all the same.
                 said = '' if vpn else prowlarr_proxy(config, False, log)
-                # Not set up again, switched on or off: reported as it was set up before
-                # (modules/media.py does the same).
+                # Reported as its Compose file now stands (modules/media.py does the same).
                 report(
                     config,
                     deployed(data),

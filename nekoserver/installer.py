@@ -1142,6 +1142,10 @@ def execute(args, root=ROOT):
         raise InstallerError(blocked)
     found = capabilities.detect()
     capabilities.report(found)
+    if getattr(args, 'retry_step', None):
+        # A retry follows a run that passed these checks: a restart an update asked for
+        # since then waits until setup ends, so the finishing page still comes.
+        found = [row for row in found if row['name'] != 'restart']
     capabilities.require(found)
     path = safe_path('/run/nekoserver-install.lock')
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)

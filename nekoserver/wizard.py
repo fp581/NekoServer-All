@@ -7,6 +7,7 @@ shows a finishing screen. Running it again continues where it stopped.
 
 import argparse
 import builtins
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -1409,16 +1410,17 @@ def what_is_here(root, config, default_state):
 
 def settings_for_run(config, root, output):
     """(path, created) of the settings this run uses, or None when a file named with
-    --config is missing."""
+    --config is missing. `created`: made in this run, from the template or from the
+    settings of the server on this PC."""
     if config:
         path = settings_path(config)
         if not path.is_file():
             output('Settings file not found: ' + str(path))
             return None
         return path, False
-    if not (Path(root) / SETTINGS).exists():
-        take_earlier_settings(root, sudo_account(), output)
-    return prepare_settings(root, sudo_account())
+    copied = not (Path(root) / SETTINGS).exists() and take_earlier_settings(root, sudo_account(), output)
+    path, created = prepare_settings(root, sudo_account())
+    return path, created or copied
 
 
 def unfinished(states, plan):
@@ -1475,7 +1477,8 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
             break
         output('\nThese steps are not finished. Each can be tried now:')
         rows = [retry_row(number, name, states, ran, plan) for number, name in enumerate(names, 1)]
-        answer = (asked or guided_setup.retry_question)(rows)
+        with waiting_at_most_an_hour(output):
+            answer = (asked or guided_setup.retry_question)(rows)
         if not answer:
             break
         name = names[int(answer) - 1]
@@ -1622,39 +1625,48 @@ STAY_SAID = (
     'The setup window stays open for its buttons for an hour at most; until then upgrades, Add apps '
     'and drive returns wait for setup. Press Enter here when you are done with it.'
 )
-FINISH_WAIT = 3600  # seconds setup waits for the finishing page's buttons, holding setup's lock
+FINISH_WAIT = 3600  # seconds setup waits for an answer, holding setup's lock
+
+
+@contextlib.contextmanager
+def waiting_at_most_an_hour(output):
+    """Setup's lock holds up upgrades, Add apps and drive returns while setup waits for
+    an answer, so a question left unanswered for FINISH_WAIT is left as Ctrl+D leaves it
+    (EOFError, which the window's question passes on and an OSError it would not)."""
+
+    def waited_enough(*_):
+        output('\nNo answer for an hour: setup stops waiting, so upgrades, Add apps and drive returns go on.')
+        raise EOFError
+
+    before = signal.signal(signal.SIGALRM, waited_enough)
+    signal.alarm(FINISH_WAIT)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
-    Enter in the terminal ends it, and so does FINISH_WAIT passing, since setup's lock
-    holds up upgrades and drive returns meanwhile. With nobody at the terminal it ends
-    at once. `retries`: the steps the page offers to try again; returns the one its
-    button chose (the window answers the same question as the terminal), else None."""
+    Enter in the terminal ends it, and so does FINISH_WAIT passing. With nobody at the
+    terminal it ends at once. `retries`: the steps the page offers to try again; returns
+    the one its button chose (the window answers the same question as the terminal),
+    else None."""
     stdin = sys.stdin if stdin is None else stdin
-
-    def waited_enough(*_):
-        raise EOFError  # as Ctrl+D does: the window's question passes it on (an OSError it would not)
-
-    before = None
     try:
         if not stdin.isatty():
             return None
         output('')
         output(STAY_SAID)
-        before = signal.signal(signal.SIGALRM, waited_enough)
-        signal.alarm(FINISH_WAIT)
-        if not retries:
-            stdin.readline()
-            return None
-        answer = (ask or asked_in_window)('')
+        with waiting_at_most_an_hour(output):
+            if not retries:
+                stdin.readline()
+                return None
+            answer = (ask or asked_in_window)('')
     except (OSError, ValueError, KeyboardInterrupt, EOFError):
         return None
-    finally:
-        if before is not None:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, before)
     return answer if answer in retries else None
 
 
@@ -1757,9 +1769,14 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     if straight:
         output('Going on with what was left: ' + ', '.join(title(step) for step in found.get('waiting') or []) + '.')
     try:
-        if straight or wait_to_start(
-            path, prompt, output, window, storage=choose_storage if prompt is builtins.input else None
-        ):
+        try:
+            with waiting_at_most_an_hour(output):
+                go = straight or wait_to_start(
+                    path, prompt, output, window, storage=choose_storage if prompt is builtins.input else None
+                )
+        except EOFError:  # left unanswered (the window's wait passes it on)
+            go = False
+        if go:
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
             # A cut-off update or drive move leaves the apps stopped, and with the apps drive
@@ -1793,4 +1810,8 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
             window.stop()
         setup_progress.disable()
         setup_stages.end()
+    if created and not go:
+        # Stopped before the approval: the next run copies the settings again, with what
+        # the dashboard changed meanwhile, instead of this unapproved copy.
+        path.unlink(missing_ok=True)
     return exit_code
