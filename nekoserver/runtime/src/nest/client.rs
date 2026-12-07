@@ -961,6 +961,7 @@ pub fn restore(place: &Place) -> Result<()> {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
+        let restic = restic_for(place, &invite);
         let (target, place_words) = if request["original"] == true {
             original_places(&paths)?;
             if !again {
@@ -973,6 +974,7 @@ pub fn restore(place: &Place) -> Result<()> {
             (PathBuf::from("/"), paths.join(", "))
         } else {
             let target = restore_target(request["target"].as_str().unwrap_or(""))?;
+            room_for(&restic, &invite, &snapshot, &paths, &target)?;
             let words = target.display().to_string();
             (target, words)
         };
@@ -983,7 +985,6 @@ pub fn restore(place: &Place) -> Result<()> {
             .into_iter()
             .partition(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))));
         let rewrites = !written_again.is_empty();
-        let restic = restic_for(place, &invite);
         let (mut files, mut bytes) = (0, 0);
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
             if group.is_empty() && !(everything && overwrite == "never") {
@@ -1023,6 +1024,45 @@ pub fn restore(place: &Place) -> Result<()> {
         }
     }
     write(&result_path, &state)
+}
+
+/// A restore into a new folder refused when its files (all of `snapshot` when no `paths`
+/// are named) would not fit on that folder's drive with room to spare: it would otherwise
+/// fill the drive, often the one Linux runs from, and stop the apps.
+fn room_for(
+    restic: &Restic,
+    invite: &Invite,
+    snapshot: &str,
+    paths: &[String],
+    target: &Path,
+) -> Result<()> {
+    let mut words = vec!["ls", "--json", "--no-lock", "--recursive", snapshot];
+    words.extend(paths.iter().map(String::as_str));
+    let mut needed = 0u128;
+    let done = restic.stream(&restic::args(&words), Duration::MAX, &mut |line| {
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            if v["struct_type"] == "node" && v["type"] == "file" {
+                needed += u128::from(v["size"].as_u64().unwrap_or(0));
+            }
+        }
+    })?;
+    if done.code != 0 {
+        return Err(Error::new(&restic::reason(&done.stderr, &secrets(invite))));
+    }
+    let drive = target
+        .ancestors()
+        .find(|a| a.exists())
+        .unwrap_or(Path::new("/"));
+    let free = common::free_bytes(drive)?;
+    if needed + common::RESERVE > free {
+        return Err(Error::new(&format!(
+            "the files need {}, but the drive of {} has {} free. Choose a folder on a drive with more room, or fewer folders",
+            super::size_words(needed as u64),
+            target.display(),
+            super::size_words(free as u64)
+        )));
+    }
+    Ok(())
 }
 
 /// Whether `folder` holds no file at any depth: missing, or only empty folders and
@@ -1178,20 +1218,44 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (root, place, _) = paired_place("restore-all");
         let restic = root.join("no-restic");
-        std::fs::write(
-            &restic,
-            format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Its listing says the backup's one file is `size` bytes.
+        let fake = |size: u64| {
+            std::fs::write(
+                &restic,
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> {}/args\ncase \"$*\" in *ls\\ --json*) echo '{{\"struct_type\":\"node\",\"type\":\"file\",\"size\":{size}}}';; esac\n",
+                    root.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fake(1);
         // The dashboard names no folders when every one is ticked.
         let into = root.join("restored").display().to_string();
         let request = json!({"snapshot": "ab12", "target": into, "paths": []});
         write(&place.client_file("restore-request.json"), &request).unwrap();
         restore(&place).unwrap();
         let args = std::fs::read_to_string(root.join("args")).unwrap();
-        assert_eq!(args.lines().count(), 1, "{args}");
-        assert!(args.contains("--overwrite never") && !args.contains("--include"));
+        let restores: Vec<&str> = args
+            .lines()
+            .filter(|l| l.contains("restore ab12"))
+            .collect();
+        assert_eq!(restores.len(), 1, "{args}");
+        assert!(restores[0].contains("--overwrite never") && !restores[0].contains("--include"));
+        // A backup bigger than the room on the folder's drive is never started.
+        std::fs::remove_dir_all(root.join("restored")).unwrap();
+        std::fs::remove_file(root.join("args")).unwrap();
+        fake(1 << 60);
+        restore(&place).unwrap();
+        let ended = read(&place.client_file("restore.json"));
+        assert!(ended["message"]
+            .as_str()
+            .unwrap()
+            .contains("Choose a folder on a drive with more room"));
+        assert!(!std::fs::read_to_string(root.join("args"))
+            .unwrap()
+            .contains("restore ab12"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
