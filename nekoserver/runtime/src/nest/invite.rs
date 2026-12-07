@@ -219,10 +219,10 @@ impl Invite {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn sample() -> Invite {
+    pub(crate) fn sample() -> Invite {
         Invite {
             address: "100.101.102.103".into(),
             host_name: "grandma-nas.tail1234.ts.net".into(),
