@@ -158,16 +158,16 @@ fn newest_complete(root: &Path) -> Option<String> {
 }
 /// What the dashboard and the job report say when Steam's files were left out.
 const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time; everything else was. They are backed up on a night Steam is closed (it is never closed for you)";
-/// What they say when Steam's own folders hold more than one snapshot holds.
-const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Proton game) hold more files than one settings backup holds, so Steam's settings and saves were not backed up; everything else was. Uninstall the games you no longer play, or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
+/// What they say when Steam's folders and the other settings together hold more than one
+/// snapshot holds.
+const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Proton game) hold so many files that the settings backup cannot hold them as well, so Steam's settings and saves were not backed up; everything else was. Uninstall the games you no longer play, or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
 /// Most files, folders and links one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
-const TOO_MANY: &str = "Host inventory limit exceeded";
-/// Whether Steam's own folders alone hold more than one snapshot holds.
+const TOO_MANY: &str = "The folders the settings backup copies hold more files than one backup holds; take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
+/// Whether all the sources together, Steam's among them, hold more than one snapshot holds.
 fn steam_too_big(all: &[Source]) -> bool {
-    let steam: Vec<Source> = all.iter().filter(|s| s.3).cloned().collect();
-    inventory(&steam).is_err_and(|e| e.to_string() == TOO_MANY)
+    all.iter().any(|s| s.3) && inventory(all).is_err_and(|e| e.to_string() == TOO_MANY)
 }
 /// The sources to copy now: Steam's are left out (`leave_steam`) while Steam is open
 /// (never closed for you: the PC may be streaming a game) or too big for one snapshot, so
@@ -749,15 +749,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("neko-host-steam-{}", std::process::id()));
         let compatdata = root.join("compatdata");
         fs::create_dir_all(&compatdata).unwrap();
+        let etc = root.join("etc");
+        fs::create_dir_all(&etc).unwrap();
         let all: Vec<Source> = vec![
-            ("source0".into(), root.join("etc"), true, false),
+            ("source0".into(), etc.clone(), true, false),
             ("source1".into(), compatdata.clone(), true, true),
         ];
         assert!(!steam_too_big(&all));
-        for n in 0..MOST_ENTRIES {
+        // Neither folder passes the limit alone; together they do.
+        for n in 0..MOST_ENTRIES * 3 / 5 {
             fs::write(compatdata.join(n.to_string()), b"").unwrap();
+            fs::write(etc.join(n.to_string()), b"").unwrap();
         }
         assert!(steam_too_big(&all));
+        assert!(inventory(&all[..1]).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
     #[test]
