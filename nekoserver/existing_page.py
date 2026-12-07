@@ -366,8 +366,8 @@ def copied_one(ctx, config, folder):
         ctx.log(copy_said(existing_media.copy_preview(config, kind, path)))
         # The dashboard's page shows how far the copy is (media_locations.CopyProgress).
         told = {'progress': ctx.copy_progress(kind, path)} if hasattr(ctx, 'copy_progress') else {}
-        # Asked for again, a folder copied before brings in what is new in it: the copy
-        # only adds files, so it is safe to repeat.
+        # Asked for again, a folder copied before brings in only what is new in it: the
+        # files copied before are not copied again (source_import.copied_files).
         row = existing_media.copy_now(config, kind, path, again=True, **told)
     except (RuntimeError, OSError, TypeError, source_import.DriveGone) as problem:
         ctx.log(f'Your own folder {path} was not copied: {problem}. Setup tries again at its next run.')

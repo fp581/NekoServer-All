@@ -1534,14 +1534,18 @@ def copy_preview(config, category, folder, *, find=findmnt, kind=None, fstab=Non
     found = where(real, find, kind or source_import.share_type, text, WHAT[category])
     root = files_root(config, row)
     target = source_import.import_target(Path(real), root, category)
-    conflicts = []
-    entries = source_import.planned_copies(Path(real), target, False, conflicts)
-    needed = sum(stat.st_size for _, _, stat in entries)
-    room = usage(root)
-    free = room.free
     remote = found['fstype'] in NETWORK
     entry = {'type': 'remote' if remote else 'local', 'category': category, 'copy_to_library': True}
     entry['mounted_path' if remote else 'path'] = real
+    # Files an earlier copy of this folder brought in are not counted: they are not copied again.
+    known = source_import.copied_files(Path(config['data_mount']) / source_import.RECORD)
+    conflicts = []
+    entries = source_import.planned_copies(
+        Path(real), target, False, conflicts, known=set(known.get(source_import.source_key(entry)) or ())
+    )
+    needed = sum(stat.st_size for _, _, stat in entries)
+    room = usage(root)
+    free = room.free
     return {
         'source': real,
         'destination': str(target),

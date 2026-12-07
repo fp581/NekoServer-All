@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import questions  # noqa: E402
+import setup_progress  # noqa: E402
 import wizard  # noqa: E402
 
 
@@ -179,6 +180,25 @@ class ContinueTests(unittest.TestCase):
         execute, pages, _said = self.go(here)
         pages.assert_called_once()
         execute.assert_not_called()
+
+
+class RunEndsTests(unittest.TestCase):
+    def test_a_run_that_ends_says_why_in_the_terminal_and_the_window(self):
+        reason = 'A monthly update did not finish. Let it finish:  sudo bash install.sh --finish-update'
+        execute = mock.Mock(side_effect=setup_progress.RunEnds(reason))
+        said = []
+        setup_progress.enable()
+        self.addCleanup(setup_progress.disable)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(wizard, 'checked_path', side_effect=lambda p: p),
+        ):
+            code = wizard.run_steps(execute, Path(folder) / 'c.json', Path(folder), False, (typed(), said.append, None))
+        self.assertEqual(code, 2)  # not 1, which means a step waits for the person
+        self.assertIn(f'\nSetup stopped: {reason}', said)
+        page = setup_progress.last('finished')
+        self.assertTrue(page['stopped'])
+        self.assertIn(reason, page['lines'])
 
 
 if __name__ == '__main__':

@@ -431,6 +431,16 @@ class ProwlarrTests(unittest.TestCase):
                 said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
         self.assertIn('its searches fail', said)
 
+    def test_a_prowlarr_not_changed_is_marked_on_the_card_until_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            Path(folder, 'reports').mkdir()
+            download_vpn.report(config, True, download_vpn.PROWLARR_LATER)
+            read = lambda: json.loads(Path(folder, 'reports/download-vpn.json').read_text())  # noqa: E731
+            self.assertIs(read()['prowlarr_pending'], True)
+            download_vpn.say_on_card(config, '')  # setup changed it since
+            self.assertIs(read()['prowlarr_pending'], False)
+
     def test_the_settings_are_saved_whole(self):
         sent = []
 
@@ -519,6 +529,13 @@ class SetupSaysTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
             proxy.assert_called_once_with(config, True, ctx.log)
+            report.assert_called_once_with(config, True, 'said')
+            # Switched off, and qBittorrent could not be stopped: it still runs behind the VPN.
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
+            proxy.reset_mock()
+            report.reset_mock()
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
             report.assert_called_once_with(config, True, 'said')
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
@@ -632,7 +649,9 @@ class ApplyTests(unittest.TestCase):
 
     def test_switching_off_takes_prowlarrs_proxy_away_even_when_qbittorrent_fails(self):
         # The VPN is stopped before qBittorrent's start fails: Prowlarr must not go on
-        # sending every search to a proxy that is gone.
+        # sending every search to a proxy that is gone. qBittorrent is not set up again,
+        # so the card goes on saying it is as set up before, with Try again.
+        download_vpn.report(self.config, True)
         with (
             mock.patch.object(media, 'redeploy', side_effect=RuntimeError('the downloads drive is away')),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
@@ -641,6 +660,7 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
         proxy.assert_called_once_with(self.config, False, mock.ANY)
         self.assertIn('qBittorrent could not be set up', self.written()['message'])
+        self.assertIs(self.written()['on'], True)
 
     def test_the_other_kinds_file_stays_until_qbittorrent_is_set_up_with_the_new_one(self):
         # An OpenVPN file kept before, then a WireGuard file: the newer one is used, and the
@@ -709,15 +729,21 @@ class ApplyTests(unittest.TestCase):
         with (
             mock.patch.object(media, 'redeploy') as redeploy,
             mock.patch('recovery_tools.lock', return_value=held) as lock,
+            mock.patch.object(download_vpn, 'held_lock_reason', return_value=None) as setup,
         ):
             self.assertEqual(download_vpn.apply(self.config, said.append), 1)
-        redeploy.assert_not_called()
-        self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
-        written = self.written()
-        self.assertEqual((written['on'], written['wanted']), (False, True))
-        self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-        self.assertIn('Switch it again', written['message'])
-        self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            redeploy.assert_not_called()
+            self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
+            written = self.written()
+            self.assertEqual((written['on'], written['wanted']), (False, True))
+            self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
+            self.assertIn('Switch it again', written['message'])
+            self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            # Setup holding the lock is named, not a backup the Backups page does not show.
+            setup.side_effect = lambda locks: locks[0][1]
+            download_vpn.apply(self.config, said.append)
+            self.assertIn('Nothing was changed yet: setup (an app being added', self.written()['message'])
+            self.assertNotIn('Backups page', self.written()['message'])
 
 
 class LoginCheckTests(unittest.TestCase):

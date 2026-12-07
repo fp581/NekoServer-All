@@ -141,7 +141,11 @@ def wanted_settings(current, sources, key, tmdb=None):
         **current,
         'DownloadPath': CACHE,
         'CatalogPath': CATALOG,
-        'Indexers': wanted_indexers(current.get('Indexers'), sources, key) if key else current.get('Indexers', []),
+        # No key (Prowlarr's settings not readable yet): the sources stay as they are. An
+        # empty key (Prowlarr switched off): the sources setup made are taken out.
+        'Indexers': wanted_indexers(current.get('Indexers'), sources, key)
+        if key is not None
+        else current.get('Indexers', []),
     }
     # The person's own limit is kept; a new plugin's is set (its own default is the same).
     wanted.setdefault('MaxDiskGb', MAX_DISK_GB)
@@ -272,7 +276,7 @@ def connect(
     current = client.call(settings_endpoint())
     if not isinstance(current, dict):
         raise RuntimeError('jellyfin: unsupported P2P Stream settings')
-    key = prowlarr_key(root) if with_prowlarr else None
+    key = prowlarr_key(root) if with_prowlarr else ''
     sources = prowlarr_sources(key) if key else []
     waiting = None if given else waiting_key(root)
     if waiting and tmdb_check(waiting) == REFUSED:
@@ -284,7 +288,8 @@ def connect(
     wanted_now = wanted_settings(current, sources, key, tmdb)
     if wanted_now != current:
         client.call(settings_endpoint(), 'POST', wanted_now)
-        log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
+        if with_prowlarr:
+            log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
     if waiting:
         forget_key(root)
     catalog_folders(root)
@@ -292,6 +297,8 @@ def connect(
     key_needed(root, not wanted_now.get('TmdbApiKey'))
     if not wanted_now.get('TmdbApiKey'):
         return [row(CHECK, 'needs_setup', NO_TMDB)]
+    if not with_prowlarr:
+        return [row(CHECK, 'pass', 'Installed; it uses only its own sources while the Downloads apps are switched off')]
     if not sources:
         return [row(CHECK, 'pass', 'Installed; it finds releases once Prowlarr has download sources')]
     return [row(CHECK, 'pass')]
@@ -331,14 +338,16 @@ def signed_in(config, factory=None):
     return client
 
 
-def refresh_sources(config, log=print, factory=None):
+def refresh_sources(config, log=print, factory=None, installs=True):
     """After download sources were added in Prowlarr (the indexers step): streaming set up
     as the step that connects Jellyfin sets it up (installed when missing, its two search
     libraries made, the sources brought up to date), signed in with Jellyfin's saved login.
     An upgrade without a terminal (the dashboard's, the update night's) connects nothing
     else, so this is where it gets done there. The TMDB key is never asked here: the step
     that connects Jellyfin asks it at a terminal, and the dashboard otherwise. Never fails
-    the step that calls it: what could not be done is said, and done by the next run."""
+    the step that calls it: what could not be done is said, and done by the next run.
+    `installs` False (a dashboard answer, in the middle of the day): a plugin that is
+    missing is left to the next setup run, as installing it restarts Jellyfin."""
     root = config['data_mount']
     if not wanted(config):
         key_needed(root, False)
@@ -346,7 +355,7 @@ def refresh_sources(config, log=print, factory=None):
     client = None
     try:
         client = signed_in(config, factory) if prowlarr_key(root) else None
-        if client is None:
+        if client is None or not (installs or jellyfin_requests.installed(client, GUID)):
             return
         with_prowlarr = 'prowlarr' in media_services(config)
         for result in connect(client, root, True, with_prowlarr=with_prowlarr, ask=False, log=log):

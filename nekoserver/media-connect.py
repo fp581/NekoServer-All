@@ -1451,10 +1451,18 @@ def chosen_actions(args, root, config, apps, selected):
         )
         if args.apply:
             # Jellyfin's streaming finds what it plays through the same sources, and is set up
-            # here when an upgrade without a terminal connected nothing else (p2p_stream.py).
+            # here when an upgrade without a terminal connected nothing else (p2p_stream.py);
+            # not installed for a dashboard answer, as that restarts Jellyfin.
             import p2p_stream
 
-            actions.append(('indexers', lambda: p2p_stream.refresh_sources({**config, 'data_mount': str(root)})))
+            actions.append(
+                (
+                    'indexers',
+                    lambda: p2p_stream.refresh_sources(
+                        {**config, 'data_mount': str(root)}, installs=not args.answer_recommended
+                    ),
+                )
+            )
     if args.applications:
         actions.append(('applications', lambda: configure_applications(root, args.apply, apps)))
     if args.download_clients:

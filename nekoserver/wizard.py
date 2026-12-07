@@ -571,6 +571,13 @@ def show_stage(window, stage, storage_lines=(), output=None):
         window.show(stage, storage_lines)
 
 
+def said_stopped(reason, output, title, lines):
+    """Setup stopped for `reason`: said in the terminal, and on the setup window's
+    stopped page with the reason and what to do."""
+    output(f'\nSetup stopped: {reason}')
+    setup_progress.event('finished', title=title, lines=lines, complete=False, stopped=True)
+
+
 NOTHING_AHEAD = {'settings': {}, 'places': {}, 'lines': []}
 
 
@@ -584,16 +591,8 @@ def choose_storage(path, output):
         with setup_progress.watching_prompts():
             return storage.choose_ahead(read_json(path) or {}, output)
     except RuntimeError as problem:
-        output(f'\nSetup stopped: {problem}')
-        # The setup window says it too, with the reason and what to buy or do, on the same
-        # stopped page it shows when setup stops before it starts.
-        setup_progress.event(
-            'finished',
-            title=setup_gui.STOPPED_TITLE,
-            lines=setup_gui.stop_lines(str(problem)),
-            complete=False,
-            stopped=True,
-        )
+        # The same stopped page the setup window shows when setup stops before it starts.
+        said_stopped(problem, output, setup_gui.STOPPED_TITLE, setup_gui.stop_lines(str(problem)))
         return None
     except (EOFError, KeyboardInterrupt):
         output('')
@@ -1708,17 +1707,23 @@ def run_steps(execute, path, default_state, straight, asking):
         config=str(path),
         state_dir=str(default_state),
     )
-    with setup_progress.watching_prompts():
-        code = execute(args)
-        if prompt is builtins.input:
-            code = retry_unfinished(execute, args, code, default_state, output=output)
 
     def retry(step):
         # A step the finishing page's "Try this step again" chose, and the steps that waited for it.
         with setup_progress.watching_prompts():
             return execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': step}))
 
-    return after_setup(code, path, default_state, output, window, retry if window is not None else None)
+    try:
+        with setup_progress.watching_prompts():
+            code = execute(args)
+            if prompt is builtins.input:
+                code = retry_unfinished(execute, args, code, default_state, output=output)
+        return after_setup(code, path, default_state, output, window, retry if window is not None else None)
+    except setup_progress.RunEnds as stop:
+        # The shared lock could not be taken back after a question (a monthly update
+        # started meanwhile and did not finish): the reason says what to run.
+        said_stopped(stop, output, 'Setup stopped', [str(stop), '', 'The steps finished so far are kept.'])
+        return 2
 
 
 def run(execute, default_state, prompt=input, output=print, root=ROOT, config=None):
