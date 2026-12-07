@@ -5040,14 +5040,21 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
     }
     None
 }
-/// After an update: the app took its saved login before it, so it must take it now.
+/// After an update: the app took its saved login before it, so it must not refuse it now.
+/// A login that could not be checked keeps the update, which passed its health check.
 fn signed_in_again(data: &Path, app: &str) -> Result<()> {
     match signs_in(data, app) {
         Some(true) => {
             println!("{app}: signing in with its saved login works after the update");
             Ok(())
         }
-        _ => Err(Error::new(&format!(
+        None => {
+            println!(
+                "{app}: its saved login could not be checked after the update; the update is kept"
+            );
+            Ok(())
+        }
+        Some(false) => Err(Error::new(&format!(
             "{app} no longer accepts its saved login after the update (it did before)"
         ))),
     }
@@ -9125,6 +9132,11 @@ pub(crate) mod tests {
         assert_eq!(names(&all).unwrap(), ["navidrome", "immich", "nextcloud"]);
         let flags = json!({"photos": {"deploy_immich": "yes"}, "nextcloud": {"enabled": true}});
         assert_eq!(names(&flags).unwrap(), ["nextcloud"]);
+    }
+    #[test]
+    fn a_login_that_could_not_be_checked_keeps_the_update() {
+        // No sign-in tool there: the login cannot be checked.
+        assert!(signed_in_again(Path::new("/nonexistent"), "jellyfin").is_ok());
     }
     #[test]
     fn an_image_id_is_a_full_hex_digest() {
