@@ -1344,10 +1344,16 @@ def add_settings(job, name, uuid, fstype):
 def drive_let_go(folder):
     """A drive given up: its own fstab line taken out, unmounted, and its empty mount
     folder removed."""
+    # The drive's name comes from the job's journal: only a folder inside the drives'
+    # mount folder is touched.
+    root = os.path.realpath(extra_mount_root())
+    real = os.path.realpath(folder)
+    if not real.startswith(root + os.sep):
+        return
     drop_fstab_line(folder)
-    if os.path.ismount(folder):
-        run(['umount', str(folder)])
-    mount_folder_gone(folder)
+    if os.path.ismount(real):
+        run(['umount', real])
+    mount_folder_gone(Path(real))
 
 
 def mount_folder_gone(folder):
@@ -1355,7 +1361,7 @@ def mount_folder_gone(folder):
     name (otherwise every drive given up uses up a name). Only an empty folder with
     nothing mounted on it is removed. Setup locked the folder (chattr +i) so nothing is
     written in it while its drive is away: it is unlocked first, or it cannot be removed."""
-    if not folder.is_dir() or folder.is_symlink() or os.path.ismount(folder):
+    if not folder.is_dir() or os.path.ismount(folder):
         return
     if shutil_which('chattr'):
         with contextlib.suppress(RuntimeError, OSError):

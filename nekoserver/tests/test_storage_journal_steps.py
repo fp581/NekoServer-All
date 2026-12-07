@@ -625,6 +625,14 @@ class UseAndReleaseTests(Marked):
         self.assertEqual(self.tools.call_args_list[0], mock.call(['umount', str(mounted)]))
         self.assertNotIn('umount', [c.args[0][0] for c in self.tools.call_args_list[1:]])
 
+    def test_a_drive_name_leading_out_of_the_drives_folder_is_never_touched(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        with mock.patch.object(storage_jobs, 'drop_fstab_line') as dropped:
+            storage_jobs.drive_let_go(storage_jobs.extra_mount_root() / '../outside')
+        dropped.assert_not_called()
+        self.assertTrue(outside.is_dir())
+
     def test_only_the_drives_own_line_leaves_fstab(self):
         fstab = self.root / 'fstab'
         line = f'UUID=d3-uuid {self.root}/drives/d3 ext4 defaults,nofail 0 2\n'
