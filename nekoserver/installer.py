@@ -956,7 +956,9 @@ def note_unfinished(config, states, log):
             'fix': known_fixes.fix_for(record.get('reason')),
         }
         for name, record in states.items()
-        if record.get('status') == 'failed'
+        # A step only a newer release has (its upgrade failed and was put back) is not said:
+        # this release cannot run it, so its fix could never work.
+        if record.get('status') == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
     ]
     try:
         ensure_directory(Path(reports), 0o700)

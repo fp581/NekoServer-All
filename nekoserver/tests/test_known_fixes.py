@@ -394,6 +394,8 @@ class DashboardNoteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             states = {
                 'docker': {'status': 'failed', 'reason': 'Docker is not running'},
+                # Left by a newer release whose upgrade was put back: this release has no such step.
+                'step_of_a_newer_release': {'status': 'failed', 'reason': 'It failed'},
                 'tailscale': {'status': 'needs_setup', 'reason': 'Sign in'},  # yours to do: not a failure
                 'media': {'status': 'blocked', 'waiting_for': ['docker']},
                 'system': {'status': 'success'},
