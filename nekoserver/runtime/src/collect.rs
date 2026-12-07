@@ -3212,6 +3212,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     media_alerts(&mut out, s);
     vpn_alerts(&mut out, s);
     streaming_key_alerts(&mut out, s);
+    change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
     json!(out.0)
@@ -3962,6 +3963,47 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// A Drives page or Media folders change that did not end well in the last three days,
+/// or a Drives page change left unfinished: their pages may well be closed (they say so),
+/// so it is said where problems are looked for, and to the phone.
+fn change_alerts(out: &mut Alerts, s: &Value) {
+    let now = s["generated_at"].as_f64().unwrap_or(0.0);
+    let recent = |at: &Value| at.as_f64().is_some_and(|at| now - at < 3.0 * 86400.0);
+    let job = &s["storage_job"];
+    let r = &job["result"];
+    if job["unfinished"] == true {
+        out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page is not finished".into(),
+            "It was cut off part-way. Open the Drives page and choose Try again or Give it up. Until then app updates, upgrades and adds wait for it.");
+    } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
+        && recent(&r["finished_at"])
+    {
+        out.add(
+            STORAGE_CHANGE.into(),
+            "warning",
+            "A change on the Drives page did not end well".into(),
+            &format!(
+                "{} Open the Drives page to see what to do.",
+                text(&r["message"])
+            ),
+        );
+    }
+    let m = &s["media_change"];
+    if matches!(text(&m["state"]), "failed" | "partial") && recent(&m["at"]) {
+        out.add(
+            MEDIA_CHANGE.into(),
+            "warning",
+            "A change on the Media folders page did not end well".into(),
+            &format!(
+                "{} Open the Media folders page to see what to do.",
+                text(&m["message"])
+            ),
+        );
+    }
+}
+/// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
+/// gives them their phone labels).
+pub(crate) const STORAGE_CHANGE: &str = "drives:change";
+pub(crate) const MEDIA_CHANGE: &str = "media-folders:change";
 /// The alert of streaming in Jellyfin without its TMDB key (notify.rs gives it its phone
 /// label).
 pub(crate) const STREAMING_KEY_NEEDED: &str = "jellyfin:streaming-key";
@@ -4305,6 +4347,17 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
+    // The Media folders page's last change (media_locations.py; a look keeps it as last_change).
+    let facts = &common::SHARED["media_folders"];
+    let mut media = common::json(
+        &Path::new(text(&facts["folder"])).join(text(&facts["result"])),
+        2_000_000,
+    );
+    if media["asked"]["change"] == "look" {
+        media = media["last_change"].take();
+    }
+    result["media_change"] =
+        json!({"state": media["state"], "message": media["message"], "at": media["at"]});
     mark_held(&mut result);
     result["alerts"] = alerts(&result);
     // The readings are published even when the SSD can't keep the collector's own state
@@ -5012,6 +5065,46 @@ mod upgrade_progress_tests {
         // The file build.py and upgrade.py write is the one shared.json names.
         assert!(common::shared_text("upgrade_progress").starts_with("/run/"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod change_alert_tests {
+    use super::*;
+    /// A Drives page or Media folders change that ended badly while its page was closed
+    /// is said on Needs attention and to the phone; an old or good end is not.
+    #[test]
+    fn a_drives_or_media_change_that_ended_badly_needs_attention() {
+        let raised = |s: Value| {
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| [STORAGE_CHANGE, MEDIA_CHANGE].contains(&text(&a["id"])))
+                .map(|a| text(&a["title"]).to_string())
+                .collect::<Vec<_>>()
+        };
+        let job = |state: &str, at: f64| {
+            json!({"generated_at": 1e6, "storage_job": {"result":
+            {"state": state, "message": "The copy failed.", "finished_at": at}}})
+        };
+        assert_eq!(
+            raised(job("failed", 1e6 - 3600.0)),
+            ["A change on the Drives page did not end well"]
+        );
+        assert!(raised(job("done", 1e6 - 3600.0)).is_empty());
+        assert!(raised(job("failed", 1e6 - 5.0 * 86400.0)).is_empty());
+        let stuck = json!({"generated_at": 1e6, "storage_job": {"unfinished": true, "result": {}}});
+        assert_eq!(
+            raised(stuck),
+            ["A change on the Drives page is not finished"]
+        );
+        let media = json!({"generated_at": 1e6, "media_change": {"state": "partial", "message": "x", "at": 1e6}});
+        assert_eq!(
+            raised(media),
+            ["A change on the Media folders page did not end well"]
+        );
+        assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
+        assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
     }
 }
 #[cfg(test)]
