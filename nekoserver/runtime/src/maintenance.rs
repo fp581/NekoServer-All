@@ -2398,7 +2398,7 @@ fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
         stop_every_app(&journal, &snapshot)?;
     }
     let mut unwell = None;
-    if let Err(e) = start_old_apps(cfg, &journal, &snapshot, &phase) {
+    if let Err(e) = start_old_apps(cfg, &journal, &snapshot) {
         if !audit {
             return Err(e);
         }
@@ -2430,9 +2430,9 @@ fn roll_back(cfg: &Value, journal: &mut Value, snapshot: &Path, phase: &str) -> 
     }
     Ok(())
 }
-/// The apps started again on their old images, each checked healthy unless the run was
-/// cut off before it changed anything (`phase` "snapshot").
-fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) -> Result<()> {
+/// The apps started again on their old images, each checked healthy, also after a run cut
+/// off while it stopped them: an app killed while it stopped may not come up.
+fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
     restore_images(
         &journal["models"],
         snapshot,
@@ -2453,21 +2453,19 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path, phase: &str) ->
             failed.push(format!("{name} could not be started ({e})"));
         }
     }
-    if phase != "snapshot" {
-        for (name, _) in apps {
-            let file = snapshot.join(format!("{name}-old.json"));
-            if let Err(e) = health(
-                &file,
-                &format!("neko-{name}"),
-                name,
-                cfg["maintenance"]["health_wait_seconds"]
-                    .as_u64()
-                    .unwrap_or(300),
-                false,
-                snapshot,
-            ) {
-                failed.push(e.to_string());
-            }
+    for (name, _) in apps {
+        let file = snapshot.join(format!("{name}-old.json"));
+        if let Err(e) = health(
+            &file,
+            &format!("neko-{name}"),
+            name,
+            cfg["maintenance"]["health_wait_seconds"]
+                .as_u64()
+                .unwrap_or(300),
+            false,
+            snapshot,
+        ) {
+            failed.push(e.to_string());
         }
     }
     match failed.is_empty() {
@@ -5747,11 +5745,11 @@ fn install_due(
                     if rolled_back(phase) {
                         undone.set(true);
                     }
-                    // Without a journal the run stopped before anything was changed, and the
-                    // app is as it was (perhaps not running: the reason says so).
-                    let after = match phase {
-                        None => "nothing was changed".to_string(),
-                        Some(_) => format!("undone, {app} runs its previous version"),
+                    // Before the install the run changed nothing, and the app is as it was
+                    // (perhaps not running: the reason says so).
+                    let after = match rolled_back(phase) {
+                        false => "nothing was changed".to_string(),
+                        true => format!("undone, {app} runs its previous version"),
                     };
                     failed.push(format!("{app} {version}: {failure}; {after} and the update is tried again next week"));
                 }
@@ -6862,8 +6860,13 @@ pub(crate) mod tests {
             .unwrap();
         assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
         assert!(due[deferred..deferred + 400].contains("fs::remove_dir_all(snapshot)"));
-        // One that stopped before its journal was written changed nothing, and says so.
-        assert!(due.contains("None => \"nothing was changed\".to_string(),"));
+        // One that stopped before its install (no journal yet, or while the app was being
+        // stopped) changed nothing, and says so.
+        assert!(due.contains("let after = match rolled_back(phase) {"));
+        assert!(due.contains("false => \"nothing was changed\".to_string(),"));
+        // An app started again after any cut-off run, also one killed while it stopped, is
+        // checked healthy.
+        assert!(!source.contains(&["if phase != ", "\"snapshot\" {"].concat()));
     }
     #[test]
     fn an_update_that_stands_is_never_a_failure_while_its_apps_reopen() {
