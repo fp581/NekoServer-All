@@ -176,6 +176,16 @@ class StayOpenTests(unittest.TestCase):
         wizard.keep_window_open(said.append, nobody)  # not a terminal: returns at once
         self.assertEqual(len(said), 2)
 
+    def test_setup_stops_waiting_after_a_while_so_its_lock_is_let_go(self):
+        import time
+
+        left_open = mock.Mock(isatty=lambda: True, readline=lambda *_: time.sleep(10))
+        started = time.monotonic()
+        with mock.patch.object(wizard, 'FINISH_WAIT', 1):
+            self.assertIsNone(wizard.keep_window_open([].append, left_open))
+            self.assertIsNone(wizard.keep_window_open([].append, left_open, {'docker'}, ask=left_open.readline))
+        self.assertLess(time.monotonic() - started, 5)
+
 
 def state(word, reason=None, **action):
     return {'state': word, 'reason': reason, 'action': action or None}

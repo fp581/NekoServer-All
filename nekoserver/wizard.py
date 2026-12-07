@@ -13,6 +13,7 @@ from pathlib import Path
 import pwd
 import re
 import select
+import signal
 import sys
 import termios
 
@@ -1618,27 +1619,43 @@ def window_finish_page(config, summary, judged=None, run=None):
 
 
 # Said under the finishing screen while the window is open for its buttons.
-STAY_SAID = 'The setup window stays open for its buttons. Press Enter here when you are done with it.'
+STAY_SAID = (
+    'The setup window stays open for its buttons for an hour at most; until then upgrades, Add apps '
+    'and drive returns wait for setup. Press Enter here when you are done with it.'
+)
+FINISH_WAIT = 3600  # seconds setup waits for the finishing page's buttons, holding setup's lock
 
 
 def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
-    Enter in the terminal ends it. With nobody at the terminal it ends at once.
-    `retries`: the steps the page offers to try again; returns the one its button chose
-    (the window answers the same question as the terminal), else None."""
+    Enter in the terminal ends it, and so does FINISH_WAIT passing, since setup's lock
+    holds up upgrades and drive returns meanwhile. With nobody at the terminal it ends
+    at once. `retries`: the steps the page offers to try again; returns the one its
+    button chose (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
+
+    def waited_enough(*_):
+        raise TimeoutError
+
+    before = None
     try:
         if not stdin.isatty():
             return None
         output('')
         output(STAY_SAID)
+        before = signal.signal(signal.SIGALRM, waited_enough)
+        signal.alarm(FINISH_WAIT)
         if not retries:
             stdin.readline()
             return None
         answer = (ask or asked_in_window)('')
-    except (OSError, ValueError, KeyboardInterrupt, EOFError):
+    except (OSError, ValueError, KeyboardInterrupt, EOFError):  # TimeoutError is an OSError
         return None
+    finally:
+        if before is not None:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
     return answer if answer in retries else None
 
 
