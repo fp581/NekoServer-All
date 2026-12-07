@@ -300,14 +300,15 @@ fn allowed(port: u16, public: Option<&str>) -> (Vec<String>, Vec<String>) {
 
 /// How long the web server waits for the control service's answer.
 pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
-/// The wait for the family library and a Tailscale sign-in on the Family Nest page: they
-/// ask Jellyfin, Navidrome, Seerr or Tailscale one call after another (nest/library.rs
-/// lets a change take 120 s and waits up to 60 s for the one before it). A shorter wait
-/// would say the control service is not running while the change goes on, and the new
-/// member's one-time password would be lost.
+/// The wait for the family library, a Tailscale sign-in and the page's own state on the
+/// Family Nest page: they ask Jellyfin, Navidrome, Seerr or the nest machine's Tailscale
+/// one call after another (nest/library.rs lets a change take 120 s and waits up to 60 s
+/// for the one before it; the machine's status may take 20 s while Docker is slow). A
+/// shorter wait would say the control service is not running while the change goes on,
+/// and the new member's one-time password would be lost.
 pub(crate) const NEST_WAIT: Duration = Duration::from_secs(190);
 fn wait_for(op: &str) -> Duration {
-    if op.starts_with("nest_library") || op == "nest_machine_sign_in" {
+    if op.starts_with("nest_library") || matches!(op, "nest_machine_sign_in" | "nest_state") {
         NEST_WAIT
     } else {
         CONTROL_WAIT
@@ -2241,6 +2242,8 @@ mod tests {
             "nest_library_mark",
             "nest_library_sign_in",
             "nest_machine_sign_in",
+            // The page's state asks the nest machine's Tailscale (up to 20 s) when Docker is slow.
+            "nest_state",
         ] {
             assert_eq!(wait_for(op), NEST_WAIT, "{op}");
         }
