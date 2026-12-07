@@ -4,6 +4,7 @@ switch), Prowlarr's searches go through gluetun's proxy, and nothing else change
 file is kept root-only in the SSD's secrets, never in the settings file."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import json
 import os
 import re
@@ -463,6 +464,42 @@ class SetupSaysTests(unittest.TestCase):
             written = json.loads(Path(folder, 'reports/download-vpn.json').read_text())
         self.assertIn('proxy of your own', written['message'])
         self.assertTrue(any('proxy of your own' in line for line in logs), logs)
+
+    def test_prowlarr_follows_the_vpn_when_the_connecting_step_does_not_run(self):
+        from modules import media, onboarding
+
+        config = {'data_mount': '/ssd', 'media': {'services': ['prowlarr', 'qbittorrent']}}
+        ctx = mock.Mock(config=config, apply=True)
+        # The media step failed on another app: the connecting step is blocked.
+        quiet = [
+            'checked_host', 'files_root', 'refuse_linked_folders',
+            'library_folders', 'app_folders', 'media_network', 'stop_unselected',
+        ]
+        with contextlib.ExitStack() as stack:
+            for name in quiet:
+                stack.enter_context(mock.patch.object(media, name, return_value=mock.MagicMock()))
+            stack.enter_context(mock.patch.object(media, 'prepared_manifests', return_value=({}, {})))
+            stack.enter_context(mock.patch.object(media, 'checked_ids', return_value=(1000, 1000, 'UTC', '')))
+            stack.enter_context(mock.patch.object(media, 'chosen_services', return_value=['prowlarr', 'qbittorrent']))
+            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value=['sonarr: port in use']))
+            stack.enter_context(mock.patch.object(media.custom_indexers, 'install', return_value=[]))
+            stack.enter_context(mock.patch.object(media.os, 'geteuid', return_value=0))
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
+            stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
+            proxy = stack.enter_context(mock.patch.object(download_vpn, 'prowlarr_proxy', return_value='said'))
+            report = stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            proxy.assert_called_once_with(config, False, ctx.log)
+            report.assert_called_once_with(config, False, 'said')
+            # Logins not verified yet: the connecting step returns early.
+            stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
+            stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
+            stack.enter_context(mock.patch.object(onboarding, 'apps_to_connect', return_value=True))
+            stack.enter_context(mock.patch.object(onboarding, 'logins_not_verified', return_value=True))
+            through = stack.enter_context(mock.patch.object(onboarding, 'prowlarr_through_vpn'))
+            self.assertEqual(onboarding.run(ctx)['status'], 'needs_setup')
+            through.assert_called_once_with(ctx)
 
 
 class ReportTests(unittest.TestCase):

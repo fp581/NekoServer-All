@@ -135,6 +135,7 @@ def run(ctx):
     follow_favourite_shows(ctx)
     docker_running()
     if logins_not_verified(ctx):
+        prowlarr_through_vpn(ctx)  # the media step may have switched the VPN all the same
         return {
             'status': 'needs_setup',
             'reason': 'Complete local media account setup before connecting applications',
