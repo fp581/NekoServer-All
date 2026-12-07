@@ -7763,9 +7763,14 @@ function systemUpdatesNote(sys) {
           : monthly
             ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
             : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+  const recovery =
+    sys?.rolling && monthly
+      ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
+      : ' OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.';
   return (
     installs +
-    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.'
+    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.' +
+    recovery
   );
 }
 function systemTab(s) {
@@ -7806,14 +7811,7 @@ function systemTab(s) {
   } else if (sys.note) {
     nodes.push(el('p', '', 'The waiting updates are not known: ' + text(sys.note) + '.'));
   }
-  nodes.push(
-    el('p', 'section-note', systemUpdatesNote(sys)),
-    el(
-      'p',
-      'section-note',
-      'OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.'
-    )
-  );
+  nodes.push(el('p', 'section-note', systemUpdatesNote(sys)));
   return nodes;
 }
 function renderUpdates() {
