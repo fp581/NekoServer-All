@@ -219,11 +219,17 @@ def tv_not_here(config):
         except (OSError, RuntimeError):
             flatpak = None
         wanted = tv.wanted_packages(config.get('tv', {}), tv.graphics(), bool(tv.browser()), flatpak=bool(flatpak))
-        missing = [p for p in wanted if not family.installed(p) and family.available(p)]
+        missing = [p for p in wanted if not family.installed(p)]
+        # Flatpak Steam runs without steam-devices: the step leaves it out when it is not offered.
+        unoffered = [p for p in missing if not family.available(p)]
+        if flatpak and 'steam-devices' in unoffered:
+            missing.remove('steam-devices')
+            unoffered.remove('steam-devices')
         if missing:
+            enable = f'To get {", ".join(unoffered)}, {tv.steam_source(family)}. ' if unoffered else ''
             return (
                 f'Steam on your TV needs packages that are not installed yet: {", ".join(missing)}. '
-                f'{host.ARCH_NEW_PACKAGES} '
+                f'{enable}{host.ARCH_NEW_PACKAGES} '
                 'On its first page, switch Steam on your TV on.'
             )
     return None

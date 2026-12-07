@@ -117,12 +117,12 @@ class CatalogueTests(unittest.TestCase):
         to install.sh instead."""
         import host
 
-        def arch(have):
+        def arch(have, unoffered=()):
             return SimpleNamespace(
-                name='arch', release={}, installed=lambda p: p in have, available=lambda p: p != 'steam-devices'
+                name='arch', release={}, installed=lambda p: p in have, available=lambda p: p not in unoffered
             )
 
-        everything = {'steam', 'vulkan-intel', 'lib32-vulkan-intel', 'bluez', 'bluez-utils'}
+        everything = {'steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'bluez', 'bluez-utils'}
         with (
             mock.patch('modules.tv.has_desktop', return_value=True),
             mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
@@ -141,9 +141,20 @@ class CatalogueTests(unittest.TestCase):
                 self.assertIn('bluez-utils', add_apps.tv_not_here({}))
                 # Without Bluetooth the step does not install it.
                 self.assertIsNone(add_apps.tv_not_here({'tv': {'bluetooth': False}}))
+            # Without multilib pacman offers no Steam: the page says what to switch on, never Add.
+            with mock.patch.object(
+                host, 'current', return_value=arch(everything - {'steam'}, unoffered={'steam', 'lib32-vulkan-intel'})
+            ):
+                reason = add_apps.tv_not_here({})
+                self.assertIn('To get steam, enable the multilib repository', reason)
+                self.assertIn('sudo bash install.sh', reason)
             # Steam from Flathub is Steam: the TV step uses it.
             with (
-                mock.patch.object(host, 'current', return_value=arch(everything - {'steam'})),
+                mock.patch.object(
+                    host,
+                    'current',
+                    return_value=arch(everything - {'steam', 'steam-devices'}, unoffered={'steam', 'steam-devices'}),
+                ),
                 mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'),
             ):
                 self.assertIsNone(add_apps.tv_not_here({}))
