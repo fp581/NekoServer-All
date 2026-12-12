@@ -853,17 +853,32 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
 }
 
 /// Start them (their own job, after the night's locks are let go), while the night lasts
-/// (`in_night`); otherwise it is said, so their skipped run is seen in the log.
-pub fn start(kind: Kind, in_night: bool) {
-    if !in_night {
-        println!("System updates: not started, because the night's own work ran past the end of the night; the next night that runs them starts them");
-        return;
-    }
-    // An app's update left broken keeps the maintenance journal, and its way back runs
-    // now or at the hourly retry: these updates would take the jobs' lock first and keep
-    // that app down for hours.
-    if Path::new(*crate::maintenance::JOURNAL).exists() {
-        println!("System updates: not started, because an app's update is being put back first; the next night that runs them starts them");
+/// (`in_night`). Not started, they are recorded as not installed, so the Backups page
+/// never keeps showing the last result for a night that installed nothing.
+pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
+    // An app's update left broken (or the monthly check's apps left closed) keeps the
+    // maintenance journal, and its way back runs now or at the hourly retry: these
+    // updates would take the jobs' lock first and keep those apps down for hours.
+    let journal = Path::new(*crate::maintenance::JOURNAL);
+    let why = if !in_night {
+        "the night was over before they could start"
+    } else if !journal.exists() {
+        ""
+    } else if common::json(journal, 2_000_000)["kind"] == "audit" {
+        "the monthly check's apps are being opened again first"
+    } else {
+        "an app's update is being put back first"
+    };
+    if !why.is_empty() {
+        let said = format!("Not installed: {why}, so they wait for {}", kind.next());
+        println!("System updates: {said}");
+        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+        if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
+            Ok(backup::Outcome { partial })
+        }) {
+            println!("System updates: that could not be recorded ({e})");
+        }
         return;
     }
     let unit = format!(
@@ -1062,6 +1077,17 @@ mod tests {
                 "--auto-agree-with-licenses"
             ])])
         );
+    }
+
+    /// Not started (the night over, or an app's way back first), they are recorded as not
+    /// installed with the reason that fits, never only said in the log.
+    #[test]
+    fn updates_not_started_are_recorded() {
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn start(").unwrap()..];
+        let body = &body[..body.find("systemctl").unwrap()];
+        assert!(body.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
+        assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
     }
 
     #[test]
