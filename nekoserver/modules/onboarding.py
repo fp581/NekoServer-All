@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    APPS,
     SYSTEMD_UNITS,
     VERSION,
     check_units,
@@ -48,20 +49,31 @@ def docker_running(run=subprocess.run):
 
 
 def logins_not_verified(ctx):
-    """With the accounts switched on, also when this step is tried again alone: a login
-    this step signs in with (Jellyfin's for the libraries, qBittorrent's for the download
-    clients) that is not verified yet, or one setup has still to make: connected first,
-    Seerr's first-run page would be finished by hand, with an account setup can never
-    sign in to afterwards.
+    """With the accounts switched on, also when this step is tried again alone: the apps
+    whose login this step signs in with (Jellyfin's for the libraries, qBittorrent's for
+    the download clients) that is not verified yet, or Seerr's when setup has still to
+    make it: connected first, Seerr's first-run page would be finished by hand, with an
+    account setup can never sign in to afterwards. Each such app is left out of
+    connecting; the others are connected all the same.
     The other apps are reached with their API keys, and a login changed in the app
     itself (one setup made before) does not hold it up either."""
     if not account_store.enabled(ctx.config):
-        return False
+        return []
     apps = set(account_store.selected(ctx.config, ['media']))
-    required = {'jellyfin', 'qbittorrent'} & apps
-    to_make = [account_store.get(ctx.config, app) for app in {'seerr'} & apps]
-    return any(not account_store.get(ctx.config, app, verified=True) for app in required) or any(
-        entry and entry['allow_create'] and entry['state'] != 'verified' for entry in to_make
+    waiting = [app for app in ('jellyfin', 'qbittorrent') if app in apps]
+    waiting = [app for app in waiting if not account_store.get(ctx.config, app, verified=True)]
+    seerr = account_store.get(ctx.config, 'seerr') if 'seerr' in apps else None
+    if seerr and seerr['allow_create'] and seerr['state'] != 'verified':
+        waiting.append('seerr')
+    return waiting
+
+
+def not_connected(apps):
+    """The reason for the apps left out because their login is not verified yet."""
+    names = ' and '.join(APPS[app][0] for app in apps)
+    return (
+        f'{names} not connected: the App logins step could not check the login, as the app did not answer '
+        '(with the download VPN on, qBittorrent waits for it). Start it, then retry App logins and this step'
     )
 
 
@@ -144,12 +156,10 @@ def run(ctx):
     # itself, also when connecting the apps does not pass this time.
     follow_favourite_shows(ctx)
     docker_running()
-    if logins_not_verified(ctx):
+    waiting = logins_not_verified(ctx)
+    if 'jellyfin' in waiting:  # the libraries and Seerr's link are made with Jellyfin's login
         prowlarr_through_vpn(ctx)  # the media step may have switched the VPN all the same
-        return {
-            'status': 'needs_setup',
-            'reason': 'Complete local media account setup before connecting applications',
-        }
+        return {'status': 'needs_setup', 'reason': not_connected(waiting)}
     release = safe_path(Path(ctx.config['data_mount']) / 'installer' / 'releases' / ('v' + VERSION))
     script = release / 'onboard.py'
     if not script.is_file():
@@ -159,6 +169,7 @@ def run(ctx):
     if not 0 <= wait <= 600:
         raise RuntimeError('Onboarding wait must be 0..600 seconds')
     cmd = [sys.executable, str(script), '--config', str(config), '--wait', str(wait)]
+    cmd += [f'--leave-out={app}' for app in waiting]
     sources_left = None
     if sys.stdin.isatty():
         result = connected_with_you(ctx, settings, cmd)
@@ -178,7 +189,7 @@ def run(ctx):
         extras_said(ctx, extras_without_a_terminal(ctx, settings))
     remove_stale(ctx, release, config)
     prowlarr_through_vpn(ctx)
-    if not result and not sources_left:
+    if not result and not sources_left and not waiting:
         remember_connected(ctx.config)
     if result or sources_left:
         # Something to fix, said with its reason: a row of the finishing page, never a
@@ -193,6 +204,9 @@ def run(ctx):
             + why
             + '. Finish it in the app, then retry this step',
         }
+    if waiting:
+        ctx.log('Media deployed; connecting the apps is not finished: ' + not_connected(waiting))
+        return {'status': 'needs_setup', 'reason': not_connected(waiting)}
     ctx.log('Onboarding configuration checks complete')
     witness_playback(ctx)
 

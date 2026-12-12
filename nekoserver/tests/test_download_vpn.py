@@ -570,7 +570,7 @@ class SetupSaysTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
             stack.enter_context(mock.patch.object(onboarding, 'apps_to_connect', return_value=True))
-            stack.enter_context(mock.patch.object(onboarding, 'logins_not_verified', return_value=True))
+            stack.enter_context(mock.patch.object(onboarding, 'logins_not_verified', return_value=['jellyfin']))
             through = stack.enter_context(mock.patch.object(onboarding, 'prowlarr_through_vpn'))
             self.assertEqual(onboarding.run(ctx)['status'], 'needs_setup')
             through.assert_called_once_with(ctx)

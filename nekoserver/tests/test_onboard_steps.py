@@ -128,6 +128,13 @@ class FullOnboardingTests(unittest.TestCase):
         self.assertIn('Configuring selected Arr root folders, Prowlarr and download-client connections.', run.said)
         self.assertNotIn(NOTHING_TO_CONNECT, run.said)
 
+    def test_an_app_left_out_is_not_connected_and_the_others_are(self):
+        run = Onboarding()('--configure', '--request-providers', '--leave-out=qbittorrent', '--leave-out=seerr')
+        cmd = run.ran['media-connect.py']
+        self.assertIn('--applications', cmd)
+        self.assertNotIn('--download-clients', cmd)
+        self.assertNotIn(('seerr:providers', 'pass'), run.written)
+
     def test_a_connector_that_fails_fails_onboarding(self):
         run = Onboarding(exits={'media-connect.py': 1})('--configure', '--apply')
         self.assertIn(('connector', 'fail'), run.written)
