@@ -197,10 +197,8 @@ class RestorePointTests(unittest.TestCase):
             offered = mock.Mock(side_effect=lambda *_: runs.append(family_nest.subprocess.run))
             self.setup_run(ctx, folder, offer_restore=offered)
             commands = [call.args[0] for call in runs[0].call_args_list]
-            # The restore question is the only step between the last two commands.
-            self.assertNotIn('--now', [word for command in commands[:-1] for word in command])
-            self.assertNotIn('start', [word for command in commands[:-1] for word in command])
-            self.assertEqual(commands[-1], ['systemctl', 'start', family_nest.TICK_TIMER])
+            self.assertNotIn(family_nest.TICK_TIMER, [word for command in commands[:-1] for word in command])
+            self.assertEqual(commands[-1], ['systemctl', 'enable', '--now', family_nest.TICK_TIMER])
 
     def test_a_restore_that_left_folders_out_is_said_as_restored_in_part(self):
         said = []

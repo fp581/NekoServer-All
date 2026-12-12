@@ -379,7 +379,7 @@ def run(ctx):
     check_units(units, TITLE)
     write_units(units)
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
-    subprocess.run(['systemctl', 'enable', TICK_TIMER, MOUNTS], check=True, capture_output=True, timeout=30)
+    subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
     if client and guided_setup.interactive(ctx):
         # A restore setup started that did not finish, or a nest that did not answer, sets
         # restore_offered to false: the paired server is asked again, so the folders can go
@@ -388,10 +388,10 @@ def run(ctx):
             wait_for_running_restore(ctx)
         else:
             offer_restore(ctx, binary)
-    # The timer starts once the restore question is answered: started before, its first
-    # backup ran at once and listed a snapshot of only the surviving folders as the newest
-    # restore point. Setup stopped before the apps start leaves it to the next run or boot.
-    subprocess.run(['systemctl', 'start', TICK_TIMER], check=True, capture_output=True, timeout=30)
+    # Only once the restore question is answered: the timer's first backup would otherwise
+    # list a snapshot of only the surviving folders as the newest restore point. Setup
+    # stopped before here (or cut off by a power cut) leaves it to the next setup run.
+    subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     ctx.log(
         f'{TITLE}: ready. '
         + ('Family members can get a slot here (Tailscale address ' + address + '). ' if host and address else '')

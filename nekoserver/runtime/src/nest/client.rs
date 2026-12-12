@@ -1005,15 +1005,14 @@ pub fn restore(place: &Place) -> Result<()> {
         // No folders named is the whole backup (the dashboard's "everything").
         let everything = paths.is_empty();
         let (mut not_here, mut left_out) = (String::new(), Vec::new());
+        let filled = read(&unfinished)["filled"].clone();
+        let cut_off =
+            |p: &String| again && filled.as_array().is_some_and(|f| f.contains(&json!(p)));
         let (target, place_words) = if request["original"] == true {
             (paths, left_out) = original_places(&paths)?;
             // A folder the cut-off try wrote into, its drive late or unplugged now: left
             // out, it would keep its half-written file for good once this try completes.
-            let filled = read(&unfinished)["filled"].clone();
-            if let Some(late) = left_out
-                .iter()
-                .find(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))))
-            {
+            if let Some(late) = left_out.iter().find(|p| cut_off(p)) {
                 return Err(Error::new(&format!("the earlier try was cut off while it restored {late}, whose drive is not here now. Connect that drive and run setup again")));
             }
             if !left_out.is_empty() {
@@ -1038,11 +1037,9 @@ pub fn restore(place: &Place) -> Result<()> {
             let words = target.display().to_string();
             (target, words)
         };
-        let filled = read(&unfinished)["filled"].clone();
         let restored = json!(paths);
-        let (written_again, kept): (Vec<String>, Vec<String>) = paths
-            .into_iter()
-            .partition(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))));
+        let (written_again, kept): (Vec<String>, Vec<String>) =
+            paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
         let (mut files, mut bytes) = (0, 0);
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
