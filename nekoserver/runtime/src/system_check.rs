@@ -756,7 +756,9 @@ pub fn run(a: &Args) -> Result<()> {
         Path::new(system_update::APT_LISTS_LOCK),
         system_update::LISTS_WAIT,
     );
-    let result = status(&os_release, &call, &this_pc(&running), common::now());
+    let mut result = status(&os_release, &call, &this_pc(&running), common::now());
+    // Whether the monthly night of a whole-system Linux has a snapshot to start from.
+    result["snapshots"] = json!(system_update::startable_snapshots());
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;
     held.unless_gone(common::atomic_json(&folder.join("system.json"), &result))?;
