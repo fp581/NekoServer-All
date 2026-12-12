@@ -217,7 +217,10 @@ class InstallScriptTests(unittest.TestCase):
             (units / name).write_text(f'ExecStart=/srv/installer/releases/v{VERSION}/run\n')
         self.assertEqual(release_folder.server_newer(Path(tempfile.mkdtemp()), units), 0)
         script = (ROOT / 'install.sh').read_text()
-        self.assertIn('! python3 "$ROOT/release_folder.py" server-newer; then\n    exit 1', script)
+        # Only with a Python that can run it: an older one means no NekoServer runs yet.
+        self.assertIn(
+            "(3, 11))' 2>/dev/null &&\n    ! python3 \"$ROOT/release_folder.py\" server-newer; then\n    exit 1", script
+        )
 
     def test_the_same_list_as_the_dashboard(self):
         rust = (ROOT / 'runtime/src/updates.rs').read_text()

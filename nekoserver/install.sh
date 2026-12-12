@@ -387,9 +387,11 @@ if "$apply"; then
   fi
   # Never an older release over a newer one the dashboard or an update night installed
   # (release_folder.py server-newer). Not while an upgrade's record is open: setup by hand
-  # is then the way on or back, from whichever release the record says.
+  # is then the way on or back, from whichever release the record says. A Python older
+  # than 3.11 cannot run it, and no NekoServer runs there yet: setup installs a newer one.
   if ! "$recover" && [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" && ! -e /etc/nekoserver-backups/upgrade.json ]] &&
-    command -v python3 >/dev/null && ! python3 "$ROOT/release_folder.py" server-newer; then
+    command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null &&
+    ! python3 "$ROOT/release_folder.py" server-newer; then
     exit 1
   fi
   if ! "$recover"; then
