@@ -4322,13 +4322,17 @@ function libraryMachineCard(lib) {
       ': nothing else of this server is shared.'
   });
 }
-/* The libraries to tick, Jellyfin's and Navidrome's, with the member's ticked: the box,
-   and a function that gives the ticked ones ("jellyfin:<id>"). */
-function libraryTicks(lib, chosen = []) {
+/* The libraries to tick, Jellyfin's and Navidrome's, with the member's own (`mine`)
+   ticked: the box, and a function that gives the ticked ones ("jellyfin:<id>"). An app
+   that did not answer when the page looked lists only the member's own, so Save never
+   takes them away; the server refuses while that app still does not answer. */
+function libraryTicks(lib, mine = []) {
   const box = el('div', 'checks');
   const ticks = [];
+  const chosen = mine.map(l => text(l.app) + ':' + text(l.id));
   for (const app of ['jellyfin', 'navidrome']) {
-    for (const l of list(object(lib.choices)[app])) {
+    const silent = object(object(lib.choices).unanswered)[app];
+    for (const l of silent ? mine.filter(m => m.app === app) : list(object(lib.choices)[app])) {
       const tick = inputOf('checkbox', app + ':' + text(l.id));
       tick.checked = chosen.includes(tick.value);
       ticks.push(tick);
@@ -4342,10 +4346,7 @@ function libraryTicks(lib, chosen = []) {
 /* The choices a family member is given, as a form: the libraries, which titles, how many
    streams and at what quality, and how much they may ask for in Seerr. */
 function libraryChoices(lib, m = {}) {
-  const [ticks, ticked] = libraryTicks(
-    lib,
-    list(m.libraries).map(l => text(l.app) + ':' + text(l.id))
-  );
+  const [ticks, ticked] = libraryTicks(lib, list(m.libraries));
   const way = selectOf(LIBRARY_WAYS, text(m.way, 'picked'));
   const streams = selectOf(
     [1, 2, 3, 4, 5].map(n => [n, plural(n, 'device')]),

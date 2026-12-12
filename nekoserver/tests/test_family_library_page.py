@@ -118,6 +118,13 @@ class MemberCardTests(unittest.TestCase):
         self.assertNotIn('Change what Amy gets', card['words'])
         self.assertNotIn('Choose their films and shows', card['words'])
 
+    def test_an_app_that_did_not_answer_keeps_the_member_s_libraries_in_the_form(self):
+        # Without its ticks, a Save would take the member's music away while Navidrome is slow.
+        silent = {'jellyfin': CHOICES['jellyfin'], 'unanswered': {'navidrome': 'Navidrome did not answer'}}
+        [card] = page(('libraryMember', {'lib': {**LIB, 'choices': silent}, 'member': AMY}))
+        self.assertIn('Music (Navidrome)', card['words'])
+        self.assertIn('Films (Jellyfin)', card['words'])
+
     def test_a_machine_not_signed_in_is_never_given_a_made_up_address(self):
         [card] = page(('libraryMember', {'lib': {**LIB, 'machine': {'state': 'sign_in'}}, 'member': AMY}))
         self.assertIn('the library machine (sign it in above first)', card['words'])
