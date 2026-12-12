@@ -80,6 +80,45 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - The heartbeat and phone alerts keep ticking through a drive check; Try again keeps the apps stopped when its last copy fails; a drive given up passes over a step that was already failing.
 
+### Bug hunt fixes, round 11
+
+#### Add apps and the dashboard
+- **The Family Nest page's jobs run during backups and app updates**; they wait only for an upgrade, a drive move or a Drives page change.
+- Steam on your TV is offered only where the repositories have it, and says what to switch on; a refused add names every job that holds the shared lock.
+- The VPN switch, the TMDB key and the download sources are refused while a job is unfinished; another add's failure no longer marks a card Not finished; an add stays at work when systemd answers slowly.
+- The Drives PIN dialogs ask to unlock again once the unlock ran out; an app's alert during the Immich or USB copy says it may be expected.
+
+#### Setup, logins and media
+- A question left unanswered ends setup without keeping the window open another hour; settings copied before the approval are removed however the first page ends.
+- Copying a folder in again does not copy loose files back into the library.
+
+#### Download VPN
+- Setup restarts the VPN for a WireGuard file the dashboard could not set up.
+
+#### Upgrades
+- **A refused upgrade keeps the report of a release that was put back**, so the update night still does not try it by itself; an upgrade cut off before its first setup step changes nothing and is not put back.
+
+#### Backups
+- **The SSD's Immich database copies are pruned before the HDD copy**, so they no longer fill the SSD.
+- The weekly USB copy takes the backups' lock for the app settings; their stale warning shows once a nightly backup ran since a change.
+
+#### Monthly check and system updates
+- **A chosen app version that fails its update is dropped**, so it is not tried again every week.
+- System updates that were not started are reported with when they are tried next; an update time late in the night still installs them.
+- The System tab promises a boot-menu snapshot only where the monthly night takes one; Limine's snapshots count only with its sync service on.
+
+#### Family Nest
+- **Backups to every nest wait while any nest's restore runs**, and the nest's backup timer starts only after setup's restore question.
+- A restore that left folders out says "Restored in part"; a "no" to the restore question forgets setup's cut-off restore, which stays open while a folder it wrote is away.
+- A family member change goes on while the other media app is down.
+
+#### Drives and recovery
+- An fstab folder written with a trailing slash is read as that folder; a kind's files are counted without another kind's folder inside it; giving up a stuck move starts the apps again.
+
+#### Network shares and the home gateway
+- **A media app held for an away share starts again** when Docker could not list its containers; the library slot must show the share's own folder, and the alert says when a share answers but is not in the library.
+- The home gateway keeps its network-outage note until its start goes through.
+
 ## v2.0.0-rc.8
 
 Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.
