@@ -635,6 +635,15 @@ class AddRunTests(unittest.TestCase):
         self.assertEqual(
             added('movies_downloads', 'media', {'media': failed}), {'media': ['media_music', 'movies_downloads']}
         )
+        # An add cut off part-way (a power cut) has not ended: its own setup run since keeps
+        # the owners, for a Try again or a refused add after it.
+        report = json.loads((self.data / 'reports/jobs/add.json').read_text())
+        cut_off = {**report, 'status': 'running', 'finished_at': None}
+        os.utime(state / 'state.json', (report['started_at'] + 60,) * 2)
+        self.assertEqual(
+            add_apps.failed_by(add_apps.read_settings(self.settings), cut_off),
+            {'media': ['media_music', 'movies_downloads']},
+        )
         # A setup run since the last add (at the server, say) leaves a failure of its own.
         report = json.loads((self.data / 'reports/jobs/add.json').read_text())
         os.utime(state / 'state.json', (report['finished_at'] + 60,) * 2)
