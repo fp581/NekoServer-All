@@ -1756,7 +1756,7 @@ function noAppsMessage(s) {
 /* Streaming in Jellyfin with no TMDB key: setup asks for it only at a terminal, so an
  * upgrade from here or on the update night cannot ask. Pasted here, it goes to the
  * server once (the control service keeps it for the service that gives it to P2P Stream,
- * which removes it); the field is cleared and the key is never shown again. */
+ * which removes it); the field is cleared once the key is taken and it is never shown again. */
 function streamingKeyCard(s) {
   if (!s?.streaming_key_needed || state.streamingKeyGiven === s.generated_at) return null;
   const card = el('div', 'card streaming-key'),
@@ -1772,9 +1772,9 @@ function streamingKeyCard(s) {
   form.addEventListener('submit', e => {
     e.preventDefault();
     const key = input.value.trim();
-    input.value = '';
     withPin(() =>
       appAction('app-streaming-key', { key }, 'Giving the key to streaming in Jellyfin…', () => {
+        input.value = '';
         state.streamingKeyGiven = s.generated_at;
         render();
       })

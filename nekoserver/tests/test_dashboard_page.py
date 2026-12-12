@@ -2035,6 +2035,12 @@ class StreamingKeyAlertTests(unittest.TestCase):
         # The card's own heading is the one the guide names.
         self.assertIn("el('strong', '', 'Streaming in Jellyfin needs a TMDB key')", source)
 
+    def test_a_refused_key_stays_in_the_field(self):
+        # A refusal (a Drives move at work, say) must not make the person paste it again.
+        source = (ROOT / 'dashboard/app.js').read_text()
+        card = source[source.index('function streamingKeyCard(') :]
+        self.assertLess(card.index("appAction('app-streaming-key'"), card.index("input.value = ''"))
+
     @unittest.skipUnless(NODE, 'node is not installed')
     def test_the_card_says_why_the_key_pasted_last_was_not_taken(self):
         why = 'Streaming in Jellyfin could not take the key yet (Jellyfin is restarting). It is kept.'

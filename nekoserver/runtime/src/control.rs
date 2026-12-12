@@ -1714,7 +1714,9 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    // Only a job that keeps the apps stopped with no lock held (an upgrade, a drive move, a
+    // Drives change) refuses: the service itself waits for a backup or an app update.
+    if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
@@ -1780,7 +1782,9 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    // Only a job that keeps the apps stopped with no lock held (an upgrade, a drive move, a
+    // Drives change) refuses: the service itself waits for a backup or an app update.
+    if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Err(said) = keep_streaming_key(&data, key) {
@@ -1823,7 +1827,9 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    // Only a job that keeps the apps stopped with no lock held (an upgrade, a drive move, a
+    // Drives change) refuses: the service itself waits for a backup or an app update.
+    if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(text) = file {
@@ -2623,6 +2629,19 @@ mod tests {
             // while a job left unfinished keeps the apps stopped (a Drives move, say).
             if button != "\"run_job\" => {" {
                 let waits = start.find("unfinished_job(").unwrap();
+                // These three wait in their service for a backup or an app update, so only
+                // the last three journals (upgrade, drive move, Drives change) refuse them.
+                let only_moves = "unfinished_job(&apps::journals()[4..])";
+                let moves = [
+                    "fn start_recommended_sources(",
+                    "fn start_streaming_key(",
+                    "fn download_vpn(",
+                ];
+                assert_eq!(
+                    moves.contains(&button),
+                    start.find(only_moves) == Some(waits),
+                    "{button}"
+                );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
                 for write in ["keep_streaming_key(&", "vpn::keep(&"] {
                     assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
