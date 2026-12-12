@@ -548,13 +548,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
-        mark_restore_offered(ctx)
-        # Setup's earlier restore that did not finish is not asked about again either. One
-        # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
-        client = nest_folder(ctx.config) / 'client'
-        (client / ORIGINAL_RESTORE).unlink(missing_ok=True)
-        if not restore_running():
-            (client / RESTORE_RESULT).unlink(missing_ok=True)
+        declined_restore(ctx)
         return
     folder = nest_folder(ctx.config)
     # Setup's restore into the folders' own places started and did not finish (the job keeps
@@ -564,19 +558,8 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     # Marked once the restore has started (start_restore below), not at "yes": after Ctrl+C
     # at the kit, or a pairing that failed, setup must ask again. A server paired already
     # (the nest did not answer at an earlier run) uses its pairing.
-    if not paired(ctx.config):
-        try:
-            text = invite_from_kit(ctx, binary, prompt, ask)
-        finally:
-            forget_kits()
-        if not text:
-            ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores from a kit later too.')
-            return
-        ensure_directory(folder / 'private', 0o700)
-        atomic_write(folder / 'private' / 'pair-request.txt', text, 0o600)
-        if not job('pair') or not paired(ctx.config):
-            ctx.log(f'{TITLE}: the Recovery Kit could not be used. Try it again on the dashboard\'s Family Nest page.')
-            return
+    if not paired(ctx.config) and not paired_from_kit(ctx, binary, folder, prompt, ask):
+        return
     ctx.log(f'{TITLE}: testing the connection to the family nest...')
     job('check')
     check = json_object(folder / 'client' / 'check.json')
@@ -594,25 +577,12 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         (folder / 'client' / ORIGINAL_RESTORE).unlink(missing_ok=True)
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return
-    choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
-    choices.append(('s', 'Skip the restore'))
-    chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
-    # A typo is asked again (it dropped the restore at once); Enter or "s" skips it.
-    answer = 's'
-    for _ in range(3):
-        try:
-            answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
-        except EOFError:
-            answer = 's'
-        if answer in chosen or answer in ('s', ''):
-            break
-        ctx.log('Type one of the numbers listed, or s to skip the restore.')
-    if answer not in chosen:
+    point = chosen_restore_point(ctx, points, prompt)
+    if point is None:
         if retry:
             return not_restored(ctx, retry, 'no restore point was chosen')
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
         return
-    point = chosen[answer]
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     # One restore runs at a time: setup would otherwise wait for the dashboard's restore
     # into a new folder, take its end as its own, and start the apps on its folders.
@@ -628,6 +598,52 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         'setup here instead: the restore goes on, and setup run again starts the apps once it is done.'
     )
     said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+
+
+def declined_restore(ctx):
+    """The restore answered no: it is not asked about again."""
+    mark_restore_offered(ctx)
+    # Setup's earlier restore that did not finish is not asked about again either. One
+    # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
+    client = nest_folder(ctx.config) / 'client'
+    (client / ORIGINAL_RESTORE).unlink(missing_ok=True)
+    if not restore_running():
+        (client / RESTORE_RESULT).unlink(missing_ok=True)
+
+
+def paired_from_kit(ctx, binary, folder, prompt=None, ask=None):
+    """Pair with the nest the Recovery Kit names; True once paired, False (said) when not."""
+    try:
+        text = invite_from_kit(ctx, binary, prompt, ask)
+    finally:
+        forget_kits()
+    if not text:
+        ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores from a kit later too.')
+        return False
+    ensure_directory(folder / 'private', 0o700)
+    atomic_write(folder / 'private' / 'pair-request.txt', text, 0o600)
+    if not job('pair') or not paired(ctx.config):
+        ctx.log(f'{TITLE}: the Recovery Kit could not be used. Try it again on the dashboard\'s Family Nest page.')
+        return False
+    return True
+
+
+def chosen_restore_point(ctx, points, prompt=None):
+    """The restore point chosen of the ten newest `points`; None when skipped."""
+    choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
+    choices.append(('s', 'Skip the restore'))
+    chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
+    # A typo is asked again (it dropped the restore at once); Enter or "s" skips it.
+    answer = 's'
+    for _ in range(3):
+        try:
+            answer = questions.ask('nest_restore_point', prompt, choices=choices).strip().lower()
+        except EOFError:
+            answer = 's'
+        if answer in chosen or answer in ('s', ''):
+            break
+        ctx.log('Type one of the numbers listed, or s to skip the restore.')
+    return chosen.get(answer)
 
 
 def not_restored(ctx, retry, reason):
