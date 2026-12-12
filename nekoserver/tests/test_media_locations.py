@@ -828,6 +828,19 @@ class MediaFoldersTests(unittest.TestCase):
             media_locations.jellyfin({'data_mount': '/srv/x', 'media_mount': '/srv/m'}, out)
         self.assertEqual(out, {'next': [], 'failed': []})
 
+    def test_a_seerr_whose_login_setup_still_makes_is_left_to_setup(self):
+        # Finished by hand in Seerr's own first-run page, its login could never be verified.
+        import seerr_providers
+        from modules import onboarding
+
+        with (
+            mock.patch.object(onboarding, 'logins_not_verified', return_value=['seerr']),
+            mock.patch.object(seerr_providers, 'configure', side_effect=AssertionError('Seerr was asked')),
+        ):
+            out = {'next': [], 'failed': []}
+            media_locations.seerr({'data_mount': '/srv/x'}, out)
+        self.assertEqual(out['next'], ['Seerr: its login is not made yet; run setup again to finish Seerr.'])
+
     def test_the_apps_that_answer_a_failure_are_named_with_their_reason(self):
         out = {'next': [], 'failed': []}
         rows = [
