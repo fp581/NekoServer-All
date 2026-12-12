@@ -207,6 +207,16 @@ class RetryNowTests(unittest.TestCase):
         self.assertIn('tried again 3 times and it still does not finish', said[-1])
         self.assertIn('run  sudo bash install.sh  again later', said[-1])
 
+    def test_a_retry_question_left_unanswered_is_taken_as_no_after_the_hour(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the question waits.
+        def left_open(rows, leave):
+            return guided_setup.retry_chosen(rows, True, leave, lambda _: (time.sleep(5), 'yes')[1], print)
+
+        started = time.monotonic()
+        with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+            self.assertFalse(installer.retry_now('docker', 'x', 0, print, True, left_open))
+        self.assertLess(time.monotonic() - started, 2.5)
+
     def run_plan(self, steps, answers, tmp):
         """A run of the installer over these steps, the retry question answered in turn."""
         modules = {name: {'object': step, 'deps': step.DEPENDENCIES} for name, step in steps.items()}

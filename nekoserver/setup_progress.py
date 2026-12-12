@@ -585,7 +585,7 @@ def waiting_at_most_an_hour(output):
     def waited_enough(*_):
         global _unanswered
         _unanswered = True
-        output('\nNo answer for an hour: setup stops waiting, so upgrades, Add apps and drive returns go on.')
+        output('\nNo answer for an hour: setup waits no longer, as upgrades, Add apps and drive returns wait for it.')
         raise EOFError
 
     before = signal.signal(signal.SIGALRM, waited_enough)

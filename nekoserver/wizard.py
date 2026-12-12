@@ -1661,7 +1661,8 @@ def chosen_here(found, prompt, output):
     its own, never a turn inside setup (install.sh --recover starts it)."""
     if not (found and found.get('show')):
         return 'change'
-    choice = existing_installation(found, prompt, output)
+    with setup_progress.waiting_at_most_an_hour(output):
+        choice = existing_installation(found, prompt, output)
     if choice is None:
         output('Nothing was changed. Run  sudo bash install.sh  when you are ready.')
     elif choice == 'restore':

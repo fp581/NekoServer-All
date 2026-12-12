@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -142,6 +143,17 @@ class CheckTests(unittest.TestCase):
         self.assertIn(f'goes on with {VERSION}', said)
         result, _ = self.check([release(bumped())], answer=None)  # Ctrl+D
         self.assertEqual((result, self.ran), (0, []))
+
+    def test_a_question_left_unanswered_goes_on_with_this_folder_after_the_hour(self):
+        # install.sh holds setup's lock while this is asked.
+        started = time.monotonic()
+        with (
+            mock.patch.object(release_folder.setup_progress, 'FINISH_WAIT', 1),
+            mock.patch('sys.stdout', io.StringIO()),
+        ):
+            result = release_folder.check(self.root, lambda _: time.sleep(5), opener([release(bumped())]), None)
+        self.assertEqual(result, 0)
+        self.assertLess(time.monotonic() - started, 2.5)
 
     def test_a_fetch_that_fails_is_said_and_setup_goes_on(self):
         tag = bumped()

@@ -1014,7 +1014,8 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None)
     row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason)}
     if card is not None:
         row['card'] = card
-    return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
+    with setup_progress.waiting_at_most_an_hour(print):
+        return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
 
 
 def retry_selection(name, states, modules, lost=()):
