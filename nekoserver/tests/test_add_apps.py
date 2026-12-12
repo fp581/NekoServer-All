@@ -192,6 +192,28 @@ class CatalogueTests(unittest.TestCase):
             with mock.patch.object(host, 'current', return_value=family('debian', i386=True)):
                 self.assertIsNone(add_apps.tv_not_here({}))
 
+    def test_an_add_refused_for_the_shared_lock_names_every_job_that_holds_it(self):
+        """The download VPN switch, the TMDB key and the download sources hold the backups'
+        lock too, and the Backups page never shows them: the refusal names them."""
+        import fcntl
+
+        import storage_jobs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = {'data_mount': tmp}
+            shared = Path(tmp) / 'installer/recovery.lock'
+            shared.parent.mkdir()
+            with (
+                open(shared, 'a') as held,
+                mock.patch.object(add_apps, 'SETUP_LOCK', Path(tmp) / 'setup.lock'),
+                mock.patch.object(upgrade, 'MAINTENANCE_JOURNAL', Path(tmp) / 'none.json'),
+                mock.patch.object(upgrade, 'MIGRATE_JOURNAL', Path(tmp) / 'none.json'),
+                mock.patch.object(storage_jobs, 'STATE', Path(tmp)),
+                mock.patch.object(upgrade, 'mount_path', side_effect=Path),
+            ):
+                fcntl.flock(held, fcntl.LOCK_EX)
+                self.assertIn('the download VPN, the TMDB key or the download sources', add_apps.busy(config))
+
     def test_steam_on_your_tv_says_no_desktop_before_asking_for_steam_on_arch(self):
         """A server without a desktop is told so: installing Steam there would gain nothing."""
         import host
