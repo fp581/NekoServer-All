@@ -5837,7 +5837,14 @@ fn install_due(
                 let installed = committed();
                 let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
                 let phase = journal["phase"].as_str();
-                if let Err(e) = resume(cfgpath, cfg) {
+                let resumed = resume(cfgpath, cfg);
+                // A version chosen on the dashboard (for the night, or with Update now) that
+                // got as far as installing is chosen no more, also when putting the earlier
+                // one back failed: later nights install the newest settled version instead.
+                if rolled_back(phase) {
+                    crate::updates::unchoose(data, &app, &sig)?;
+                }
+                if let Err(e) = resumed {
                     if !installed {
                         return Err(left_broken(&app, &failure, &e, undone));
                     }
@@ -5866,9 +5873,7 @@ fn install_due(
                 } else {
                     // The night reads as undone only while every failed update was undone.
                     undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
-                    failed.push(not_installed(
-                        data, &app, &sig, &version, &failure, phase, &found,
-                    )?);
+                    failed.push(not_installed(&app, &version, &failure, phase, &found));
                 }
             }
         }
@@ -5919,33 +5924,28 @@ fn why_installed(update_now: bool, found: &Value) -> &'static str {
         "it has settled"
     }
 }
-/// What the night's report says of an app's update that failed and stands no more. A
-/// version chosen on the dashboard that was installed and undone is no longer chosen.
+/// What the night's report says of an app's update that failed and stands no more.
 fn not_installed(
-    data: &Path,
     app: &str,
-    sig: &str,
     version: &str,
     failure: &Error,
     phase: Option<&str>,
     found: &Value,
-) -> Result<String> {
+) -> String {
     // Before the install the run changed nothing, and the app is as it was
     // (perhaps not running: the reason says so).
     let after = match rolled_back(phase) {
         false => "nothing was changed".to_string(),
         true => format!("undone, {app} runs its previous version"),
     };
-    // A version you chose that fails is not chosen again every week: later nights install
-    // the newest settled version instead. One refused before anything changed (no room,
-    // a drive away) stays chosen.
+    // A version you chose that fails is no longer chosen (install_due drops it). One
+    // refused before anything changed (no room, a drive away) stays chosen.
     let next = if found["approved"] == true && rolled_back(phase) {
-        crate::updates::unchoose(data, app, sig)?;
         "your choice of this version is dropped, so the update nights go back to the newest settled version"
     } else {
         "the update is tried again next week"
     };
-    Ok(format!("{app} {version}: {failure}; {after} and {next}"))
+    format!("{app} {version}: {failure}; {after} and {next}")
 }
 /// The update night's outcome from the updates `done` and those `failed`.
 fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> {
@@ -10067,15 +10067,22 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_chosen_version_refused_before_any_change_stays_chosen() {
-        let data = std::env::temp_dir().join(format!("neko-chosen-{}", std::process::id()));
         let chosen = json!({"approved": true});
         let said = |phase| {
             let failure = Error::new("not enough room");
-            not_installed(&data, "jellyfin", "s", "10.11", &failure, phase, &chosen).unwrap()
+            not_installed("jellyfin", "10.11", &failure, phase, &chosen)
         };
         assert!(said(None).ends_with("nothing was changed and the update is tried again next week"));
         assert!(said(Some("updating")).contains("your choice of this version is dropped"));
-        let _ = fs::remove_dir_all(&data);
+        // The choice is dropped before the way back is tried, so a way back that fails
+        // (left_broken) or an Update now of the chosen version drops it too.
+        let source = include_str!("maintenance.rs");
+        let due = &source[source.find("fn install_due(").unwrap()..];
+        let dropped = due
+            .find("crate::updates::unchoose(data, &app, &sig)?;")
+            .unwrap();
+        assert!(dropped < due.find("return Err(left_broken(").unwrap());
+        assert!(due[..dropped].contains("if rolled_back(phase) {"));
     }
     /// A monthly check cut off after its commit keeps what it left out (its journal's
     /// notes): done in part, not a clean pass.
