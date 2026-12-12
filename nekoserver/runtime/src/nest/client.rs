@@ -178,10 +178,10 @@ pub fn tick(place: &Place) -> Result<()> {
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
         return Ok(()); // a backup is at work
     };
-    // Not while a restore is at work: setup's restore puts the snapshot's folders in the
-    // settings before it has finished, and a backup of half-restored folders would be
-    // saved as the newest restore point (and called "Backed up").
-    if restore_at_work(place) {
+    // Not while a restore from any nest is at work: setup's restore puts the snapshot's
+    // folders in the settings before it has finished, and a backup of half-restored folders
+    // would be saved as the newest restore point (and called "Backed up").
+    if any_restore_at_work(place) {
         return Ok(());
     }
     let status = status_now(place, super::now())?;
@@ -235,13 +235,22 @@ pub fn restore_at_work(place: &Place) -> bool {
     false
 }
 
+/// Whether a restore from any of this home's nests is at work: each writes into the
+/// folders that every nest backs up.
+pub fn any_restore_at_work(place: &Place) -> bool {
+    place
+        .nests()
+        .iter()
+        .any(|id| restore_at_work(&place.for_nest(id)))
+}
+
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
 pub fn backup_now(place: &Place) -> Result<()> {
     let invite = paired_now(place)
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    if restore_at_work(place) {
+    if any_restore_at_work(place) {
         return Err(Error::new(RESTORE_AT_WORK));
     }
     let status = status_now(place, super::now())?;
@@ -1439,6 +1448,22 @@ mod tests {
         assert!(backup_at_work(&place));
         drop(held);
         assert!(!backup_at_work(&place));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_from_one_nest_holds_the_backups_to_every_nest() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restores-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        let second = place.for_nest("n2");
+        std::fs::create_dir_all(place.client()).unwrap();
+        std::fs::create_dir_all(place.private()).unwrap();
+        write(&second.pairing_file(), &json!({})).unwrap();
+        let mark = json!({"state": "running", "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        assert!(!restore_at_work(&second));
+        assert!(any_restore_at_work(&second));
         let _ = std::fs::remove_dir_all(&root);
     }
 

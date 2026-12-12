@@ -650,10 +650,7 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
 fn nest_at_work(settings: &Value) -> bool {
     use crate::nest::{client, host};
     crate::nest::Place::from_settings(settings).is_ok_and(|place| {
-        place
-            .nests()
-            .iter()
-            .any(|id| client::restore_at_work(&place.for_nest(id)))
+        client::any_restore_at_work(&place)
             || (place.client_enabled() && client::backup_at_work(&place))
             || (place.host_enabled()
                 && host::slots(&place).iter().any(|slot| {
