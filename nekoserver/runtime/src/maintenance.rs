@@ -4914,6 +4914,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             })
         });
     }
+    // The night ran out before the check passed: it is tried again the next night.
+    let mut again = false;
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
@@ -4968,6 +4970,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 format!("app updates: {said}")
             };
             // What the night left undone is taken up again the next night, not next month.
+            again = true;
             return Ok(backup::Outcome {
                 partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
             });
@@ -4978,13 +4981,13 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
     // as their own job; not while its apps wait to be opened again (system_update::start).
-    if result.is_err() {
+    if result.is_err() || again {
         updates_wait();
     }
     match result {
         Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         Ok(()) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+            if !again && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(
                     crate::system_update::Kind::All,
                     &cfgpath,
@@ -5040,7 +5043,7 @@ const UNFINISHED_UPDATE: &str = "An update is not finished yet, so nothing else 
 /// check or monthly run starts until it is over, so the two never overlap.
 pub(crate) static UPGRADE_JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("upgrade"));
-const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off and is being put right), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is";
+const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off, or could not be undone), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is and what to do";
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
 const MOVING: &str = "A drive is being moved to a new one (or a move was cut off: sudo python3 migrate.py resume), so this waits for its next time";
@@ -5710,7 +5713,8 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // open (its way back failed), a move left part-way (no_upgrade) or a Drives page
     // change left part-way starts no release either: upgrade.py would refuse it, so the
     // night never says it upgrades tonight and the security updates never wait for an
-    // upgrade that never runs.
+    // upgrade that never runs. With an upgrade record open they record that they are
+    // not installed, and why.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
     let release = (only.is_none()
         && night(&cfg)
@@ -5834,6 +5838,7 @@ fn install_due(
                 let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
                 let phase = journal["phase"].as_str();
                 let resumed = resume(cfgpath, cfg);
+                let chosen = crate::updates::approved(data)["apps"][&app] == sig.as_str();
                 // A version chosen on the dashboard (for the night, or with Update now) that
                 // got as far as installing is chosen no more, also when putting the earlier
                 // one back failed: later nights install the newest settled version instead.
@@ -5863,7 +5868,7 @@ fn install_due(
                 } else {
                     // The night reads as undone only while every failed update was undone.
                     undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
-                    failed.push(not_installed(&app, &version, &failure, phase, &found));
+                    failed.push(not_installed(&app, &version, &failure, phase, chosen));
                 }
             }
         }
@@ -5967,7 +5972,7 @@ fn not_installed(
     version: &str,
     failure: &Error,
     phase: Option<&str>,
-    found: &Value,
+    chosen: bool,
 ) -> String {
     // Before the install the run changed nothing, and the app is as it was
     // (perhaps not running: the reason says so).
@@ -5975,9 +5980,10 @@ fn not_installed(
         false => "nothing was changed".to_string(),
         true => format!("undone, {app} runs its previous version"),
     };
-    // A version you chose that fails is no longer chosen (install_due drops it). One
-    // refused before anything changed (no room, a drive away) stays chosen.
-    let next = if found["approved"] == true && rolled_back(phase) {
+    // A version you chose (for the night, or also with Update now) that fails is no
+    // longer chosen (install_due drops it). One refused before anything changed (no
+    // room, a drive away) stays chosen.
+    let next = if chosen && rolled_back(phase) {
         "your choice of this version is dropped, so the update nights go back to the newest settled version"
     } else {
         "the update is tried again next week"
@@ -10125,13 +10131,14 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_chosen_version_refused_before_any_change_stays_chosen() {
-        let chosen = json!({"approved": true});
-        let said = |phase| {
+        let said = |phase, chosen| {
             let failure = Error::new("not enough room");
-            not_installed("jellyfin", "10.11", &failure, phase, &chosen)
+            not_installed("jellyfin", "10.11", &failure, phase, chosen)
         };
-        assert!(said(None).ends_with("nothing was changed and the update is tried again next week"));
-        assert!(said(Some("updating")).contains("your choice of this version is dropped"));
+        assert!(said(None, true)
+            .ends_with("nothing was changed and the update is tried again next week"));
+        assert!(said(Some("updating"), true).contains("your choice of this version is dropped"));
+        assert!(said(Some("updating"), false).ends_with("tried again next week"));
         // The choice is dropped before the way back is tried, so a way back that fails
         // (left_broken) or an Update now of the chosen version drops it too.
         let source = include_str!("maintenance.rs");
@@ -10141,6 +10148,9 @@ pub(crate) mod tests {
             .unwrap();
         assert!(dropped < due.find("return Err(left_broken(").unwrap());
         assert!(due[..dropped].contains("if rolled_back(phase) {"));
+        // Whether a choice is dropped is read from the chosen versions themselves, as
+        // Update now's version never carries the night's "approved" mark.
+        assert!(due[..dropped].contains("approved(data)[\"apps\"][&app] == sig.as_str()"));
     }
     /// A monthly check cut off after its commit keeps what it left out (its journal's
     /// notes): done in part, not a clean pass.
@@ -10709,7 +10719,11 @@ pub(crate) mod tests {
         // failed: each records them.
         assert_eq!(run.matches("updates_wait();").count(), 4);
         assert!(run.contains("} else if cut_off {\n            updates_wait();"));
-        assert!(run.contains("if result.is_err() {\n        updates_wait();"));
+        assert!(run.contains("if result.is_err() || again {\n        updates_wait();"));
+        // A check the night ran out on is tried again the next night: so are they, and they
+        // are not started (and said to wait a month) tonight.
+        assert!(run.contains("again = true;\n            return Ok(backup::Outcome {"));
+        assert!(run.contains("if !again && crate::system_update::wanted("));
     }
 }
 /// Tests of the short helpers of `health` that need no Docker. `resume` and

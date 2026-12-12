@@ -389,7 +389,7 @@ pub fn run(a: &Args) -> Result<()> {
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
     let next = kind.next();
-    let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
+    let lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         // Setup lets go of this lock while it waits at a question, and keeps running: the
         // updates give way to it then too (Docker's own update restarts every app, a new
         // kernel restarts the computer).
@@ -406,10 +406,20 @@ pub fn run(a: &Args) -> Result<()> {
             });
         }
     };
+    let mut lock = Some(lock);
     common::stage("");
     let restarting = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
-        crate::maintenance::no_upgrade()?;
+        // An upgrade at work, or its record left open for you, is no failure of these
+        // updates: they are not installed, and the reason says where to look.
+        if let Err(e) = crate::maintenance::no_upgrade() {
+            return Ok(backup::Outcome {
+                partial: restart_still(
+                    Some(json!([format!("Not installed: {e}")])),
+                    family(&os).map(|f| f.0),
+                ),
+            });
+        }
         let Some((family, rolling)) = family(&os) else {
             println!(
                 "System updates: this Linux has no NekoServer package support; nothing installed"
@@ -454,11 +464,18 @@ pub fn run(a: &Args) -> Result<()> {
         before_install(family, snapshot_ok)?;
         let mut tool_asks_restart = false;
         let mut printed = String::new();
+        // A package tool that stops part-way (apt's exit 100) leaves what it installed
+        // before: the restart it needs and the apps are still looked at below.
+        let mut stopped = None;
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            if install_command(&argv, &mut printed)? {
-                tool_asks_restart = true;
+            match install_command(&argv, &mut printed) {
+                Ok(asks) => tool_asks_restart |= asks,
+                Err(e) => {
+                    stopped = Some(e);
+                    break;
+                }
             }
         }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
@@ -479,12 +496,25 @@ pub fn run(a: &Args) -> Result<()> {
         // for its whole run and can take hours: the restart waits a while for it, and is
         // left for later rather than cut it off.
         let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        wait_for_backups(restart, &nest);
+        // An install that stopped part-way is never finished by a restart: what stopped it
+        // is put right first.
+        let restart_now = restart && stopped.is_none();
+        // The weekly USB copy needs the jobs' lock for its Nextcloud and settings steps:
+        // let go while the restart waits for it, and taken again (at once, or no restart).
+        if restart_now && backup_elsewhere(&nest) {
+            drop(lock.take());
+            wait_for_backups(&nest);
+            lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
+        }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !backup_elsewhere(&nest) && !common::setup_running(),
+            restart_now
+                && lock.is_some()
+                && crate::maintenance::night(&cfg)
+                && !backup_elsewhere(&nest)
+                && !common::setup_running(),
         );
         let scheduled = match after {
             After::Restart => {
@@ -530,6 +560,16 @@ pub fn run(a: &Args) -> Result<()> {
                 ],
                 30,
             );
+        }
+        if let Some(e) = stopped {
+            let mut said = vec![e.to_string()];
+            if restart {
+                said.push(
+                    "the updates installed before it need a restart, once that is put right".into(),
+                );
+            }
+            said.extend(left_over(&After::Nothing, &Ok(()), &missing));
+            return Err(Error::new(&said.join("; ")));
         }
         let mut left = left_over(&after, &scheduled, &missing);
         left.extend(crate::system_check::unsupported(&os, common::now()));
@@ -653,11 +693,11 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
     }
 }
 
-/// With a restart needed (`restart`), waits up to NEST_WAIT for a Family Nest backup or
-/// restore, or a weekly USB copy, at work to finish.
-fn wait_for_backups(restart: bool, nest: &Value) {
+/// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
+/// work to finish.
+fn wait_for_backups(nest: &Value) {
     let waited = std::time::Instant::now();
-    while restart && backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
+    while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
         common::stage(
             "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
         );
@@ -913,9 +953,12 @@ fn last_line(said: &str) -> String {
 }
 
 /// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
-/// pacman write their errors), or its last output line when it wrote no error.
+/// pacman write their errors), or its last output line when it wrote no error. apt's
+/// closing notes ("N: See apt-secure(8) manpage…") name nothing, so they are passed over.
 fn reason(said: &str, err: &str) -> String {
-    last_line(if err.trim().is_empty() { said } else { err })
+    let said = if err.trim().is_empty() { said } else { err };
+    let lines: Vec<&str> = said.lines().filter(|l| !l.starts_with("N: ")).collect();
+    last_line(&lines.join("\n"))
 }
 
 /// Whether the night should start the system updates of `kind` (maintenance.json
@@ -1172,6 +1215,24 @@ mod tests {
         let record = &record[..record.find("\n}\n").unwrap()];
         assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
         assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
+        // An upgrade record left open (its way back failed) is not a failure every week.
+        assert!(source.contains("if let Err(e) = crate::maintenance::no_upgrade() {"));
+        assert!(!source.contains(&["maintenance::no_upgrade()", "?;"].concat()));
+    }
+
+    /// A package tool that stops part-way (apt's exit 100) leaves what it installed
+    /// before: the night still says the restart it needs and the apps not running again.
+    #[test]
+    fn an_install_that_stopped_part_way_still_checks_the_restart_and_the_apps() {
+        let source = include_str!("system_update.rs");
+        assert!(!source.contains(&["install_command(&argv, &mut printed)", "?"].concat()));
+        let after = &source[source
+            .find("Err(e) => {\n                    stopped = Some(e);")
+            .unwrap()..];
+        let checked = after.find("let missing = running_containers()").unwrap();
+        assert!(checked < after.find("if let Some(e) = stopped {").unwrap());
+        assert!(after.contains("let restart_now = restart && stopped.is_none();"));
+        assert!(after.contains("said.extend(left_over(&After::Nothing, &Ok(()), &missing));"));
     }
 
     #[test]
@@ -1213,7 +1274,7 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !backup_elsewhere(&nest) && !common::setup_running(),")
+            .find("&& crate::maintenance::night(&cfg)\n                && !backup_elsewhere(&nest)\n                && !common::setup_running(),")
             .unwrap();
         assert!(install < guard && guard < restart);
         // Nor in the middle of the weekly USB copy, which holds only the USB drive's lock.
@@ -1231,7 +1292,7 @@ mod tests {
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn run(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
-        let lock = body.find("let _lock = ").unwrap();
+        let lock = body.find("let lock = ").unwrap();
         let report = body.find("let result = backup::execute_with(").unwrap();
         let scheduled = body.find("restarting.set(true);").unwrap();
         let reported = body.find("\n    });\n").unwrap();
@@ -1242,6 +1303,12 @@ mod tests {
         assert!(body[reported..wait].contains("if restarting.get() {"));
         // The wait outlasts the minute before the restart.
         assert!(body.contains("\"+1\"") && RESTART_WAIT > 60);
+        // The weekly USB copy waited for needs the lock itself: let go during that wait, and
+        // with it not taken again at once, no restart.
+        let wait = body.find("wait_for_backups(&nest);").unwrap();
+        assert!(body[..wait].ends_with("drop(lock.take());\n            "));
+        assert!(body[wait..].contains("job_lock_within(&data, std::time::Duration::ZERO).ok()"));
+        assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
     #[test]
@@ -1388,6 +1455,15 @@ mod tests {
         );
         assert_eq!(reason("", ""), "no reason given");
         assert_eq!(reason("Error: nothing to do\n", ""), "Error: nothing to do");
+        // A third-party repository whose key expired: the repository is named.
+        let unsigned = "W: GPG error: https://repo.example InRelease: EXPKEYSIG 1234\n\
+            E: The repository 'https://repo.example stable InRelease' is not signed.\n\
+            N: Updating from such a repository can't be done securely, and is therefore disabled by default.\n\
+            N: See apt-secure(8) manpage for repository creation and user configuration details.\n";
+        assert_eq!(
+            reason("", unsigned),
+            "E: The repository 'https://repo.example stable InRelease' is not signed."
+        );
     }
     #[test]
     fn a_busy_or_cut_off_package_tool_does_not_fail_the_night() {
