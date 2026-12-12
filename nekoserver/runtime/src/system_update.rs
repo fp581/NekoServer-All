@@ -355,7 +355,7 @@ const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
-/// The longest wait for a Family Nest backup or restore to finish before the restart.
+/// The longest wait for a Family Nest job or a weekly USB copy to finish before the restart.
 const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
@@ -475,15 +475,16 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
-        // A Family Nest backup or restore takes none of the jobs' locks and can run for
-        // hours: the restart waits a while for it, and is left for later rather than cut it off.
+        // A Family Nest backup or restore, or a weekly USB copy, does not hold the jobs' lock
+        // for its whole run and can take hours: the restart waits a while for it, and is
+        // left for later rather than cut it off.
         let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        wait_for_nest(restart, &nest);
+        wait_for_backups(restart, &nest);
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),
+            crate::maintenance::night(&cfg) && !backup_elsewhere(&nest) && !common::setup_running(),
         );
         let scheduled = match after {
             After::Restart => {
@@ -653,11 +654,13 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
 }
 
 /// With a restart needed (`restart`), waits up to NEST_WAIT for a Family Nest backup or
-/// restore at work to finish.
-fn wait_for_nest(restart: bool, nest: &Value) {
+/// restore, or a weekly USB copy, at work to finish.
+fn wait_for_backups(restart: bool, nest: &Value) {
     let waited = std::time::Instant::now();
-    while restart && nest_at_work(nest) && waited.elapsed() < NEST_WAIT {
-        common::stage("waiting for a Family Nest backup or restore to finish before the restart");
+    while restart && backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
+        common::stage(
+            "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
+        );
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
 }
@@ -703,19 +706,23 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
     }
 }
 
-/// Whether a Family Nest job is at work, by its `settings`: this home's own backup or
-/// restore, or a relative's backup into one of this server's slots (none when Family Nest
-/// is off).
-fn nest_at_work(settings: &Value) -> bool {
+/// Whether the weekly USB copy is at work, or a Family Nest job by its `settings`: this
+/// home's own backup or restore, or a relative's backup into one of this server's slots
+/// (none when Family Nest is off).
+fn backup_elsewhere(settings: &Value) -> bool {
     use crate::nest::{client, host};
-    crate::nest::Place::from_settings(settings).is_ok_and(|place| {
-        client::any_restore_at_work(&place)
-            || (place.client_enabled() && client::backup_at_work(&place))
-            || (place.host_enabled()
-                && host::slots(&place).iter().any(|slot| {
-                    host::backup_at_work(&host::mount_of(&place, slot["id"].as_str().unwrap_or("")))
-                }))
-    })
+    common::operation_elsewhere(Path::new(crate::backup::USB_LOCK))
+        || crate::nest::Place::from_settings(settings).is_ok_and(|place| {
+            client::any_restore_at_work(&place)
+                || (place.client_enabled() && client::backup_at_work(&place))
+                || (place.host_enabled()
+                    && host::slots(&place).iter().any(|slot| {
+                        host::backup_at_work(&host::mount_of(
+                            &place,
+                            slot["id"].as_str().unwrap_or(""),
+                        ))
+                    }))
+        })
 }
 
 /// A step after the install that failed while the package tool still ended with 0 (zypper
@@ -840,8 +847,8 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over, or a Family Nest job or setup is at work: left
-    /// for a person, and said (RESTART_LATER).
+    /// One is needed, but the night is over, or setup, a Family Nest job or the USB copy is
+    /// at work: left for a person, and said (RESTART_LATER).
     Later,
     Nothing,
 }
@@ -866,7 +873,7 @@ pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
 }
 
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or setup or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or setup, a Family Nest backup or restore or the weekly USB copy was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
@@ -1193,9 +1200,13 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),")
+            .find("crate::maintenance::night(&cfg) && !backup_elsewhere(&nest) && !common::setup_running(),")
             .unwrap();
         assert!(install < guard && guard < restart);
+        // Nor in the middle of the weekly USB copy, which holds only the USB drive's lock.
+        let elsewhere = &source[source.find("fn backup_elsewhere(").unwrap()..];
+        assert!(elsewhere[..elsewhere.find("\n}\n").unwrap()]
+            .contains("common::operation_elsewhere(Path::new(crate::backup::USB_LOCK))"));
         // Nor while setup runs, though it let go of the lock at a question.
         assert!(body[lock..].contains("Ok(lock) if !common::setup_running() => lock,"));
         assert!(body[guard..restart].contains("After::Restart => {"));
@@ -1599,11 +1610,11 @@ mod tests {
         let settings = json!({"data_mount": root.display().to_string()});
         let place = crate::nest::Place::from_settings(&settings).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
-        assert!(!nest_at_work(&settings));
+        assert!(!backup_elsewhere(&settings));
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&place.client_file("restore.lock")).unwrap();
-        assert!(nest_at_work(&settings));
+        assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
         // A restore from the second nest counts too.
@@ -1613,7 +1624,7 @@ mod tests {
         std::fs::create_dir_all(second.client()).unwrap();
         std::fs::write(second.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&second.client_file("restore.lock")).unwrap();
-        assert!(nest_at_work(&settings));
+        assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();
     }
