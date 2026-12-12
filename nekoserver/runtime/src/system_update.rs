@@ -409,7 +409,16 @@ pub fn run(a: &Args) -> Result<()> {
     common::stage("");
     let restarting = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
-        crate::maintenance::no_upgrade()?;
+        // An upgrade at work, or its record left open for you, is no failure of these
+        // updates: they are not installed, and the reason says where to look.
+        if let Err(e) = crate::maintenance::no_upgrade() {
+            return Ok(backup::Outcome {
+                partial: restart_still(
+                    Some(json!([format!("Not installed: {e}")])),
+                    family(&os).map(|f| f.0),
+                ),
+            });
+        }
         let Some((family, rolling)) = family(&os) else {
             println!(
                 "System updates: this Linux has no NekoServer package support; nothing installed"
@@ -1172,6 +1181,9 @@ mod tests {
         let record = &record[..record.find("\n}\n").unwrap()];
         assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
         assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
+        // An upgrade record left open (its way back failed) is not a failure every week.
+        assert!(source.contains("if let Err(e) = crate::maintenance::no_upgrade() {"));
+        assert!(!source.contains(&["maintenance::no_upgrade()", "?;"].concat()));
     }
 
     #[test]

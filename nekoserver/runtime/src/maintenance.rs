@@ -5040,7 +5040,7 @@ const UNFINISHED_UPDATE: &str = "An update is not finished yet, so nothing else 
 /// check or monthly run starts until it is over, so the two never overlap.
 pub(crate) static UPGRADE_JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("upgrade"));
-const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off and is being put right), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is";
+const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off, or could not be undone), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is and what to do";
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
 const MOVING: &str = "A drive is being moved to a new one (or a move was cut off: sudo python3 migrate.py resume), so this waits for its next time";
@@ -5708,8 +5708,8 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // back now: an upgrade started beside it would be refused, and the security updates
     // wait for it (system_update::start), so both wait a week. An upgrade record still
     // open (its way back failed) or a move left part-way (no_upgrade) starts no release
-    // either: upgrade.py would refuse it, so the night never says it upgrades tonight and
-    // the security updates never wait for an upgrade that never runs.
+    // either: upgrade.py would refuse it, so the night never says it upgrades tonight. The
+    // security updates then record that they are not installed, and why.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
     let release =
         (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists() && no_upgrade().is_ok())
