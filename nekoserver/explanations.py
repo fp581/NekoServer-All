@@ -18,8 +18,8 @@ STEP_EXPLANATIONS = {
     'media': 'Installs Jellyfin (movies and shows), Navidrome (music), Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
     'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media and backups drive.',
-    'photo_backup': 'Schedules a weekly copy of the app settings and the password list, and of photos and files when those apps are set up, '
-    'to the offline backup drive (no photo or file is ever deleted from it).',
+    'photo_backup': 'Copies the app settings and the password list, and photos and files when set up, '
+    'to the offline backup drive each week (no photo or file is deleted from it).',
     'nextcloud': 'Installs Nextcloud, your private cloud drive for files.',
     'accounts': 'Creates your account in each app and finishes their first-run setup for you.',
     'hardware_video': "Lets Jellyfin and Immich use the graphics chip, so video plays smoothly.",
