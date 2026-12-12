@@ -345,8 +345,9 @@ const RESTART_WAIT: u64 = 10 * 60;
 /// Whether the update time chosen (maintenance "time") leaves an hour of the night after
 /// an hour for the night's own work (the app updates, the wait for their lock). An update
 /// time later in the night (setup allows one up to its end) does not: such a night only
-/// needs to last, or the install could never start. It is the time chosen that counts, not when the job starts,
-/// so a long night's work never lets an install begin at the very end.
+/// needs to last, or the install could never start. It is the time chosen that counts,
+/// not when the job starts, so a long night's work never lets an install begin at the
+/// very end.
 fn hour_left(cfg: &Value) -> bool {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
     let end = cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6);
@@ -1116,7 +1117,7 @@ mod tests {
             ("the next update night", "next month's check")
         );
         // The install starts only with an hour of the night left, or with the night still
-        // on when the update time itself leaves less than an hour.
+        // on when the update time leaves less than two hours (one for the night's own work).
         // Counted from the update time chosen, not from when the job starts.
         let at = |time: &str| hour_left(&json!({"maintenance": {"time": time}}));
         assert!(at("02:30") && at("04:00") && !at("04:01") && !at("05:00"));
