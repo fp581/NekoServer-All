@@ -875,9 +875,9 @@ mod tests {
         let resumed = body.find("finish_interrupted_jobs(installed").unwrap();
         assert!(taken < started && started < released && released < resumed);
     }
-    /// A Drives page job, a drive move or a drive check is waited for before a drive is
-    /// mounted or an app started, and before the settings it may change are read. The NAS
-    /// check does not wait: the recovery menu's drive check starts it, holding the lock.
+    /// An upgrade, a Drives page job, a drive move or a drive check is waited for before a
+    /// drive is mounted or an app started, and before the settings it may change are read.
+    /// The NAS check does not wait: the recovery menu's drive check starts it, holding the lock.
     #[test]
     fn nothing_is_mounted_or_started_while_a_drives_job_is_at_work() {
         let source = include_str!("drive_return.rs");
