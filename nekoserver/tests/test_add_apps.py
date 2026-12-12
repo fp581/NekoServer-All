@@ -638,6 +638,10 @@ class AddRunTests(unittest.TestCase):
         # A setup run since the last add (at the server, say) leaves a failure of its own.
         report = json.loads((self.data / 'reports/jobs/add.json').read_text())
         os.utime(state / 'state.json', (report['finished_at'] + 60,) * 2)
+        # A refused add after that setup run keeps no owners either.
+        with mock.patch.object(add_apps, 'busy', return_value='A backup is running'):
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+        self.assertEqual(self.report()['failed_by'], {})
         self.assertEqual(added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {})
         self.assertEqual(added('nextcloud', 'nextcloud', {'media': {'status': 'success'}}), {})
         # The add ran the step again: a failure from before it (a Try again after a power
