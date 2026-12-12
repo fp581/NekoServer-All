@@ -3536,6 +3536,7 @@ function nestRestoreCard(c) {
   const [level, heading] = firstOf(
     [
       [restore.state === 'running', ['running', 'Restoring']],
+      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part']],
       [restore.state === 'completed', ['pass', 'Restored']],
       [restore.state === 'failed', ['fail', 'Restore failed']]
     ],

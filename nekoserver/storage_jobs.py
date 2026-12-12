@@ -1639,7 +1639,7 @@ def switch_data(job, kind, here, to, sources, staged, size):
         copy_all(job, sources, staged, size, final=True)
         # How many files each new folder holds: a resume after the switch checks they are
         # there before it finishes.
-        job.journal('compare', False, copied=[file_count(folder) for folder in staged])
+        job.journal('compare', False, copied=list(map(file_count, staged, kind_skips(kind))))
         job.progress('compare')
         for source, target, skip in zip(sources, staged, kind_skips(kind)):
             if source.exists() and migrate.differences(source, target, **copy_skip(skip)):
@@ -1829,11 +1829,14 @@ def remove_empty(folder):
     return True
 
 
-def file_count(folder):
-    """The files (anything but a folder) in a folder and below it, links not followed; 0
-    for a folder that is not there."""
+def file_count(folder, skip=()):
+    """The files (anything but a folder) in a folder and below it, links not followed and
+    another kind's folders in it (`skip`, inner_names) left out, as the copy leaves them;
+    0 for a folder that is not there."""
     total = 0
     for top, folders, files in os.walk(folder, followlinks=False):
+        if top == os.fspath(folder):
+            folders[:] = [name for name in folders if name not in skip]
         total += len(files) + sum(1 for name in folders if os.path.islink(os.path.join(top, name)))
     return total
 
@@ -1849,13 +1852,13 @@ def switch_lost(job, saved):
         return False
     copied = undo.get('copied') or []
     old = root_of(job.config, here) / OLD_NAME.format(kind=kind, id=job.id)
-    for n, (was, now, rel) in enumerate(
-        zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_folders(kind))
+    for n, (was, now, rel, skip) in enumerate(
+        zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_folders(kind), kind_skips(kind))
     ):
-        there = file_count(now)
+        there = file_count(now, skip)
         if saved.get('phase') == 'switch' and n < len(copied) and there < copied[n]:
             return True
-        if there == 0 and max(file_count(was), file_count(old / rel)) > 0:
+        if there == 0 and max(file_count(was, skip), file_count(old / rel, skip)) > 0:
             return True
     return False
 
@@ -2485,13 +2488,18 @@ def give_up(job, stuck):
             undo_cut_off(cut, stuck)
             words = 'The job was given up and undone: everything is as it was before it.'
         elif cut.action in ('move', 'back'):
+            import migrate
+
             cut.reapply(stuck)
             if undo.get('here') and place_of(cut.config, kind) != undo['here']:
                 wait_for(cut.state, {'job': 'retire', 'kind': kind, 'here': undo['here'], 'id': cut.id})
+            # A finish whose last copy failed kept the apps stopped for itself: nothing else
+            # starts them again once it is given up.
+            migrate.start_again(undo.get('stopped'), out=job.out)
             words = (
-                f'The job was given up. Your {KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on '
-                f'{place_words(place_of(cut.config, kind))}, as the settings say. Run setup again '
-                '(sudo bash install.sh) so every app uses that place.'
+                f'The job was given up and the apps it stopped are started again. Your '
+                f'{KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on {place_words(place_of(cut.config, kind))}, '
+                'as the settings say. Run setup again (sudo bash install.sh) so every app uses that place.'
             )
         elif cut.action == 'delete_old':
             wait_for(cut.state, delete_waits(cut.config, undo))

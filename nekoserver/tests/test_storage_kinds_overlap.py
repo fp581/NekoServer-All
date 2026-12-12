@@ -9,6 +9,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -62,6 +63,15 @@ class OverlapTests(Jobs):
                 if other != root:
                     for rel in files:
                         self.assertFalse((other / rel).exists(), f'{kind} left at {other / rel}')
+
+    def test_films_moved_with_no_downloads_of_their_own_is_not_a_lost_switch(self):
+        """The films' downloads hold only the music's downloads: the new downloads folder is
+        empty, and the start-up check must not take the good move for one a power cut lost."""
+        (self.root / 'media' / 'library/downloads/complete/x.iso').unlink()
+        self.move('movies', 'd3')
+        job = SimpleNamespace(request={'kind': 'movies'}, config=self.config, id='m1')
+        saved = {'phase': 'start', 'undo': {'here': 'media', 'to': 'd3', 'copied': [1, 1, 0]}}
+        self.assertFalse(storage_jobs.switch_lost(job, saved))
 
     def test_t1_20_music_then_films_then_back_in_the_same_order(self):
         self.move('music', 'd3')

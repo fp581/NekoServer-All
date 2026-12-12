@@ -182,6 +182,33 @@ class RestorePointTests(unittest.TestCase):
                 self.setup_run(ctx, folder, write_units=mock.Mock(side_effect=OSError), **new_linux)
             self.assertIs(config['family_nest']['restore_offered'], False)
 
+    def test_no_backup_runs_before_the_restore_question_is_answered(self):
+        """The timer's first backup would list a snapshot of only the surviving folders as
+        the newest restore point, so it starts after the restore question."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            chosen = {'folders': [str(folder / 'Documents')]}
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
+            ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+            runs = []
+            offered = mock.Mock(side_effect=lambda *_: runs.append(family_nest.subprocess.run))
+            self.setup_run(ctx, folder, offer_restore=offered)
+            commands = [call.args[0] for call in runs[0].call_args_list]
+            self.assertNotIn(family_nest.TICK_TIMER, [word for command in commands[:-1] for word in command])
+            self.assertEqual(commands[-1], ['systemctl', 'enable', '--now', family_nest.TICK_TIMER])
+
+    def test_a_restore_that_left_folders_out_is_said_as_restored_in_part(self):
+        said = []
+        ctx = SimpleNamespace(log=said.append, config={})
+        family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']})
+        family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Restored into /b.'})
+        self.assertIn('restored only in part', said[0])
+        self.assertNotIn('in part', said[1])
+        self.assertNotIn('same folders', ' '.join(said))
+
     def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
         """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for
         months: setup does not ask the new-server restore question at every run."""
@@ -238,11 +265,14 @@ class RestorePointTests(unittest.TestCase):
 
     def test_no_to_the_restore_keeps_the_result_of_a_restore_at_work(self):
         """A restore from the dashboard's Family Nest page runs while setup asks: a "no"
-        leaves its result, so its card still shows it and a second Restore is refused."""
+        leaves its result, so its card still shows it and a second Restore is refused. The
+        mark of setup's own earlier restore goes, so the next run does not take the
+        dashboard's restore for a cut-off one of setup's."""
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
             (folder / 'client' / 'restore.json').write_text('{"state": "running"}')
+            (folder / 'client' / 'restore-original.json').write_text('{}')
             ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
             with (
                 mock.patch.object(family_nest, 'nest_folder', return_value=folder),
@@ -252,6 +282,7 @@ class RestorePointTests(unittest.TestCase):
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
             self.assertTrue((folder / 'client' / 'restore.json').exists())
+            self.assertFalse(family_nest.unfinished_restore(folder))
 
     def test_a_retried_restore_reuses_the_pairing_and_stops_setup_while_the_nest_is_away(self):
         import json

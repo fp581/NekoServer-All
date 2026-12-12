@@ -379,7 +379,6 @@ def run(ctx):
     check_units(units, TITLE)
     write_units(units)
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
-    subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
     if client and guided_setup.interactive(ctx):
         # A restore setup started that did not finish, or a nest that did not answer, sets
@@ -389,6 +388,10 @@ def run(ctx):
             wait_for_running_restore(ctx)
         else:
             offer_restore(ctx, binary)
+    # Only once the restore question is answered: the timer's first backup would otherwise
+    # list a snapshot of only the surviving folders as the newest restore point. Setup
+    # stopped before here (or cut off by a power cut) leaves it to the next setup run.
+    subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
     ctx.log(
         f'{TITLE}: ready. '
         + ('Family members can get a slot here (Tailscale address ' + address + '). ' if host and address else '')
@@ -542,11 +545,12 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
         mark_restore_offered(ctx)
-        # An earlier restore that did not finish is not asked about again either. One at
-        # work (from the dashboard's Family Nest page) keeps its result, which its card shows.
+        # Setup's earlier restore that did not finish is not asked about again either. One
+        # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
+        client = nest_folder(ctx.config) / 'client'
+        (client / 'restore-original.json').unlink(missing_ok=True)
         if not restore_running():
-            for name in ('restore.json', 'restore-original.json'):
-                (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
+            (client / 'restore.json').unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
     # Setup's restore into the folders' own places started and did not finish (the job keeps
@@ -679,8 +683,11 @@ def said_how_it_ended(ctx, ended):
     """How the restore ended, said. The job itself chooses the restored folders for the
     backups once it worked (runtime nest client.rs back_up_restored)."""
     if ended.get('state') == 'completed':
+        # Folders left out (their drive or account is not on this server) are named in the
+        # message; the backups then go on without them.
+        how = 'restored only in part' if ended.get('left_out') else 'restored'
         ctx.log(
-            f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
+            f'{TITLE}: {how}. {ended.get("message") or ""} Backups to the nest go on with the folders this server has.'
         )
     else:
         # Stopped as Ctrl+C stops setup: the apps must not start on half-restored folders.
