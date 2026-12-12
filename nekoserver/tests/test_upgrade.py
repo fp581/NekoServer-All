@@ -3,6 +3,7 @@ is that release, runs its setup without questions and without a system update, c
 the result, and puts the previous release back when anything fails."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import datetime
 import io
 import json
 import os
@@ -18,6 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import host  # noqa: E402
 import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
 from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
@@ -1161,6 +1163,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(row['tag'], NEWER)  # the update night does not try it again
         self.assertEqual(row['missing'], [self.said[-1]])
         self.assertFalse(upgrade.settle_after_setup(config, self.said.append, self.journal))  # none left
+        # Cut off before its setup began, and set up again by hand on the release it had:
+        # nothing of it was installed, so the update night still tries it. Once a step had
+        # started (its START line in the upgrade's log), it does not.
+        upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
+        with mock.patch.object(upgrade, 'keep_report') as kept:
+            self.assertTrue(upgrade.settle_after_setup(config, self.said.append, self.journal))
+        self.assertTrue(kept.call_args.args[1]['nothing_changed'])
+        at = upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])['at']
+        log = upgrade.upgrade_log(self.data / upgrade.UPGRADES, NEWER)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f'[{datetime.datetime.fromtimestamp(at, datetime.UTC).isoformat()}] START storage\n')
+        with mock.patch.object(upgrade, 'keep_report') as kept:
+            self.assertTrue(upgrade.settle_after_setup(config, self.said.append, self.journal))
+        self.assertFalse(kept.call_args.args[1]['nothing_changed'])
         # Some other release than the two the record names: left for the resume service.
         older = self.data / 'installer/releases/v0.1.0'
         upgrade.record('failed', self.journal, to=NEWER, previous=str(older))
@@ -1305,6 +1321,10 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertGreater(again['finished_at'], back['finished_at'])
         self.assertTrue(again['put_back_before'])
         self.assertFalse(back['put_back_before'])
+        # Refused until setup runs in a terminal (Arch's new packages): never tried again
+        # by the update night, which would be refused the same way every time.
+        terminal = self.report(2, 'its setup stopped before any step ran (ERROR: ' + host.ARCH_NEW_PACKAGES + ')')
+        self.assertFalse(terminal['nothing_changed'])
         # Refused for another release: that one is tried again.
         self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)

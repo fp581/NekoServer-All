@@ -505,7 +505,7 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
 /// try such a release again: it did, every week, each time building it, running two
 /// setups and restarting every app twice. The Upgrade button still installs it. One that
 /// changed nothing (refused, or its download failed) is tried again, unless an earlier try
-/// at it was put back (upgrade.py reported).
+/// at it was put back or it waits for setup in a terminal (upgrade.py reported).
 pub(crate) fn put_back(data: &Path, tag: &str) -> bool {
     let last = common::json(
         &data.join("reports/jobs/upgrade.json"),

@@ -1287,7 +1287,7 @@ class CatCompanionTests(unittest.TestCase):
         due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
         self.assertIn('Installs by itself', due)
         self.assertNotIn('Installs by itself', skipped)
-        self.assertIn('failed and was put back, so it is not installed by itself', skipped)
+        self.assertIn('did not go in, so it is not installed by itself', skipped)
         self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
     def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):

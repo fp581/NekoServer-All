@@ -201,6 +201,27 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('if ((code == 11)); then\n      exit 0', script)
         self.assertEqual(release_folder.UNANSWERED, 11)
 
+    def test_setup_never_puts_an_older_release_over_a_newer_one(self):
+        units, root = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        newer = bumped()
+        for name in ('nekoserver-dashboard.service', 'nekoserver-backup.timer'):
+            (units / name).write_text(f'ExecStart=/srv/installer/releases/{newer}/run\n')
+        with mock.patch('sys.stderr', new_callable=io.StringIO) as said:
+            self.assertEqual(release_folder.server_newer(root, units), 1)
+        self.assertIn(f'already runs NekoServer {newer[1:]}', said.getvalue())
+        # The copy kept on the SSD finishes a way back on purpose.
+        (root / release_folder.BUNDLE_MANIFEST).write_text('{}')
+        self.assertEqual(release_folder.server_newer(root, units), 0)
+        # A server on this release or an older one is set up as usual.
+        for name in ('nekoserver-dashboard.service', 'nekoserver-backup.timer'):
+            (units / name).write_text(f'ExecStart=/srv/installer/releases/v{VERSION}/run\n')
+        self.assertEqual(release_folder.server_newer(Path(tempfile.mkdtemp()), units), 0)
+        script = (ROOT / 'install.sh').read_text()
+        # Only with a Python that can run it: an older one means no NekoServer runs yet.
+        self.assertIn(
+            "(3, 11))' 2>/dev/null &&\n    ! python3 \"$ROOT/release_folder.py\" server-newer; then\n    exit 1", script
+        )
+
     def test_the_same_list_as_the_dashboard(self):
         rust = (ROOT / 'runtime/src/updates.rs').read_text()
         self.assertIn(release_folder.RELEASES, rust)
