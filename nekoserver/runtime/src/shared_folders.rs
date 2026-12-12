@@ -243,7 +243,7 @@ pub(crate) fn check(cfg: &Value) {
 }
 
 /// A share that answers is mounted into the library again when it is not. True when it
-/// answers and is mounted there.
+/// answers and its folder is what is mounted there.
 fn bring_back(s: &Share, answering: bool) -> bool {
     if !answering {
         println!(
@@ -273,7 +273,31 @@ fn bring_back(s: &Share, answering: bool) -> bool {
             ),
         }
     }
-    bound(&s.point)
+    if !bound(&s.point) {
+        return false;
+    }
+    let chosen = shows(s);
+    if !chosen {
+        println!(
+            "Shared folders: another folder than {} is still mounted at {}, so the apps that see it stay stopped; restart the PC to mount the chosen one there",
+            s.path.display(),
+            s.point.display()
+        );
+    }
+    chosen
+}
+
+/// What is mounted at the library's folder is the share's folder itself (the same device
+/// and inode, the rule setup's same_folder uses), not one chosen before. Asked of stat
+/// with a time limit: an old share mounted there may be away, and a look at it would wait.
+fn shows(s: &Share) -> bool {
+    let (point, path) = (s.point.to_string_lossy(), s.path.to_string_lossy());
+    common::command(&["stat", "-L", "-c", "%d:%i", "--", &point, &path], 10).is_ok_and(
+        |(code, out)| {
+            let ids: Vec<&str> = out.lines().collect();
+            code == 0 && ids.len() == 2 && ids[0] == ids[1]
+        },
+    )
 }
 
 /// The library's folder, with nothing mounted on it, is a folder of its own: never a
@@ -536,6 +560,28 @@ mod tests {
         assert_eq!((stop, start), (names(&["jellyfin"]), vec![]));
         // Nothing stopped before, all there: nothing to do.
         assert_eq!(decide(&both, &[true, true], &[]), (vec![], vec![]));
+    }
+    /// The share's folder counts as ready only when it is what the library's folder
+    /// shows: a folder chosen before, still mounted there, is not it.
+    #[test]
+    fn only_the_chosen_folder_at_the_library_slot_is_ready() {
+        let top = std::env::temp_dir().join(format!("neko-sf-shows-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let (chosen, old) = (top.join("chosen"), top.join("old"));
+        fs::create_dir_all(&chosen).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        let at = |point: &Path| Share {
+            holds: "movies".into(),
+            path: chosen.clone(),
+            mount: top.clone(),
+            share: "nas:/tank".into(),
+            point: point.to_path_buf(),
+            apps: vec![],
+        };
+        assert!(shows(&at(&chosen)));
+        assert!(!shows(&at(&old)));
+        assert!(!shows(&at(&top.join("gone"))));
+        let _ = fs::remove_dir_all(&top);
     }
     /// A Docker that failed or timed out has listed nothing, so the app stays held for
     /// the next try; only a lookup that worked can say it has no containers.
