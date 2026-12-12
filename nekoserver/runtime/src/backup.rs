@@ -5949,7 +5949,12 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         dest,
         Path::new(crate::maintenance::SECRETS_KEY_DIR),
         &run.data,
-        || pause_lock(&run.cfg, &run.data, &run.media),
+        // The monthly check runs inside the monthly run, which holds the shared lock.
+        || {
+            run.weekly
+                .then(|| pause_lock(&run.cfg, &run.data, &run.media))
+                .transpose()
+        },
     ) {
         Ok(problem) => problem,
         Err(e) => Some(format!(
@@ -8182,6 +8187,10 @@ mod tests {
         let copy = &copy[..copy.find("\n}\n").unwrap()];
         assert!(copy.contains("|| pause_lock(cfg, data, media)"));
         assert!(copy.contains("copy_newest_of(\n            &NEXTCLOUD_DUMPS"));
+        // The app settings copy waits for the shared lock only in the weekly copy: the
+        // monthly check runs under the monthly run's own hold, and waiting would skip it.
+        let onto = &source[source.find("fn copy_onto_usb(").unwrap()..];
+        assert!(onto.contains("run.weekly\n                .then(|| pause_lock("));
     }
     /// The newest inventory of a tree, unpacked.
     fn newest_inventory(root: &Path) -> Value {

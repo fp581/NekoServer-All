@@ -48,14 +48,15 @@ pub(crate) const ENC_ARGS: [&str; 5] = ["-aes-256-ctr", "-pbkdf2", "-iter", "100
 /// private folder on the SSD (`data`) while it is used. Some(words) when the copy is
 /// incomplete for it: no backup password yet, no room, a damaged nightly backup, or a
 /// newest one so old that the nightly app backup has stopped working.
-/// `hold` takes the backups' shared lock, held while the snapshot is chosen and copied:
-/// the nightly app backup's pruning waits, so it never removes the snapshot mid-copy.
+/// `hold` takes the backups' shared lock (None when the caller already holds it), held
+/// while the snapshot is chosen and copied: the nightly app backup's pruning waits, so
+/// it never removes the snapshot mid-copy.
 pub(crate) fn copy_newest(
     media: &Path,
     usb: &Path,
     key_dir: &Path,
     data: &Path,
-    hold: impl FnOnce() -> Result<fs::File>,
+    hold: impl FnOnce() -> Result<Option<fs::File>>,
 ) -> Result<Option<String>> {
     let _held = hold()?;
     let scratch = data.join("backups/maintenance-work");
