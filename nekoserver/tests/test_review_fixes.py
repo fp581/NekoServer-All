@@ -4104,10 +4104,20 @@ class MediaManagerLoginTests(unittest.TestCase):
         # "Basic (Browser Popup)" picked in the app's own first-run box: the page the app
         # loads first is asked with the saved login, and it proves the password.
         host = {'authenticationMethod': 'basic', 'authenticationRequired': 'enabled', 'username': 'neko_a'}
-        client = FakeClient({'/api/v3/config/host': host, '/initialize.json': b'{"apiKey": "key123"}'})
-        self.account_setup.arr(client, self.entry, self.config, 'sonarr')
+        client = FakeClient({'/api/v3/config/host': host})
+        client.answers['/initialize.json'] = lambda _: b'{"apiKey": "key123"}' if client.headers else 401
+        self.assertIsNone(self.account_setup.arr(client, self.entry, self.config, 'sonarr'))
         self.assertEqual(client.headers['Authorization'], 'Basic bmVrb19hOnB3')  # neko_a:pw
         self.assertNotIn(('POST', '/login'), client.calls)
+
+    def test_basic_sign_in_that_lets_home_computers_in_is_not_taken_as_proof(self):
+        # "Disabled for Local Addresses": setup comes in through Docker and is never asked.
+        host = {'authenticationMethod': 'basic', 'authenticationRequired': 'disabledForLocalAddresses'}
+        client = FakeClient({'/api/v3/config/host': {**host, 'username': 'neko_a'}})
+        client.answers['/initialize.json'] = b'{"apiKey": "key123"}'
+        self.assertEqual(
+            self.account_setup.arr(client, self.entry, self.config, 'sonarr'), self.account_setup.ARR_LET_IN
+        )
 
     def test_a_page_with_another_apps_key_is_not_verified(self):
         host = {

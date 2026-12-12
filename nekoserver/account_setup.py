@@ -301,12 +301,30 @@ def listener(client, entry, administrator, admin_entry):
 # other choice, often picked by hand later, and still asks everyone outside the home
 # network. Radarr 7 and Sonarr 5 add "Disabled for Localhost": only the container's own
 # loopback is let in, and setup comes in through Docker's port mapping, so it is asked
-# to sign in too. The password is proved by the sign-in below either way (the app sets
-# its cookie only for the right one).
+# to sign in too. With "Forms" the password is proved by the sign-in below either way (the
+# app sets its cookie only for the right one); with "Basic" the app may let setup in
+# whatever it sends, which is looked at first (ARR_LET_IN).
 SIGN_IN_REQUIRED = ('enabled', 'disabledforlocaladdresses', 'disabledforlocalhost')
+ARR_LET_IN = (
+    'not tried: this app lets computers at home in without a password (in the app: Settings, General, '
+    'Security, Authentication Required, "Disabled for Local Addresses"), so the saved password could not be '
+    'tried; the saved login is kept. Choose "Enabled" there for NekoServer to check this login'
+)
+
+
+def page_key(client):
+    """The API key on the page the web app loads first: it is there only for a session
+    the app let in, and the page sends out to the sign-in page otherwise."""
+    try:
+        loaded = json.loads(client.call('/initialize.json', raw=True))
+    except ValueError:
+        return None
+    return loaded.get('apiKey') if isinstance(loaded, dict) else None
 
 
 def arr(client, entry, config, app):
+    """The media manager's login, made when it has none. Returns a note for the setup
+    log (ARR_LET_IN), or None."""
     key_file = safe_path(Path(config['data_mount']) / 'appdata' / app / 'config.xml')
     try:
         key = ET.parse(key_file).findtext('ApiKey')
@@ -349,6 +367,11 @@ def arr(client, entry, config, app):
     client.headers.pop('X-Api-Key', None)
     client.jar.clear()
     if method == 'basic':
+        try:
+            if page_key(client) == key:  # asked with no password at all
+                return ARR_LET_IN
+        except HTTPFailure:
+            pass  # 401: the app asks for the password
         login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
         client.headers['Authorization'] = 'Basic ' + login
     else:
@@ -364,14 +387,9 @@ def arr(client, entry, config, app):
                 raise
         check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
     # The API itself wants the key even with a session (401 without it, since Sonarr
-    # v4), so the session is proved on the page the web app loads first: it carries the
-    # API key only for a signed-in session, and sends out to the sign-in page otherwise.
-    page = client.call('/initialize.json', raw=True)
-    try:
-        loaded = json.loads(page)
-    except ValueError:
-        loaded = None
-    check(isinstance(loaded, dict) and loaded.get('apiKey') == key)
+    # v4), so the session is proved on the page the web app loads first.
+    check(page_key(client) == key)
+    return None
 
 
 QBITTORRENT_LET_IN = (
@@ -729,7 +747,9 @@ def signs_in(config, app, client_factory=Client, seconds=60):
     try:
         wait(app, client, seconds)
         if app in ARR:
-            arr(client, entry, config, app)
+            # Let in without a password: the saved one was not tried.
+            if arr(client, entry, config, app) == ARR_LET_IN:
+                return None
         elif app == 'seerr':
             # Password sign-in switched off in Seerr: the saved one was not tried.
             if seerr(client, entry, None) == SEERR_PASSWORD_OFF:
@@ -885,8 +905,7 @@ def account_step(config, app, client, entry, client_factory, opened):
     """The app's own account step, with its client: what it says when it went well
     (None: "verified"). A client it opens besides is added to `opened`."""
     if app in ARR:
-        arr(client, entry, config, app)
-        return None
+        return arr(client, entry, config, app)
     if app == 'navidrome_listener':
         admin = store.get(config, 'navidrome', verified=True)
         if admin is None:  # Navidrome slow or refused: the listener's login is tried again after it
