@@ -180,8 +180,15 @@ pub fn tick(place: &Place) -> Result<()> {
     };
     // Not while a restore from any nest is at work: setup's restore puts the snapshot's
     // folders in the settings before it has finished, and a backup of half-restored folders
-    // would be saved as the newest restore point (and called "Backed up").
-    if any_restore_at_work(place) {
+    // would be saved as the newest restore point (and called "Backed up"). Nor while setup's
+    // restore into the folders' own places is unfinished: setup stopped part-way keeps the
+    // timer on for the nest's side (family_nest.py), and those folders may be half restored.
+    if any_restore_at_work(place)
+        || place
+            .for_nest("")
+            .client_file("restore-original.json")
+            .exists()
+    {
         return Ok(());
     }
     let status = status_now(place, super::now())?;
@@ -1220,6 +1227,24 @@ mod tests {
         };
         common::atomic_json(&place.pairing_file(), &invite.to_value()).unwrap();
         (root, place, invite)
+    }
+
+    #[test]
+    fn no_backup_runs_while_setups_restore_into_place_is_unfinished() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("tick-unfinished");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\ntouch {}/ran\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write(&place.client_file("restore-original.json"), &json!({})).unwrap();
+        std::fs::write(place.client_file("run-now"), "").unwrap();
+        tick(&place.for_nest("")).unwrap();
+        assert!(!root.join("ran").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
