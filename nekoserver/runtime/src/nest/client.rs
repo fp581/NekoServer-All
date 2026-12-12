@@ -193,10 +193,20 @@ pub fn tick(place: &Place) -> Result<()> {
         return Ok(());
     }
     let settings = read(&place.client_file("settings.json"));
-    // Once the hold has ended, a backup runs at once: the page and the alerts no longer
-    // tell anyone to finish a restore that is finished.
-    let asked =
-        place.client_file("run-now").exists() || status["message"] == SETUP_RESTORE_UNFINISHED;
+    let mut asked = place.client_file("run-now").exists();
+    // Once the hold has ended, the page and the alerts no longer tell anyone to finish a
+    // restore that is finished: a backup runs at once where the schedule runs them (folders
+    // chosen, a time not "off"), and otherwise the hold's words go.
+    if status["message"] == SETUP_RESTORE_UNFINISHED {
+        asked |= settings["time"] != "off" && !folders(&settings).is_empty();
+        if !asked {
+            if let Some(fields) = status.as_object_mut() {
+                fields.remove("state");
+                fields.remove("message");
+            }
+            write(&place.client_file("status.json"), &status)?;
+        }
+    }
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
@@ -1272,12 +1282,43 @@ mod tests {
         assert_eq!(refused, SETUP_RESTORE_UNFINISHED);
         assert!(!root.join("ran").exists());
         // Finished (or answered No): the next tick backs up, and the message goes.
+        let settings = json!({"folders": [root.display().to_string()]});
+        write(&place.client_file("settings.json"), &settings).unwrap();
         std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
         std::fs::remove_file(place.client_file("run-now")).unwrap();
         tick(&place.for_nest("")).unwrap();
         assert!(root.join("ran").exists());
         let status = read(&place.client_file("status.json"));
         assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_end_of_the_hold_backs_up_only_where_the_schedule_would() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("hold-ends");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\ntouch {}/ran\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A nest set to "Off", and one with no folders chosen: no backup, and no failure.
+        for settings in [
+            json!({"folders": [root.display().to_string()], "time": "off"}),
+            json!({}),
+        ] {
+            write(&place.client_file("settings.json"), &settings).unwrap();
+            let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}});
+            write(&place.client_file("status.json"), &held).unwrap();
+            tick(&place.for_nest("")).unwrap();
+            assert!(!root.join("ran").exists());
+            assert_eq!(
+                read(&place.client_file("status.json")),
+                json!({"last_success": {"at": 5}})
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
