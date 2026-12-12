@@ -119,15 +119,22 @@ UNFINISHED_MONTHLY = 'An app update or the monthly check is not finished yet; it
 def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
     """Why the upgrade cannot start now, or None. Setup holds its lock while it runs;
     an unfinished app update or monthly check is finished first (`monthly`: looked at
-    too); an upgrade already recorded is not started twice. The backups' lock is tried
-    too: a backup or an app update at work is waited for by setup, but an upgrade would
-    then sit for hours."""
+    too); an upgrade already recorded is not started twice; a drive move or a Drives page
+    change left part-way is finished first, or setup would run over drives half switched.
+    The backups' lock is tried too: a backup or an app update at work is waited for by
+    setup, but an upgrade would then sit for hours."""
     if Path(journal).exists():
         return 'A NekoServer upgrade is already at work (or one was cut off and is being put right)'
     if monthly and Path(maintenance or MAINTENANCE_JOURNAL).exists():
         return UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
         return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
+    import storage_jobs
+
+    if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
+        return (
+            'A change on the Drives page is not finished yet (Try again or Give it up there, or restart the computer)'
+        )
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),

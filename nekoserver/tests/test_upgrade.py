@@ -16,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
 from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
 
@@ -79,6 +80,9 @@ class UpgradeTests(unittest.TestCase):
             patcher = mock.patch.object(upgrade, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        drives = mock.patch.object(storage_jobs, 'STATE', self.dir / 'drives')
+        drives.start()
+        self.addCleanup(drives.stop)
 
     def state(self, steps):
         (self.data / 'installer/state/state.json').write_text(
@@ -810,6 +814,11 @@ class UpgradeTests(unittest.TestCase):
         (self.dir / 'none.json').write_text('{}')  # an app update not finished
         self.assertEqual(self.upgrade(self.setup()), 2)
         (self.dir / 'none.json').unlink()
+        (self.dir / 'drives').mkdir()
+        (self.dir / 'drives/journal.json').write_text('{}')  # a Drives page change cut off
+        self.assertEqual(self.upgrade(self.setup()), 2)
+        self.assertIn('Drives page is not finished', self.said[-1])
+        (self.dir / 'drives/journal.json').unlink()
         self.assertEqual(self.upgrade(self.setup(), tag='v0.0.1Beta'), 2)
         self.assertEqual(self.upgrade(self.setup(), tag='v9.9.9Bata'), 2)
         self.assertEqual(self.ran, [])
