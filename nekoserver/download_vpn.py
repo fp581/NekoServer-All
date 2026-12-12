@@ -460,7 +460,7 @@ def apply_once(config, log):
     shared lock is waited for; when it takes too long, nothing is changed and the card says
     so. Returns 0, or 1 when qBittorrent could not be set up (said in the report)."""
     from modules import media
-    from recovery_tools import BUSY, lock
+    from recovery_tools import lock
 
     data = config['data_mount']
     asked_at = time.time()
@@ -473,40 +473,12 @@ def apply_once(config, log):
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-                # Docker taking longer than its time limit, or a file that could not be
-                # written, is said on the card too, never left as a crash with no report.
-                # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
-                # stops sending its searches to it all the same.
-                said = '' if vpn else prowlarr_proxy(config, False, log)
-                # Reported as its Compose file now stands (modules/media.py does the same).
-                report(
-                    config,
-                    deployed(data),
-                    f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
-                    asked_at,
-                )
-                log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+                not_set_up(config, vpn, exc, asked_at, log)
                 return 1
             if vpn:
-                # Set up with the new file: the other kind's, and the OpenVPN login once
-                # WireGuard is used, are bound no more. One kept on the dashboard after
-                # that file is the next change (apply sets it up): it stays, with its login.
-                used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
-                login = [FACTS['user'], FACTS['password']] if kept(data) == vpn == 'wireguard' else []
-                for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
-                    path = folder(data) / name
-                    if path.is_file() and path.stat().st_mtime_ns <= used:
-                        path.unlink()
+                forget_unbound_files(data, vpn)
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
-        # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
-        holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
-        said = (
-            f'{NOTHING_CHANGED} yet: {holder or "a backup or monthly update"} was still running after '
-            f'{LOCK_WAIT_SECONDS // 60} minutes{"" if holder else " (the Backups page shows it)"}. '
-            'Switch it again once that has finished.'
-            if str(exc) == BUSY
-            else f'{NOTHING_CHANGED}: {exc}'
-        )
+        said = lock_not_taken(exc)
         report(config, deployed(data), said, asked_at)
         log(f'Downloads through a VPN: {said}')
         return 1
@@ -514,6 +486,52 @@ def apply_once(config, log):
     report(config, vpn is not None, said, asked_at)
     log('Downloads through a VPN: ' + ('on' if vpn else 'off'))
     return 0
+
+
+def not_set_up(config, vpn, exc, asked_at, log):
+    """qBittorrent could not be set up (`exc`): said on the card and logged."""
+    # Docker taking longer than its time limit, or a file that could not be
+    # written, is said on the card too, never left as a crash with no report.
+    # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
+    # stops sending its searches to it all the same.
+    said = '' if vpn else prowlarr_proxy(config, False, log)
+    # Reported as its Compose file now stands (modules/media.py does the same).
+    report(
+        config,
+        deployed(config['data_mount']),
+        f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
+        asked_at,
+    )
+    log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+
+
+def forget_unbound_files(data, vpn):
+    """The VPN files the `vpn` set up with no longer uses, removed."""
+    # Set up with the new file: the other kind's, and the OpenVPN login once
+    # WireGuard is used, are bound no more. One kept on the dashboard after
+    # that file is the next change (apply sets it up): it stays, with its login.
+    used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
+    login = [FACTS['user'], FACTS['password']] if kept(data) == vpn == 'wireguard' else []
+    for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
+        path = folder(data) / name
+        if path.is_file() and path.stat().st_mtime_ns <= used:
+            path.unlink()
+
+
+def lock_not_taken(exc):
+    """What the card says when the shared lock was not taken (`exc`): nothing was changed."""
+    from recovery_tools import BUSY
+
+    # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
+    holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
+    if str(exc) != BUSY:
+        return f'{NOTHING_CHANGED}: {exc}'
+    where = '' if holder else ' (the Backups page shows it)'
+    return (
+        f'{NOTHING_CHANGED} yet: {holder or "a backup or monthly update"} was still running after '
+        f'{LOCK_WAIT_SECONDS // 60} minutes{where}. '
+        'Switch it again once that has finished.'
+    )
 
 
 def main(argv=None):
