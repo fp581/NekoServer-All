@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 import gateway_tools  # noqa: E402
 import host  # noqa: E402
+import upgrade  # noqa: E402
 from modules import (
     app_backup,
     dashboard,
@@ -317,7 +318,10 @@ class InstallScriptTests(unittest.TestCase):
             'python3 "$ROOT/native_runtime.py" take-release-build',
             '{ echo TAKE >> "$LOG" && [ -n "${RELEASE_BUILD:-}" ]; }',
         )
-        text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" toolchain$', r'\1echo TOOLCHAIN >> "$LOG"', text)
+        # The build tools: installed unless NO_TOOLS=1, and logged.
+        text = text.replace(
+            'python3 "$ROOT/host.py" toolchain', '{ echo TOOLCHAIN >> "$LOG" && [ -z "${NO_TOOLS:-}" ]; }'
+        )
         text = re.sub(
             r'(?m)^(\s*)(runuser -u "\$builder" -- env HOME="[^"]*" |NEKOSERVER_BUILD_AS_ROOT=1 )python3 "\$ROOT/runtime/build.py"$',
             r'\1echo "BUILD \2" >> "$LOG"',
@@ -469,6 +473,17 @@ class InstallScriptTests(unittest.TestCase):
         self.assertLess(log.index('BUILD'), log.index('START --wizard'))
         self.assertIn('BUILD NEKOSERVER_BUILD_AS_ROOT=1', log)  # no sudo user in this test
         self.assertLess(log.index('TAKE'), log.index('TOOLCHAIN'))  # the release build is tried first
+        # The download failed and the build tools cannot be installed (Arch from the
+        # dashboard): the last line says the next run downloads it again, so the upgrade's
+        # report does not take it for a refusal that only a run in a terminal clears.
+        os.environ['NO_TOOLS'] = '1'
+        result, log = self.run_script(self.root)
+        os.environ.pop('NO_TOOLS')
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('BUILD', log)
+        last = result.stderr.strip().splitlines()[-1]
+        self.assertIn('The next run tries the download again', last)
+        self.assertTrue(upgrade.ended_report({'finished_at': 1}, 2, last, self.root / 'no-record')['nothing_changed'])
         # The release build's runtime matches these sources: nothing is compiled.
         os.environ['RELEASE_BUILD'] = '1'
         self.addCleanup(os.environ.pop, 'RELEASE_BUILD', None)
