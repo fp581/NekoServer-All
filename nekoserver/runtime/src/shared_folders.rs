@@ -314,7 +314,11 @@ fn containers(app: &str, all: bool) -> Option<Vec<String>> {
     if all {
         args.push("-a");
     }
-    ids(common::command(&args, 30))
+    let found = ids(common::command(&args, 30));
+    if found.is_none() {
+        println!("Shared folders: Docker did not list {app}'s containers; tried again in a minute");
+    }
+    found
 }
 
 /// The ids `docker ps -q` printed. A failed or timed-out lookup is not "no containers":
@@ -330,12 +334,7 @@ fn ids(found: common::Result<(i32, String)>) -> Option<Vec<String>> {
 /// stopped), also when the stop failed and is tried again in a minute; false when it was
 /// not running at all, or Docker could not say (the stop is tried again in a minute).
 fn stop_app(app: &str) -> bool {
-    let Some(running) = containers(app, false) else {
-        println!(
-            "Shared folders: Docker did not say whether {app} runs; it is stopped in a minute"
-        );
-        return false;
-    };
+    let running = containers(app, false).unwrap_or_default();
     if running.is_empty() {
         return false;
     }
@@ -354,9 +353,6 @@ fn stop_app(app: &str) -> bool {
 /// an app with no containers any more has nothing to start.
 fn start_app(app: &str) -> bool {
     let Some(all) = containers(app, true) else {
-        println!(
-            "Shared folders: Docker did not list {app}'s containers; it is started in a minute"
-        );
         return false;
     };
     if all.is_empty() {

@@ -2950,14 +2950,18 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
             } else {
                 format!("{} stopped until it is back, so nothing is written in its place.", apps.join(", "))
             };
+            // A share that answers but is not where the apps see it (a folder chosen before
+            // still connected there, or a mount that failed) needs a restart, not the NAS.
+            let (state, help) = if row["answers"] == true {
+                ("is not in the library", "It answers, but is not connected where the apps see it: restart the PC, and it is connected there at the start.")
+            } else {
+                ("does not answer", "Switch the network storage box on (or check its network): the folder is connected again and the apps start by themselves within a minute.")
+            };
+            let share = chars(text(&row["share"]), 80);
             (
                 format!("share:{}", chars(text(&row["holds"]), 20)),
-                format!("Your shared folder {} does not answer", chars(text(&row["share"]), 80)),
-                format!(
-                    "{} on {} is not connected. {stopped} Switch the network storage box on (or check its network): the folder is connected again and the apps start by themselves within a minute.",
-                    chars(text(&row["path"]), 120),
-                    chars(text(&row["share"]), 80)
-                ),
+                format!("Your shared folder {share} {state}"),
+                format!("{} on {share} is not connected. {stopped} {help}", chars(text(&row["path"]), 120)),
             )
         })
         .collect()
@@ -5562,6 +5566,13 @@ mod os_tests {
         };
         assert_eq!(ids(&with(true, "missing")), ["mount:d3"]);
         assert_eq!(ids(&with(false, "mounted")), ["share:music"]);
+        // The share answers and its drive is there, yet it is not in the library (a folder
+        // chosen before is still connected there): a restart, not the NAS, puts it right.
+        let shown = alerts(&with(true, "mounted")).to_string();
+        assert!(
+            shown.contains("nas:/music is not in the library") && shown.contains("restart the PC"),
+            "{shown}"
+        );
         // An older report, with no "answers": as before, the share's alert.
         let mut older = with(true, "missing");
         older["shared_folders"]["shares"][0]
