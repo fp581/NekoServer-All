@@ -734,16 +734,19 @@ pub fn last_backup(mount: &Path) -> Option<u64> {
 
 /// The slots whose backups have stopped, for the page and Needs attention: no backup for
 /// `LATE_AFTER` (or none since the slot was made that long ago), so the person keeping the
-/// backups hears it too, not only the backing-up side. A slot not mounted is said by its
-/// own message, not here.
+/// backups hears it too, not only the backing-up side. A slot not mounted while the media
+/// drive is here takes no backup at all, so it is listed at once, as `not_mounted`; with
+/// the media drive away, the drive's own alert says it.
 pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
+    let drive_away = images_drive_away(place);
     slots(place)
         .into_iter()
         .filter_map(|slot| {
             let id = slot["id"].as_str()?.to_string();
             let mount = mount_of(place, &id);
             if !common::mounted(&mount) {
-                return None;
+                return (!drive_away)
+                    .then(|| json!({"id": id, "name": slot["name"], "not_mounted": true}));
             }
             let last = last_backup(&mount);
             let since = last.or_else(|| slot["created"].as_u64())?;

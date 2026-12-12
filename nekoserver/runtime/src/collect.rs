@@ -3305,6 +3305,15 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
             "" => "a family member",
             named => named,
         };
+        if slot["not_mounted"] == true {
+            out.add(
+                format!("nest:late:{}", text(&slot["id"])),
+                "warning",
+                format!("The slot of {name} is not mounted"),
+                "Their backups cannot reach it. Restart the server; if the Family Nest page still says Not mounted, the slot's filesystem may need a check.",
+            );
+            continue;
+        }
         let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
         let title = if slot["never"] == true {
             format!("No backup from {name} yet, {days} days after their slot was made")
@@ -8819,6 +8828,7 @@ mod split_tests {
         let s = json!({"generated_at": (10 * day) as f64, "nest": {"enabled": true, "late": [
             {"id": "ab12", "name": "Amy", "since": 6 * day, "never": false},
             {"id": "cd34", "name": "", "since": 5 * day, "never": true},
+            {"id": "ef56", "name": "Ben", "not_mounted": true},
         ]}});
         let mut out = Alerts::default();
         nest_alerts(&mut out, &s);
@@ -8829,6 +8839,8 @@ mod split_tests {
             out.0[1]["title"],
             "No backup from a family member yet, 5 days after their slot was made"
         );
+        assert_eq!(out.0[2]["id"], "nest:late:ef56");
+        assert_eq!(out.0[2]["title"], "The slot of Ben is not mounted");
         // The phone says it without the name.
         assert_eq!(
             crate::notify::label_of("nest:late:ab12").unwrap(),
