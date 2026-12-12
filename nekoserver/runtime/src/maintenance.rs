@@ -5758,15 +5758,7 @@ fn install_due(
         None => names_or_none(cfg)?,
     };
     for app in apps {
-        let ready = |sig: &str| {
-            crate::updates::candidate_folder(data, &app, sig)
-                .join("candidate.json")
-                .is_file()
-        };
-        let found = match only {
-            Some((_, sig)) => crate::updates::exact(&pending, &app, sig, &ready),
-            None => crate::updates::due(&pending, &approved, &app, now, settle, &ready),
-        };
+        let found = waiting_version(data, &pending, &approved, &app, now, settle, only);
         let Some(found) = found else {
             if only.is_some() {
                 failed.push(format!(
@@ -5787,12 +5779,7 @@ fn install_due(
                 ..c
             },
             Ok(None) => {
-                let said = format!("{app}: setup changed it since the new version was found; the next check looks again");
-                println!("{said}");
-                let _held = crate::updates::hold(data)?;
-                let mut left = crate::updates::pending(data);
-                crate::updates::forget(data, &mut left, &app)?;
-                crate::updates::save_pending(data, &left)?;
+                let said = forget_changed(data, &app)?;
                 // Update now installed nothing: not a success.
                 if only.is_some() {
                     failed.push(said);
@@ -5807,13 +5794,7 @@ fn install_due(
         let (sig, version) = (candidate.sig.clone(), candidate.version.clone());
         println!(
             "App update: {app} {version} ({}): snapshot of {app}, then the update and its checks",
-            if only.is_some() {
-                "you chose Update now"
-            } else if found["approved"] == true {
-                "you chose to install it"
-            } else {
-                "it has settled"
-            }
+            why_installed(only.is_some(), &found)
         );
         let outcome = transaction(cfgpath, cfg, &Plan::Update(Box::new(candidate)));
         let _ = fs::remove_dir_all(&work);
@@ -5857,25 +5838,88 @@ fn install_due(
                 } else {
                     // The night reads as undone only while every failed update was undone.
                     undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
-                    // Before the install the run changed nothing, and the app is as it was
-                    // (perhaps not running: the reason says so).
-                    let after = match rolled_back(phase) {
-                        false => "nothing was changed".to_string(),
-                        true => format!("undone, {app} runs its previous version"),
-                    };
-                    // A version you chose that fails is not chosen again every week:
-                    // later nights install the newest settled version instead.
-                    let next = if found["approved"] == true {
-                        crate::updates::unchoose(data, &app, &sig)?;
-                        "your choice of this version is dropped, so the update nights go back to the newest settled version"
-                    } else {
-                        "the update is tried again next week"
-                    };
-                    failed.push(format!("{app} {version}: {failure}; {after} and {next}"));
+                    failed.push(not_installed(
+                        data, &app, &sig, &version, &failure, phase, &found,
+                    )?);
                 }
             }
         }
     }
+    night_outcome(&done, &failed)
+}
+/// The version of `app` to install: exactly the one chosen with Update now (`only`), else
+/// the one due tonight. None when none is waiting with its downloaded settings.
+fn waiting_version(
+    data: &Path,
+    pending: &Value,
+    approved: &Value,
+    app: &str,
+    now: f64,
+    settle: u64,
+    only: Option<(&str, &str)>,
+) -> Option<Value> {
+    let ready = |sig: &str| {
+        crate::updates::candidate_folder(data, app, sig)
+            .join("candidate.json")
+            .is_file()
+    };
+    match only {
+        Some((_, sig)) => crate::updates::exact(pending, app, sig, &ready),
+        None => crate::updates::due(pending, approved, app, now, settle, &ready),
+    }
+}
+/// An app setup changed since its new version was found: said, and the version forgotten,
+/// so the next check looks again. Returns what was said.
+fn forget_changed(data: &Path, app: &str) -> Result<String> {
+    let said = format!(
+        "{app}: setup changed it since the new version was found; the next check looks again"
+    );
+    println!("{said}");
+    let _held = crate::updates::hold(data)?;
+    let mut left = crate::updates::pending(data);
+    crate::updates::forget(data, &mut left, app)?;
+    crate::updates::save_pending(data, &left)?;
+    Ok(said)
+}
+/// Why an app's update is installed tonight, as the log says it.
+fn why_installed(update_now: bool, found: &Value) -> &'static str {
+    if update_now {
+        "you chose Update now"
+    } else if found["approved"] == true {
+        "you chose to install it"
+    } else {
+        "it has settled"
+    }
+}
+/// What the night's report says of an app's update that failed and stands no more. A
+/// version chosen on the dashboard is no longer chosen.
+fn not_installed(
+    data: &Path,
+    app: &str,
+    sig: &str,
+    version: &str,
+    failure: &Error,
+    phase: Option<&str>,
+    found: &Value,
+) -> Result<String> {
+    // Before the install the run changed nothing, and the app is as it was
+    // (perhaps not running: the reason says so).
+    let after = match rolled_back(phase) {
+        false => "nothing was changed".to_string(),
+        true => format!("undone, {app} runs its previous version"),
+    };
+    // A version you chose that fails is not chosen again every week:
+    // later nights install the newest settled version instead.
+    let next = if found["approved"] == true {
+        crate::updates::unchoose(data, app, sig)?;
+        "your choice of this version is dropped, so the update nights go back to the newest settled version"
+    } else {
+        "the update is tried again next week"
+    };
+    Ok(format!("{app} {version}: {failure}; {after} and {next}"))
+}
+/// The update night's outcome from the updates `done` and those `failed`.
+fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> {
     if done.is_empty() && failed.is_empty() {
         println!(
             "App updates: nothing has settled yet (or nothing new was found); nothing was stopped"
