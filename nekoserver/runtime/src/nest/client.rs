@@ -1010,13 +1010,18 @@ pub fn restore(place: &Place) -> Result<()> {
             |p: &String| again && filled.as_array().is_some_and(|f| f.contains(&json!(p)));
         let (target, place_words) = if request["original"] == true {
             (paths, left_out) = original_places(&paths)?;
-            // A folder the cut-off try wrote into, its drive late or unplugged now: left
-            // out, it would keep its half-written file for good once this try completes.
-            if let Some(late) = left_out.iter().find(|p| cut_off(p)) {
-                return Err(Error::new(&format!("the earlier try was cut off while it restored {late}, whose drive is not here now. Connect that drive and run setup again")));
-            }
             if !left_out.is_empty() {
                 not_here = format!(" Not restored, as they were on a drive (or in an account) this server does not have: {}. Restore those from the dashboard's Family Nest page into a folder you choose.", left_out.join(", "));
+            }
+            // A folder the cut-off try wrote into, its drive gone now, may keep a half-written
+            // file. The other folders still go back: that drive may never return.
+            let late: Vec<&str> = left_out
+                .iter()
+                .filter(|p| cut_off(p))
+                .map(String::as_str)
+                .collect();
+            if !late.is_empty() {
+                not_here += &format!(" The earlier try was cut off while it restored {}: a file there may be half written, so once its drive is back, restore it into a new folder and keep that copy.", late.join(", "));
             }
             if !again {
                 let filled: Vec<&String> = paths
@@ -1286,18 +1291,37 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_tried_again_waits_for_the_drive_of_a_folder_it_was_writing() {
+    fn a_restore_tried_again_without_the_drive_it_was_writing_restores_the_others() {
+        use std::os::unix::fs::PermissionsExt;
         let (root, place, _) = paired_place("restore-late-drive");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
         let late = "/home/an-old-user-not-here/Album";
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let photos = photos.display().to_string();
         let unfinished = place.client_file("restore-original.json");
-        write(&unfinished, &json!({"filled": [late]})).unwrap();
-        let request = json!({"snapshot": "ab12", "paths": [late], "original": true});
+        write(&unfinished, &json!({"filled": [late, photos]})).unwrap();
+        let request = json!({"snapshot": "ab12", "paths": [late, photos], "original": true});
         write(&place.client_file("restore-request.json"), &request).unwrap();
         restore(&place).unwrap();
+        assert!(std::fs::read_to_string(root.join("args"))
+            .unwrap()
+            .contains(&photos));
         let ended = read(&place.client_file("restore.json"));
-        assert_eq!(ended["state"], "failed");
-        assert!(ended["message"].as_str().unwrap().contains(late), "{ended}");
-        assert!(unfinished.exists());
+        assert_eq!(ended["state"], "completed");
+        assert_eq!(ended["left_out"], json!([late]));
+        let message = ended["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("cut off while it restored {late}")),
+            "{message}"
+        );
+        assert!(!unfinished.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
