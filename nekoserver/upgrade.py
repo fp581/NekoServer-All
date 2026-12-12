@@ -1088,11 +1088,15 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         'started_at': now(),
         'finished_at': None,
         'last_success': old.get('last_success'),
-        # An earlier try at this release was put back: a refusal of it afterwards shows its
-        # own reason, and the update night still leaves it (updates.rs put_back).
+        # An earlier try at this release was put back: a refusal of it afterwards, or a
+        # retry cut off by a restart, shows its own reason, and the update night still
+        # leaves it (updates.rs put_back).
         'put_back_before': old.get('tag') == tag
-        and old.get('status') in ('partial', 'fail')
-        and not old.get('nothing_changed'),
+        and (
+            old.get('put_back_before') is True
+            or old.get('status') in ('partial', 'fail')
+            and not old.get('nothing_changed')
+        ),
     }
     keep_report(path, row)
     code = 2
