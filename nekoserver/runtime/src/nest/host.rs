@@ -1051,7 +1051,10 @@ mod tests {
     #[test]
     fn a_grow_cut_off_after_the_image_grew_asks_only_for_the_room_still_needed() {
         let image = std::env::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
-        fs::File::create(&image).unwrap().set_len(1_100_000_000).unwrap();
+        fs::File::create(&image)
+            .unwrap()
+            .set_len(1_100_000_000)
+            .unwrap();
         assert_eq!(room_still_needed(&image, 1).unwrap(), 0);
         assert_eq!(room_still_needed(&image, 2).unwrap(), 900_000_000);
         let _ = fs::remove_file(&image);
