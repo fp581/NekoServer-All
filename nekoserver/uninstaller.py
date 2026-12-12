@@ -249,7 +249,14 @@ DRIVE_PLACES = {
     'photos': (('data', top_folder('photos')), ('media', top_folder('photos'))),
     'media': (('media', top_folder('music')), ('data', top_folder('music'))),
     'cloud': (('media', top_folder('cloud')), ('data', top_folder('cloud'))),
-    'backups': (('media', 'backups'), ('media', 'recovery-snapshots'), ('data', 'backups')),
+    # With the backups: recover.py's snapshots and restore tests (on either drive), and the
+    # Family Nest slots this server keeps for family members (nest/mod.rs Place: on the
+    # media drive, or the SSD without one).
+    'backups': tuple(
+        (drive, name)
+        for name in ('backups', 'recovery-snapshots', 'recovery-tests', NEST['images'])
+        for drive in ('media', 'data')
+    ),
 }
 
 # ---- a group's own drive ---------------------------------------------------------------------
@@ -1288,6 +1295,11 @@ class Plan:
                 + self.external
                 + ' right now (NekoServer mounts it for each weekly copy): '
                 'plug it in and mount it there first, or delete its folders yourself'
+            )
+        if key == 'backups' and any(self.owned(drive, (NEST['images'],)) for drive in ('media', 'data')):
+            notes.append(
+                NEST['images'] + ' holds the Family Nest slots: the backups your family members keep on '
+                'this server. They go too; tell them first, so they can pair with another server'
             )
         if key == 'backups':
             notes.extend(

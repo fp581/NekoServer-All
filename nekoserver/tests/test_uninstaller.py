@@ -1143,6 +1143,24 @@ class FamilyNestTests(unittest.TestCase):
         self.assertFalse(self.exists('/etc/nekoserver-nest'))
         self.assertFalse(self.exists('/srv/nekoserver/nest'))
 
+    def test_the_slot_images_and_restore_tests_go_with_the_backups(self):
+        """The family members' slot images, and recover.py's restore tests and SSD snapshots,
+        are NekoServer's own: removed with the backups, never listed as someone else's."""
+        for path in (
+            '/mnt/nekoserver-media/nekoserver-nest/a1b2.img',
+            '/mnt/nekoserver-media/recovery-tests/first/restore-report.json',
+            '/srv/nekoserver/recovery-snapshots/first/manifest.json',
+        ):
+            self.system.write(path, 'x')
+        self.plan = self.system.plan()
+        preview = self.plan.describe({'backups'})
+        self.assertIn('nekoserver-nest holds the Family Nest slots', preview)
+        self.assertNotIn("Not NekoServer's, so these stay", preview)
+        self.remove({'server', 'backups'})
+        for path in ('/mnt/nekoserver-media/nekoserver-nest', '/mnt/nekoserver-media/recovery-tests'):
+            self.assertFalse(self.exists(path))
+        self.assertFalse(self.exists('/srv/nekoserver/recovery-snapshots'))
+
     def test_the_slots_are_unmounted_with_the_default_choices_too(self):
         slot = str(self.system.root / 'srv/nekoserver-nest/a1b2')
         real = os.path.ismount
