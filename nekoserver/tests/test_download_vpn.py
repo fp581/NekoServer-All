@@ -611,6 +611,8 @@ class SetupSaysTests(unittest.TestCase):
                 # Not restarted, the change stays waiting for the next setup run.
                 waiting = report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED)
                 self.assertEqual(waiting, not restarts)
+                # Its failed start may have stopped the VPN too: never said to run on the file before.
+                self.assertNotIn('still uses', report.call_args.args[2])
             # A restart that fails is said with the app that did not start, and the report is still written.
             run.side_effect = RuntimeError('docker compose restart failed')
             report.reset_mock()
