@@ -1493,6 +1493,7 @@ pub(crate) fn jobs_of(cfg: &Value) -> Vec<(&'static str, &'static str, &'static 
 /// Why a job is intentionally not part of this server now (its app or backup switched
 /// off), or None when its schedule is expected.
 fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
+    use crate::system_update::{wanted, Kind};
     let immich = common::immich_wanted(cfg);
     match key {
         // Music on a drive of its own is copied whatever the switch says
@@ -1532,6 +1533,12 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                     .is_empty() =>
         {
             Some("Switched off: no removable drive was chosen for the offline backup")
+        }
+        "system_updates" if !wanted(cfg, Kind::Security) => {
+            Some("Switched off: the weekly security updates are switched off in setup (\"security_updates\": false)")
+        }
+        "system_updates_monthly" if !wanted(cfg, Kind::All) => {
+            Some("Switched off: the monthly system updates are switched off in setup (\"system_updates_monthly\": false)")
         }
         _ => None,
     }
@@ -6056,6 +6063,14 @@ mod os_tests {
         assert_eq!(retired(&usb_after_all, "external"), None);
         let neither = json!({"photos":{"deploy_immich":false},"music":{"backup_enabled":false}});
         assert!(retired(&neither, "external").is_some());
+        // The system updates switched off in setup: their last failure is no alert.
+        for key in ["system_updates", "system_updates_monthly"] {
+            assert_eq!(retired(&both, key), None, "{key}");
+        }
+        let off =
+            json!({"maintenance": {"security_updates": false, "system_updates_monthly": false}});
+        assert!(retired(&off, "system_updates").is_some());
+        assert!(retired(&off, "system_updates_monthly").is_some());
         assert!(retired(&neither, "music").is_some());
         assert_eq!(retired(&neither, "applications"), None);
         // The media apps left out: their backups are off, the others expected.
