@@ -1298,8 +1298,13 @@ class UpgradeReportTests(unittest.TestCase):
         # Put back: the update night does not try that release again (updates.rs release_due).
         self.assertFalse(back['nothing_changed'])
         # The Upgrade button refused afterwards (a backup at work, the SSD short of room):
-        # the put-back report and its reason stay, so the update night still leaves it.
-        self.assertEqual(self.report(2, 'a backup is at work; nothing was changed'), back)
+        # the report gives this refusal's reason and still says the release was put back,
+        # so the update night still leaves it.
+        again = self.report(2, 'a backup is at work; nothing was changed')
+        self.assertEqual(again['missing'], ['a backup is at work; nothing was changed'])
+        self.assertGreater(again['finished_at'], back['finished_at'])
+        self.assertTrue(again['put_back_before'])
+        self.assertFalse(back['put_back_before'])
         # Refused for another release: that one is tried again.
         self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
