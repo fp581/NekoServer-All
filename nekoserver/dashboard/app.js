@@ -739,14 +739,23 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade', 'system_updates']);
+const APP_STOPPING_JOBS = new Set([
+  'applications',
+  'database',
+  'external',
+  'maintenance',
+  'updates',
+  'upgrade',
+  'system_updates'
+]);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
-   * weekly update night (each app is stopped while its new version goes in) and a
-   * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
-   * package restarts every app). A drive move, an add (its setup restarts apps) and a
-   * Media folders change pause them too. While one runs, an app's alert says this may be
-   * expected. */
+  /* The jobs that stop apps for a while: the nightly app backup, the weekly Immich
+   * database copy (it pauses Immich), the weekly USB copy (it pauses Nextcloud), the
+   * monthly run, the weekly update night (each app is stopped while its new version
+   * goes in), a NekoServer upgrade (its setup restarts the apps) and the system updates
+   * (a new Docker package restarts every app). A drive move, an add (its setup restarts
+   * apps) and a Media folders change pause them too. While one runs, an app's alert says
+   * this may be expected. */
   const busy =
     s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
     object(s.storage_job).working === true ||
