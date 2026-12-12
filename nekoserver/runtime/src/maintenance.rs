@@ -5698,12 +5698,15 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // every service already), unless that release's last try was refused.
     // An app left broken keeps its journal, and the service's stop step tries its way
     // back now: an upgrade started beside it would be refused, and the security updates
-    // wait for it (system_update::start), so both wait a week.
+    // wait for it (system_update::start), so both wait a week. An upgrade or a move left
+    // part-way (no_upgrade) starts no release either: upgrade.py would refuse it, and the
+    // security updates would wait for an upgrade that never runs.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release = (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists())
-        .then(|| crate::updates::release_due(&cfg, &data, common::now()))
-        .flatten()
-        .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
+    let release =
+        (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists() && no_upgrade().is_ok())
+            .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+            .flatten()
+            .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
     let system = only.is_none() && release.is_none() && security;
     if let Some(tag) = release.as_ref().filter(|_| security) {
         crate::system_update::not_started(
@@ -7176,10 +7179,12 @@ pub(crate) mod tests {
         let body = &source[source.find("let system = only.is_none()").unwrap()..];
         assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
         // Nor NekoServer's own release.
-        let release = &source[source.find("let release = (only.is_none()").unwrap()..];
+        let release = &source[source.find("let release =\n").unwrap()..];
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
         // But not beside the way back of an app left broken (the stop step's resume).
         assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
+        // Nor beside an upgrade or a move left part-way, which upgrade.py would refuse.
+        assert!(release[..release.find(';').unwrap()].contains("no_upgrade().is_ok()"));
         // Nor the system's own updates, whichever job starts them.
         let start = include_str!("system_update.rs");
         let start = &start[start.find("pub fn start(").unwrap()..];
