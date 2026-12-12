@@ -202,6 +202,15 @@ class RestorePointTests(unittest.TestCase):
             self.assertNotIn('start', [word for command in commands[:-1] for word in command])
             self.assertEqual(commands[-1], ['systemctl', 'start', family_nest.TICK_TIMER])
 
+    def test_a_restore_that_left_folders_out_is_said_as_restored_in_part(self):
+        said = []
+        ctx = SimpleNamespace(log=said.append, config={})
+        family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']})
+        family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Restored into /b.'})
+        self.assertIn('restored only in part', said[0])
+        self.assertNotIn('in part', said[1])
+        self.assertNotIn('same folders', ' '.join(said))
+
     def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
         """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for
         months: setup does not ask the new-server restore question at every run."""

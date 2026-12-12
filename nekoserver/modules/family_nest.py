@@ -682,8 +682,11 @@ def said_how_it_ended(ctx, ended):
     """How the restore ended, said. The job itself chooses the restored folders for the
     backups once it worked (runtime nest client.rs back_up_restored)."""
     if ended.get('state') == 'completed':
+        # Folders left out (their drive or account is not on this server) are named in the
+        # message; the backups then go on without them.
+        how = 'restored only in part' if ended.get('left_out') else 'restored'
         ctx.log(
-            f'{TITLE}: restored. {ended.get("message") or ""} Backups to the nest go on with the same folders.'.strip()
+            f'{TITLE}: {how}. {ended.get("message") or ""} Backups to the nest go on with the folders this server has.'
         )
     else:
         # Stopped as Ctrl+C stops setup: the apps must not start on half-restored folders.

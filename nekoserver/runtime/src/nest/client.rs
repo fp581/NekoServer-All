@@ -999,9 +999,8 @@ pub fn restore(place: &Place) -> Result<()> {
         let restic = restic_for(place, &invite);
         // No folders named is the whole backup (the dashboard's "everything").
         let everything = paths.is_empty();
-        let mut not_here = String::new();
+        let (mut not_here, mut left_out) = (String::new(), Vec::new());
         let (target, place_words) = if request["original"] == true {
-            let left_out;
             (paths, left_out) = original_places(&paths)?;
             if !left_out.is_empty() {
                 not_here = format!(" Not restored, as they were on a drive (or in an account) this server does not have: {}. Restore those from the dashboard's Family Nest page into a folder you choose.", left_out.join(", "));
@@ -1041,7 +1040,7 @@ pub fn restore(place: &Place) -> Result<()> {
             bytes += last["bytes_restored"].as_u64().unwrap_or(0);
         }
         Ok(
-            json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored}),
+            json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
         )
     })();
     state["finished_at"] = json!(super::now());
@@ -1050,6 +1049,8 @@ pub fn restore(place: &Place) -> Result<()> {
             state["state"] = json!("completed");
             state["files"] = done["files"].clone();
             state["bytes"] = done["bytes"].clone();
+            // The folders not restored, so the card and setup say it worked only in part.
+            state["left_out"] = done["left_out"].clone();
             state["message"] = json!(format!(
                 "Restored into {}. {}{}",
                 done["target"].as_str().unwrap_or(""),
@@ -1278,6 +1279,7 @@ mod tests {
         assert!(!root.join("args").exists());
         let ended = read(&place.client_file("restore.json"));
         assert_eq!(ended["state"], "completed");
+        assert_eq!(ended["left_out"], json!([gone]));
         let message = ended["message"].as_str().unwrap();
         assert!(
             message.starts_with("Restored into none of its folders."),
