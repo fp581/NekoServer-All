@@ -37,6 +37,39 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - Drive return waits for a Drives job, a move or a drive check before starting the apps; giving up a move names the apps that did not start again.
 
+### Bug hunt fixes, round 13
+
+#### Add apps and the dashboard
+- **An add that failed a shared step stays Not finished** until an add or setup ends well, also after a Try again cut off by a power cut or an add that was refused.
+- The TMDB key, new download sources and the VPN switch wait plainly while a failed app update waits to be finished.
+- Restart, Update now, Add and Run now start the app backup's way back at once when it was left over, instead of waiting for the next night.
+
+#### Setup, logins and media
+- **The setup window says why setup was refused** after Install, for example a restart that is needed first.
+- A Seerr login still waiting no longer says "Finish it in the app"; a second folder's loose files are copied again onto a replaced library drive.
+
+#### Download VPN
+- A waiting VPN change keeps waiting when qBittorrent did not start, and a failed VPN restart names every app that did not start.
+
+#### Upgrades
+- **Setup from a folder older than the server is refused** before it changes anything.
+- No release starts beside an open upgrade record or a move left part-way, so the security updates still run that night.
+- A release only a terminal run can install (a new package on Arch) is not tried again every week; setup by hand closing an upgrade that never started keeps the release due.
+
+#### Backups
+- **The weekly USB copy runs without Immich and Nextcloud**, and setup asks for its drive then too.
+- An Extra drive that is away stops only the backups that read it; a cut-off USB copy's set-aside app backup is removed the next night.
+
+#### Monthly check and system updates
+- **Switched-off system updates show as switched off**, and a restart the computer has had since is asked for no more.
+- The system updates' restart waits for the weekly USB copy; Update now keeps the night's report when it finds its version installed; a chosen version is dropped when its update and its way back both failed.
+
+#### Family Nest
+- **Backups say why they wait for setup's restore**, Back up now waits for it too, and a backup runs at once when the wait ends.
+
+#### Drives and recovery
+- Drive return keeps the apps stopped for a stopped Drives job, and mounts a returning drive during a Media folders copy.
+
 ## v2.0.0-rc.9
 
 Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.
