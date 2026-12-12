@@ -1872,7 +1872,7 @@ def _stop_samba(plan, call, out):
         return
     out('Switching off Samba (' + unit + '), which NekoServer switched on')
     code, said = call(['systemctl', 'disable', '--now', unit], 120)
-    state = (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
+    state = _unit_state(unit, call)
     if code != 0 or state not in STOPPED:
         why = (said or EXIT_STATUS + str(code)) if code != 0 else 'systemd says it is ' + state
         raise Stopped(
@@ -1923,9 +1923,6 @@ def _no_cut_off_job(plan, call):
     how to go on. The monthly update's record has its own message (_admitted)."""
     import neko_common
 
-    def state(unit):
-        return (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
-
     for job, (path, unit) in neko_common.RECOVERY.items():
         record = str(path)
         if job != 'maintenance' and plan.at(record).exists():
@@ -1933,9 +1930,9 @@ def _no_cut_off_job(plan, call):
             # is never started, so it stays "inactive" and never fails. A
             # Docker still starting ("activating", just after a boot) is not: the job is about
             # to finish by itself, and its record must not be set aside then.
-            docker = state(DOCKER_SERVICE)
+            docker = _unit_state(DOCKER_SERVICE, call)
             down = docker in STOPPED
-            failed = not down and state(unit) == 'failed'
+            failed = not down and _unit_state(unit, call) == 'failed'
             raise Stopped(
                 'A NekoServer job is not finished: its record ' + record + ' is still there, and '
                 'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
@@ -2000,11 +1997,16 @@ def _nothing_running(units, call):
     """With the jobs' lock held: none of NekoServer's services runs (none started again
     since they were stopped)."""
     for unit in units:
-        state = (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
+        state = _unit_state(unit, call)
         if state in STILL_RUNNING:
             raise Stopped(
                 unit + ' started again while the others were stopped (it is ' + state + ').' + NOTHING_DELETED
             )
+
+
+def _unit_state(unit, call):
+    """What systemctl is-active says of `unit` ("unknown" when it says nothing)."""
+    return (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
 
 
 # The kinds of NekoServer's systemd units the uninstaller stops and removes, and those that
