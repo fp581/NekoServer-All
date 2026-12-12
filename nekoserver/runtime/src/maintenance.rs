@@ -5698,9 +5698,14 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // every service already), unless that release's last try was refused.
     // An app left broken keeps its journal, and the service's stop step tries its way
     // back now: an upgrade started beside it would be refused, and the security updates
-    // wait for it (system_update::start), so both wait a week.
+    // wait for it (system_update::start), so both wait a week. An upgrade record still
+    // open (its way back failed) waits for the person the same way: a newer release
+    // started beside it would be refused, so the night never says it upgrades tonight.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release = (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists())
+    let release = (only.is_none()
+        && night(&cfg)
+        && !Path::new(*JOURNAL).exists()
+        && no_upgrade().is_ok())
         .then(|| crate::updates::release_due(&cfg, &data, common::now()))
         .flatten()
         .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
@@ -7180,6 +7185,8 @@ pub(crate) mod tests {
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
         // But not beside the way back of an app left broken (the stop step's resume).
         assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
+        // Nor beside an upgrade record still open, which would refuse it at once.
+        assert!(release[..release.find(';').unwrap()].contains("&& no_upgrade().is_ok()"));
         // Nor the system's own updates, whichever job starts them.
         let start = include_str!("system_update.rs");
         let start = &start[start.find("pub fn start(").unwrap()..];
