@@ -10,4 +10,4 @@ Environment=TZ=Asia/Jerusalem
 Environment=DEBIAN_FRONTEND=noninteractive
 Environment=ZYPP_LOCK_TIMEOUT=600
 TimeoutStartSec=7h
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.8/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.9/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json

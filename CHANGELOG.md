@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.9
+
+Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.
+
 ### Bug hunt fixes, round 9
 
 #### Add apps and the dashboard

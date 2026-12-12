@@ -6,4 +6,4 @@ After=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=infinity
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.8/storage_jobs.py run --config /srv/nekoserver/installer/releases/v2.0.0-rc.8/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json" --request /run/nekoserver-control/storage/request.json
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.9/storage_jobs.py run --config /srv/nekoserver/installer/releases/v2.0.0-rc.9/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json" --request /run/nekoserver-control/storage/request.json
