@@ -381,6 +381,20 @@ class WizardFlowTests(unittest.TestCase):
         self.setup_until_ready('')
         self.assertEqual(self.settings_uuid(), 'changed on the dashboard')
 
+    def test_a_terminal_that_hangs_up_at_the_first_page_leaves_no_copy(self):
+        # A dropped SSH connection: writing to the dead terminal raises OSError.
+        self.saved(self.root.parent / 'nekoserver-v0.30.0/my-config.json', 'kept')
+        it = iter([''])
+
+        def prompt(question=''):
+            if next(it, None) is None:
+                raise OSError(5, 'Input/output error')
+            return ''
+
+        with self.assertRaises(OSError):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=prompt, output=lambda line: None, root=self.root)
+        self.assertFalse((self.root / 'my-config.json').exists())
+
     def test_the_copy_on_the_ssd_is_offered_when_no_folder_has_one(self):
         self.saved(self.root / 'ssd/installer/releases/v0.30.0/config.json', 'ssd')
         self.saved(self.root / 'ssd/installer/releases/v0.29.0/config.json', 'older')

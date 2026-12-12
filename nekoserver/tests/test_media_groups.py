@@ -369,7 +369,8 @@ class StepTests(unittest.TestCase):
             media._run(wrong)
 
     def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
-        ctx = SimpleNamespace(config={}, plan=['accounts', 'media'])
+        # "Try this step again" on "Connecting the apps" runs that step alone.
+        ctx = SimpleNamespace(config={}, plan=['onboarding'])
         apps = ['jellyfin', 'qbittorrent', 'seerr', 'navidrome', 'navidrome_listener']
         store = {app: {'state': 'verified', 'allow_create': False} for app in apps}
 
@@ -387,9 +388,12 @@ class StepTests(unittest.TestCase):
             store['seerr'] = {'state': 'planned', 'allow_create': True}
             self.assertTrue(onboarding.logins_not_verified(ctx))
             store['seerr'] = store['jellyfin']
-            # The music listener waits for the Navidrome administrator's login.
+            # The music listener still to be made is the Music step's, not this one's.
             store['navidrome_listener'] = {'state': 'planned', 'allow_create': True}
-            self.assertTrue(onboarding.logins_not_verified(ctx))
+            self.assertFalse(onboarding.logins_not_verified(ctx))
+            import onboard
+
+            self.assertEqual(onboard.readiness_exit([{'check': 'navidrome:catalogue', 'status': 'needs_setup'}]), 0)
             store['navidrome_listener'] = store['jellyfin']
             store['qbittorrent'] = {'state': 'needs_setup', 'allow_create': False}
             self.assertTrue(onboarding.logins_not_verified(ctx))

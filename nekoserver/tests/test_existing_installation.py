@@ -8,6 +8,7 @@ here: the words, the choosing, and what setup does with the choice."""
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -98,6 +99,14 @@ class ChoosingTests(unittest.TestCase):
         self.assertIn('  3) Restore from a backup', said)
         self.assertEqual(self.choose('2')[0], 'change')
         self.assertEqual(self.choose('3')[0], 'restore')
+
+    def test_a_menu_left_unanswered_stops_setup_after_the_hour(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the menu waits.
+        started, said = time.monotonic(), []
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            self.assertIsNone(wizard.chosen_here({**self.HERE, 'show': True}, lambda _: time.sleep(5), said.append))
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertIn('Nothing was changed. Run  sudo bash install.sh  when you are ready.', said)
 
     def test_no_or_ctrl_d_stops_and_a_wrong_number_is_asked_again(self):
         self.assertIsNone(self.choose('no')[0])

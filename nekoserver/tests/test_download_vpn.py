@@ -575,6 +575,37 @@ class SetupSaysTests(unittest.TestCase):
             self.assertEqual(onboarding.run(ctx)['status'], 'needs_setup')
             through.assert_called_once_with(ctx)
 
+    def test_setup_restarts_the_vpn_for_a_file_the_dashboard_could_not_set_up(self):
+        from modules import media
+
+        config = {'data_mount': '/ssd', 'media': {'services': ['qbittorrent']}}
+        ctx = mock.Mock(config=config, apply=True)
+        dest = Path('/ssd/compose/qbittorrent/compose.yaml')
+        quiet = ['checked_host', 'files_root', 'refuse_linked_folders', 'library_folders', 'app_folders']
+        with contextlib.ExitStack() as stack:
+            for name in [*quiet, 'media_network', 'stop_unselected', 'compose_image_override']:
+                stack.enter_context(mock.patch.object(media, name, return_value=mock.MagicMock()))
+            stack.enter_context(
+                mock.patch.object(media, 'prepared_manifests', return_value=({'qbittorrent': (dest, '')}, {}))
+            )
+            stack.enter_context(mock.patch.object(media, 'checked_ids', return_value=(1000, 1000, 'UTC', '')))
+            stack.enter_context(mock.patch.object(media, 'chosen_services', return_value=['qbittorrent']))
+            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value=[]))
+            stack.enter_context(mock.patch.object(media.os, 'geteuid', return_value=0))
+            stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
+            stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
+            stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            waits = stack.enter_context(mock.patch.object(download_vpn, 'change_waits', return_value=True))
+            run = stack.enter_context(mock.patch.object(media, 'run_cmd'))
+            media._run(ctx)
+            self.assertEqual(run.call_args.args[0][-1], 'restart')
+            # Set up as the dashboard asked: the VPN that runs reads the file kept, no restart.
+            waits.return_value = False
+            run.reset_mock()
+            media._run(ctx)
+            run.assert_not_called()
+
 
 class ReportTests(unittest.TestCase):
     def test_what_was_set_up_is_written_for_the_dashboard(self):
@@ -783,6 +814,7 @@ class ApplyTests(unittest.TestCase):
             self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
             self.assertIn('Switch it again', written['message'])
             self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            self.assertTrue(download_vpn.change_waits(self.folder))  # setup sets it up next
             # Setup holding the lock is named, not a backup the Backups page does not show.
             setup.side_effect = lambda locks: locks[0][1]
             download_vpn.apply(self.config, said.append)

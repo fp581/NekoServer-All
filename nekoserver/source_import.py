@@ -573,7 +573,9 @@ def planned_copies(
         dest = safe_path(target / current.relative_to(folder))
         relative = current.relative_to(folder)
         name = shown_name(relative)
-        copied_before = name in known and (target / relative.parts[0]).exists()
+        # A file lying loose in the source has the library folder itself as its folder.
+        home = target / relative.parts[0] if len(relative.parts) > 1 else target
+        copied_before = name in known and home.exists()
         known.add(name)
         # lstat: the file itself (strict_files found it a regular file, never a symlink).
         stat = current.lstat()

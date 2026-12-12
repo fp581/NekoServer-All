@@ -372,15 +372,30 @@ def report(config, on, message='', asked_at=None):
     )
 
 
+NOTHING_CHANGED = 'Nothing was changed'  # how the card's message starts when a change was not set up
+
+
+def card_report(data):
+    """The report the card reads ({} when there is none)."""
+    try:
+        value = json.loads(safe_path(Path(data) / FACTS['report']).read_text(encoding='utf-8'))
+    except (OSError, ValueError, RuntimeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def change_waits(data):
+    """The dashboard's last change was not set up (apply_once): a VPN file kept with it
+    is not read by the VPN that runs."""
+    return str(card_report(data).get('message')).startswith(NOTHING_CHANGED)
+
+
 def say_on_card(config, message):
     """What setup found about Prowlarr's proxy put on the dashboard's card, in the report
     the media step wrote (nothing when there is none)."""
-    path = safe_path(Path(config['data_mount']) / FACTS['report'])
-    try:
-        value = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError, RuntimeError):
-        return
-    if isinstance(value, dict) and value.get('message') != message:
+    value = card_report(config['data_mount'])
+    if value and value.get('message') != message:
+        path = safe_path(Path(config['data_mount']) / FACTS['report'])
         atomic_json(path, {**value, 'message': message, 'prowlarr_pending': PROWLARR_LATER in message})
 
 
@@ -476,11 +491,11 @@ def apply_once(config, log):
         # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
         holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
         said = (
-            f'Nothing was changed yet: {holder or "a backup or monthly update"} was still running after '
+            f'{NOTHING_CHANGED} yet: {holder or "a backup or monthly update"} was still running after '
             f'{LOCK_WAIT_SECONDS // 60} minutes{"" if holder else " (the Backups page shows it)"}. '
             'Switch it again once that has finished.'
             if str(exc) == BUSY
-            else f'Nothing was changed: {exc}'
+            else f'{NOTHING_CHANGED}: {exc}'
         )
         report(config, deployed(data), said, asked_at)
         log(f'Downloads through a VPN: {said}')

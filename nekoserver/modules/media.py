@@ -487,6 +487,10 @@ def _run(context):
         # As its Compose file now stands: not set up again, it runs as before; stopped and
         # then not started again, it runs as the new file says once it starts.
         on = download_vpn.deployed(data)
+        if on and not failed and download_vpn.change_waits(data):
+            # The dashboard's new VPN file (or login) waited too long for the lock, and the
+            # running VPN still reads the one before.
+            restarted(context, 'qbittorrent', manifests['qbittorrent'][0])
         # Failed, the connecting step that sets Prowlarr's proxy does not run: it is set here.
         said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
         download_vpn.report(context.config, on, said)
@@ -514,11 +518,17 @@ def redeploy(context, name, vpn, run=None):
     if problem is not None:
         raise RuntimeError(problem)
     if vpn is not None and unchanged:
-        (run or run_cmd)(
-            ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'restart'],
-            timeout=300,
-        )
-        context.log(f'{name}: restarted with the VPN file kept now')
+        restarted(context, name, dest, run)
+
+
+def restarted(context, name, dest, run=None):
+    """The app's Compose project started again: a VPN file (or login) replaced in the same
+    place is read only by a new start."""
+    (run or run_cmd)(
+        ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'restart'],
+        timeout=300,
+    )
+    context.log(f'{name}: restarted with the VPN file kept now')
 
 
 def vpn_changed(previous, content):
