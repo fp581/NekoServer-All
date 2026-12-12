@@ -161,15 +161,8 @@ def run(ctx):
         prowlarr_through_vpn(ctx)  # the media step may have switched the VPN all the same
         return {'status': 'needs_setup', 'reason': not_connected(waiting)}
     release = safe_path(Path(ctx.config['data_mount']) / 'installer' / 'releases' / ('v' + VERSION))
-    script = release / 'onboard.py'
-    if not script.is_file():
-        raise RuntimeError('Persistent onboarding script missing')
     config = release / 'config.json'
-    wait = int(settings.get('wait_seconds', 180))
-    if not 0 <= wait <= 600:
-        raise RuntimeError('Onboarding wait must be 0..600 seconds')
-    cmd = [sys.executable, str(script), '--config', str(config), '--wait', str(wait)]
-    cmd += [f'--leave-out={app}' for app in waiting]
+    cmd = onboard_command(release, config, settings, waiting)
     sources_left = None
     if sys.stdin.isatty():
         result = connected_with_you(ctx, settings, cmd)
@@ -209,6 +202,20 @@ def run(ctx):
         return {'status': 'needs_setup', 'reason': not_connected(waiting)}
     ctx.log('Onboarding configuration checks complete')
     witness_playback(ctx)
+
+
+def onboard_command(release, config, settings, waiting):
+    """The command that runs this release's onboard.py: with the wait the settings give,
+    and leaving out the apps whose logins are not verified yet (`waiting`)."""
+    script = release / 'onboard.py'
+    if not script.is_file():
+        raise RuntimeError('Persistent onboarding script missing')
+    wait = int(settings.get('wait_seconds', 180))
+    if not 0 <= wait <= 600:
+        raise RuntimeError('Onboarding wait must be 0..600 seconds')
+    cmd = [sys.executable, str(script), '--config', str(config), '--wait', str(wait)]
+    cmd += [f'--leave-out={app}' for app in waiting]
+    return cmd
 
 
 def prowlarr_through_vpn(ctx):
