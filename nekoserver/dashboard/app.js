@@ -739,25 +739,26 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set([
-  'applications',
-  'database',
-  'external',
-  'maintenance',
-  'updates',
-  'upgrade',
-  'system_updates'
+/* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
+ * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
+ * run, the weekly update night (each app is stopped while its new version goes in), a
+ * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
+ * package restarts every app). */
+const APP_STOPPING_JOBS = new Map([
+  ['applications', ''],
+  ['database', 'immich'],
+  ['external', 'nextcloud'],
+  ['maintenance', ''],
+  ['updates', ''],
+  ['upgrade', ''],
+  ['system_updates', '']
 ]);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the weekly Immich
-   * database copy (it pauses Immich), the weekly USB copy (it pauses Nextcloud), the
-   * monthly run, the weekly update night (each app is stopped while its new version
-   * goes in), a NekoServer upgrade (its setup restarts the apps) and the system updates
-   * (a new Docker package restarts every app). A drive move, an add (its setup restarts
-   * apps) and a Media folders change pause them too. While one runs, an app's alert says
-   * this may be expected. */
-  const busy =
-    s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
+  /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
+   * app too. While a job pauses an app, that app's alert says this may be expected. */
+  const paused = s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id));
+  const allPaused =
+    paused.includes('') ||
     object(s.storage_job).working === true ||
     s.add_apps?.job?.status === 'running' ||
     object(s.media_change).state === 'working';
@@ -766,7 +767,7 @@ function alertIssues(s, add) {
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
     const note =
-      id.startsWith('app:') && busy
+      id.startsWith('app:') && (allPaused || paused.includes(id.slice(4)))
         ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
         : '';
     add(

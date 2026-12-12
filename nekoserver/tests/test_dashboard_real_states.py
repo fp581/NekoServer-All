@@ -47,8 +47,6 @@ class RealStatesTests(unittest.TestCase):
             ('applications', True),
             ('maintenance', True),
             ('upgrade', True),
-            ('database', True),
-            ('external', True),
             ('music', False),
         ):
             with self.subTest(job=job):
@@ -56,6 +54,15 @@ class RealStatesTests(unittest.TestCase):
                 issues = page(('issueDetails', status(alerts=[alert], backups=backups)))[0]
                 detail = next(i['detail'] for i in issues if i['id'] == 'app:jellyfin')
                 self.assertEqual('this may be expected' in detail, said, detail)
+
+    def test_a_job_that_pauses_one_app_plays_down_only_that_apps_alert(self):
+        # The Immich database copy pauses only Immich, the weekly USB copy only Nextcloud.
+        for job, app in (('database', 'immich'), ('external', 'nextcloud')):
+            alerts = [{'id': f'app:{a}', 'level': 'warning', 'title': a, 'detail': 'x'} for a in (app, 'jellyfin')]
+            backups = [{'id': job, 'name': job, 'status': 'running'}]
+            issues = page(('issueDetails', status(alerts=alerts, backups=backups)))[0]
+            said = {i['id']: 'this may be expected' in i['detail'] for i in issues}
+            self.assertEqual((said[f'app:{app}'], said['app:jellyfin']), (True, False), job)
 
 
 if __name__ == '__main__':
