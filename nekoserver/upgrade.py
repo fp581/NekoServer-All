@@ -1030,7 +1030,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
     release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
     that changed nothing says so ("nothing_changed"), so the update night tries that
-    release again; one put back it does not. The
+    release again; one put back it does not, and a refusal of it afterwards keeps that. The
     reason is the last thing the upgrade said. The report is written only to the SSD
     when it is mounted, and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
@@ -1078,6 +1078,12 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
             row.update(status='fail', reason=last)
         else:
             row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
+        # Refused after this release was put back: its put-back report stays, with the
+        # reason it failed, so the update night still does not try it again by itself
+        # (the same rule as updates.rs put_back).
+        if row.get('nothing_changed') and isinstance(old, dict) and old.get('tag') == tag \
+                and old.get('status') in ('partial', 'fail') and not old.get('nothing_changed'):
+            row = old
         keep_report(path, row)
     return code
 

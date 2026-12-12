@@ -1273,16 +1273,21 @@ class UpgradeReportTests(unittest.TestCase):
     def test_each_ending_is_reported_as_the_dashboard_reads_it(self):
         passed = self.report(0, 'NekoServer is installed and checked')
         self.assertEqual((passed['status'], passed['last_success']), ('pass', passed['finished_at']))
+        refused = self.report(2, 'not newer; nothing was changed')
+        self.assertEqual(refused['status'], 'partial')
+        # Refused or not downloaded: nothing changed, so the update night tries it again.
+        self.assertTrue(refused['nothing_changed'])
         back = self.report(1, 'This server runs 0.45.7 again')
         self.assertEqual((back['status'], back['missing']), ('partial', ['This server runs 0.45.7 again']))
         # The last success is kept from the run before.
         self.assertEqual(back['last_success'], passed['last_success'])
         # Put back: the update night does not try that release again (updates.rs release_due).
         self.assertFalse(back['nothing_changed'])
-        refused = self.report(2, 'not newer; nothing was changed')
-        self.assertEqual(refused['status'], 'partial')
-        # Refused or not downloaded: nothing changed, so the update night tries it again.
-        self.assertTrue(refused['nothing_changed'])
+        # The Upgrade button refused afterwards (a backup at work, the SSD short of room):
+        # the put-back report and its reason stay, so the update night still leaves it.
+        self.assertEqual(self.report(2, 'a backup is at work; nothing was changed'), back)
+        # Refused for another release: that one is tried again.
+        self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
 
