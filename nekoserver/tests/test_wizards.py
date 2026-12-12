@@ -222,6 +222,27 @@ class WizardFlowTests(unittest.TestCase):
         self.assertTrue(stopped[0]['stopped'])
         self.assertIn('No answer for an hour', stopped[0]['lines'][0])
 
+    def test_refused_after_the_approval_the_window_says_why(self):
+        import setup_progress
+
+        sent = []
+        refused = RuntimeError('This computer cannot run NekoServer setup: restart needed (sudo reboot)')
+        with (
+            mock.patch.object(setup_progress, 'event', side_effect=lambda kind, **what: sent.append((kind, what))),
+            self.assertRaises(RuntimeError),
+        ):
+            wizard.run(
+                mock.Mock(side_effect=refused),
+                self.root / 'state',
+                prompt=answers('', 'yes'),
+                output=[].append,
+                root=self.root,
+            )
+        stopped = [what for kind, what in sent if kind == 'finished']
+        self.assertEqual(len(stopped), 1)
+        self.assertTrue(stopped[0]['stopped'])
+        self.assertIn('restart needed', stopped[0]['lines'][0])
+
     def test_saying_no_when_this_pc_could_not_be_looked_at_says_nothing_was_changed(self):
         out = []
         with (
