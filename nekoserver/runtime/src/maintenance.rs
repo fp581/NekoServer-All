@@ -5708,7 +5708,12 @@ pub fn update_apps(a: &Args) -> Result<()> {
         .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
     let system = only.is_none() && release.is_none() && security;
     if let Some(tag) = release.as_ref().filter(|_| security) {
-        println!("System updates: not started tonight, because NekoServer upgrades to {tag}");
+        crate::system_update::not_started(
+            crate::system_update::Kind::Security,
+            &cfgpath,
+            &data,
+            &format!("Not installed: NekoServer upgrades to {tag} tonight, so they wait for the next update night"),
+        );
     }
     drop((_usb, _lock));
     if system {
@@ -10634,6 +10639,16 @@ pub(crate) mod tests {
             .unwrap()
             .contains("your choice of this version is dropped"));
         let _ = fs::remove_dir_all(&data);
+    }
+    #[test]
+    fn a_night_that_upgrades_neko_server_records_the_security_updates_not_installed() {
+        let source = include_str!("maintenance.rs");
+        let night = &source[source
+            .find("let system = only.is_none() && release")
+            .unwrap()..];
+        let night = &night[..night.find("drop((_usb, _lock));").unwrap()];
+        assert!(night.contains("crate::system_update::not_started("));
+        assert!(night.contains("crate::system_update::Kind::Security"));
     }
     #[test]
     fn a_monthly_check_that_did_not_pass_says_the_system_updates_wait() {
