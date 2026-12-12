@@ -1055,10 +1055,10 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
     release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
     that changed nothing says so ("nothing_changed"), so the update night tries that
-    release again; one put back it does not, and every later report of that release says
-    so ("put_back_before"). The reason is the last thing the upgrade said. The report is
-    written only to the SSD when it is mounted, and a report that can't be written never
-    stops the upgrade."""
+    release again; one put back, or refused until setup runs in a terminal, it does not,
+    and every later report of that release says so ("put_back_before"). The reason is the
+    last thing the upgrade said. The report is written only to the SSD when it is mounted,
+    and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
     try:
         old = json.loads(path.read_text())
@@ -1121,7 +1121,12 @@ def ended_report(row, code, last, journal):
     elif code == 2 and journal.exists():
         row.update(status='fail', reason=last)
     else:
-        row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
+        # A refusal that only a run in a terminal can clear (Arch's new packages) is no
+        # refusal the update night tries again: it would be refused the same way each time.
+        import host
+
+        retried = code == 2 and host.ARCH_NEW_PACKAGES not in last
+        row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=retried)
     return row
 
 

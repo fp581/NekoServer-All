@@ -18,6 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import host  # noqa: E402
 import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
 from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
@@ -1305,6 +1306,10 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertGreater(again['finished_at'], back['finished_at'])
         self.assertTrue(again['put_back_before'])
         self.assertFalse(back['put_back_before'])
+        # Refused until setup runs in a terminal (Arch's new packages): never tried again
+        # by the update night, which would be refused the same way every time.
+        terminal = self.report(2, 'its setup stopped before any step ran (ERROR: ' + host.ARCH_NEW_PACKAGES + ')')
+        self.assertFalse(terminal['nothing_changed'])
         # Refused for another release: that one is tried again.
         self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)

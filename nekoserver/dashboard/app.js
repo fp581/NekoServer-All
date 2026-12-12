@@ -7692,7 +7692,7 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'The last try at this release failed and was put back, so it is not installed by itself. Press Upgrade NekoServer to try again.'
+          'The last try at this release did not go in, so it is not installed by itself; the last upgrade above says why. Press Upgrade NekoServer to try again.'
         )
       );
     } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
