@@ -1056,35 +1056,46 @@ pub fn restore(place: &Place) -> Result<()> {
     })();
     state["finished_at"] = json!(super::now());
     match outcome {
-        Ok(done) => {
-            state["state"] = json!("completed");
-            state["files"] = done["files"].clone();
-            state["bytes"] = done["bytes"].clone();
-            // The folders not restored, so the card and setup say it worked only in part.
-            state["left_out"] = done["left_out"].clone();
-            state["message"] = json!(format!(
-                "Restored into {}. {}{}",
-                done["target"].as_str().unwrap_or(""),
-                if done["rewrites"] == true {
-                    "Files the earlier restore had cut off were written again; files that were there before it are kept."
-                } else {
-                    "Nothing was overwritten."
-                },
-                done["not_here"].as_str().unwrap_or("")
-            ));
-            if request["original"] == true {
-                let _ = std::fs::remove_file(&unfinished);
-                if let Err(e) = back_up_restored(place, &done["restored"]) {
-                    println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
-                }
-            }
-        }
+        Ok(done) => completed(
+            place,
+            &mut state,
+            &done,
+            request["original"] == true,
+            &unfinished,
+        ),
         Err(e) => {
             state["state"] = json!("failed");
             state["message"] = json!(format!("The restore stopped: {e}. Files restored so far are kept; restoring again into a new folder starts over."));
         }
     }
     write(&result_path, &state)
+}
+
+/// The restore's `state` once it completed with `done`. Setup's restore into the folders'
+/// own places (`original`) has completed then: its mark goes, and the restored folders
+/// are chosen for the backups.
+fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unfinished: &Path) {
+    state["state"] = json!("completed");
+    state["files"] = done["files"].clone();
+    state["bytes"] = done["bytes"].clone();
+    // The folders not restored, so the card and setup say it worked only in part.
+    state["left_out"] = done["left_out"].clone();
+    state["message"] = json!(format!(
+        "Restored into {}. {}{}",
+        done["target"].as_str().unwrap_or(""),
+        if done["rewrites"] == true {
+            "Files the earlier restore had cut off were written again; files that were there before it are kept."
+        } else {
+            "Nothing was overwritten."
+        },
+        done["not_here"].as_str().unwrap_or("")
+    ));
+    if original {
+        let _ = std::fs::remove_file(unfinished);
+        if let Err(e) = back_up_restored(place, &done["restored"]) {
+            println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
+        }
+    }
 }
 
 /// A restore into a new folder refused when its files (all of `snapshot` when no `paths`
