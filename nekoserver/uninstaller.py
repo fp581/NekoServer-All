@@ -1898,23 +1898,33 @@ def _admitted(plan, call):
     _no_cut_off_job(plan, call)
 
 
-# Said with a cut-off job's record when Docker cannot start (a drive it needs is missing,
-# say): its resume service needs Docker, so "start it, or restart" could not work, and
-# NekoServer could not be removed at all.
+# Said with a job's record when its resume service cannot finish it: Docker cannot start (a
+# drive it needs is missing, say), and that service needs Docker; or the service ran and
+# failed (a way back that did not pass, an app that will not start). "Start it, or restart"
+# would then only fail again, and NekoServer could not be removed at all.
 DOCKER_DOWN = (
     ' That service needs Docker, and Docker cannot start now (docker.service: {state}; often a drive it keeps its '
-    'data on is missing), so it cannot finish yet. Connect the missing drive and restart the computer. If that '
-    'drive is gone for good, the cut-off job can never finish: set its record aside with  sudo mv {record} /root/  '
-    'and run  sudo bash uninstall.sh  again.'
+    'data on is missing), so it cannot finish yet. Connect the missing drive and restart the computer.'
+)
+JOB_FAILED = (
+    ' Its service already tried and failed (see  sudo journalctl -u {unit} ); starting it again only helps once '
+    'what it says is fixed.'
+)
+SET_ASIDE = (
+    ' If it can never finish, set its record aside with  sudo mv {record} /root/  and run  sudo bash uninstall.sh  '
+    'again (the apps may then be left stopped or half restored).'
 )
 
 
 def _no_cut_off_job(plan, call):
-    """A NekoServer job that was cut off keeps its recovery record until it is finished (by
+    """A NekoServer job that did not finish keeps its recovery record until it is finished (by
     its resume service, at the next start at the latest): uninstalling then would delete
     what can finish it, and leave the apps stopped or half restored. Stopped then, saying
     how to go on. The monthly update's record has its own message (_admitted)."""
     import neko_common
+
+    def state(unit):
+        return (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
 
     for job, (path, unit) in neko_common.RECOVERY.items():
         record = str(path)
@@ -1923,14 +1933,17 @@ def _no_cut_off_job(plan, call):
             # is never started, so it stays "inactive" and never fails. A
             # Docker still starting ("activating", just after a boot) is not: the job is about
             # to finish by itself, and its record must not be set aside then.
-            state = (call(['systemctl', 'is-active', DOCKER_SERVICE], 30)[1].split() or ['unknown'])[0]
-            down = state in STOPPED
+            docker = state(DOCKER_SERVICE)
+            down = docker in STOPPED
+            failed = not down and state(unit) == 'failed'
             raise Stopped(
-                'A NekoServer job was cut off and is not finished yet: its record ' + record + ' is still there, and '
+                'A NekoServer job is not finished: its record ' + record + ' is still there, and '
                 'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
                 + unit
                 + '  (or restart the computer) and let it finish.'
-                + (DOCKER_DOWN.format(record=record, state=state) if down else '')
+                + (DOCKER_DOWN.format(state=docker) if down else '')
+                + (JOB_FAILED.format(unit=unit) if failed else '')
+                + (SET_ASIDE.format(record=record) if down or failed else '')
                 + NOTHING_DELETED
             )
     import migrate

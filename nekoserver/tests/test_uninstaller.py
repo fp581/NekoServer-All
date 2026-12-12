@@ -2100,6 +2100,19 @@ class DockerDownTests(unittest.TestCase):
         self.assertIn(f'sudo mv {self.RECORD} /root/', shown)
         self.assertNotIn('docker.service failed', shown)  # it did not fail: it is not running
 
+    def test_a_job_whose_service_failed_gets_the_way_out_with_docker_running(self):
+        """A way back that did not pass, or an app that will not start, keeps its record and
+        fails its resume service at every start: starting it again cannot be the only advice."""
+        self.system.write(self.RECORD, '{}')
+        self.system.running.add('docker.service')
+        self.system.failing[('systemctl', 'is-active', 'nekoserver-app-resume.service')] = (3, 'failed')
+        code, asked, shown = self.main([])
+        self.assertEqual((code, asked), (1, []))
+        self.assertIn('Its service already tried and failed', shown)
+        self.assertIn(f'sudo mv {self.RECORD} /root/', shown)
+        self.assertNotIn('cut off', shown)
+        self.assertNotIn('Docker cannot start now', shown)
+
     def test_a_docker_still_starting_gets_the_usual_words_only(self):
         """Just after a boot, or while the resume unit starts it: the job is about to finish
         by itself, and setting its record aside then is what this check prevents."""
