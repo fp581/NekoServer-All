@@ -4,6 +4,7 @@ the profile the server is set up with, and nothing the add runs waits for a keyb
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -614,6 +615,7 @@ class AddRunTests(unittest.TestCase):
             def setup(project, settings, account, log_file, profile):
                 records = json.loads((state / 'state.json').read_text())
                 (state / 'state.json').write_text(json.dumps({**records, **steps}))
+                Path(log_file).write_text('[2026-12-04T10:00:00+00:00] Finished: 0 of 1 steps done\n')
                 return 0
 
             return setup
@@ -625,15 +627,28 @@ class AddRunTests(unittest.TestCase):
 
         failed = {'status': 'failed', 'reason': 'Docker did not start lidarr'}
         (state / 'state.json').write_text(json.dumps({'media': {'status': 'success'}}))
-        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': 'media_music'})
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
         self.assertEqual(
-            added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {'media': 'media_music'}
+            added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {'media': ['media_music']}
         )
+        # Another item's add that fails there too: both are its owners.
+        self.assertEqual(
+            added('movies_downloads', 'media', {'media': failed}), {'media': ['media_music', 'movies_downloads']}
+        )
+        # A setup run since the last add (at the server, say) leaves a failure of its own.
+        report = json.loads((self.data / 'reports/jobs/add.json').read_text())
+        os.utime(state / 'state.json', (report['finished_at'] + 60,) * 2)
+        # A refused add after that setup run keeps no owners either.
+        with mock.patch.object(add_apps, 'busy', return_value='A backup is running'):
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+        self.assertEqual(self.report()['failed_by'], {})
+        self.assertEqual(added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {})
         self.assertEqual(added('nextcloud', 'nextcloud', {'media': {'status': 'success'}}), {})
-        # A step that failed before the add (setup run at the server, say) is not its doing.
-        (state / 'state.json').write_text(json.dumps({'media': failed}))
-        (self.data / 'reports/jobs/add.json').write_text('{}')
-        self.assertEqual(added('media_music', 'media', {'media': failed}), {})
+        # The add ran the step again: a failure from before it (a Try again after a power
+        # cut, a setup run at the server) is still its own.
+        (state / 'state.json').write_text(json.dumps({'media': {'status': 'running'}}))
+        (self.data / 'reports/jobs/add.json').write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

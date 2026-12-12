@@ -369,6 +369,21 @@ def last_report(config):
     return report if isinstance(report, dict) else {}
 
 
+def failed_by(config, report):
+    """The items whose adds left each step failing, from the add's report: a card that
+    shares the step (Movies and Music's "Also find and download", the media step) is not
+    blamed for another item's failure (collect.rs add_state). It holds only while setup
+    has not run since that add ended: a setup run at the server, by a Drives job or on the
+    update night leaves a failure that is no one's (collect.rs add_apps reads it the same)."""
+    import upgrade
+
+    try:
+        setup_ran = (upgrade.ssd(config) / upgrade.STEPS).stat().st_mtime
+    except (OSError, RuntimeError):
+        setup_ran = 0
+    return report.get('failed_by', {}) if setup_ran <= (report.get('finished_at') or 0) else {}
+
+
 def busy(config):
     """Why an add can't start now, or None: setup, an upgrade, a drive move, a backup or
     the monthly check is at work, or the computer waits for a restart."""
@@ -550,7 +565,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             # refusal, with its Try again (collect.rs last_add).
             unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
             row['earlier'] = earlier if unwell else earlier.get('earlier')
-            row['failed_by'] = earlier.get('failed_by', {})
+            row['failed_by'] = failed_by(config, earlier)
             write_report(config, row)
         return row
     with held:
@@ -581,10 +596,7 @@ def added(item, choice, files, config, row, out, setup):
     # this item's add did not end well compares with the first add's "before", because a
     # problem that add left is not one that was there before it.
     earlier = last_report(config)
-    # Whose add left each step failing, kept while the step fails: a card that shares the
-    # step (Movies and Music's "Also find and download", the media step) is not blamed for
-    # another item's failure (collect.rs add_state).
-    row['failed_by'] = earlier.get('failed_by', {})
+    row['failed_by'] = failed_by(config, earlier)
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
     records = upgrade.step_records(config)
     if (
@@ -618,10 +630,11 @@ def added(item, choice, files, config, row, out, setup):
     row.update(status=status, said=stopped + said, links=links)
     unwell = ('failed', 'blocked', 'running')
     failing = {s for s, r in after.items() if r.get('status') in unwell}
-    owners = {s: who for s, who in row['failed_by'].items() if s in failing}
-    # A step this add left failing is its own; one that failed before it keeps its owner.
-    fresh = [s for s in row['steps'] if s in failing and records.get(s, {}).get('status') not in unwell]
-    row['failed_by'] = owners | dict.fromkeys(fresh, item)
+    owners = {s: who for s, who in row['failed_by'].items() if s in failing and isinstance(who, list)}
+    # Setup ran every step of the plan again, so a step of the item that it left failing is
+    # this add's too, also when it failed before (a cut-off add's Try again, say).
+    fresh = [s for s in row['steps'] if s in failing] if ran is True else []
+    row['failed_by'] = owners | {s: sorted({*owners.get(s, []), item}) for s in fresh}
 
 
 def instance_of(item, choice):

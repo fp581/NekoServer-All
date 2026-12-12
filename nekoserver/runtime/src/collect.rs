@@ -1533,6 +1533,16 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
         {
             Some("Switched off: no removable drive was chosen for the offline backup")
         }
+        "system_updates"
+            if !crate::system_update::wanted(cfg, crate::system_update::Kind::Security) =>
+        {
+            Some("Switched off: the weekly security updates are turned off in the settings")
+        }
+        "system_updates_monthly"
+            if !crate::system_update::wanted(cfg, crate::system_update::Kind::All) =>
+        {
+            Some("Switched off: the monthly system updates are turned off in the settings")
+        }
         _ => None,
     }
 }
@@ -4508,7 +4518,14 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         &data.join(text(&common::SHARED["add_apps"]["report"])),
         200_000,
     );
-    let failed_by = report["failed_by"].take();
+    // Whose add left each step failing holds while setup has not run since that add (a
+    // setup run at the server, a Drives job or the update night leaves its own failure).
+    let finished = report["finished_at"].as_f64().unwrap_or(0.0);
+    let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
+        report["failed_by"].take()
+    } else {
+        Value::Null
+    };
     let last = last_add(report, setup_ran, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
@@ -4545,8 +4562,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
 /// added: "addable", "terminal" (setup asks something at the server) or "card" (another
 /// card of the dashboard takes what it needs). `last`: how the last add ended, when that
-/// was not well (last_add); for its item, that is the state. `failed_by`: whose add left
-/// each step failing (add_apps.py keeps it from add to add while the step fails).
+/// was not well (last_add); for its item, that is the state. `failed_by`: the items whose
+/// adds left each step failing (add_apps.py keeps them from add to add while it fails).
 fn add_state(
     item: &Value,
     states: &Value,
@@ -4563,8 +4580,8 @@ fn add_state(
     // An add of another item left this item's step failing (Movies and Music's "Also find
     // and download" are all the media step): that failure is the other item's.
     let others_failure = failed_by[text(&item["step"])]
-        .as_str()
-        .is_some_and(|who| item["id"] != who);
+        .as_array()
+        .is_some_and(|who| !who.contains(&item["id"]));
     let record = &states[text(&item["step"])];
     let status = text(&record["status"]);
     let reason = record["reason"].as_str().map(|r| chars(r, 400));
@@ -5009,17 +5026,22 @@ mod add_apps_tests {
         // after a later add of something else ended well.
         let other = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
             "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"],
-            "failed_by": {"media": "music_downloads"}});
+            "failed_by": {"media": ["music_downloads"]}});
         fs::write(data.join("reports/jobs/add.json"), other.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "installed");
-        let later = json!({"format": "neko-add-v1", "item": "nextcloud", "status": "pass",
-            "finished_at": setup_ran + 9.0, "failed_by": {"media": "music_downloads"}});
+        let mut later = json!({"format": "neko-add-v1", "item": "nextcloud", "status": "pass",
+            "finished_at": setup_ran + 9.0, "failed_by": {"media": ["music_downloads"]}});
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "installed");
-        // A step this item's own add left failing stays its own, whatever fails there later.
+        // Setup ran since that add (at the server, say): the failure is no one's own now.
+        later["finished_at"] = json!(setup_ran - 60.0);
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        // A step this item's own add left failing stays its own, also when another item's
+        // add failed there after it.
         let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
             "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"],
-            "failed_by": {"media": "media_music"}});
+            "failed_by": {"media": ["media_music", "music_downloads"]}});
         fs::write(data.join("reports/jobs/add.json"), own.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
@@ -6054,6 +6076,13 @@ mod os_tests {
         let usb_after_all = json!({"photos":{"deploy_immich":true,"external_backup_wanted":false,
             "external_backup_uuid":"cccc-3333"},"nextcloud":{"enabled":true}});
         assert_eq!(retired(&usb_after_all, "external"), None);
+        // Each kind of system update is switched off on its own.
+        let weekly_off = json!({"maintenance":{"security_updates":false}});
+        assert!(retired(&weekly_off, "system_updates").is_some());
+        assert_eq!(retired(&weekly_off, "system_updates_monthly"), None);
+        let monthly_off = json!({"maintenance":{"system_updates_monthly":false}});
+        assert!(retired(&monthly_off, "system_updates_monthly").is_some());
+        assert_eq!(retired(&monthly_off, "system_updates"), None);
         let neither = json!({"photos":{"deploy_immich":false},"music":{"backup_enabled":false}});
         assert!(retired(&neither, "external").is_some());
         assert!(retired(&neither, "music").is_some());

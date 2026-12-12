@@ -172,6 +172,37 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         .find(|(p, _)| p.exists())
         .map(|(_, (job, how))| format!("{job} is at work or waiting to be finished; {how}"))
 }
+/// The unfinished job that refuses Restart, Update now, Add or Run now. An app backup that
+/// could not start every app it stopped again keeps its record until the next boot or
+/// night, so when neither the backup nor its resume is at work, its resume starts now.
+pub fn blocking_job() -> Option<String> {
+    blocking_job_with(&journals(), crate::assist::unit_active, |unit| {
+        common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0
+    })
+}
+fn blocking_job_with(
+    journals: &[&Path; 7],
+    active: impl Fn(&str) -> bool,
+    start: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let job = unfinished_job(journals)?;
+    let resume = "nekoserver-app-resume.service";
+    if journals[0].exists()
+        || !journals[1].exists()
+        || active("nekoserver-app-backup.service")
+        || active(resume)
+    {
+        return Some(job);
+    }
+    let how = if start(resume) {
+        "NekoServer is starting them again now"
+    } else {
+        "restart the computer to start them"
+    };
+    Some(format!(
+        "The nightly app backup could not start every app it stopped again; {how}"
+    ))
+}
 pub fn journals() -> [&'static Path; 7] {
     // Unit tests never read this PC's own journals: on a PC running NekoServer, a real
     // unfinished job would answer before the check a test is about.
@@ -216,7 +247,7 @@ impl Restart<'_> {
         };
         let name = app_name(app);
         let key = format!("app:{app}");
-        if let Some(job) = unfinished_job(&journals()) {
+        if let Some(job) = blocking_job() {
             return refuse("E47", &format!("{job}. Try again after that."));
         }
         let lock = match shared_lock(self.config) {
@@ -838,6 +869,39 @@ mod tests {
         );
         assert!(include_str!("../../recovery_tools.py")
             .contains("SNAPSHOT_RESUME = neko_common.RECOVERY['immich_snapshot'][0]"));
+    }
+
+    #[test]
+    fn an_app_backup_that_left_apps_stopped_is_resumed_by_a_button() {
+        let journal = std::env::temp_dir().join(format!("neko-app-left-{}", std::process::id()));
+        fs::write(&journal, "{}").unwrap();
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        let mut journals = [none; 7];
+        journals[1] = &journal;
+        let started = std::cell::Cell::new(None);
+        let start = |unit: &str| {
+            started.set(Some(unit.to_string()));
+            true
+        };
+        // While the backup or its resume is at work, it finishes on its own.
+        let said = blocking_job_with(&journals, |u| u == "nekoserver-app-backup.service", start);
+        assert!(said.unwrap().contains("on its own"));
+        assert_eq!(started.take(), None);
+        // Left over with nothing at work: its resume is started now.
+        let said = blocking_job_with(&journals, |_| false, start).unwrap();
+        assert!(said.contains("starting them again now"), "{said}");
+        assert_eq!(
+            started.take().as_deref(),
+            Some("nekoserver-app-resume.service")
+        );
+        // An app update waiting to be undone comes first and is left to its own retry.
+        journals[0] = &journal;
+        assert!(blocking_job_with(&journals, |_| false, start)
+            .unwrap()
+            .starts_with("An app update"));
+        assert_eq!(started.take(), None);
+        assert_eq!(blocking_job_with(&[none; 7], |_| false, start), None);
+        fs::remove_file(&journal).unwrap();
     }
 
     #[test]
