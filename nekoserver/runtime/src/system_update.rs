@@ -12,10 +12,10 @@
 //! On a system that updates as a whole only (Arch, openSUSE Tumbleweed and Slowroll)
 //! security updates alone do not exist, and the monthly update runs only after a snapshot
 //! of the system disk that can be started from the boot menu (snapper with grub-btrfs and
-//! its grub-btrfsd service, limine-snapper-sync, or openSUSE's own): without one, the
-//! updates are left for a person. A restart follows only when an update needs one (a new
-//! kernel), within the night. Afterwards every app that ran before must run again; one
-//! that does not is said.
+//! its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own):
+//! without one, the updates are left for a person. A restart follows only when an update
+//! needs one (a new kernel), within the night. Afterwards every app that ran before must
+//! run again; one that does not is said.
 use crate::{
     backup,
     common::{self, Error, Result},
@@ -134,7 +134,7 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         );
     }
     if rolling && !snapshot {
-        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync, or openSUSE's own). The Updates page lists them; install them yourself when you are there".into());
+        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own). The Updates page lists them; install them yourself when you are there".into());
     }
     let run = match (family, kind) {
         ("debian", Kind::Security) if security.is_empty() => {
@@ -224,20 +224,22 @@ fn startable_snapshots() -> bool {
         60,
     )
     .0 == 0;
-    // grub-btrfs puts a new snapshot in GRUB's menu only through its own service (not on
-    // by default on Arch): pacman never rebuilds that menu.
-    let grub_btrfs = Path::new("/etc/grub.d/41_snapshots-btrfs").exists()
-        && common::probe(
-            &["systemctl", "is-active", "--quiet", "grub-btrfsd.service"],
-            30,
-        )
-        .0 == 0;
+    // grub-btrfs and limine-snapper-sync put a new snapshot in the boot menu only through
+    // their own service (not on by default on Arch): pacman never rebuilds that menu.
+    let served = |tool: &str, unit: &str| {
+        Path::new(tool).exists()
+            && common::probe(&["systemctl", "is-active", "--quiet", unit], 30).0 == 0
+    };
+    let menu_service = served("/etc/grub.d/41_snapshots-btrfs", "grub-btrfsd.service")
+        || served(
+            "/usr/bin/limine-snapper-sync",
+            "limine-snapper-sync.service",
+        );
     let boot_menu = [
-        "/usr/bin/limine-snapper-sync",                   // Limine
-        "/usr/lib/snapper/plugins/grub",                  // openSUSE's own (grub2-snapper-plugin)
+        "/usr/lib/snapper/plugins/grub", // openSUSE's own (grub2-snapper-plugin)
         "/usr/lib/snapper/plugins/10-sdbootutil.snapper", // openSUSE's systemd-boot, GRUB2-BLS
     ];
-    snapper && (grub_btrfs || boot_menu.iter().any(|p| Path::new(p).exists()))
+    snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
 /// The snapshot taken before the update, by its number.
@@ -1058,9 +1060,13 @@ mod tests {
         let check = &source[source.find("fn startable_snapshots(").unwrap()..];
         assert!(check[..check.find("\n}\n").unwrap()]
             .contains("\"/usr/lib/snapper/plugins/10-sdbootutil.snapper\","));
-        // grub-btrfs only with its service on, which puts the new snapshot in the menu.
-        assert!(check.contains("\"grub-btrfsd.service\"]"));
-        assert!(check.contains("snapper && (grub_btrfs || boot_menu"));
+        // grub-btrfs and Limine's sync only with their service on, which puts the new
+        // snapshot in the menu.
+        assert!(
+            check.contains(r#"served("/etc/grub.d/41_snapshots-btrfs", "grub-btrfsd.service")"#)
+        );
+        assert!(check.contains("\"limine-snapper-sync.service\","));
+        assert!(check.contains("snapper && (menu_service || boot_menu"));
         match plan("arch", true, Kind::All, &[], false) {
             Plan::Skip(why) => assert!(why.contains("no snapshot of the system disk"), "{why}"),
             other => panic!("{other:?}"),
