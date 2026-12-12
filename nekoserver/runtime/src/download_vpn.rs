@@ -398,12 +398,13 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     let changing =
         choice["chosen_at"].as_f64().unwrap_or(0.0) > report["applied_at"].as_f64().unwrap_or(0.0);
     // Set up, and still not as it is switched, or Prowlarr's proxy not changed with it, or
-    // a change that waited (a new file of the same kind: download_vpn.py NOTHING_CHANGED):
-    // the change did not take effect (the report's message says why). A VPN switched on
-    // with no file kept is said apart.
-    let waited = report["message"]
-        .as_str()
-        .is_some_and(|m| m.starts_with("Nothing was changed"));
+    // a new file of the same kind that waited while the VPN is on (download_vpn.py
+    // change_waits): the change did not take effect (the report's message says why).
+    // A VPN switched on with no file kept is said apart.
+    let waited = on
+        && report["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("Nothing was changed"));
     let not_applied = !changing
         && ((wanted != on && (on || kept(data).is_some()))
             || report["prowlarr_pending"] == true
@@ -670,7 +671,8 @@ mod tests {
         assert_eq!(card["not_applied"], false);
         // Set up after the switch, and still off: not applied. With no file kept that is
         // the card's "No file" instead.
-        let report = json!({"on": false, "wanted": true, "applied_at": 150.0, "message": "busy"});
+        let report = json!({"on": false, "wanted": true, "applied_at": 150.0,
+            "message": "Nothing was changed yet: a backup was still running"});
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
         fs::write(folder(&tmp).join(Kind::WireGuard.file()), "[Interface]\n").unwrap();
