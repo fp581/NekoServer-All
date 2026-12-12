@@ -58,7 +58,7 @@ class OfflineDriveTests(unittest.TestCase):
         "did not finish" and "Retry this step now?": the page before has already said no drive
         connected now can be one."""
         said = []
-        context = types.SimpleNamespace(config={'photos': {}}, log=said.append)
+        context = types.SimpleNamespace(config={'photos': {}, 'nextcloud': {'enabled': False}}, log=said.append)
         with (
             mock.patch.object(photo_backup.sys.stdin, 'isatty', return_value=True),
             mock.patch('modules.storage.inventory_now', return_value={'blockdevices': []}),
@@ -70,8 +70,10 @@ class OfflineDriveTests(unittest.TestCase):
         ):
             uuid, waiting = photo_backup.the_drive(context, context.config['photos'])
         self.assertIsNone(uuid)
-        self.assertEqual(waiting, photo_backup.NO_DRIVE_YET)  # needs_setup: no "Retry this step now?"
-        self.assertEqual(waiting['status'], 'needs_setup')
+        self.assertEqual(waiting['status'], 'needs_setup')  # no "Retry this step now?"
+        self.assertIs(waiting['later'], True)
+        # Without Immich or Nextcloud, the reason names only what the copy takes here.
+        self.assertIn('weekly copy of the password list and the app settings waits', waiting['reason'])
         self.assertEqual(
             said, ['Offline backup drive: No eligible backup drive: connect it first. The weekly copy waits for it.']
         )

@@ -25,10 +25,10 @@ class ForLaterTests(unittest.TestCase):
     def test_the_two_results_that_can_wait_say_so(self):
         self.assertIs(photo_backup.NO_DRIVE_YET['later'], True)
         # The copy always takes these two, so a server without photos or Nextcloud needs the drive too.
+        # (The waiting reason names them from what_is_copied: test_offline_drive checks it.)
         import explanations
 
-        for words in (photo_backup.NO_DRIVE_YET['reason'], explanations.STEP_EXPLANATIONS['photo_backup']):
-            self.assertIn('the app settings and the password list', words)
+        self.assertIn('the app settings and the password list', explanations.STEP_EXPLANATIONS['photo_backup'])
         source = (Path(wizard.__file__).parent / 'modules' / 'gateway_tailnet.py').read_text()
         self.assertIn("'later': True,", source)
         self.assertNotIn('Private routes configured', source)  # said in plain words
