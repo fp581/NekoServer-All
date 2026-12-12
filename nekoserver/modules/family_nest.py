@@ -385,18 +385,28 @@ def run(ctx):
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
     if client and guided_setup.interactive(ctx):
-        # A restore setup started that did not finish, or a nest that did not answer, sets
-        # restore_offered to false: the paired server is asked again, so the folders can go
-        # back into their own places, as is a new Linux whose backed-up folders are missing.
-        if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
-            wait_for_running_restore(ctx)
-        else:
-            offer_restore(ctx, binary)
+        restore_question(ctx, binary)
     # Only once the restore question is answered: the timer's first backup would otherwise
     # list a snapshot of only the surviving folders as the newest restore point. Setup
     # stopped before here (or cut off by a power cut) leaves it to the next setup run.
     subprocess.run(['systemctl', 'enable', '--now', TICK_TIMER], check=True, capture_output=True, timeout=30)
-    ctx.log(
+    ctx.log(ready_message(host, address))
+
+
+def restore_question(ctx, binary):
+    """The paired server waits for its restore at work; any other is offered the restore."""
+    # A restore setup started that did not finish, or a nest that did not answer, sets
+    # restore_offered to false: the paired server is asked again, so the folders can go
+    # back into their own places, as is a new Linux whose backed-up folders are missing.
+    if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
+        wait_for_running_restore(ctx)
+    else:
+        offer_restore(ctx, binary)
+
+
+def ready_message(host, address):
+    """The step's last line: the nest is ready, with its address when it keeps backups."""
+    return (
         f'{TITLE}: ready. '
         + ('Family members can get a slot here (Tailscale address ' + address + '). ' if host and address else '')
         + 'Set it up on the dashboard\'s Family Nest page (it asks for your PIN).'
