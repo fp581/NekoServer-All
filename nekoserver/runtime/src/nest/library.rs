@@ -277,28 +277,38 @@ impl Apps {
         )
     }
 
-    /// The libraries the owner may choose from: {"jellyfin": [{id, name}], "navidrome": [...]}.
-    fn choices(&self) -> Result<Value> {
+    /// The libraries the owner may choose from: {"jellyfin": [{id, name}], "navidrome": [...]},
+    /// and under "unanswered" why an app could not list its own, so a slow Navidrome does
+    /// not hold up a change to a member who only uses Jellyfin.
+    fn choices(&self) -> Value {
         let mut found = json!({});
         if self.has("jellyfin") {
-            let folders = self.jellyfin("GET", "/Library/MediaFolders", None)?;
-            found["jellyfin"] = folders["Items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|f| json!({"id": f["Id"], "name": f["Name"]}))
-                .collect();
+            match self.jellyfin("GET", "/Library/MediaFolders", None) {
+                Ok(folders) => {
+                    found["jellyfin"] = folders["Items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|f| json!({"id": f["Id"], "name": f["Name"]}))
+                        .collect()
+                }
+                Err(e) => found["unanswered"]["jellyfin"] = json!(e.to_string()),
+            }
         }
         if self.has("navidrome") {
-            let libraries = self.navidrome("GET", "/api/library", None)?;
-            found["navidrome"] = libraries
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|l| json!({"id": id_text(&l["id"]), "name": l["name"]}))
-                .collect();
+            match self.navidrome("GET", "/api/library", None) {
+                Ok(libraries) => {
+                    found["navidrome"] = libraries
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|l| json!({"id": id_text(&l["id"]), "name": l["name"]}))
+                        .collect()
+                }
+                Err(e) => found["unanswered"]["navidrome"] = json!(e.to_string()),
+            }
         }
-        Ok(found)
+        found
     }
 
     /// Put `tag` on Jellyfin's item `id`, or take it off, and read it back: only a change
@@ -513,8 +523,11 @@ impl Chosen {
                 .into_iter()
                 .flatten()
                 .find(|l| l["id"].as_str() == Some(id))
-                .ok_or_else(|| {
-                    Error::new("One of the libraries chosen is not there any more. Look again")
+                .ok_or_else(|| match choices["unanswered"][app].as_str() {
+                    Some(e) => Error::new(e),
+                    None => {
+                        Error::new("One of the libraries chosen is not there any more. Look again")
+                    }
                 })?;
             libraries.push((
                 app.to_string(),
@@ -685,10 +698,9 @@ pub fn state(place: &Place, library: &Value) -> Result<Value> {
                 }
             }
         }
-        choices = apps.choices().unwrap_or_else(|e| {
-            problems.push(e.to_string());
-            json!({})
-        });
+        choices = apps.choices();
+        let unanswered = choices["unanswered"].as_object().into_iter().flatten();
+        problems.extend(unanswered.filter_map(|(_, e)| e.as_str().map(str::to_string)));
     }
     Ok(json!({"ok": true, "library": {
         "machine": machine,
@@ -723,7 +735,7 @@ struct Made {
 /// password returned to be shown once.
 pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let apps = Apps::open(place, library, true)?;
-    let chosen = Chosen::from_request(request, &apps.choices()?, true)?;
+    let chosen = Chosen::from_request(request, &apps.choices(), true)?;
     let _one = one_at_a_time(place)?;
     let (mut all, mut members) = members_of(place);
     if members.len() >= MOST_MEMBERS {
@@ -1077,7 +1089,7 @@ fn clean_stale(apps: &Apps, member: &mut Value) -> Option<Error> {
 /// other way round, a member who had titles hidden would see them while the tags go.
 pub fn change(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let apps = Apps::open(place, library, true)?;
-    let chosen = Chosen::from_request(request, &apps.choices()?, false)?;
+    let chosen = Chosen::from_request(request, &apps.choices(), false)?;
     let _one = one_at_a_time(place)?;
     let (all, mut members) = members_of(place);
     let at = member_of(&members, request)?;
@@ -1515,6 +1527,16 @@ mod tests {
         let mut change = asked();
         change["name"] = json!("");
         assert!(Chosen::from_request(&change, &choices(), false).is_ok());
+    }
+
+    #[test]
+    fn an_app_that_did_not_answer_refuses_only_its_own_libraries() {
+        let down = json!({"jellyfin": choices()["jellyfin"], "unanswered": {"navidrome": "Navidrome did not answer"}});
+        let mut request = asked();
+        request["libraries"] = json!(["jellyfin:f1"]);
+        assert!(Chosen::from_request(&request, &down, true).is_ok());
+        let refused = Chosen::from_request(&asked(), &down, true).unwrap_err();
+        assert_eq!(refused.to_string(), "Navidrome did not answer");
     }
 
     #[test]
