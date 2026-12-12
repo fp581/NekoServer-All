@@ -972,6 +972,7 @@ def jellyfin(config, out):
         username=no_question,
         password=no_question,
         more=existing_page.libraries(config, True),
+        plugins=False,
     )
     shown = [r for r in rows if r['check'].startswith('jellyfin:existing') or r['status'] != 'pass']
     app_rows(shown, out, 'Jellyfin', 'jellyfin')
@@ -999,7 +1000,12 @@ def root_folders(config, settings, out, run=subprocess.run):
 
 def seerr(config, out):
     import seerr_providers
+    from modules import onboarding
 
+    if 'seerr' in onboarding.logins_not_verified(types.SimpleNamespace(config=config)):
+        # Seerr finished by hand now would get a login setup can never sign in to.
+        out['next'].append("Seerr: its login is not made yet; run setup again to finish Seerr.")
+        return
     answering_again(out, ['seerr', 'sonarr', 'radarr'])
 
     apps = media_services(config)

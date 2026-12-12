@@ -611,6 +611,8 @@ class SetupSaysTests(unittest.TestCase):
                 # Not restarted, the change stays waiting for the next setup run.
                 waiting = report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED)
                 self.assertEqual(waiting, not restarts)
+                # Its failed start may have stopped the VPN too: never said to run on the file before.
+                self.assertNotIn('still uses', report.call_args.args[2])
             # A restart that fails is said with the app that did not start, and the report is still written.
             run.side_effect = RuntimeError('docker compose restart failed')
             report.reset_mock()
@@ -832,7 +834,7 @@ class ApplyTests(unittest.TestCase):
             written = self.written()
             self.assertEqual((written['on'], written['wanted']), (False, True))
             self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-            self.assertIn('Switch it again', written['message'])
+            self.assertIn('Press Try again', written['message'])
             self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
             self.assertTrue(download_vpn.change_waits(self.folder))  # setup sets it up next
             # Setup holding the lock is named, not a backup the Backups page does not show.

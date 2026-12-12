@@ -3996,13 +3996,13 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             VPN_NOT_APPLIED.into(),
             "warning",
             if on {
-                "The download VPN was switched on but is not on"
+                "The download VPN is not set up as switched on"
             } else {
                 "The download VPN was switched off but is still on"
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or Prowlarr's searches do not use it yet. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup or setup that ran too long, say). Press Try again there once that is fixed."
+                "qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or still uses the VPN file before, or Prowlarr's searches do not use it yet. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup or setup that ran too long, say). Press Try again there once that is fixed."
             } else {
                 "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
             },
@@ -5463,7 +5463,7 @@ mod vpn_tests {
         assert_eq!(on[0]["level"], "warning");
         assert_eq!(
             on[0]["title"],
-            "The download VPN was switched on but is not on"
+            "The download VPN is not set up as switched on"
         );
         let detail = on[0]["detail"].as_str().unwrap();
         assert!(

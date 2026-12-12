@@ -190,7 +190,7 @@ def wait(app, client, seconds=60):
         except HTTPFailure as exc:
             if exc.code in (401, 403):
                 return
-            if exc.code not in (0, 502, 503, 500):
+            if exc.code not in NO_ANSWER:
                 raise
             if time.monotonic() >= deadline:
                 raise NotAnswering(exc.code, seconds) from None
@@ -801,8 +801,8 @@ def what_to_do(app, entry, answered=True):
 
 ODD_ANSWER = 'the app answered in a form setup does not know'
 # No reply at all (0: nothing came in time, or the connection was refused), or the reply
-# of something in front of an app that is not ready (502, 503).
-NO_ANSWER = (0, 502, 503)
+# of an app, or of something in front of it, that is not ready or busy (500, 502, 503).
+NO_ANSWER = (0, 500, 502, 503)
 STOPPED_ANSWERING = (
     'it stopped answering part-way through (it may be starting again, or this PC or its drive is very busy); '
     'nothing was changed'
@@ -849,7 +849,7 @@ TRIES = 3
 
 
 def stopped_answering(exc):
-    """The app gave no answer, or its "not ready" (502, 503), in the middle of its step."""
+    """The app gave no answer, or its "not ready" (500, 502, 503), in the middle of its step."""
     return isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
 
 

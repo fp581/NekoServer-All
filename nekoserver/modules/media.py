@@ -461,7 +461,8 @@ def download_vpn_settled(context, data, manifests, failed):
     said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
     if waits:
         # The report keeps the change waiting, so the next setup run restarts the VPN.
-        not_read = 'qBittorrent was not started again, so the VPN still uses the file before'
+        # A failed start may have taken qBittorrent and its VPN down: neither is said to run.
+        not_read = 'qBittorrent did not start with the new VPN file, so that file is not in use yet; press Try again'
         said = f'{download_vpn.NOTHING_CHANGED} yet: {not_read}. {said}'.strip()
     download_vpn.report(context.config, on, said)
 

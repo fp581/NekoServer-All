@@ -214,6 +214,23 @@ class ExtrasSaidTests(unittest.TestCase):
         self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin', 'b'])
         self.assertTrue(client.closed)
 
+    def test_without_a_terminal_a_seerr_whose_login_waits_is_left_out(self):
+        # Connected to a Seerr with no administrator yet, Jellyfin's search would offer requests that go nowhere.
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'})
+        login = {'username': 'neko', 'password': 'p', 'state': 'verified'}
+        with (
+            mock.patch.object(account_store, 'get', return_value=login),
+            mock.patch.object(media_libraries, 'Client', return_value=Jellyfin()),
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(media_libraries, 'search_and_request_rows') as search,
+            mock.patch.object(media_libraries, 'streamyfin_rows', return_value=[]) as streamyfin,
+            mock.patch.object(media_libraries, 'streaming_rows', return_value=[]),
+            mock.patch.object(onboarding, 'media_services', return_value=['jellyfin', 'seerr']),
+        ):
+            onboarding.extras_without_a_terminal(ctx, {}, ['seerr'])
+        search.assert_not_called()
+        self.assertIs(streamyfin.call_args.args[-1], False)  # no Seerr address for the phones
+
     def test_a_refused_sign_in_names_only_the_extras_switched_on(self):
         ctx = SimpleNamespace(config={'data_mount': '/nonexistent'})
         with (

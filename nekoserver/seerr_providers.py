@@ -359,7 +359,7 @@ def configure(root, apply=False, apps=('seerr', 'sonarr', 'radarr'), factory=Cli
     client = factory('seerr')
     try:
         try:
-            open_seerr(client, root, 'Complete Seerr login/server selection in its first-run wizard')
+            open_seerr(client, root, "Seerr's first-run setup is not finished yet; run setup again to finish it")
         except SetupRequired as exc:
             return [row(REQUEST_PROVIDERS, 'needs_setup', str(exc))]
         except (RuntimeError, ValueError, TypeError, KeyError):

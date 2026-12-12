@@ -179,7 +179,7 @@ class KeptSettingsTests(unittest.TestCase):
         is said as an app that stopped answering, never as "an account of its own"."""
         self.keep('navidrome')  # even where a kept login would be the usual advice
         entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': True}
-        for code in (0, 502, 503):
+        for code in (0, 500, 502, 503):
             lines, pending = [], []
             with mock.patch.object(account_setup.store, 'update'):
                 account_setup.not_verified(

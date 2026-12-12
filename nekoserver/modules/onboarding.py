@@ -179,7 +179,7 @@ def run(ctx):
         # Searching in Jellyfin and in Streamyfin for films you do not have ask nothing:
         # they are set up without a terminal too, so an upgrade or a run from the weekly
         # update gives them to a server set up before they existed.
-        extras_said(ctx, extras_without_a_terminal(ctx, settings))
+        extras_said(ctx, extras_without_a_terminal(ctx, settings, waiting))
     remove_stale(ctx, release, config)
     prowlarr_through_vpn(ctx)
     if not result and not sources_left and not waiting:
@@ -416,11 +416,12 @@ def extras_reported(config):
     return [r for r in rows if isinstance(r, dict) and r.get('check') in EXTRAS]
 
 
-def extras_without_a_terminal(ctx, settings):
-    """Jellyfin's plugins set up with its saved login, nobody asked anything. Their rows."""
+def extras_without_a_terminal(ctx, settings, waiting=()):
+    """Jellyfin's plugins set up with its saved login, nobody asked anything. Their rows.
+    An app in `waiting` (logins_not_verified) counts as absent, as it does for connecting."""
     import media_libraries
 
-    services = media_services(ctx.config)
+    services = [app for app in media_services(ctx.config) if app not in waiting]
     if 'jellyfin' not in services or not settings.get('configure_libraries', True):
         return []
     root = ctx.config['data_mount']
