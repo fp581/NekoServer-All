@@ -155,7 +155,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-            return 2
+            return self.installer_wrote(log_file, 'START storage') or 2  # a step began
 
         ran = []
 
@@ -179,7 +179,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0  # the older release's setup works
 
         def systemctl(argv, **k):
@@ -203,7 +203,7 @@ class UpgradeTests(unittest.TestCase):
             ran.append(Path(project).name)
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0
 
         def systemctl(argv, **k):
@@ -296,7 +296,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y %i\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0
 
         ran = []
@@ -450,9 +450,26 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(refused, found)
         self.assertTrue(found.startswith('its setup stopped before any step ran'), found)
         restart = 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
-        self.assertIn('exit code 3', problem(3, restart))
+        self.assertTrue(problem(3, restart).startswith(upgrade.REFUSED + ' (' + restart))
+        # The installer itself stopped after a step began: not a refusal.
+        self.assertIn('exit code 1', problem(1, stamped + 'START photos', 'Traceback'))
         # Only what this run wrote counts: the failed step above belongs to an earlier run.
         self.assertIsNone(problem(installer.WAITING, stamped + FINISHED))
+
+    def test_a_setup_refused_before_any_step_ran_changes_nothing_and_runs_no_older_setup(self):
+        """The new release's install.sh refused (a restart waiting): nothing was changed, so
+        the older setup is not run, and the record goes."""
+        restart = 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
+
+        def refused(project, settings, account, log_file):
+            self.ran.append(Path(project).name)
+            Path(log_file).write_text(restart + '\n')
+            return 3
+
+        self.assertEqual(self.upgrade(refused), 2)
+        self.assertEqual(self.ran, ['nekoserver'])
+        self.assertFalse(self.journal.exists())
+        self.assertIn('Nothing was changed; this server stays on ' + VERSION, self.said[-1])
 
     def test_a_new_step_that_failed_puts_the_release_you_had_back(self):
         """The check looks only at the steps done before the upgrade, so a step new in the
@@ -495,6 +512,8 @@ class UpgradeTests(unittest.TestCase):
 
         def setup(project, settings, account, log_file):
             code = next(answers, None)
+            if code is not None:
+                self.installer_wrote(log_file, 'START storage')  # a step began
             if code is None:  # the way back: install.sh's own guard, as it runs in that folder
                 out = io.StringIO()
                 code = capabilities.preflight([], out, root=project, units=self.units, journal=self.journal)
@@ -556,6 +575,8 @@ class UpgradeTests(unittest.TestCase):
 
         def setup(project, settings, account, log_file):
             code = next(answers, None)
+            if code is not None:
+                self.installer_wrote(log_file, 'START storage')  # a step began
             if code is None:  # the way back: the 0.47.9 guard, as its install.sh runs it
                 seen.append(old_release_guard_0479.newer_installed(project, VERSION, self.units))
                 seen.append(program.read_text())  # the service's program is still there
