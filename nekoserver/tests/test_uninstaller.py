@@ -800,13 +800,16 @@ class RemoveTests(unittest.TestCase):
     def test_nextclouds_files_on_the_ssd_and_the_usb_password_lists_go_with_their_group(self):
         """Two of NekoServer's own places are removable, not only listed as staying:
         Nextcloud's files on the SSD, and the encrypted app password lists the weekly USB copy
-        keeps in passwords/."""
+        keeps in passwords/, with its sealed app settings and Nextcloud database copies."""
         self.system.write('/srv/nekoserver/cloud/files/neko/doc.txt')
         self.system.write('/mnt/nekoserver-photos/passwords/app-passwords-20261108.age')
+        self.system.write('/mnt/nekoserver-photos/app-settings/snapshot-1-1/settings.age')
+        self.system.write('/mnt/nekoserver-photos/nextcloud-database/20261108.sql.gz')
         self.plan = self.system.plan()
         rel = lambda key: sorted(str(p.relative_to(self.system.root)) for p in self.plan.groups[key]['paths'])  # noqa: E731
         self.assertEqual(rel('cloud'), ['mnt/nekoserver-media/cloud', 'srv/nekoserver/cloud'])
-        self.assertIn('mnt/nekoserver-photos/passwords', rel('backups'))
+        for name in ('passwords', 'app-settings', 'nextcloud-database'):
+            self.assertIn('mnt/nekoserver-photos/' + name, rel('backups'))
         preview = self.plan.describe({'cloud', 'backups'})
         self.assertIn(str(self.system.root / 'srv/nekoserver/cloud'), preview)
         self.assertIn(str(self.system.root / 'mnt/nekoserver-photos/passwords'), preview)
@@ -814,6 +817,8 @@ class RemoveTests(unittest.TestCase):
         self.remove({'cloud', 'backups'})
         self.assertFalse(self.exists('/srv/nekoserver/cloud'))
         self.assertFalse(self.exists('/mnt/nekoserver-photos/passwords'))
+        self.assertFalse(self.exists('/mnt/nekoserver-photos/app-settings'))
+        self.assertFalse(self.exists('/mnt/nekoserver-photos/nextcloud-database'))
         self.assertTrue(self.exists('/srv/nekoserver/appdata'))  # the server group was not chosen
 
     def test_someone_elses_policy_is_left_alone(self):

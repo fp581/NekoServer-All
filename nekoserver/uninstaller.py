@@ -376,10 +376,20 @@ def ours(drive, name, known):
     return name in known or name in FILESYSTEM_OWN or (drive == 'external' and name.startswith('.neko-'))
 
 
-# The weekly USB copy: the photo archive's two sections, Nextcloud's files, the Immich
-# database copies, copies set aside as damaged, the encrypted app password lists
-# (backup.rs USB_PASSWORDS), and its ledger files (.neko-...).
-USB_OWN = ('upload', 'library', 'nextcloud', 'immich-database', 'neko-damaged', 'passwords')
+# The weekly USB copy: the photo archive's two sections, Nextcloud's files, the Immich and
+# Nextcloud database copies, copies set aside as damaged, the encrypted app password lists
+# (backup.rs USB_PASSWORDS), the sealed app settings (usb_app_settings.rs FOLDER), and its
+# ledger files (.neko-...).
+USB_OWN = (
+    'upload',
+    'library',
+    'nextcloud',
+    'immich-database',
+    'nextcloud-database',
+    'neko-damaged',
+    'passwords',
+    'app-settings',
+)
 FILESYSTEM_OWN = ('lost+found',)
 SIZE_UNKNOWN = 'size unknown without sudo'
 
