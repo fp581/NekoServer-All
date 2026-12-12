@@ -428,7 +428,7 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
     )
 }
 pub fn run(a: &Args) -> Result<()> {
-    // This PC's own settings: an Extra drive that is away stops nothing.
+    // This PC's own settings: of the Extra drives, only the one the backups are on stops it.
     backup::reads_only(&[]);
     let job = backup::open_job(a, 128000)?;
     let selected = sources(&job.cfg, &job.media)?;

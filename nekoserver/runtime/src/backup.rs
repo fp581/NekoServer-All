@@ -4441,16 +4441,23 @@ pub(crate) fn guard_present(cfgpath: &Path, data: &Path, media: &Path) -> Result
     Ok(away)
 }
 /// `guard` for a job that reads only the extra drives named for `needs`: one of these
-/// away, or a drive mounted in a placed drive's folder, stops it; another drive away
-/// does not.
+/// failing its check stops it. Another drive failing its check (away, shut down after
+/// errors, another disk in its place) does not: it is left out, with a line saying why.
 fn guard_using(cfgpath: &Path, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
     let c = common::json(cfgpath, 64000);
-    for name in guard_present(cfgpath, data, media)? {
-        if reads(&c, needs, &name) {
-            checked_drive(&c, &name, &placed_folder(&c, &name)?)?;
+    let mut ids = main_drives(&c, data, media)?;
+    let mut unused = vec![];
+    for name in common::drives_watched(&c) {
+        match checked_drive(&c, &name, &placed_folder(&c, &name)?) {
+            Ok(id) => distinct(&mut ids, id)?,
+            Err(e) if !reads(&c, needs, &name) => {
+                println!("Left out, as this job does not use it: {e}");
+                unused.push(name);
+            }
+            Err(e) => return Err(e),
         }
     }
-    Ok(())
+    installed_in_place(&c, data, &unused)
 }
 /// A job that reads what `needs` names reads drive `name`. Every job writes into the
 /// backups folder, so the drive the backups are moved to counts for each one.
@@ -5257,7 +5264,8 @@ fn listed_outcome(listed: Option<String>) -> Outcome {
 }
 pub fn preservation(a: &Args) -> Result<()> {
     common::require_root()?;
-    // Immich's photos and its database: another Extra drive away stops neither copy.
+    // Immich's photos and its database (and the backups drive they are copied to): another
+    // Extra drive away or failing stops neither copy.
     reads_only(&["photos", "immich"]);
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media")?)?;
@@ -5498,8 +5506,8 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
 /// monthly run is not one (the drive gets that night's copy from the monthly run), and
 /// leaves the report as it was.
 pub fn weekly(a: &Args) -> Result<()> {
-    // Of the Extra drives, the copy reads only Nextcloud's (the photo archive, the
-    // password list and the app settings are on the HDD).
+    // Of the Extra drives, the copy reads only Nextcloud's and the one the backups are on
+    // (the photo archive, the password list and the app settings are in the backups).
     reads_only(&["cloud", "nextcloud"]);
     let cfg = a.path("config")?;
     let data = common::mount_path(a.get("data")?)?;
@@ -11071,6 +11079,14 @@ mod tests {
             from[..from.find("\n}\n").unwrap()].to_string()
         };
         assert!(body("pub fn guard(").contains("guard_using(cfgpath, data, media, needs)"));
+        // A drive it does not read that is mounted but fails its check (shut down after
+        // errors, another disk in its place) is left out too, not only one that is away.
+        let using = body("fn guard_using(");
+        assert!(!using.contains("guard_present"), "{using}");
+        assert!(
+            using.contains("Err(e) if !reads(&c, needs, &name) =>"),
+            "{using}"
+        );
         for (job, needs) in [
             (
                 body("pub fn preservation("),
