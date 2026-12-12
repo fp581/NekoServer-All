@@ -1714,6 +1714,9 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job}. Try again after that."));
+    }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
         "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
@@ -1777,6 +1780,9 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job}. Try again after that."));
+    }
     if let Err(said) = keep_streaming_key(&data, key) {
         return refuse("E47", said);
     }
@@ -1816,6 +1822,9 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     };
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
+    }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(text) = file {
         let login = match (request["user"].as_str(), request["password"].as_str()) {
@@ -2609,6 +2618,15 @@ mod tests {
             assert!(asked < start.find("systemctl").unwrap(), "{button}");
             for write in ["keep_streaming_key(&", "vpn::keep(&"] {
                 assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
+            }
+            // Each of these services starts Docker, and with it every app, so none starts
+            // while a job left unfinished keeps the apps stopped (a Drives move, say).
+            if button != "\"run_job\" => {" {
+                let waits = start.find("unfinished_job(").unwrap();
+                assert!(waits < start.find("systemctl").unwrap(), "{button}");
+                for write in ["keep_streaming_key(&", "vpn::keep(&"] {
+                    assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
+                }
             }
         }
         // The Backup cards page's buttons that start the card service ask first as well.
