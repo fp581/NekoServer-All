@@ -1633,7 +1633,9 @@ mod tests {
         let settings = json!({"data_mount": root.display().to_string()});
         let place = crate::nest::Place::from_settings(&settings).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
-        assert!(!backup_elsewhere(&settings));
+        // With no Family Nest job, only a weekly USB copy running on this PC counts.
+        let usb = common::operation_elsewhere(Path::new(crate::backup::USB_LOCK));
+        assert_eq!(backup_elsewhere(&settings), usb);
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&place.client_file("restore.lock")).unwrap();
