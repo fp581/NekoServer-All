@@ -503,6 +503,21 @@ class OnboardingReasonTests(unittest.TestCase):
         self.assertIn('the download sources it was given', result['reason'])
         self.assertIn('retry this step', result['reason'])
 
+    def test_an_app_whose_login_is_not_checked_is_left_out_and_the_others_are_connected(self):
+        # qBittorrent behind a download VPN that does not start: Jellyfin and Sonarr are still connected.
+        checks = [{'check': 'http:sonarr', 'status': 'pass'}]
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch('modules.onboarding.logins_not_verified', return_value=['qbittorrent', 'seerr']),
+        ):
+            result = self.run_onboarding(d, 0, checks)
+        made = [cmd for cmd in self.commands if '--configure' in cmd]
+        self.assertEqual(len(made), 1)
+        self.assertIn('--leave-out=qbittorrent', made[0])
+        self.assertIn('--leave-out=seerr', made[0])
+        self.assertEqual(result['status'], 'needs_setup')
+        self.assertIn('qBittorrent and Seerr not connected', result['reason'])
+
     def test_without_a_terminal_an_unfinished_step_is_not_passed_on_the_check_alone(self):
         """An upgrade runs setup without a terminal: the step is not passed on the check
         alone (Lidarr's music folder could still be missing); the connections are made

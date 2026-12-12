@@ -157,6 +157,9 @@ def arguments():
         action='store_true',
         help='With --indexers: the download sources kept as they are, only the recommended ones offered',
     )
+    p.add_argument(
+        '--leave-out', action='append', default=[], choices=APPS, help='An app not connected (its login is not checked)'
+    )
     p.add_argument('--report-only', action='store_true')
     p.add_argument('--skip-http', action='store_true')
     p.add_argument('--wait', type=int, default=0)
@@ -393,7 +396,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     refuse_option_mixes(p, a)
     config = read_settings(a.config)
-    apps = apps_set_up(p, config)
+    apps = tuple(app for app in apps_set_up(p, config) if app not in a.leave_out)
+    a.request_providers = a.request_providers and 'seerr' not in a.leave_out
     if not 0 <= a.wait <= 600:
         p.error('--wait must be 0..600')
     root, media = the_two_drives(p, a, config)

@@ -1937,6 +1937,10 @@ def drives_ahead(draft, chosen, log):
                 raise setup_progress.LookAgain
             break
         except setup_progress.LookAgain:
+            # With nobody there every question is left at once, and the same page would
+            # give the same "Stop, I will change the drive" for ever: setup stops.
+            if setup_progress.unanswered:
+                raise EOFError from None
             draft.clear()
             draft.update(copy.deepcopy(start))
             chosen.clear()

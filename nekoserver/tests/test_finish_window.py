@@ -219,6 +219,13 @@ class StayOpenTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertEqual(len(said), 1)
 
+    def test_after_the_hour_a_step_question_outside_the_wait_does_not_wait_either(self):
+        # The Tailscale sign-in, say: setup's lock would be held for days.
+        with mock.patch.object(setup_progress, '_real_input', lambda _: time.sleep(5)):
+            with mock.patch.multiple(setup_progress, unanswered=True):
+                with self.assertRaises(EOFError):
+                    setup_progress.asking_input('Does the Tailscale app on the phone show Connected? ')
+
     def test_each_question_gets_an_hour_of_its_own(self):
         def answered_late(_):
             time.sleep(0.7)

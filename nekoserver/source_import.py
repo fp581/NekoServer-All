@@ -563,8 +563,8 @@ def planned_copies(
     `known`: the names (relative to the source) of the files copied by earlier imports,
     which are not copied again while their show, movie or artist folder is still in the
     library, even when Sonarr, Radarr or Lidarr renamed, replaced or deleted them there
-    since. With that folder gone (a new library drive), they are copied again. Each file
-    listed now is added to it."""
+    since (still_in_library). With that folder gone (a new library drive), they are copied
+    again. Each file listed now is added to it."""
     found = listed_files(folder, unfinished_files(folder, downloading, leftovers))
     entries, first, stable = [], {}, {}
     known = set() if known is None else known
@@ -573,7 +573,7 @@ def planned_copies(
         dest = safe_path(target / current.relative_to(folder))
         relative = current.relative_to(folder)
         name = shown_name(relative)
-        copied_before = name in known and library_home(target, relative).exists()
+        copied_before = name in known and still_in_library(target, relative)
         known.add(name)
         # lstat: the file itself (strict_files found it a regular file, never a symlink).
         stat = current.lstat()
@@ -591,10 +591,14 @@ def planned_copies(
     return entries
 
 
-def library_home(target, relative):
-    """The show, movie or artist folder in the library of the source's file `relative`."""
-    # A file lying loose in the source has the library folder itself as its folder.
-    return target / relative.parts[0] if len(relative.parts) > 1 else target
+def still_in_library(target, relative):
+    """Whether the show, movie or artist folder of the source's file `relative` is still
+    in the library. A file lying loose in the source has the library folder itself as its
+    folder: there while it holds anything, as setup makes it again, empty, on a new
+    library drive."""
+    if len(relative.parts) > 1:
+        return (target / relative.parts[0]).exists()
+    return target.is_dir() and any(target.iterdir())
 
 
 def already_there(current, dest, folder, apply, conflicts, same_file, first):

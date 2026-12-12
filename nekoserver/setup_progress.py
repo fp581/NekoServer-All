@@ -579,8 +579,9 @@ def waiting_at_most_an_hour(output):
     an answer, so inside this a question left unanswered for FINISH_WAIT is left as
     Ctrl+D leaves it (EOFError, which the window's question passes on and an OSError it
     would not). Each question gets an hour of its own (an_hour_to_answer). Once one went
-    unanswered nobody is there: every later question inside it is left the same way at
-    once, so setup stops even after a question that takes Ctrl+D as "keep what is shown"."""
+    unanswered nobody is there: every later question of this setup, inside it or not, is
+    left the same way at once, so setup stops even after a question that takes Ctrl+D as
+    "keep what is shown", and a step's own question leaves that step for later."""
     global _waiting
 
     def waited_enough(*_):
@@ -601,13 +602,12 @@ def waiting_at_most_an_hour(output):
 
 
 def an_hour_to_answer():
-    """Called as a question is asked: inside waiting_at_most_an_hour it gets FINISH_WAIT
-    of its own, or EOFError at once when an earlier question went unanswered."""
-    if not _waiting:
-        return
+    """Called as a question is asked: EOFError at once when an earlier question went
+    unanswered, else inside waiting_at_most_an_hour it gets FINISH_WAIT of its own."""
     if unanswered:
         raise EOFError
-    signal.alarm(FINISH_WAIT)
+    if _waiting:
+        signal.alarm(FINISH_WAIT)
 
 
 def asking_input(prompt=''):
