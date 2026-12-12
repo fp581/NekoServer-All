@@ -463,11 +463,18 @@ pub fn run(a: &Args) -> Result<()> {
         before_install(family, snapshot_ok)?;
         let mut tool_asks_restart = false;
         let mut printed = String::new();
+        // A package tool that stops part-way (apt's exit 100) leaves what it installed
+        // before: the restart it needs and the apps are still looked at below.
+        let mut stopped = None;
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            if install_command(&argv, &mut printed)? {
-                tool_asks_restart = true;
+            match install_command(&argv, &mut printed) {
+                Ok(asks) => tool_asks_restart |= asks,
+                Err(e) => {
+                    stopped = Some(e);
+                    break;
+                }
             }
         }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
@@ -488,12 +495,18 @@ pub fn run(a: &Args) -> Result<()> {
         // for its whole run and can take hours: the restart waits a while for it, and is
         // left for later rather than cut it off.
         let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        wait_for_backups(restart, &nest);
+        // An install that stopped part-way is never finished by a restart: what stopped it
+        // is put right first.
+        let restart_now = restart && stopped.is_none();
+        wait_for_backups(restart_now, &nest);
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !backup_elsewhere(&nest) && !common::setup_running(),
+            restart_now
+                && crate::maintenance::night(&cfg)
+                && !backup_elsewhere(&nest)
+                && !common::setup_running(),
         );
         let scheduled = match after {
             After::Restart => {
@@ -539,6 +552,16 @@ pub fn run(a: &Args) -> Result<()> {
                 ],
                 30,
             );
+        }
+        if let Some(e) = stopped {
+            let mut said = vec![e.to_string()];
+            if restart {
+                said.push(
+                    "the updates installed before it need a restart, once that is put right".into(),
+                );
+            }
+            said.extend(left_over(&After::Nothing, &Ok(()), &missing));
+            return Err(Error::new(&said.join("; ")));
         }
         let mut left = left_over(&after, &scheduled, &missing);
         left.extend(crate::system_check::unsupported(&os, common::now()));
@@ -1186,6 +1209,21 @@ mod tests {
         assert!(!source.contains(&["maintenance::no_upgrade()", "?;"].concat()));
     }
 
+    /// A package tool that stops part-way (apt's exit 100) leaves what it installed
+    /// before: the night still says the restart it needs and the apps not running again.
+    #[test]
+    fn an_install_that_stopped_part_way_still_checks_the_restart_and_the_apps() {
+        let source = include_str!("system_update.rs");
+        assert!(!source.contains(&["install_command(&argv, &mut printed)", "?"].concat()));
+        let after = &source[source
+            .find("Err(e) => {\n                    stopped = Some(e);")
+            .unwrap()..];
+        let checked = after.find("let missing = running_containers()").unwrap();
+        assert!(checked < after.find("if let Some(e) = stopped {").unwrap());
+        assert!(after.contains("let restart_now = restart && stopped.is_none();"));
+        assert!(after.contains("said.extend(left_over(&After::Nothing, &Ok(()), &missing));"));
+    }
+
     #[test]
     fn the_night_is_checked_again_after_the_wait_and_before_the_restart() {
         // The night that started the job was checked hours before: the wait for another
@@ -1225,7 +1263,7 @@ mod tests {
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !backup_elsewhere(&nest) && !common::setup_running(),")
+            .find("&& crate::maintenance::night(&cfg)\n                && !backup_elsewhere(&nest)\n                && !common::setup_running(),")
             .unwrap();
         assert!(install < guard && guard < restart);
         // Nor in the middle of the weekly USB copy, which holds only the USB drive's lock.
