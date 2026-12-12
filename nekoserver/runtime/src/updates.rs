@@ -746,7 +746,7 @@ mod tests {
         );
         assert_eq!(chosen["apps"]["sonarr"], "dddd");
         assert!(
-            include_str!("maintenance.rs").contains("crate::updates::unchoose(data, &app, &sig)?;")
+            include_str!("maintenance.rs").contains("crate::updates::unchoose(data, app, sig)?;")
         );
         // Settings or images gone: passed over.
         assert!(due(&found, &none, "jellyfin", NOW, 7, &|s: &str| s != "aaaa").is_none());
