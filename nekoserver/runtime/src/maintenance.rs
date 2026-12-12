@@ -4915,7 +4915,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         });
     }
     // The night ran out before the check passed: it is tried again the next night.
-    let again = std::cell::Cell::new(false);
+    let mut again = false;
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
@@ -4970,7 +4970,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 format!("app updates: {said}")
             };
             // What the night left undone is taken up again the next night, not next month.
-            again.set(true);
+            again = true;
             return Ok(backup::Outcome {
                 partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
             });
@@ -4981,13 +4981,13 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
     // as their own job; not while its apps wait to be opened again (system_update::start).
-    if result.is_err() || again.get() {
+    if result.is_err() || again {
         updates_wait();
     }
     match result {
         Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         Ok(()) => {
-            if !again.get() && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+            if !again && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(
                     crate::system_update::Kind::All,
                     &cfgpath,
@@ -10712,11 +10712,11 @@ pub(crate) mod tests {
         // failed: each records them.
         assert_eq!(run.matches("updates_wait();").count(), 4);
         assert!(run.contains("} else if cut_off {\n            updates_wait();"));
-        assert!(run.contains("if result.is_err() || again.get() {\n        updates_wait();"));
+        assert!(run.contains("if result.is_err() || again {\n        updates_wait();"));
         // A check the night ran out on is tried again the next night: so are they, and they
         // are not started (and said to wait a month) tonight.
-        assert!(run.contains("again.set(true);\n            return Ok(backup::Outcome {"));
-        assert!(run.contains("if !again.get() && crate::system_update::wanted("));
+        assert!(run.contains("again = true;\n            return Ok(backup::Outcome {"));
+        assert!(run.contains("if !again && crate::system_update::wanted("));
     }
 }
 /// Tests of the short helpers of `health` that need no Docker. `resume` and
