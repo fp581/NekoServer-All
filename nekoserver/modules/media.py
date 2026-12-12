@@ -487,14 +487,19 @@ def _run(context):
         # As its Compose file now stands: not set up again, it runs as before; stopped and
         # then not started again, it runs as the new file says once it starts.
         on = download_vpn.deployed(data)
-        started = not any(str(reason).startswith('qbittorrent') for reason in failed)
-        if on and started and download_vpn.change_waits(data):
+        waits = on and download_vpn.change_waits(data)
+        if waits and not any(str(reason).startswith('qbittorrent') for reason in failed):
             # The dashboard's new VPN file (or login) waited too long for the lock, and the
             # running VPN still reads the one before. Another app that did not start does
-            # not hold it up: the report below ends the wait either way.
+            # not hold it up.
             restarted(context, 'qbittorrent', manifests['qbittorrent'][0])
+            waits = False
         # Failed, the connecting step that sets Prowlarr's proxy does not run: it is set here.
         said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
+        if waits:
+            # The report keeps the change waiting, so the next setup run restarts the VPN.
+            not_read = 'qBittorrent did not start, so the VPN still uses the file before'
+            said = f'{download_vpn.NOTHING_CHANGED} yet: {not_read}. {said}'.strip()
         download_vpn.report(context.config, on, said)
     if failed:
         raise RuntimeError(not_started(failed))

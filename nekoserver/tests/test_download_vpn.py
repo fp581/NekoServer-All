@@ -595,7 +595,8 @@ class SetupSaysTests(unittest.TestCase):
             stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
             stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
-            stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            report = stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            stack.enter_context(mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''))
             waits = stack.enter_context(mock.patch.object(download_vpn, 'change_waits', return_value=True))
             run = stack.enter_context(mock.patch.object(media, 'run_cmd'))
             media._run(ctx)
@@ -607,6 +608,9 @@ class SetupSaysTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     media._run(ctx)
                 self.assertEqual(run.called, restarts)
+                # Not restarted, the change stays waiting for the next setup run.
+                waiting = report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED)
+                self.assertEqual(waiting, not restarts)
             media.deploy_manifests.return_value = []
             # Set up as the dashboard asked: the VPN that runs reads the file kept, no restart.
             waits.return_value = False
