@@ -1357,10 +1357,11 @@ fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
-/// The TMDB key and the new download sources wait for a job that may undo or stop the
-/// apps while their service, which takes no lock, changes them: an app update (a failed
-/// one puts the app's settings back from its snapshot), an upgrade, a drive move or a
-/// Drives change. A backup (journals 1 to 3) only stops and starts the apps.
+/// The TMDB key, the new download sources and the VPN switch wait for a job that may
+/// undo or stop the apps while their service changes them: an app update (a failed one
+/// puts the app's settings back from its snapshot, and the VPN service's lock refuses
+/// it), an upgrade, a drive move or a Drives change. A backup (journals 1 to 3) only
+/// stops and starts the apps, and the VPN service waits for its lock.
 fn app_change_waits(mut journals: [&Path; 7]) -> Option<Value> {
     journals[1..4].fill(Path::new(""));
     let job = apps::unfinished_job(&journals)?;
@@ -1833,10 +1834,8 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    // Only a job that can leave the apps stopped with no lock held (an upgrade, a drive
-    // move, a Drives change) refuses: a backup or an app update starts them again itself.
-    if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = app_change_waits(apps::journals()) {
+        return refused;
     }
     if let Some(text) = file {
         let login = match (request["user"].as_str(), request["password"].as_str()) {
@@ -2640,15 +2639,14 @@ mod tests {
                     .min()
                     .unwrap();
                 // A backup does not refuse these: app_change_waits leaves it out.
-                let changes = ["fn start_recommended_sources(", "fn start_streaming_key("];
+                let changes = [
+                    "fn start_recommended_sources(",
+                    "fn start_streaming_key(",
+                    "fn download_vpn(",
+                ];
                 assert_eq!(
                     changes.contains(&button),
                     start.find("app_change_waits(apps::journals())") == Some(waits),
-                    "{button}"
-                );
-                assert_eq!(
-                    button == "fn download_vpn(",
-                    start.find("unfinished_job(&apps::journals()[4..])") == Some(waits),
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
