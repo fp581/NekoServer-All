@@ -5892,7 +5892,8 @@ fn why_installed(update_now: bool, found: &Value) -> &'static str {
     }
 }
 /// What the night's report says of an app's update that failed and stands no more. A
-/// version chosen on the dashboard is no longer chosen.
+/// version chosen on the dashboard that was installed and undone is no longer chosen; one
+/// refused before its install (a full drive, an image to download again) stays chosen.
 fn not_installed(
     data: &Path,
     app: &str,
@@ -5910,7 +5911,7 @@ fn not_installed(
     };
     // A version you chose that fails is not chosen again every week:
     // later nights install the newest settled version instead.
-    let next = if found["approved"] == true {
+    let next = if found["approved"] == true && rolled_back(phase) {
         crate::updates::unchoose(data, app, sig)?;
         "your choice of this version is dropped, so the update nights go back to the newest settled version"
     } else {
@@ -10583,6 +10584,31 @@ pub(crate) mod tests {
                     .as_str()
             )
         );
+    }
+    #[test]
+    fn a_chosen_version_refused_before_its_install_stays_chosen() {
+        let data = std::env::temp_dir().join(format!("neko-unchoose-{}", std::process::id()));
+        fs::create_dir_all(&data).unwrap();
+        let chosen = json!({"approved": true});
+        let full = Error::new("Not enough space on the drive the app is kept on");
+        let kept = not_installed(&data, "jellyfin", "aaaa", "10.11", &full, None, &chosen);
+        assert!(kept
+            .unwrap()
+            .ends_with("nothing was changed and the update is tried again next week"));
+        let undone = Error::new("Not healthy");
+        let dropped = not_installed(
+            &data,
+            "jellyfin",
+            "aaaa",
+            "10.11",
+            &undone,
+            Some("updating"),
+            &chosen,
+        );
+        assert!(dropped
+            .unwrap()
+            .contains("your choice of this version is dropped"));
+        let _ = fs::remove_dir_all(&data);
     }
 }
 /// Tests of the short helpers of `health` that need no Docker. `resume` and
