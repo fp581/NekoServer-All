@@ -70,7 +70,7 @@ struct World<'a> {
     now: &'a dyn Fn() -> f64,
     sleep: &'a dyn Fn(Duration),
     /// The home gateway started again when it had given up (`gateway_started`).
-    gateway_started: &'a dyn Fn() -> bool,
+    gateway_started: &'a dyn Fn(bool) -> Option<bool>,
     /// Setup run again for the new address (home_address.py move): its exit code.
     follow: &'a dyn Fn(&str) -> i32,
     seen: &'a Path,
@@ -190,10 +190,22 @@ fn nothing_to_move(
         }
         return;
     }
+    let started = if *to_do == Due::Same && was_offline {
+        (world.gateway_started)(seen.get("refused") == Some(&json!(true)))
+    } else {
+        Some(false)
+    };
+    // The note that the network was away is kept until the start went through, so a
+    // start systemd refused is tried again at the next look.
+    let Some(started) = started else {
+        write_seen(world.seen, json!({"offline": true, "refused": true}));
+        out("Home address: systemd refused to start the home gateway again; tried again at the next look".into());
+        return;
+    };
     if !seen.is_empty() {
         write_seen(world.seen, json!({}));
     }
-    if *to_do == Due::Same && was_offline && (world.gateway_started)() {
+    if started {
         out(
             "Home address: the home gateway had given up waiting for the network; started again"
                 .into(),
@@ -258,25 +270,32 @@ fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
 /// network came back with the same address. Called once, and only after this job itself
 /// saw the server without a home-network address since the PC started: a gateway that
 /// fails for another reason (its port taken, a NAS held back) is left to what stopped
-/// it, not started every five minutes. True when it was started here.
-fn gateway_started(systemctl: &dyn Fn(&[&str]) -> String) -> bool {
+/// it, not started every five minutes. Some(true) when it was started here, Some(false)
+/// when it was left alone, None when systemd refused the start.
+fn gateway_started(
+    systemctl: &dyn Fn(&[&str]) -> (i32, String),
+    refused_before: bool,
+) -> Option<bool> {
     // Only one that failed: a gateway stopped on purpose (a NAS away, a drive under
-    // repair, setup's own stop) is "inactive", and is never started from here.
-    if systemctl(&["is-enabled", GATEWAY]) != "enabled"
-        || systemctl(&["is-active", GATEWAY]) != "failed"
-    {
-        return false;
+    // repair, setup's own stop) is "inactive", and is never started from here. After a
+    // start systemd refused, it is "inactive" too (reset-failed cleared its failure), and
+    // is tried again.
+    let enabled = systemctl(&["is-enabled", GATEWAY]).1 == "enabled";
+    let active = systemctl(&["is-active", GATEWAY]).1;
+    if !enabled || !(active == "failed" || refused_before && active == "inactive") {
+        return Some(false);
     }
     systemctl(&["reset-failed", GATEWAY]);
-    systemctl(&["start", "--no-block", GATEWAY]);
-    true
+    (systemctl(&["start", "--no-block", GATEWAY]).0 == 0).then_some(true)
 }
 
-/// What systemctl prints when asked this ('' when it could not be asked).
-fn systemctl(argv: &[&str]) -> String {
+/// systemctl's exit code and what it prints when asked this (-1 and '' when it could not
+/// be asked).
+fn systemctl(argv: &[&str]) -> (i32, String) {
     let mut all = vec!["systemctl"];
     all.extend_from_slice(argv);
-    common::probe(&all, 30).1.trim().to_string()
+    let (code, out) = common::probe(&all, 30);
+    (code, out.trim().to_string())
 }
 
 /// The connection the default route uses (`ip -j route show default`), or None.
@@ -340,7 +359,7 @@ pub fn run(a: &Args) -> Result<()> {
         route: &default_route,
         now: &common::now,
         sleep: &std::thread::sleep,
-        gateway_started: &|| gateway_started(&systemctl),
+        gateway_started: &|refused| gateway_started(&systemctl, refused),
         follow: &|new| follow(&settings, new),
         seen: Path::new(SEEN),
     };
@@ -383,6 +402,8 @@ mod tests {
         now: Cell<f64>,
         slept: RefCell<Vec<Duration>>,
         gateway_down: Cell<bool>,
+        /// systemd refuses to start the gateway.
+        refuse: Cell<bool>,
         started: Cell<u32>,
         follows: RefCell<Vec<String>>,
         answer: Cell<i32>,
@@ -399,6 +420,7 @@ mod tests {
                 now: Cell::new(1000.0),
                 slept: RefCell::new(Vec::new()),
                 gateway_down: Cell::new(false),
+                refuse: Cell::new(false),
                 started: Cell::new(0),
                 follows: RefCell::new(Vec::new()),
                 answer: Cell::new(0),
@@ -415,13 +437,16 @@ mod tests {
                     *self.rows.borrow_mut() = next;
                 }
             };
-            let started = || {
+            let started = |_| {
                 let down = self.gateway_down.get();
+                if down && self.refuse.get() {
+                    return None;
+                }
                 if down {
                     self.started.set(self.started.get() + 1);
                     self.gateway_down.set(false);
                 }
-                down
+                Some(down)
             };
             let follow = |new: &str| {
                 self.follows.borrow_mut().push(new.to_string());
@@ -472,7 +497,7 @@ mod tests {
             route: &|| None,
             now: &|| 0.0,
             sleep: &|_| {},
-            gateway_started: &|| false,
+            gateway_started: &|_| Some(false),
             follow: &|_| 0,
             seen: &pc.seen,
         };
@@ -509,7 +534,7 @@ mod tests {
             route: &route,
             now: &|| 0.0,
             sleep: &|_| {},
-            gateway_started: &|| false,
+            gateway_started: &|_| Some(false),
             follow: &|_| 0,
             seen: Path::new("/nonexistent"),
         };
@@ -622,25 +647,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A start systemd refused keeps the note that the network was away, so the next
+    /// look tries again instead of saying the gateway started.
+    #[test]
+    fn a_refused_start_of_the_gateway_is_tried_again() {
+        let (pc, dir) = Pc::new("refused");
+        write_seen(&pc.seen, json!({"offline": true}));
+        pc.here();
+        pc.gateway_down.set(true);
+        pc.refuse.set(true);
+        let (_, said) = pc.look();
+        assert!(said[0].contains("refused"), "{said:?}");
+        assert_eq!(read_seen(&pc.seen)["refused"], true);
+        pc.refuse.set(false);
+        let (_, said) = pc.look();
+        assert!(said[0].contains("started again"), "{said:?}");
+        assert!(read_seen(&pc.seen).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn only_a_gateway_that_failed_is_started_again() {
         let answers = RefCell::new((String::new(), String::new()));
         let ran = RefCell::new(Vec::new());
+        let refusing = RefCell::new(false);
         let systemctl = |argv: &[&str]| {
             ran.borrow_mut().push(argv[0].to_string());
             let (enabled, active) = answers.borrow().clone();
             match argv[0] {
-                "is-enabled" => enabled,
-                "is-active" => active,
-                _ => String::new(),
+                "is-enabled" => (0, enabled),
+                "is-active" => (0, active),
+                "start" => (i32::from(*refusing.borrow()), String::new()),
+                _ => (0, String::new()),
             }
         };
         *answers.borrow_mut() = ("enabled".into(), "failed".into());
-        assert!(gateway_started(&systemctl));
+        assert_eq!(gateway_started(&systemctl, false), Some(true));
         assert_eq!(
             *ran.borrow(),
             ["is-enabled", "is-active", "reset-failed", "start"]
         );
+        // A refused start is said, and the gateway it left "inactive" is tried again.
+        *refusing.borrow_mut() = true;
+        assert_eq!(gateway_started(&systemctl, false), None);
+        *answers.borrow_mut() = ("enabled".into(), "inactive".into());
+        *refusing.borrow_mut() = false;
+        assert_eq!(gateway_started(&systemctl, true), Some(true));
         for (enabled, active) in [
             ("enabled", "active"),
             ("enabled", "activating"),
@@ -651,7 +703,11 @@ mod tests {
         ] {
             *answers.borrow_mut() = (enabled.into(), active.into());
             ran.borrow_mut().clear();
-            assert!(!gateway_started(&systemctl), "{enabled} {active}");
+            assert_eq!(
+                gateway_started(&systemctl, false),
+                Some(false),
+                "{enabled} {active}"
+            );
             assert!(!ran.borrow().contains(&"start".to_string()));
         }
     }
