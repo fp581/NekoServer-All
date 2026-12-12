@@ -573,16 +573,12 @@ def planned_copies(
         dest = safe_path(target / current.relative_to(folder))
         relative = current.relative_to(folder)
         name = shown_name(relative)
-        # A file lying loose in the source has the library folder itself as its folder.
-        home = target / relative.parts[0] if len(relative.parts) > 1 else target
-        copied_before = name in known and home.exists()
+        copied_before = name in known and library_home(target, relative).exists()
         known.add(name)
         # lstat: the file itself (strict_files found it a regular file, never a symlink).
         stat = current.lstat()
         same_file = several_names(stat, current, stable) if links is not None else None
-        if dest.exists() or dest.is_symlink():
-            if note_conflict(current, dest, folder, apply, conflicts) and same_file:
-                first.setdefault(same_file, dest)  # copied by an earlier run: linked to as well
+        if already_there(current, dest, folder, apply, conflicts, same_file, first):
             continue
         if copied_before:
             continue
@@ -593,6 +589,22 @@ def planned_copies(
             first[same_file] = dest
         entries.append((current, dest, stat))
     return entries
+
+
+def library_home(target, relative):
+    """The show, movie or artist folder in the library of the source's file `relative`."""
+    # A file lying loose in the source has the library folder itself as its folder.
+    return target / relative.parts[0] if len(relative.parts) > 1 else target
+
+
+def already_there(current, dest, folder, apply, conflicts, same_file, first):
+    """A file is at `dest` already (noted as note_conflict does, and an earlier copy of a
+    file with several names kept in `first` for the further names): True; else False."""
+    if not (dest.exists() or dest.is_symlink()):
+        return False
+    if note_conflict(current, dest, folder, apply, conflicts) and same_file:
+        first.setdefault(same_file, dest)  # copied by an earlier run: linked to as well
+    return True
 
 
 def several_names(stat, current, stable):
