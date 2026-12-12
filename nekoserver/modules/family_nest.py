@@ -384,6 +384,13 @@ def run(ctx):
     write_units(units)
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
+    backups_after_restore(ctx, client, binary)
+    ctx.log(ready_message(host, address))
+
+
+def backups_after_restore(ctx, client, binary):
+    """The restore question asked (on a home server set up in a terminal), then the timer
+    of the nest's backups started."""
     # Only once the restore question is answered: the timer's first backup would otherwise
     # list a snapshot of only the surviving folders as the newest restore point. Setup
     # stopped with its restore unfinished still keeps the nest's side going: this home's
@@ -397,7 +404,6 @@ def run(ctx):
             subprocess.run(timer_on, check=True, capture_output=True, timeout=30)
         raise
     subprocess.run(timer_on, check=True, capture_output=True, timeout=30)
-    ctx.log(ready_message(host, address))
 
 
 def restore_question(ctx, binary):
