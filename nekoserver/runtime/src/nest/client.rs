@@ -212,7 +212,7 @@ pub fn backup_at_work(place: &Place) -> bool {
 pub const CUT_OFF: &str =
     "This stopped before it finished (the server may have restarted). Try again.";
 
-/// Why "Back up now" is refused while a restore is at work (see tick).
+/// Why "Back up now" is refused while a restore is at work (see backup_held).
 pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished";
 
 /// Why the backups wait while setup's restore into the folders' own places is unfinished.
@@ -274,8 +274,8 @@ pub fn backup_now(place: &Place) -> Result<()> {
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    if any_restore_at_work(place) {
-        return Err(Error::new(RESTORE_AT_WORK));
+    if let Some(why) = backup_held(place) {
+        return Err(Error::new(why));
     }
     let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
@@ -1261,10 +1261,13 @@ mod tests {
         std::fs::write(place.client_file("run-now"), "").unwrap();
         tick(&place.for_nest("")).unwrap();
         assert!(!root.join("ran").exists());
-        // Said on the page and in the alerts.
+        // Said on the page and in the alerts, and "Back up now" waits too.
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "failed");
         assert_eq!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let refused = backup_now(&place).unwrap_err().to_string();
+        assert_eq!(refused, SETUP_RESTORE_UNFINISHED);
+        assert!(!root.join("ran").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
