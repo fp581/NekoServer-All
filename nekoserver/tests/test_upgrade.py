@@ -1298,8 +1298,13 @@ class UpgradeReportTests(unittest.TestCase):
         # Put back: the update night does not try that release again (updates.rs release_due).
         self.assertFalse(back['nothing_changed'])
         # The Upgrade button refused afterwards (a backup at work, the SSD short of room):
-        # the put-back report and its reason stay, so the update night still leaves it.
-        self.assertEqual(self.report(2, 'a backup is at work; nothing was changed'), back)
+        # the report gives this refusal's reason and still says the release was put back,
+        # so the update night still leaves it.
+        again = self.report(2, 'a backup is at work; nothing was changed')
+        self.assertEqual(again['missing'], ['a backup is at work; nothing was changed'])
+        self.assertGreater(again['finished_at'], back['finished_at'])
+        self.assertTrue(again['put_back_before'])
+        self.assertFalse(back['put_back_before'])
         # Refused for another release: that one is tried again.
         self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
@@ -1358,6 +1363,25 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertIn(f'still runs {VERSION}', report['missing'][0])
         # Its service still ends well: nothing needs you.
         self.assertEqual(upgrade.service_code(row, self.journal), 0)
+
+    def test_a_retry_of_a_put_back_release_cut_off_by_a_restart_still_says_put_back(self):
+        """The Upgrade button retries a put-back release and the power goes while it
+        downloads: the resume at the next start must not lose the put-back, or the update
+        night installs the failed release again by itself."""
+        self.report(1, 'This server runs 0.45.7 again')
+        self.report(0, 'started')  # the retry's "running" report stands at the power cut
+        self.path.write_text(json.dumps(dict(json.loads(self.path.read_text()), status='running')))
+        upgrade.record('downloading', self.journal, to=NEWER)
+        upgrade.reported(
+            self.config,
+            upgrade.RESUME_UNIT,
+            lambda out: upgrade.resume_held(None, out, None, self.journal),
+            journal=self.journal,
+            now=self.now,
+            out=lambda line: None,
+        )
+        report = json.loads(self.path.read_text())
+        self.assertEqual((report['nothing_changed'], report['put_back_before']), (True, True))
 
     def test_a_release_put_back_at_a_restart_keeps_its_tag(self):
         """The resume service (no tag in its name) puts the release back: the report still
