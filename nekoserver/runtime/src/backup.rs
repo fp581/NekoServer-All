@@ -4396,7 +4396,18 @@ fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
         top_or(wanted)
     )
 }
+/// The keys of "locations" and "installed" ("photos", "immich"...) whose extra drives
+/// this job reads, set at its start by a job that reads only those (`reads_only`): another
+/// extra drive that is away (films on d3, unplugged) then does not stop it. Unset, as for
+/// every other job, each drive in use must be there.
+static READS_ONLY: std::sync::OnceLock<&[&str]> = std::sync::OnceLock::new();
+pub(crate) fn reads_only(needs: &'static [&'static str]) {
+    let _ = READS_ONLY.set(needs);
+}
 pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
+    if let Some(needs) = READS_ONLY.get() {
+        return guard_using(cfgpath, data, media, needs);
+    }
     let c = common::json(cfgpath, 64000);
     let mut ids = main_drives(&c, data, media)?;
     // Every other drive something is placed on (or that holds a folder the Media folders
@@ -4428,6 +4439,24 @@ pub(crate) fn guard_present(cfgpath: &Path, data: &Path, media: &Path) -> Result
     }
     installed_in_place(&c, data, &away)?;
     Ok(away)
+}
+/// `guard` for a job that reads only the extra drives named for `needs`: one of these
+/// away, or a drive mounted in a placed drive's folder, stops it; another drive away
+/// does not.
+fn guard_using(cfgpath: &Path, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
+    let c = common::json(cfgpath, 64000);
+    for name in guard_present(cfgpath, data, media)? {
+        if reads(&c, needs, &name) {
+            checked_drive(&c, &name, &placed_folder(&c, &name)?)?;
+        }
+    }
+    Ok(())
+}
+/// A job that reads what `needs` names reads drive `name`.
+fn reads(c: &Value, needs: &[&str], name: &str) -> bool {
+    needs
+        .iter()
+        .any(|key| c["locations"][key] == name || c["installed"][key] == name)
 }
 /// The SSD and the HDD the settings name, mounted where they say: their identities.
 fn main_drives(c: &Value, data: &Path, media: &Path) -> Result<Vec<String>> {
@@ -5226,6 +5255,8 @@ fn listed_outcome(listed: Option<String>) -> Outcome {
 }
 pub fn preservation(a: &Args) -> Result<()> {
     common::require_root()?;
+    // Immich's photos and its database: another Extra drive away stops neither copy.
+    reads_only(&["photos", "immich"]);
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media")?)?;
     let cfg = a.path("config")?;
@@ -5465,6 +5496,9 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
 /// monthly run is not one (the drive gets that night's copy from the monthly run), and
 /// leaves the report as it was.
 pub fn weekly(a: &Args) -> Result<()> {
+    // Of the Extra drives, the copy reads only Nextcloud's (the photo archive, the
+    // password list and the app settings are on the HDD).
+    reads_only(&["cloud", "nextcloud"]);
     let cfg = a.path("config")?;
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media-root")?)?;
@@ -5681,11 +5715,6 @@ impl UsbRun {
         {
             return Err(Error::new("External UUID must differ from primary drives"));
         }
-        if self.source.is_none() && self.cloud.is_none() {
-            return Err(Error::new(
-                "Nothing to copy: give --source, --cloud or both",
-            ));
-        }
         if let Some(source) = &self.source {
             separate(source, &self.dest)?;
         }
@@ -5835,7 +5864,9 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
     if let Err(e) = run.answering() {
         return execute_keeping(Some(&run.data), "external", &run.cfg, keeps, || Err(e));
     }
-    run.admissible()?;
+    if let Err(e) = run.admissible() {
+        return execute_keeping(Some(&run.data), "external", &run.cfg, keeps, || Err(e));
+    }
     // A weekly copy, the monthly check of the same drive and a restore from it (the
     // recovery menu holds this lock while it reads the drive) wait for each other.
     let _lock = common::lock_wait(
@@ -11015,6 +11046,43 @@ mod tests {
             );
             assert!(!body(start).contains("drives_in_use"), "{start}");
         }
+    }
+    /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
+    /// it: the photo copies, the settings backup and the weekly USB copy go on.
+    #[test]
+    fn a_drive_away_stops_only_the_jobs_that_read_it() {
+        let c = json!({"storage": {"d3": {"uuid": "d3"}, "d4": {"uuid": "d4"}},
+            "locations": {"movies": "d3", "cloud": "d4"}, "installed": {"immich": "d4"}});
+        assert!(!reads(&c, &["photos", "immich"], "d3"));
+        assert!(reads(&c, &["photos", "immich"], "d4"));
+        assert!(reads(&c, &["cloud", "nextcloud"], "d4"));
+        assert!(!reads(&c, &[], "d4"));
+        let source = include_str!("backup.rs");
+        let body = |start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        assert!(body("pub fn guard(").contains("guard_using(cfgpath, data, media, needs)"));
+        for (job, needs) in [
+            (
+                body("pub fn preservation("),
+                r#"reads_only(&["photos", "immich"]);"#,
+            ),
+            (
+                body("pub fn weekly("),
+                r#"reads_only(&["cloud", "nextcloud"]);"#,
+            ),
+            (
+                include_str!("host_snapshot.rs").to_string(),
+                "backup::reads_only(&[]);",
+            ),
+        ] {
+            assert!(job.contains(needs), "{needs}");
+        }
+        // A refusal is written in the weekly job's report.
+        let usb = body(&["fn usb", "_copy("].concat());
+        let at = |s: &str| usb.find(s).unwrap_or_else(|| panic!("{s}"));
+        assert!(at("if let Err(e) = run.admissible()") < at("Path::new(USB_LOCK)"));
     }
     /// When the 1st falls on the weekly day and the monthly run has copied the drive, the
     /// weekly copy's giving way to it is not recorded over that pass as a failure (it would

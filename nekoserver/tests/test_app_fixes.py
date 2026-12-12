@@ -829,7 +829,6 @@ class NextcloudSettingsTests(unittest.TestCase):
         """capacity.py, dashboard.py and photo_backup.py (and neko_common.drive_holds) read
         a settings file without "enabled" as Nextcloud off, the rest as on: one Nextcloud
         was on in one place and missing from the dashboard and the weekly USB copy."""
-        import finish_states
         import gateway_tools
         import neko_common
         import placement
@@ -847,7 +846,6 @@ class NextcloudSettingsTests(unittest.TestCase):
                 self.assertEqual(photo_backup.copies(config), (False, on))
                 self.assertEqual('Nextcloud' in neko_common.drive_holds(config, 'media_hdd'), on)
                 self.assertIs(gateway_tools.installed(config, 'nextcloud'), on)
-                self.assertIs(finish_states.offline_backup_off(config), not on)
                 self.assertIs(placement.applies(config, placement.CLOUD), on)
                 self.assertIs(storage.asked_where(config, 'cloud'), on)
                 self.assertIs(recovery_wizard.nextcloud_on(config), on)

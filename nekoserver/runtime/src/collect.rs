@@ -1520,9 +1520,6 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
             Some("Switched off: neither the media apps nor Nextcloud is set up")
         }
         "archive" | "database" if !immich => Some("Switched off: Immich is not set up"),
-        "external" if !immich && cfg["nextcloud"]["enabled"] != true => {
-            Some("Switched off: neither Immich nor Nextcloud is set up")
-        }
         // "None for now" on setup's storage page (modules/storage.py OFFLINE_WANTED).
         "external"
             if cfg["photos"]["external_backup_wanted"] == false
@@ -6083,8 +6080,9 @@ mod os_tests {
         let monthly_off = json!({"maintenance":{"system_updates_monthly":false}});
         assert!(retired(&monthly_off, "system_updates_monthly").is_some());
         assert_eq!(retired(&monthly_off, "system_updates"), None);
+        // The password list and the app settings are copied without either.
         let neither = json!({"photos":{"deploy_immich":false},"music":{"backup_enabled":false}});
-        assert!(retired(&neither, "external").is_some());
+        assert_eq!(retired(&neither, "external"), None);
         assert!(retired(&neither, "music").is_some());
         assert_eq!(retired(&neither, "applications"), None);
         // The media apps left out: their backups are off, the others expected.

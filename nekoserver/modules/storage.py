@@ -2263,16 +2263,13 @@ def own_folder_lines(config):
 
 def offline_line(config, named):
     """The offline backup's drive, that there is none by choice, or that none could be
-    chosen (no drive connected can be one, so nothing was asked). Nothing when
-    the weekly copy has nothing to take."""
-    from modules.photo_backup import copies
-
+    chosen (no drive connected can be one, so nothing was asked)."""
     photos = config.get('photos', {})
     if photos.get('external_backup_uuid'):
         return ['Offline backup: ' + named(photos['external_backup_uuid'])]
     if photos.get(OFFLINE_WANTED) is False:
         return ['Offline backup: none for now']
-    return [OFFLINE_NONE_YET] if any(copies(config)) else []
+    return [OFFLINE_NONE_YET]
 
 
 # The review's line when no connected drive could be the offline backup (as the weekly
@@ -3124,12 +3121,7 @@ def choose_usb(context):
     photos = context.config.setdefault('photos', {})
     if photos.get('external_backup_uuid') or not sys.stdin.isatty() or photos.get(OFFLINE_WANTED) is False:
         return
-    from modules.photo_backup import copies, select_external
-
-    if not any(copies(context.config)):
-        # No Immich and no Nextcloud: the weekly copy has nothing to take, so no drive is
-        # asked for it.
-        return
+    from modules.photo_backup import select_external
 
     inventory = inventory_now()
     try:

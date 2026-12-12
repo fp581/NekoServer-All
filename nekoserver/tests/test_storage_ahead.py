@@ -323,9 +323,9 @@ class AskedAheadTests(unittest.TestCase):
             'run  sudo bash install.sh  again to choose it',
             lines,
         )
-        # Nothing for the weekly copy to take: no line.
+        # Without Immich and Nextcloud too: the password list and the app settings still go.
         config = settings(photos={'deploy_immich': False}, nextcloud={'enabled': False})
-        self.assertFalse([line for line in storage.ahead_lines(config, {'blockdevices': []}, {}) if 'Offline' in line])
+        self.assertIn(storage.OFFLINE_NONE_YET, storage.ahead_lines(config, {'blockdevices': []}, {}))
 
     def test_the_review_says_what_happens_to_folders_of_the_persons_own(self):
         own = {'path': '/mnt/tank/films', 'holds': 'movies', 'use': 'in_place', 'new_files': True}
