@@ -259,18 +259,10 @@ def connect(
     given here."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     if not wanted:
-        if apply:
-            key_needed(root, False)  # the dashboard stops asking for a key it does not need
-        return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
-    plugin = jellyfin_requests.installed(client, GUID)
+        return switched_off(root, apply)
+    plugin = active_plugin(client, apply, log, clock, sleep)
     if plugin is None:
-        if not apply:
-            return [row(CHECK, 'needs_setup', 'Preview: P2P Stream would be installed in Jellyfin')]
-        plugin = jellyfin_requests.install(client, log, clock, sleep, NAME, GUID, REPOSITORY, WAITS)
-    if plugin.get('Status') != 'Active':
-        raise SetupRequired(
-            f'P2P Stream is {plugin.get("Status") or "not active"} in Jellyfin (Dashboard, Plugins): {WAITS}'
-        )
+        return [row(CHECK, 'needs_setup', 'Preview: P2P Stream would be installed in Jellyfin')]
     if not apply:
         return [row(CHECK, 'pass')]
     current = client.call(settings_endpoint())
@@ -278,11 +270,7 @@ def connect(
         raise RuntimeError('jellyfin: unsupported P2P Stream settings')
     key = prowlarr_key(root) if with_prowlarr else ''
     sources = prowlarr_sources(key) if key else []
-    waiting = None if given else waiting_key(root)
-    if waiting and tmdb_check(waiting) == REFUSED:
-        log(f'jellyfin: {NOT_ACCEPTED}')
-        forget_key(root)
-        waiting = None
+    waiting = usable_waiting_key(root, given, log)
     # Asked only when no key is known: P2P Stream's own, then one the person gave Jellyfin.
     tmdb = given or waiting or (None if current.get('TmdbApiKey') else own_tmdb_key(client) or ask_tmdb_key(ask))
     wanted_now = wanted_settings(current, sources, key, tmdb)
@@ -295,6 +283,44 @@ def connect(
     catalog_folders(root)
     ensure_libraries(client, root, log)
     key_needed(root, not wanted_now.get('TmdbApiKey'))
+    return set_up_rows(wanted_now, with_prowlarr, sources)
+
+
+def switched_off(root, apply):
+    """The row of streaming switched off."""
+    if apply:
+        key_needed(root, False)  # the dashboard stops asking for a key it does not need
+    return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
+
+
+def active_plugin(client, apply, log, clock, sleep):
+    """P2P Stream as Jellyfin has it, installed first when `apply`; None in a preview
+    that would install it. A plugin that is not active stops the step."""
+    plugin = jellyfin_requests.installed(client, GUID)
+    if plugin is None:
+        if not apply:
+            return None
+        plugin = jellyfin_requests.install(client, log, clock, sleep, NAME, GUID, REPOSITORY, WAITS)
+    if plugin.get('Status') != 'Active':
+        raise SetupRequired(
+            f'P2P Stream is {plugin.get("Status") or "not active"} in Jellyfin (Dashboard, Plugins): {WAITS}'
+        )
+    return plugin
+
+
+def usable_waiting_key(root, given, log):
+    """The TMDB key pasted on the dashboard that could not be given then, unless a key
+    was just `given`; one TMDB refuses is said and forgotten."""
+    waiting = None if given else waiting_key(root)
+    if waiting and tmdb_check(waiting) == REFUSED:
+        log(f'jellyfin: {NOT_ACCEPTED}')
+        forget_key(root)
+        waiting = None
+    return waiting
+
+
+def set_up_rows(wanted_now, with_prowlarr, sources):
+    """The row once P2P Stream's settings are written."""
     if not wanted_now.get('TmdbApiKey'):
         return [row(CHECK, 'needs_setup', NO_TMDB)]
     if not with_prowlarr:
