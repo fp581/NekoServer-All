@@ -832,7 +832,7 @@ class ApplyTests(unittest.TestCase):
             written = self.written()
             self.assertEqual((written['on'], written['wanted']), (False, True))
             self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-            self.assertIn('Switch it again', written['message'])
+            self.assertIn('Press Try again', written['message'])
             self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
             self.assertTrue(download_vpn.change_waits(self.folder))  # setup sets it up next
             # Setup holding the lock is named, not a backup the Backups page does not show.

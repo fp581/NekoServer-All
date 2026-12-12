@@ -1824,7 +1824,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched on yet',
-          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
+          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or still uses the VPN file before, or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
         ]
       ],
       [

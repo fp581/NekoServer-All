@@ -530,7 +530,7 @@ def lock_not_taken(exc):
     return (
         f'{NOTHING_CHANGED} yet: {holder or "a backup or monthly update"} was still running after '
         f'{LOCK_WAIT_SECONDS // 60} minutes{where}. '
-        'Switch it again once that has finished.'
+        'Press Try again once that has finished.'
     )
 
 
