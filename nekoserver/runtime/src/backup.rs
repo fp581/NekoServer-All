@@ -5948,7 +5948,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         &run.media,
         dest,
         Path::new(crate::maintenance::SECRETS_KEY_DIR),
-        &run.data.join("backups/maintenance-work"),
+        &run.data,
     ) {
         Ok(problem) => problem,
         Err(e) => Some(format!(

@@ -44,20 +44,22 @@ const SPARE: u128 = 64 << 20;
 pub(crate) const ENC_ARGS: [&str; 5] = ["-aes-256-ctr", "-pbkdf2", "-iter", "100000", "-salt"];
 
 /// Copy the newest finished nightly app backup on `media` onto the mounted USB drive
-/// `usb`, sealed for the backup key in `key_dir`; `scratch` is a private folder on the
-/// SSD for the archive's password while it is used. Some(words) when the copy is
+/// `usb`, sealed for the backup key in `key_dir`; the archive's password is kept in a
+/// private folder on the SSD (`data`) while it is used. Some(words) when the copy is
 /// incomplete for it: no backup password yet, no room, a damaged nightly backup, or a
 /// newest one so old that the nightly app backup has stopped working.
 pub(crate) fn copy_newest(
     media: &Path,
     usb: &Path,
     key_dir: &Path,
-    scratch: &Path,
+    data: &Path,
 ) -> Result<Option<String>> {
-    let problem = copy_newest_with(media, usb, key_dir, scratch, &common::free_bytes)?;
+    let scratch = data.join("backups/maintenance-work");
+    let problem = copy_newest_with(media, usb, key_dir, &scratch, &common::free_bytes)?;
     Ok(problem.or(stale(
         &media.join(NIGHTLY),
         Path::new(APP_GUARD),
+        &data.join("reports/jobs/applications.json"),
         common::now(),
     )?))
 }
@@ -65,10 +67,10 @@ pub(crate) fn copy_newest(
 /// Some(words) when the newest nightly app backup in `nightly` is older than
 /// `backup::DUMP_STALE_DAYS`, so the drive holds app settings that old. Never once the
 /// nightly app backup's settings (`guard`) list no media apps: the apps were switched
-/// off, so no new backups come and the old ones stay by design. Nor while those settings
-/// changed less than as long ago (the apps added back): the nightly backup has had no
-/// time to make a new one yet.
-fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
+/// off, so no new backups come and the old ones stay by design. Nor until the nightly app
+/// backup has run (its `report` written) since those settings last changed: with the apps
+/// just added back, it has had no chance to make a new one yet.
+fn stale(nightly: &Path, guard: &Path, report: &Path, now: f64) -> Result<Option<String>> {
     let apps = common::json(guard, 64000)["media"]["services"]
         .as_array()
         .is_some_and(|apps| !apps.is_empty());
@@ -76,9 +78,9 @@ fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
         return Ok(None);
     };
     let days = (now - micros(&name).unwrap_or(0) as f64 / 1e6) / 86400.0;
-    let listed = (now - crate::collect::modified_at(guard).unwrap_or(0.0)) / 86400.0;
-    let stale = crate::backup::DUMP_STALE_DAYS;
-    Ok((days > stale && listed > stale).then(|| {
+    let modified = |path| crate::collect::modified_at(path).unwrap_or(0.0);
+    let tried = modified(report) > modified(guard);
+    Ok((days > crate::backup::DUMP_STALE_DAYS && tried).then(|| {
         format!(
             "the newest nightly app backup ({}) is {} days old, so the USB drive holds app settings that old; the nightly app backup has not succeeded since",
             day(&name),
@@ -692,37 +694,33 @@ mod tests {
         nightly(&media, "snapshot-1700000000000000-1", "secret");
         let made = 1_700_000_000.0;
         let guard = root.join("applications.json");
-        let listed = |at: f64| {
-            fs::write(&guard, r#"{"media": {"services": ["sonarr"]}}"#).unwrap();
+        let report = root.join("report.json");
+        let written = |path: &Path, text: &str, at: f64| {
+            fs::write(path, text).unwrap();
             let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(at);
-            fs::File::options()
-                .write(true)
-                .open(&guard)
-                .unwrap()
-                .set_modified(at)
-                .unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(at).unwrap();
         };
-        listed(made);
-        assert_eq!(
-            stale(&media.join(NIGHTLY), &guard, made + 86400.0).unwrap(),
-            None
-        );
-        let said = stale(&media.join(NIGHTLY), &guard, made + 9.5 * 86400.0)
-            .unwrap()
-            .unwrap();
+        let apps = r#"{"media": {"services": ["sonarr"]}}"#;
+        written(&guard, apps, made);
+        written(&report, "{}", made + 9.0 * 86400.0);
+        let at = |days: f64| stale(&media.join(NIGHTLY), &guard, &report, made + days * 86400.0);
+        assert_eq!(at(1.0).unwrap(), None);
+        let said = at(9.5).unwrap().unwrap();
         assert!(said.contains("(2023-11-14) is 9 days old"), "{said}");
-        assert_eq!(stale(&root.join("empty"), &guard, made).unwrap(), None);
-        // The apps added back five days ago after a while switched off: the old backup is
-        // no fault until the nightly backup has had its days to make a new one.
-        listed(made + 5.0 * 86400.0);
-        let soon = stale(&media.join(NIGHTLY), &guard, made + 9.5 * 86400.0);
-        assert_eq!(soon.unwrap(), None);
-        let later = stale(&media.join(NIGHTLY), &guard, made + 14.0 * 86400.0);
-        assert!(later.unwrap().is_some());
+        let empty = stale(&root.join("empty"), &guard, &report, made).unwrap();
+        assert_eq!(empty, None);
+        // Settings changed after the nightly backup's last run (the apps added back after a
+        // while switched off): the old backup is no fault until it has run since.
+        written(&guard, apps, made + 9.2 * 86400.0);
+        assert_eq!(at(9.5).unwrap(), None);
+        // It ran since and made no new backup: said at once, not days later.
+        written(&report, "{}", made + 9.4 * 86400.0);
+        assert!(at(9.5).unwrap().is_some());
         // The media apps switched off (Nextcloud alone left): an old one is no fault.
-        fs::write(&guard, r#"{"media": {"services": []}, "nextcloud": true}"#).unwrap();
-        let later = made + 30.0 * 86400.0;
-        assert_eq!(stale(&media.join(NIGHTLY), &guard, later).unwrap(), None);
+        let off = r#"{"media": {"services": []}, "nextcloud": true}"#;
+        written(&guard, off, made);
+        assert_eq!(at(30.0).unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 }
