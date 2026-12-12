@@ -199,8 +199,10 @@ def nest_not_here():
 
 def tv_not_here(config):
     """Why Steam on your TV can't be set up on this PC, or None. A Flatpak Steam counts as
-    Steam: the TV step uses it. Every package the step would install must be offered by the
-    repositories switched on, and on Arch it must already be installed."""
+    Steam: the TV step uses it. On Arch every package the step would install must already
+    be installed. Elsewhere the repositories are not asked here, as that refreshes the
+    package lists on every setup run: the add's TV step says what to switch on, and its
+    Try again looks again."""
     import host
     from modules import tv
 
@@ -213,6 +215,8 @@ def tv_not_here(config):
         return reason
     if not tv.has_desktop():
         return tv.NO_DESKTOP
+    if family.name != 'arch':
+        return None
     try:
         flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
     except (OSError, RuntimeError):
@@ -229,14 +233,12 @@ def tv_not_here(config):
         unoffered.remove('steam-devices')
     enable = f'To get {", ".join(unoffered)}, {tv.steam_source(family)}. ' if unoffered else ''
     # The TV step installs whatever of its packages is missing, and an add can't on Arch.
-    if family.name == 'arch' and missing:
+    if missing:
         return (
             f'Steam on your TV needs packages that are not installed yet: {", ".join(missing)}. '
             f'{enable}{host.ARCH_NEW_PACKAGES} '
             'On its first page, switch Steam on your TV on.'
         )
-    if unoffered:
-        return f'Steam on your TV needs packages the repositories switched on here do not offer. {enable}Then come back here to add it.'
     return None
 
 
