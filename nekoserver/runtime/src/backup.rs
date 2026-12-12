@@ -5200,20 +5200,14 @@ fn keep_dump(data: &Path, media: &Path, created: &Path, keep: u64) -> Result<()>
             .ok_or_else(|| Error::new("Invalid database filename"))?,
     );
     describe_dump(created, &data.join("compose/immich/.env"))?;
+    // Without the pruning, weekly dumps would pile up forever on both drives. The SSD is
+    // pruned first, so a full or missing HDD never leaves its copies to fill the SSD.
+    let newest = created.file_name().and_then(std::ffi::OsStr::to_str);
+    prune_dumps(&data.join("backups/immich-database"), keep, newest)?;
     common::stage("copying the Immich database copy to the HDD");
     verified_copy(created, &target, true, 0o600)?;
     verified_copy(&dump_note(created), &dump_note(&target), true, 0o600)?;
-    // Without this, weekly dumps would pile up forever on both drives.
-    for folder in [
-        data.join("backups/immich-database"),
-        media.join("backups/immich-database"),
-    ] {
-        prune_dumps(
-            &folder,
-            keep,
-            created.file_name().and_then(std::ffi::OsStr::to_str),
-        )?;
-    }
+    prune_dumps(&media.join("backups/immich-database"), keep, newest)?;
     Ok(())
 }
 /// Both steps' problems: the archive's (damage, say) and the database copy's.
@@ -8964,6 +8958,26 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("without the keys"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_failed_hdd_copy_still_prunes_the_ssd_copies() {
+        let root = scratch("dump-hdd-full");
+        let ssd = root.join("data/backups/immich-database");
+        for stamp in ["20261001T001500Z", "20261008T001500Z", "20261015T001500Z"] {
+            let dump = ssd.join(format!("immich-{stamp}.sql"));
+            write(&dump, format!("dump {stamp}").as_bytes());
+            let note = json!({"sha256": common::digest(&dump).unwrap()});
+            write(&dump_note(&dump), note.to_string().as_bytes());
+        }
+        let created = ssd.join("immich-20261022T001500Z.sql");
+        write(&created, b"dump new");
+        // A file where the HDD folder belongs makes the copy there fail.
+        write(&root.join("media/backups/immich-database"), b"");
+        assert!(keep_dump(&root.join("data"), &root.join("media"), &created, 2).is_err());
+        assert!(!ssd.join("immich-20261008T001500Z.sql").exists());
+        assert!(ssd.join("immich-20261015T001500Z.sql").is_file());
+        assert!(created.is_file());
         fs::remove_dir_all(root).unwrap();
     }
     /// Dumps are not kept by date alone: three damaged newer copies must not push out an
