@@ -398,12 +398,6 @@ pub fn run(a: &Args) -> Result<()> {
             );
             return Ok(backup::Outcome { partial: None });
         };
-        let refresh: &[&str] = match family {
-            "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
-            "fedora" | "rhel" | "centos" => &["dnf", "-q", "makecache"],
-            "suse" => &["zypper", "--non-interactive", "refresh"],
-            _ => &[],
-        };
         // Only Debian's plan depends on the lists: a night that installs nothing whatever
         // they say (a rolling Linux's security night, CentOS Stream's) never refreshes them,
         // so a mirror that is down for a moment does not fail it.
@@ -420,44 +414,9 @@ pub fn run(a: &Args) -> Result<()> {
                 partial: restart_still(Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])), Some(family)),
             });
         }
-        let mut not_fetched = None;
-        if !refresh.is_empty() && !skips {
-            wait_for_lock(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
-            common::stage("refreshing the package lists");
-            let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
-            if code != 0 {
-                return Err(Error::new(&format!(
-                    "The package lists could not be refreshed: {}",
-                    reason(&said, &common::last_stderr())
-                )));
-            }
-            not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
-        }
-        // An install that was cut off left packages half set up, and apt refuses to run
-        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up. An install
-        // still at work leaves the same files, so it is waited for first.
-        if family == "debian" {
-            wait_for_lock(Path::new(DPKG_LOCK), DPKG_WAIT);
-        }
-        if family == "debian"
-            && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
-        {
-            common::stage("setting up the packages an install that was cut off left");
-            let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
-            if code != 0 {
-                return Err(Error::new(&format!(
-                    "dpkg could not finish an install that was cut off: {}",
-                    reason(&said, &common::last_stderr())
-                )));
-            }
-        }
-        let security = if family == "debian" && kind == Kind::Security {
-            let simulation = security_simulation();
-            let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
-            security_listed(common::command(&argv, 600), &common::last_stderr())?
-        } else {
-            vec![]
-        };
+        let not_fetched = refreshed_lists(family, skips)?;
+        finish_cut_off_install(family)?;
+        let security = security_updates(family, kind)?;
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 let why = known_skip(why, not_fetched)?;
@@ -474,42 +433,14 @@ pub fn run(a: &Args) -> Result<()> {
         // The apps running now, to check each one runs again after: not known, nothing is
         // installed (a check against no list would pass whatever stayed down).
         let before = running_containers().map_err(|why| no_baseline(&why, next))?;
-        if snapshot_ok {
-            common::stage("taking a snapshot of the system disk");
-            println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
-        }
-        if family == "arch" {
-            clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
-        }
+        before_install(family, snapshot_ok)?;
         let mut tool_asks_restart = false;
         let mut printed = String::new();
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            let started = std::time::Instant::now();
-            let mut again = true;
-            loop {
-                // A second run shares the first one's time limit.
-                let left = INSTALL_LIMIT
-                    .saturating_sub(started.elapsed().as_secs())
-                    .max(60);
-                let (code, said) = common::command(&argv, left)?;
-                printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
-                match ended(argv[0], code) {
-                    Ended::Done => break,
-                    Ended::NeedsRestart => {
-                        tool_asks_restart = true;
-                        break;
-                    }
-                    Ended::RunAgain if again => again = false,
-                    Ended::RunAgain | Ended::Failed => {
-                        return Err(Error::new(&format!(
-                            "{} stopped: {}",
-                            argv[0],
-                            reason(&said, &common::last_stderr())
-                        )))
-                    }
-                }
+            if install_command(&argv, &mut printed)? {
+                tool_asks_restart = true;
             }
         }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
@@ -529,13 +460,7 @@ pub fn run(a: &Args) -> Result<()> {
         // A Family Nest backup or restore takes none of the jobs' locks and can run for
         // hours: the restart waits a while for it, and is left for later rather than cut it off.
         let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        let waited = std::time::Instant::now();
-        while restart && nest_at_work(&nest) && waited.elapsed() < NEST_WAIT {
-            common::stage(
-                "waiting for a Family Nest backup or restore to finish before the restart",
-            );
-            std::thread::sleep(std::time::Duration::from_secs(60));
-        }
+        wait_for_nest(restart, &nest);
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
@@ -605,6 +530,118 @@ pub fn run(a: &Args) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT));
     }
     result
+}
+
+/// Refreshes the package lists, unless the night installs nothing whatever they say
+/// (`skips`). Returns the first list that could not be downloaded, if one could not.
+fn refreshed_lists(family: &str, skips: bool) -> Result<Option<String>> {
+    let refresh: &[&str] = match family {
+        "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
+        "fedora" | "rhel" | "centos" => &["dnf", "-q", "makecache"],
+        "suse" => &["zypper", "--non-interactive", "refresh"],
+        _ => &[],
+    };
+    if !refresh.is_empty() && !skips {
+        wait_for_lock(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
+        common::stage("refreshing the package lists");
+        let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
+        if code != 0 {
+            return Err(Error::new(&format!(
+                "The package lists could not be refreshed: {}",
+                reason(&said, &common::last_stderr())
+            )));
+        }
+        return Ok(fetch_failure(&format!("{said}\n{}", common::last_stderr())));
+    }
+    Ok(None)
+}
+
+/// On Debian, has dpkg set up the packages an install that was cut off left half set up.
+fn finish_cut_off_install(family: &str) -> Result<()> {
+    // An install that was cut off left packages half set up, and apt refuses to run
+    // ("dpkg was interrupted"), its dry run too, until dpkg sets them up. An install
+    // still at work leaves the same files, so it is waited for first.
+    if family == "debian" {
+        wait_for_lock(Path::new(DPKG_LOCK), DPKG_WAIT);
+    }
+    if family == "debian"
+        && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
+    {
+        common::stage("setting up the packages an install that was cut off left");
+        let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
+        if code != 0 {
+            return Err(Error::new(&format!(
+                "dpkg could not finish an install that was cut off: {}",
+                reason(&said, &common::last_stderr())
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The security updates waiting, as apt's dry run lists them: only on Debian's weekly
+/// night, the one that installs security updates alone.
+fn security_updates(family: &str, kind: Kind) -> Result<Vec<String>> {
+    if family == "debian" && kind == Kind::Security {
+        let simulation = security_simulation();
+        let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
+        security_listed(common::command(&argv, 600), &common::last_stderr())
+    } else {
+        Ok(vec![])
+    }
+}
+
+/// What comes just before the install: a snapshot of the system disk when the boot menu
+/// can start it (`snapshot_ok`), and on Arch, pacman's lock left by a run that was cut off.
+fn before_install(family: &str, snapshot_ok: bool) -> Result<()> {
+    if snapshot_ok {
+        common::stage("taking a snapshot of the system disk");
+        println!(
+            "System updates: snapshot {} of the system disk taken first (it is in the boot menu)",
+            take_snapshot()?
+        );
+    }
+    if family == "arch" {
+        clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
+    }
+    Ok(())
+}
+
+/// Runs one install command, and once more when the package tool asks for that, adding
+/// what it said to `printed`. True when the tool says the computer needs a restart.
+fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
+    let started = std::time::Instant::now();
+    let mut again = true;
+    loop {
+        // A second run shares the first one's time limit.
+        let left = INSTALL_LIMIT
+            .saturating_sub(started.elapsed().as_secs())
+            .max(60);
+        let (code, said) = common::command(argv, left)?;
+        printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
+        match ended(argv[0], code) {
+            Ended::Done => return Ok(false),
+            Ended::NeedsRestart => return Ok(true),
+            Ended::RunAgain if again => again = false,
+            Ended::RunAgain | Ended::Failed => {
+                return Err(Error::new(&format!(
+                    "{} stopped: {}",
+                    argv[0],
+                    reason(&said, &common::last_stderr())
+                )))
+            }
+        }
+    }
+}
+
+/// With a restart needed (`restart`), waits up to NEST_WAIT for a Family Nest backup or
+/// restore at work to finish.
+fn wait_for_nest(restart: bool, nest: &Value) {
+    let waited = std::time::Instant::now();
+    while restart && nest_at_work(nest) && waited.elapsed() < NEST_WAIT {
+        common::stage("waiting for a Family Nest backup or restore to finish before the restart");
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
 }
 
 /// The first package list `apt-get update` could not download, from what it said: it
