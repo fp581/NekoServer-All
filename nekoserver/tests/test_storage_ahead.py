@@ -247,8 +247,9 @@ class AskedAheadTests(unittest.TestCase):
             mock.patch.object(storage, 'settled'),
             mock.patch.object(storage, 'lost_ahead'),
         ):
+            wished = settings()
             with self.assertRaises(EOFError):
-                storage.drives_ahead(settings(), {}, [].append)
+                storage.drives_ahead(wished, {}, [].append)
         self.assertEqual(asked.call_count, 1)
 
     def test_the_drives_chosen_before_back_are_kept_for_the_page_asked_again(self):
