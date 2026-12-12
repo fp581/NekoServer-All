@@ -4779,10 +4779,11 @@ fn add_running(unit: &str) -> bool {
         .1,
     )
 }
-/// Whether systemd's ActiveState means the service is at work. The add service is a
-/// one-shot: while setup runs, systemd says "activating", never "active".
+/// Whether systemd's ActiveState leaves the service at work. The add service is a
+/// one-shot: while setup runs, systemd says "activating", never "active". Only a clear
+/// "inactive" or "failed" ends it: no answer in time (a busy server) is not "stopped".
 fn unit_at_work(state: &str) -> bool {
-    ["active", "activating", "deactivating", "reloading"].contains(&state.trim())
+    !["inactive", "failed"].contains(&state.trim())
 }
 #[cfg(test)]
 mod add_apps_tests {
@@ -4802,7 +4803,7 @@ mod add_apps_tests {
         assert!(unit_at_work("reloading"));
         assert!(!unit_at_work("inactive\n"));
         assert!(!unit_at_work("failed"));
-        assert!(!unit_at_work(""));
+        assert!(unit_at_work(""), "no answer in time");
     }
 
     #[test]
