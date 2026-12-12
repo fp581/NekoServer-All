@@ -627,6 +627,19 @@ class OutOfTheWayTests(unittest.TestCase):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
         self.assertEqual(why, 'A change on the Drives page is not finished yet (restart the computer)')
 
+    def test_a_drives_job_waits_for_an_app_backup_that_left_apps_stopped(self):
+        """Its resume (a button press, the night, a boot) starts the apps it lists: in the
+        middle of a move they would write to a half-moved place."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'app-resume.json').write_text('{}')
+            with (
+                mock.patch.object(storage_jobs, 'STATE', Path(tmp) / 'no-drives-job'),
+                mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', Path(tmp) / 'no-maintenance.json'),
+                mock.patch.object(migrate, 'APP_RESUME_JOURNAL', Path(tmp) / 'app-resume.json'),
+            ):
+                why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
+        self.assertIn('The nightly app backup has not started every app it stopped again', why)
+
     def test_a_whole_drive_move_from_another_release_than_the_server_runs_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             unit = Path(tmp) / 'nekoserver-dashboard.service'
