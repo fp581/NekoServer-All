@@ -304,6 +304,8 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" bootstrap$', r'\1echo BOOTSTRAP >> "$LOG"', text)
         # The system check reads this machine; logged instead (capabilities' own tests check it).
         text = text.replace('python3 "$ROOT/capabilities.py" preflight || exit 1', 'echo PREFLIGHT >> "$LOG"')
+        # The newer-release check reads this machine's units too (test_release_folder checks it).
+        text = text.replace('! python3 "$ROOT/release_folder.py" server-newer', '! true')
         text = text.replace('/run/reboot-required', str(self.root / 'reboot-required'))
         text = text.replace('/run/ostree-booted', str(self.root / 'ostree-booted'))
         text = text.replace('/run/nekoserver-setup.lock', str(self.root / 'setup.lock'))
