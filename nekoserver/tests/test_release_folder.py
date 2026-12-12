@@ -148,7 +148,7 @@ class CheckTests(unittest.TestCase):
         # install.sh holds setup's lock while this is asked.
         started = time.monotonic()
         with (
-            mock.patch.object(release_folder.setup_progress, 'FINISH_WAIT', 1),
+            mock.patch.multiple(release_folder.setup_progress, FINISH_WAIT=1, unanswered=False),
             mock.patch('sys.stdout', io.StringIO()),
         ):
             result = release_folder.check(self.root, lambda _: time.sleep(5), opener([release(bumped())]), None)

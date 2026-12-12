@@ -187,8 +187,9 @@ class StayOpenTests(unittest.TestCase):
         started = time.monotonic()
         try:
             with open(terminal_side) as terminal, mock.patch.object(sys, 'stdin', terminal):
-                with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+                with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                     self.assertIsNone(wizard.keep_window_open([].append, left_open))
+                with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                     # The window's question watches the terminal too: the limit ends that wait.
                     self.assertIsNone(wizard.keep_window_open([].append, terminal, {'docker'}))
         finally:
@@ -207,7 +208,7 @@ class StayOpenTests(unittest.TestCase):
         said = []
         started = time.monotonic()
         with mock.patch.object(setup_progress, '_real_input', lambda _: time.sleep(5)):
-            with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+            with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                 with setup_progress.waiting_at_most_an_hour(said.append):
                     self.assertEqual(kept('Ask the optional questions again? '), '')
                     with self.assertRaises(EOFError):
@@ -221,7 +222,7 @@ class StayOpenTests(unittest.TestCase):
             return 'yes'
 
         with mock.patch.object(setup_progress, '_real_input', answered_late):
-            with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+            with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                 with setup_progress.waiting_at_most_an_hour([].append):
                     answers = [setup_progress.asking_input('?') for _ in range(3)]
         self.assertEqual(answers, ['yes'] * 3)

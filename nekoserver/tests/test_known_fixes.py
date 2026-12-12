@@ -213,7 +213,7 @@ class RetryNowTests(unittest.TestCase):
             return guided_setup.retry_chosen(rows, True, leave, lambda _: (time.sleep(5), 'yes')[1], print)
 
         started = time.monotonic()
-        with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
             self.assertFalse(installer.retry_now('docker', 'x', 0, print, True, left_open))
         self.assertLess(time.monotonic() - started, 2.5)
 
@@ -398,11 +398,21 @@ class RetryAtTheEndTests(unittest.TestCase):
             yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
 
         started = time.monotonic()
-        with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
             code, retried, said = self.end([self.FAILED], left_open())
         self.assertEqual((code, retried), (5, []))
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertIn('No answer for an hour', said[-1])
+
+    def test_after_the_list_went_unanswered_the_window_is_not_kept_open_another_hour(self):
+        def left_open():
+            yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
+
+        stayed = []
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            self.end([self.FAILED], left_open())
+            self.assertIsNone(wizard.keep_window_open(stayed.append, mock.Mock(isatty=lambda: True), {'docker'}))
+        self.assertEqual(stayed, [])
 
     def test_a_step_is_retried_three_times_at_most_then_left_for_later(self):
         code, retried, said = self.end([self.FAILED] * 4, ['1', '1', '1', ''])

@@ -103,7 +103,7 @@ class ChoosingTests(unittest.TestCase):
     def test_a_menu_left_unanswered_stops_setup_after_the_hour(self):
         # Setup's lock holds up upgrades, Add apps and drive returns while the menu waits.
         started, said = time.monotonic(), []
-        with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
             self.assertIsNone(wizard.chosen_here({**self.HERE, 'show': True}, lambda _: time.sleep(5), said.append))
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertIn('Nothing was changed. Run  sudo bash install.sh  when you are ready.', said)

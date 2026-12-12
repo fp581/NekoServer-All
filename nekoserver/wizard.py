@@ -1630,12 +1630,12 @@ def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
     Enter in the terminal ends it, and so does an hour passing. With nobody at the
-    terminal it ends at once. `retries`: the steps the page offers to try again; returns
-    the one its button chose (the window answers the same question as the terminal),
-    else None."""
+    terminal, or after a question went unanswered for an hour, it ends at once.
+    `retries`: the steps the page offers to try again; returns the one its button chose
+    (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
     try:
-        if not stdin.isatty():
+        if not stdin.isatty() or setup_progress.unanswered:
             return None
         output('')
         output(STAY_SAID)
