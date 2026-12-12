@@ -890,9 +890,21 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     cfg["maintenance"][key] != false
 }
 
+/// Records the system updates as not installed tonight (`said` says why), so the Backups
+/// page never keeps showing the last result for a night that installed nothing.
+pub fn not_started(cfgpath: &Path, data: &Path, said: &str) {
+    println!("System updates: {said}");
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+    if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
+        Ok(backup::Outcome { partial })
+    }) {
+        println!("System updates: that could not be recorded ({e})");
+    }
+}
+
 /// Start them (their own job, after the night's locks are let go), while the night lasts
-/// (`in_night`). Not started, they are recorded as not installed, so the Backups page
-/// never keeps showing the last result for a night that installed nothing.
+/// (`in_night`). Not started, they are recorded as not installed (not_started).
 pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     // An app's update left broken (or the monthly check's apps left closed) keeps the
     // maintenance journal, and its way back runs now or at the hourly retry: these
@@ -909,15 +921,7 @@ pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     };
     if !why.is_empty() {
         let said = format!("Not installed: {why}, so they wait for {}", kind.next());
-        println!("System updates: {said}");
-        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-        let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
-        if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
-            Ok(backup::Outcome { partial })
-        }) {
-            println!("System updates: that could not be recorded ({e})");
-        }
-        return;
+        return not_started(cfgpath, data, &said);
     }
     let unit = format!(
         "nekoserver-system-update@{}.service",
@@ -1128,8 +1132,11 @@ mod tests {
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn start(").unwrap()..];
         let body = &body[..body.find("systemctl").unwrap()];
-        assert!(body.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
+        assert!(body.contains("return not_started(cfgpath, data, &said);"));
         assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
+        let record = &source[source.find("pub fn not_started(").unwrap()..];
+        let record = &record[..record.find("\n}\n").unwrap()];
+        assert!(record.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
     }
 
     #[test]

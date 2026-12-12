@@ -4772,7 +4772,16 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // A night that fails before its report opens is still reported and still gets its
     // next night; otherwise the dashboard would keep saying "tries again on <the night
     // that failed>", and the next try would be next month.
+    // The month's system updates come only after a check that passed (system_update.rs):
+    // a check that did not pass says they were not installed, since on a Linux that
+    // updates only as a whole this night is its only one for them.
+    let updates_wait = || {
+        if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+            crate::system_update::not_started(&cfgpath, &data, SYSTEM_UPDATES_WAIT);
+        }
+    };
     let reported = |why: Error| -> Result<()> {
+        updates_wait();
         backup::execute_with(Some(&data), "maintenance", &cfgpath, || Err(why)).map_err(retried)
     };
     let lock = data.join("installer/recovery.lock");
@@ -4860,7 +4869,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 &journal["notes"],
             )?;
         // A monthly check cut off after its commit passed: the month's system updates
-        // start now, while the night lasts, as they do at the end of a run.
+        // start now, while the night lasts, as they do at the end of a run. Cut off before
+        // it passed, they are not installed, and that is said.
         if installed
             && ours("audit")
             && crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
@@ -4871,6 +4881,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 &data,
                 night(&cfg),
             );
+        } else if cut_off {
+            updates_wait();
         }
         if cut_off {
             // Stopped by its time limit before the snapshot: checking every copy took
@@ -4887,6 +4899,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // The wait for the lock may have used the night up: nothing broke, it runs the next
     // night.
     if !night(&cfg) {
+        updates_wait();
         return backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
             Ok(backup::Outcome {
                 partial: Some(json!([format!(
@@ -4957,11 +4970,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // The monthly check installs nothing, so a failure never undid an update.
         Err(failed_run(failure, None, unwell).0)
     });
+    // The system's own updates, all within this Linux version (system_update.rs):
+    // after the month's snapshot and restore test went well, while the night lasts,
+    // as their own job; not while its apps wait to be opened again (system_update::start).
     match result {
-        Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
-        // The system's own updates, all within this Linux version (system_update.rs):
-        // after the month's snapshot and restore test went well, while the night lasts,
-        // as their own job; not while its apps wait to be opened again (system_update::start).
         Ok(()) => {
             if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(
@@ -4973,9 +4985,17 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             }
             Ok(())
         }
-        other => other,
+        Err(failure) => {
+            updates_wait();
+            Err(match common::postponed(&failure) {
+                true => failure,
+                false => retried(failure),
+            })
+        }
     }
 }
+/// Said of the month's system updates when the monthly check before them did not pass.
+const SYSTEM_UPDATES_WAIT: &str = "Not installed: the monthly check that comes before them did not pass, so they wait for a try of it that does (the next night's, or next month's)";
 /* ---------- weekly app updates (updates.rs keeps the versions found) ---------- */
 
 /// The USB drive's lock and the backups' one, for an app update. A weekly USB copy holds
@@ -10609,6 +10629,17 @@ pub(crate) mod tests {
             .unwrap()
             .contains("your choice of this version is dropped"));
         let _ = fs::remove_dir_all(&data);
+    }
+    #[test]
+    fn a_monthly_check_that_did_not_pass_says_the_system_updates_wait() {
+        let source = include_str!("maintenance.rs");
+        let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        // Cut off before it passed, failed before its report, started too late, or
+        // failed: each records them.
+        assert_eq!(run.matches("updates_wait();").count(), 4);
+        assert!(run.contains("} else if cut_off {\n            updates_wait();"));
+        assert!(run.contains("Err(failure) => {\n            updates_wait();"));
     }
 }
 /// Tests of the short helpers of `health` that need no Docker. `resume` and
