@@ -7,4 +7,4 @@ Requires=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=infinity
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.9/upgrade.py run --tag %i --config /srv/nekoserver/installer/releases/v1.2.9/config.json
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.10/upgrade.py run --tag %i --config /srv/nekoserver/installer/releases/v1.2.10/config.json

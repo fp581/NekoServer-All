@@ -7,4 +7,4 @@ Type=oneshot
 UMask=0077
 Nice=10
 TimeoutStartSec=10min
-ExecStart=/srv/nekoserver/installer/runtime/v1.2.9/nekoserver-runtime jellyfin-streaming-sync --config /etc/nekoserver-backups/maintenance.json
+ExecStart=/srv/nekoserver/installer/runtime/v1.2.10/nekoserver-runtime jellyfin-streaming-sync --config /etc/nekoserver-backups/maintenance.json

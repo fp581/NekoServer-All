@@ -147,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ['', v1.0.0, v1.1.0, v1.2.1, v1.2.7, v1.2.8]
+        from: ['', v1.0.0, v1.1.0, v1.2.1, v1.2.8, v1.2.9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
