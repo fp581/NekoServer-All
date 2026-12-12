@@ -275,7 +275,7 @@ def left_out_by_choice(ctx):
 NO_DRIVE_YET = {
     'status': 'needs_setup',
     'later': True,  # optional, and nothing else waits for it (installer.outcome)
-    'reason': 'No USB backup drive is chosen yet, so the weekly copy of your photos and Nextcloud files waits for one. '
+    'reason': 'No USB backup drive is chosen yet, so the weekly copy of {} waits for one. '
     'Connect it and run  sudo bash install.sh  again to choose it',
 }
 
@@ -297,7 +297,7 @@ def the_drive(ctx, opts):
     if again:
         opts['external_backup_wanted'] = False
         return None, left_out_by_choice(ctx)
-    return None, dict(NO_DRIVE_YET)
+    return None, {**NO_DRIVE_YET, 'reason': NO_DRIVE_YET['reason'].format(what_is_copied(*copies(ctx.config)))}
 
 
 def chosen_drive(ctx, opts):
