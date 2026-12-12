@@ -386,6 +386,30 @@ class AtTheStartTests(Jobs):
         self.assertIn('given up', last_result(self.root)['message'])
         # The apps the stuck finish kept stopped are started again.
         self.assertIn(['docker.service'], self.started)
+        self.assertIn('the apps it stopped are started again', last_result(self.root)['message'])
+
+    def test_a_job_given_up_says_the_apps_that_did_not_start_again(self):
+        self.config['locations'] = {'photos': 'd3'}
+        self.write_settings()
+        journal(
+            self.root,
+            'move',
+            'start',
+            {'kind': 'photos', 'to': 'd3'},
+            here='media',
+            to='d3',
+            change=[['locations', 'photos', 'd3']],
+            was='media',
+            stopped=['docker.service'],
+        )
+        self.unplug('d3')
+        self.unplug('media')
+        storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
+        with mock.patch.object(migrate, 'start_again', return_value=['docker.service']):
+            self.run_job('give_up')
+        said = last_result(self.root)['message']
+        self.assertIn('docker.service did not start again, so the apps stay stopped', said)
+        self.assertNotIn('started again.', said)
         self.assertEqual(
             storage_jobs.waiting(self.root / 'state'),
             [{'job': 'retire', 'kind': 'photos', 'here': 'media', 'id': ID}],

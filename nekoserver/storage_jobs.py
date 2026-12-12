@@ -2494,10 +2494,16 @@ def give_up(job, stuck):
             if undo.get('here') and place_of(cut.config, kind) != undo['here']:
                 wait_for(cut.state, {'job': 'retire', 'kind': kind, 'here': undo['here'], 'id': cut.id})
             # A finish whose last copy failed kept the apps stopped for itself: nothing else
-            # starts them again once it is given up.
-            migrate.start_again(undo.get('stopped'), out=job.out)
+            # starts them again once it is given up. Docker does not start while the media
+            # drive it needs is away.
+            failed = migrate.start_again(undo.get('stopped'), out=job.out)
+            started = (
+                f'{", ".join(failed)} did not start again, so the apps stay stopped until the drive is back'
+                if failed
+                else 'the apps it stopped are started again'
+            )
             words = (
-                f'The job was given up and the apps it stopped are started again. Your '
+                f'The job was given up and {started}. Your '
                 f'{KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on {place_words(place_of(cut.config, kind))}, '
                 'as the settings say. Run setup again (sudo bash install.sh) so every app uses that place.'
             )
