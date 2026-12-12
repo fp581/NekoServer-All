@@ -694,7 +694,8 @@ class UpgradeTests(unittest.TestCase):
         ):
             with self.subTest(type(error).__name__), mock.patch.object(upgrade, 'download', side_effect=error):
                 self.said.clear()
-                self.assertEqual(self.upgrade(self.setup(0)), 1)
+                # Nothing was changed (2), never "put back" (1): the update night tries it again.
+                self.assertEqual(self.upgrade(self.setup(0)), 2)
                 self.assertFalse(self.journal.exists())
                 self.assertIn('this server stays on', self.said[-1])
 
@@ -713,7 +714,7 @@ class UpgradeTests(unittest.TestCase):
 
         full = OSError(errno.ENOSPC, 'No space left on device')
         with mock.patch.object(upgrade, 'download', side_effect=full):
-            self.assertEqual(self.upgrade(self.setup(0)), 1)
+            self.assertEqual(self.upgrade(self.setup(0)), 2)
         self.assertFalse(self.journal.exists())
         said = self.said[-1]
         self.assertIn('The SSD is full, so the download of', said)
@@ -724,7 +725,7 @@ class UpgradeTests(unittest.TestCase):
         for payload in (release(NEWER, version='0.0.1'), b'not an archive', release('v0.0.1Beta')):
             with self.subTest(payload=payload[:20]):
                 self.said.clear()
-                self.assertEqual(self.upgrade(self.setup(), payload=payload), 1)
+                self.assertEqual(self.upgrade(self.setup(), payload=payload), 2)
                 self.assertFalse(self.journal.exists())
                 self.assertIn('this server stays on ' + VERSION, self.said[-1])
         self.assertEqual(self.ran, [])
@@ -734,7 +735,7 @@ class UpgradeTests(unittest.TestCase):
             info = tarfile.TarInfo('NekoServer-All-x/escape')
             info.type, info.linkname = tarfile.SYMTYPE, '/etc/passwd'
             bundle.addfile(info)
-        self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
+        self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 2)
 
     def test_a_python_without_extraction_filters_unpacks_and_refuses_the_same(self):
         # Deep check 273: Python 3.11.0 to 3.11.3 (Debian 12 has 3.11.2) has no tarfile
@@ -772,7 +773,7 @@ class UpgradeTests(unittest.TestCase):
                         info.type, info.linkname = kind, link
                         bundle.addfile(info)
                     self.said.clear()
-                    self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
+                    self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 2)
                     self.assertIn('not a NekoServer release', ' '.join(self.said))
                     self.assertEqual(list(self.dir.rglob('outside')), [])
 
@@ -896,7 +897,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_cut_off_upgrade_is_put_right_at_the_next_start(self):
         upgrade.record('downloading', self.journal, to=NEWER, previous=str(self.previous))
-        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 1)
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 2)
         self.assertFalse(self.journal.exists())
         upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
@@ -1218,12 +1219,21 @@ class UpgradeReportTests(unittest.TestCase):
     def test_each_ending_is_reported_as_the_dashboard_reads_it(self):
         passed = self.report(0, 'NekoServer is installed and checked')
         self.assertEqual((passed['status'], passed['last_success']), ('pass', passed['finished_at']))
+        refused = self.report(2, 'not newer; nothing was changed')
+        self.assertEqual(refused['status'], 'partial')
+        # Refused or not downloaded: nothing changed, so the update night tries it again.
+        self.assertTrue(refused['nothing_changed'])
         back = self.report(1, 'This server runs 0.45.7 again')
         self.assertEqual((back['status'], back['missing']), ('partial', ['This server runs 0.45.7 again']))
         # The last success is kept from the run before.
         self.assertEqual(back['last_success'], passed['last_success'])
-        refused = self.report(2, 'not newer; nothing was changed')
-        self.assertEqual(refused['status'], 'partial')
+        # Put back: the update night does not try that release again (updates.rs release_due).
+        self.assertFalse(back['nothing_changed'])
+        # The Upgrade button refused afterwards (a backup at work, the SSD short of room):
+        # the put-back report and its reason stay, so the update night still leaves it.
+        self.assertEqual(self.report(2, 'a backup is at work; nothing was changed'), back)
+        # Refused for another release: that one is tried again.
+        self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
 
@@ -1273,9 +1283,11 @@ class UpgradeReportTests(unittest.TestCase):
             now=self.now,
             out=lambda line: None,
         )
-        self.assertEqual(row, 1)
+        self.assertEqual(row, 2)
         report = json.loads(self.path.read_text())
         self.assertEqual(report['status'], 'partial')
+        # Nothing changed: the update night tries that release again.
+        self.assertTrue(report['nothing_changed'])
         self.assertEqual(report['last_success'], earlier['last_success'])
         self.assertIn(f'The upgrade to {NEWER} was cut off while it downloaded', report['missing'][0])
         self.assertIn(f'still runs {VERSION}', report['missing'][0])

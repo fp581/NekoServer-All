@@ -460,19 +460,25 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
     }
     let shown = release_shown(data, current);
     let tag = shown["available"]["tag"].as_str()?;
-    // A release whose upgrade already failed and was put back is not tried again by the
-    // update night: it was, every week, each time building it, running two setups and
-    // restarting every app twice. The Upgrade button still installs it.
-    let last = common::json(
-        &data.join("reports/jobs/upgrade.json"),
-        common::REPORT_LIMIT,
-    );
-    if last["tag"] == tag && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or("")) {
+    if put_back(data, tag) {
         return None;
     }
     let saved = common::json(&folder(data).join(RELEASE_FILE), 64_000);
     let first_seen = saved["available"]["first_seen"].as_f64()?;
     (now - first_seen >= settle_days(cfg) as f64 * DAY).then(|| tag.to_string())
+}
+/// Whether the last upgrade to `tag` failed and was put back. The update night does not
+/// try such a release again: it did, every week, each time building it, running two
+/// setups and restarting every app twice. The Upgrade button still installs it. One that
+/// changed nothing (refused, or its download failed) is tried again.
+fn put_back(data: &Path, tag: &str) -> bool {
+    let last = common::json(
+        &data.join("reports/jobs/upgrade.json"),
+        common::REPORT_LIMIT,
+    );
+    last["tag"] == tag
+        && last["nothing_changed"] != true
+        && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
 }
 /// What the NekoServer tab shows: names, dates and a link only.
 pub(crate) fn release_for_dashboard(data: &Path) -> Value {
@@ -550,6 +556,16 @@ mod tests {
         std::fs::create_dir_all(report.parent().unwrap()).unwrap();
         std::fs::write(&report, r#"{"tag": "v1.3.0", "status": "partial"}"#).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
+        // Refused, or its download failed: nothing changed, so it is still due.
+        std::fs::write(
+            &report,
+            r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
+            Some("v1.3.0")
+        );
         std::fs::write(&report, r#"{"tag": "v1.2.9", "status": "partial"}"#).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),

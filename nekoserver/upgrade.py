@@ -620,7 +620,8 @@ BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
 def upgrade(tag, settings, out=print, **more):
     """The whole upgrade (see the top of this file), holding the operation lock from start
     to end, so a drive move started meanwhile (from a terminal too) waits. Returns 0 when
-    the server runs the new release, 1 when it was put back on this one, 2 when it needs you."""
+    the server runs the new release, 1 when it was put back on this one, 2 when it needs
+    you (its record stays) or when nothing was changed (refused, or the download failed)."""
     held = hold_operation(OPERATION_LOCK)
     if held is None:
         out(BUSY_MOVE + '; the upgrade did not start, nothing was changed. Try again later.')
@@ -743,7 +744,7 @@ def upgrade_held(
         # of these too: the record goes, and app updates and the monthly check go on.
         journal.unlink(missing_ok=True)
         out(f'{download_words(exc, tag, work)}; this server stays on {VERSION}')
-        return 1
+        return 2
     out(f'Setting up {tag} (this takes a while: it builds the background program). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
@@ -923,9 +924,10 @@ def resume_held(settings, out, setup, journal):
             f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
-        # 1, not 0: nothing was upgraded, so the report says "partial", not "pass" (deep
-        # check 316: the dashboard showed the cut-off upgrade as a success).
-        return 1
+        # 2, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
+        # dashboard never shows a cut-off upgrade as a success. Nothing changed either, so
+        # the update night tries that release again.
+        return 2
     config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
         return 0
@@ -1031,7 +1033,9 @@ RESUME_UNIT = 'nekoserver-upgrade-resume'
 def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     """Run work(out) and keep its report as the other jobs keep theirs: "running" while at
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
-    release: the apps work) or "fail" (it needs you: the record is still there). The
+    release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
+    that changed nothing says so ("nothing_changed"), so the update night tries that
+    release again; one put back it does not, and a refusal of it afterwards keeps that. The
     reason is the last thing the upgrade said. The report is written only to the SSD
     when it is mounted, and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
@@ -1078,7 +1082,18 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         elif code == 2 and journal.exists():
             row.update(status='fail', reason=last)
         else:
-            row.update(status='partial', missing=[last], last_partial=row['finished_at'])
+            row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
+        # Refused after this release was put back: its put-back report stays, with the
+        # reason it failed, so the update night still does not try it again by itself
+        # (the same rule as updates.rs put_back).
+        if (
+            row.get('nothing_changed')
+            and isinstance(old, dict)
+            and old.get('tag') == tag
+            and old.get('status') in ('partial', 'fail')
+            and not old.get('nothing_changed')
+        ):
+            row = old
         keep_report(path, row)
     return code
 
