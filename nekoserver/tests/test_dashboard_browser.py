@@ -630,6 +630,13 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     self.assertEqual(len(sent), 1, self.control.asked)
                     self.assertEqual(sent[0].get('pin'), '2468')
 
+    def test_a_pin_dialog_whose_unlock_ran_out_asks_to_unlock_first(self):
+        """The dialog's PIN is only the second check: with this device's unlock gone, the
+        dialog gives way to Unlock changes instead of repeating E43."""
+        (answer,) = self.browse(('drivesStuck', {'width': 390, 'look': 'neko', 'runOut': True}))
+        self.assertEqual(answer['errors'], [])
+        self.assertEqual(answer['after'], 'Unlock changes')
+
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
 class OlderBrowserTests(unittest.TestCase):

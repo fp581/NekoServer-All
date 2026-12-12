@@ -9999,6 +9999,12 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
       $('dialog').close();
       return;
     }
+    // This device's unlock ran out (12 hours, or the control service restarted): the PIN
+    // typed here is only the second check, so the unlock comes first, then this dialog again.
+    if (answer.error === 'E43' && state.control?.access?.pin_set) {
+      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look), 'DRIVES', DRIVES_PIN);
+      return;
+    }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);
     said.hidden = false;
     fit();
