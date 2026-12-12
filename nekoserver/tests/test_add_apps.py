@@ -159,6 +159,39 @@ class CatalogueTests(unittest.TestCase):
             ):
                 self.assertIsNone(add_apps.tv_not_here({}))
 
+    def test_steam_on_your_tv_says_what_to_switch_on_where_the_repositories_lack_steam(self):
+        """Off Arch the TV step installs what is missing, but only what the repositories
+        offer: a Fedora without RPM Fusion's Steam repository, or a Debian without i386, is
+        told what to switch on instead of an Add that can only end in 'needs you'."""
+        import host
+
+        def family(name, unoffered=(), i386=False):
+            return SimpleNamespace(
+                name=name,
+                release={},
+                ubuntu=lambda: False,
+                installed=lambda p: False,
+                available=lambda p: p not in unoffered,
+                foreign_architectures=lambda: ['i386'] if i386 else [],
+            )
+
+        with (
+            mock.patch('modules.tv.has_desktop', return_value=True),
+            mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
+            mock.patch('modules.tv.graphics', return_value={'intel'}),
+            mock.patch('modules.tv.browser', return_value='/usr/bin/firefox'),
+            mock.patch('modules.tv.flatpak_steam', return_value=None),
+        ):
+            with mock.patch.object(host, 'current', return_value=family('fedora')):
+                self.assertIsNone(add_apps.tv_not_here({}))
+            with mock.patch.object(host, 'current', return_value=family('fedora', unoffered={'steam'})):
+                self.assertIn('rpmfusion-nonfree-steam', add_apps.tv_not_here({}))
+            # apt lists Steam before i386 is allowed, but installing it fails.
+            with mock.patch.object(host, 'current', return_value=family('debian')):
+                self.assertIn('dpkg --add-architecture i386', add_apps.tv_not_here({}))
+            with mock.patch.object(host, 'current', return_value=family('debian', i386=True)):
+                self.assertIsNone(add_apps.tv_not_here({}))
+
     def test_steam_on_your_tv_says_no_desktop_before_asking_for_steam_on_arch(self):
         """A server without a desktop is told so: installing Steam there would gain nothing."""
         import host
