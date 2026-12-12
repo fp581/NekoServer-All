@@ -5433,11 +5433,11 @@ fn paused_cloud(
     let resumed = resume_app(&NEXTCLOUD, ctl, journal);
     (common::first_error(copied, resumed).map(Some), problem)
 }
-/// The backups' shared lock for the Nextcloud pause, taken while the USB drive's lock is
-/// held. The monthly run takes the two the other way round (the shared lock, then the
-/// USB drive's), so this never waits for it: a monthly run under way (it makes its own
-/// copy of Nextcloud) ends the wait at once, any other job (a nightly backup, setup)
-/// after 30 minutes. Either way the week's copy goes on without a database copy.
+/// The backups' shared lock for the Nextcloud pause and the app settings copy, taken
+/// while the USB drive's lock is held. The monthly run takes the two the other way round
+/// (the shared lock, then the USB drive's), so this never waits for it: a monthly run
+/// under way (it makes its own copy) ends the wait at once, any other job (a nightly
+/// backup, setup) after 30 minutes. Either way the week's copy goes on without that part.
 fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
     let start = std::time::Instant::now();
     loop {
@@ -5949,6 +5949,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         dest,
         Path::new(crate::maintenance::SECRETS_KEY_DIR),
         &run.data,
+        || pause_lock(&run.cfg, &run.data, &run.media),
     ) {
         Ok(problem) => problem,
         Err(e) => Some(format!(

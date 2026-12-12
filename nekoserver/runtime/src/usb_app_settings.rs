@@ -48,12 +48,16 @@ pub(crate) const ENC_ARGS: [&str; 5] = ["-aes-256-ctr", "-pbkdf2", "-iter", "100
 /// private folder on the SSD (`data`) while it is used. Some(words) when the copy is
 /// incomplete for it: no backup password yet, no room, a damaged nightly backup, or a
 /// newest one so old that the nightly app backup has stopped working.
+/// `hold` takes the backups' shared lock, held while the snapshot is chosen and copied:
+/// the nightly app backup's pruning waits, so it never removes the snapshot mid-copy.
 pub(crate) fn copy_newest(
     media: &Path,
     usb: &Path,
     key_dir: &Path,
     data: &Path,
+    hold: impl FnOnce() -> Result<fs::File>,
 ) -> Result<Option<String>> {
+    let _held = hold()?;
     let scratch = data.join("backups/maintenance-work");
     let problem = copy_newest_with(media, usb, key_dir, &scratch, &common::free_bytes)?;
     Ok(problem.or(stale(
@@ -682,6 +686,20 @@ mod tests {
             copy_newest_with(&empty, &usb, &keys, &work, &plenty).unwrap(),
             None
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Without the backups' lock nothing is copied: the nightly pruning could remove the
+    /// snapshot half-way through.
+    #[test]
+    fn the_app_settings_are_copied_only_under_the_backups_lock() {
+        let root = scratch("held");
+        let (media, usb) = (root.join("hdd"), root.join("usb"));
+        nightly(&media, "snapshot-1700000000000000-1", "secret");
+        let busy = || Err(Error::new("lock busy"));
+        let copied = copy_newest(&media, &usb, &keys(&root), &root.join("ssd"), busy);
+        assert!(copied.is_err());
+        assert!(!usb.join(FOLDER).exists());
         let _ = fs::remove_dir_all(root);
     }
 
