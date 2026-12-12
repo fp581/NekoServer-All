@@ -570,18 +570,9 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     # (the nest did not answer at an earlier run) uses its pairing.
     if not paired(ctx.config) and not paired_from_kit(ctx, binary, folder, prompt, ask):
         return
-    ctx.log(f'{TITLE}: testing the connection to the family nest...')
-    job('check')
-    check = json_object(folder / 'client' / 'check.json')
-    if check.get('result') != 'ok':
-        return not_restored(ctx, retry, check.get('message') or 'the family nest did not answer')
-    job('snapshots')
-    listed = json_object(folder / 'client' / 'snapshots.json')
-    points = listed.get('snapshots') or []
-    # A failed listing (a slow relay, a lock on the nest) is said as such, never as "no
-    # backup of this home yet", which would make the person think their backups are gone.
-    if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
-        return not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
+    points = restore_points(ctx, folder, retry)
+    if points is None:
+        return
     if not points:
         mark_restore_offered(ctx)
         (folder / 'client' / ORIGINAL_RESTORE).unlink(missing_ok=True)
@@ -608,6 +599,26 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         'setup here instead: the restore goes on, and setup run again starts the apps once it is done.'
     )
     said_how_it_ended(ctx, waited_for_restore(ctx, folder))
+
+
+def restore_points(ctx, folder, retry):
+    """The restore points the nest keeps of this home, once the connection to it is
+    tested; None when the nest did not answer or could not list them (not_restored)."""
+    ctx.log(f'{TITLE}: testing the connection to the family nest...')
+    job('check')
+    check = json_object(folder / 'client' / 'check.json')
+    if check.get('result') != 'ok':
+        not_restored(ctx, retry, check.get('message') or 'the family nest did not answer')
+        return None
+    job('snapshots')
+    listed = json_object(folder / 'client' / 'snapshots.json')
+    points = listed.get('snapshots') or []
+    # A failed listing (a slow relay, a lock on the nest) is said as such, never as "no
+    # backup of this home yet", which would make the person think their backups are gone.
+    if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
+        not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
+        return None
+    return points
 
 
 def declined_restore(ctx):
