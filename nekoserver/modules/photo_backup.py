@@ -496,15 +496,15 @@ def seal_passwords(binary, guard, log):
         log(f'Password list: not made ({why}); the USB copy says it is incomplete until there is one')
 
 
-def switch_off(log, unit=None, timer=None, run=None):
+def switch_off(log):
     """No removable drive chosen for the weekly copy: an installed one is stopped and its
     schedule switched off. Its unit files stay (the dashboard shows the job as switched off) and
     the copies already on the USB drive are kept."""
     from modules._schedules import retire
 
-    units = [unit or SERVICE_UNIT, timer or TIMER_UNIT]
+    units = [SERVICE_UNIT, TIMER_UNIT]
     if any(u.exists() for u in units):
-        retire(units, run or subprocess.run)
+        retire(units, subprocess.run)
         log('USB backup: switched off; the copies on the USB drive stay')
 
 
