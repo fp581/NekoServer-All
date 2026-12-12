@@ -213,6 +213,13 @@ pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     }
     found["apps"][app] = json!(left);
     save_pending(data, &found)?;
+    drop(_held);
+    unchoose(data, app, sig)
+}
+/// The version `sig` you chose for `app` was installed, or failed its checks: later
+/// update nights go back to the newest settled version instead of trying it again.
+pub(crate) fn unchoose(data: &Path, app: &str, sig: &str) -> Result<()> {
+    let _held = hold(data)?;
     let mut chosen = approved(data);
     if chosen["apps"][app] == sig {
         if let Some(apps) = chosen["apps"].as_object_mut() {
@@ -418,7 +425,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.8`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.9`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -723,11 +730,24 @@ mod tests {
         hold_for(&data, std::time::Duration::from_millis(50)).unwrap();
         // Every writer of approved.json takes the lock.
         let source = include_str!("updates.rs");
-        for name in ["pub(crate) fn approve(", "pub(crate) fn installed("] {
+        for name in ["pub(crate) fn approve(", "pub(crate) fn unchoose("] {
             let body = &source[source.find(name).unwrap()..];
             let body = &body[..body.find("\n}\n").unwrap()];
             assert!(body.contains("hold(data)?"), "{name}");
         }
+        // A chosen version that failed is chosen no more: the newest settled one is due
+        // again, and another app's choice stays.
+        unchoose(&data, "sonarr", "eeee").unwrap();
+        unchoose(&data, "jellyfin", "bbbb").unwrap();
+        let chosen = approved(&data);
+        assert_eq!(
+            due(&found, &chosen, "jellyfin", NOW, 7, &ready).unwrap()["sig"],
+            "aaaa"
+        );
+        assert_eq!(chosen["apps"]["sonarr"], "dddd");
+        assert!(
+            include_str!("maintenance.rs").contains("crate::updates::unchoose(data, app, sig)?;")
+        );
         // Settings or images gone: passed over.
         assert!(due(&found, &none, "jellyfin", NOW, 7, &|s: &str| s != "aaaa").is_none());
         // Nothing waits for an app with nothing found.

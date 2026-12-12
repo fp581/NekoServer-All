@@ -34,6 +34,7 @@ const CALLS = new Set([
   'appSpec',
   'panelAlerts',
   'jobLine',
+  'lastUpdate',
   'gettingStarted',
   'companionWords',
   'upgradeAtWork',
@@ -121,6 +122,7 @@ const DETAILED = new Set([
   'nestBrowse',
   'nestBusy',
   'nestPair',
+  'nestRestore',
   'libraryMachine',
   'libraryMember',
   'libraryAdd',
@@ -764,6 +766,12 @@ SPECIAL.nestSlot = ({ host, slot }) => {
 SPECIAL.nestVisible = nest => {
   keptPage();
   return shown(app.nestVisibleHelp(nest));
+};
+
+// A nest's Restore card: the nest as the page gets it.
+SPECIAL.nestRestore = c => {
+  keptPage();
+  return shown(app.nestRestoreCard(c));
 };
 
 // The nest machine's card: the host part of the page's state.

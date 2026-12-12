@@ -26,7 +26,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from neko_common import MY_SETTINGS, RELEASE_NUMBER, SHARED, VERSION, tag_rank
+import setup_progress
+from neko_common import BUNDLE_MANIFEST, MY_SETTINGS, RELEASE_NUMBER, SHARED, VERSION, tag_rank
 
 ROOT = Path(__file__).resolve().parent
 # The list the dashboard's daily check reads (runtime/src/updates.rs RELEASES).
@@ -151,7 +152,11 @@ def brought_up_to_date(root, tag, run=subprocess.run):
 
 
 def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.run):
-    """UPDATED when the folder was brought up to date, else 0 (see the module's words)."""
+    """UPDATED when the folder was brought up to date, else 0 (see the module's words).
+    The copy of a release kept on the SSD is never brought up to date: setup is run there
+    to finish a way back, and the newer release it would offer may be the one that failed."""
+    if (root / BUNDLE_MANIFEST).is_file():
+        return 0
     found = releases(opener)
     if found is None:
         print('Could not look up the newest NekoServer release (no internet?); going on with this folder.')
@@ -167,7 +172,11 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
         )
         return 0
     try:
-        answer = ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? [Y/n] ').strip().lower()
+        # Asked while install.sh holds setup's lock.
+        with setup_progress.waiting_at_most_an_hour(print):
+            answer = (
+                ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? [Y/n] ').strip().lower()
+            )
     except EOFError:
         answer = 'n'
     if answer not in ('', 'y', 'yes'):

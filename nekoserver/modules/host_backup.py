@@ -136,7 +136,8 @@ def owned_home(user):
 
 def steam_paths(home):
     """Every Steam folder in this home, native and Flatpak alike: a person who switched
-    keeps the old one beside the new, and only one of them holds the current saves. A
+    keeps the old one beside the new, and only one of them holds the current saves (the
+    nightly backup takes the games' Proton folders from the one signed in to last). A
     folder may be a link to another disk; links are resolved only here, and where they
     lead must belong to the home's owner."""
     roots = [

@@ -30,7 +30,15 @@ WITNESSED = frozenset(
 # Seerr works without it.
 # Streamyfin's plugin (streamyfin_plugin.py) is one too: the app plays without it.
 # So is streaming what the server does not have (p2p_stream.py).
-REPORTED_ONLY = WITNESSED | {'jellyfin:search_and_request', 'jellyfin:streamyfin', 'jellyfin:streaming'}
+# The music library's check is the Music step's (modules/music.py), which makes the
+# listener it signs in with: a listener still to be made never holds up connecting the
+# films and downloads apps, which do not use Navidrome.
+REPORTED_ONLY = WITNESSED | {
+    'jellyfin:search_and_request',
+    'jellyfin:streamyfin',
+    'jellyfin:streaming',
+    'navidrome:catalogue',
+}
 
 
 class ReadClient(Client):

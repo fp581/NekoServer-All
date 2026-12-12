@@ -214,6 +214,17 @@ class ExtrasSaidTests(unittest.TestCase):
         self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin', 'b'])
         self.assertTrue(client.closed)
 
+    def test_a_refused_sign_in_names_only_the_extras_switched_on(self):
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'})
+        with (
+            mock.patch.object(account_store, 'get', return_value={'username': 'neko', 'password': 'p'}),
+            mock.patch.object(media_libraries, 'Client', return_value=Jellyfin()),
+            mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
+            mock.patch.object(onboarding, 'media_services', return_value=['jellyfin']),  # no Seerr
+        ):
+            rows = onboarding.extras_without_a_terminal(ctx, {'streaming': False})
+        self.assertEqual([row['check'] for row in rows], ['jellyfin:streamyfin'])
+
 
 if __name__ == '__main__':
     unittest.main()

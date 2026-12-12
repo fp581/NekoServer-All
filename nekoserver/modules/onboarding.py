@@ -48,11 +48,21 @@ def docker_running(run=subprocess.run):
 
 
 def logins_not_verified(ctx):
-    """In a run that sets up the accounts: a media app whose saved login is not verified yet."""
-    if not (account_store.enabled(ctx.config) and 'accounts' in getattr(ctx, 'plan', ())):
+    """With the accounts switched on, also when this step is tried again alone: a login
+    this step signs in with (Jellyfin's for the libraries, qBittorrent's for the download
+    clients) that is not verified yet, or one setup has still to make: connected first,
+    Seerr's first-run page would be finished by hand, with an account setup can never
+    sign in to afterwards.
+    The other apps are reached with their API keys, and a login changed in the app
+    itself (one setup made before) does not hold it up either."""
+    if not account_store.enabled(ctx.config):
         return False
-    required = account_store.selected(ctx.config, ['media'])
-    return any(not account_store.get(ctx.config, app, verified=True) for app in required)
+    apps = set(account_store.selected(ctx.config, ['media']))
+    required = {'jellyfin', 'qbittorrent'} & apps
+    to_make = [account_store.get(ctx.config, app) for app in {'seerr'} & apps]
+    return any(not account_store.get(ctx.config, app, verified=True) for app in required) or any(
+        entry and entry['allow_create'] and entry['state'] != 'verified' for entry in to_make
+    )
 
 
 def connecting(ctx, settings, cmd):
@@ -361,13 +371,18 @@ def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run
     return SOURCES_LEFT
 
 
+# The report's check names of Jellyfin's three extras.
+SEARCH_IN_JELLYFIN = 'jellyfin:search_and_request'
+SEARCH_IN_STREAMYFIN = 'jellyfin:streamyfin'
+STREAMING_IN_JELLYFIN = 'jellyfin:streaming'
+
 # Extras that never hold setup up (media_readiness.REPORTED_ONLY), and what each is to the
 # person: one that is not on is said with its reason, so "search in Jellyfin finds
 # nothing new" never comes without a word of why.
 EXTRAS = {
-    'jellyfin:search_and_request': 'Searching in Jellyfin for films and shows you do not have',
-    'jellyfin:streamyfin': 'Searching in Streamyfin (the phone app) for films and shows you do not have',
-    'jellyfin:streaming': 'Streaming in Jellyfin the films and shows you do not have',
+    SEARCH_IN_JELLYFIN: 'Searching in Jellyfin for films and shows you do not have',
+    SEARCH_IN_STREAMYFIN: 'Searching in Streamyfin (the phone app) for films and shows you do not have',
+    STREAMING_IN_JELLYFIN: 'Streaming in Jellyfin the films and shows you do not have',
 }
 
 
@@ -388,6 +403,12 @@ def extras_without_a_terminal(ctx, settings):
     if 'jellyfin' not in services or not settings.get('configure_libraries', True):
         return []
     root = ctx.config['data_mount']
+    # Each extra switched on (searching in Jellyfin only with Seerr there).
+    wanted = {
+        SEARCH_IN_JELLYFIN: 'seerr' in services and settings.get('search_and_request_in_jellyfin', True),
+        SEARCH_IN_STREAMYFIN: settings.get('streamyfin', True),
+        STREAMING_IN_JELLYFIN: settings.get('streaming', True),
+    }
     client = None
     try:
         login = account_store.get(ctx.config, 'jellyfin', verified=True)
@@ -397,16 +418,13 @@ def extras_without_a_terminal(ctx, settings):
         media_libraries.sign_in(client, login['username'], login['password'])
         rows = []
         if 'seerr' in services:
-            rows += media_libraries.search_and_request_rows(
-                client, root, True, settings.get('search_and_request_in_jellyfin', True)
-            )
-        rows += media_libraries.streamyfin_rows(
-            client, root, True, settings.get('streamyfin', True), 'seerr' in services
+            rows += media_libraries.search_and_request_rows(client, root, True, wanted[SEARCH_IN_JELLYFIN])
+        rows += media_libraries.streamyfin_rows(client, root, True, wanted[SEARCH_IN_STREAMYFIN], 'seerr' in services)
+        return rows + media_libraries.streaming_rows(
+            client, root, True, wanted[STREAMING_IN_JELLYFIN], 'prowlarr' in services
         )
-        streaming = settings.get('streaming', True)
-        return rows + media_libraries.streaming_rows(client, root, True, streaming, 'prowlarr' in services)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
-        return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS]
+        return [{'check': check, 'status': 'needs_setup', 'reason': str(exc)} for check in EXTRAS if wanted[check]]
     finally:
         if client is not None:
             client.close()

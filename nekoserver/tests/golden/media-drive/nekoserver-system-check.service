@@ -1,11 +1,9 @@
 [Unit]
 Description=NekoServer daily look at the system updates waiting
-RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
-After=docker.service
-Requires=docker.service
+RequiresMountsFor=/srv/nekoserver
 [Service]
 Type=oneshot
 UMask=0022
 TimeoutStartSec=30min
 Environment=ZYPP_LOCK_TIMEOUT=300
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.8/nekoserver-runtime system-check --config /etc/nekoserver-backups/maintenance.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.9/nekoserver-runtime system-check --config /etc/nekoserver-backups/maintenance.json

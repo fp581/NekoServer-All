@@ -2483,7 +2483,7 @@ fn media(report: Option<&MediaReport>) -> Value {
     r
 }
 /// When a file was last changed, in seconds since 1970; None when that can't be read.
-fn modified_at(path: &Path) -> Option<f64> {
+pub(crate) fn modified_at(path: &Path) -> Option<f64> {
     let time = fs::metadata(path).ok()?.modified().ok()?;
     Some(
         time.duration_since(std::time::UNIX_EPOCH)
@@ -2703,6 +2703,9 @@ fn system_updates(path: &Path) -> Value {
             .filter(|state| ["required", "not_required"].contains(state))
             .unwrap_or("unknown"),
         "restart_reasons": saved["restart_reasons"].as_array().into_iter().flatten().take(5).map(&word).collect::<Vec<_>>(),
+        // A Linux that updates only as a whole: whether the boot menu can start the
+        // snapshot taken before the monthly system update.
+        "boot_snapshots": saved["boot_snapshots"] == true,
     })
 }
 /// Which of the system's own updates NekoServer installs by itself, for the System tab:
@@ -2950,14 +2953,18 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
             } else {
                 format!("{} stopped until it is back, so nothing is written in its place.", apps.join(", "))
             };
+            // A share that answers but is not where the apps see it (a folder chosen before
+            // still connected there, or a mount that failed) needs a restart, not the NAS.
+            let (state, help) = if row["answers"] == true {
+                ("is not in the library", "It answers, but is not connected where the apps see it: restart the PC, and it is connected there at the start.")
+            } else {
+                ("does not answer", "Switch the network storage box on (or check its network): the folder is connected again and the apps start by themselves within a minute.")
+            };
+            let share = chars(text(&row["share"]), 80);
             (
                 format!("share:{}", chars(text(&row["holds"]), 20)),
-                format!("Your shared folder {} does not answer", chars(text(&row["share"]), 80)),
-                format!(
-                    "{} on {} is not connected. {stopped} Switch the network storage box on (or check its network): the folder is connected again and the apps start by themselves within a minute.",
-                    chars(text(&row["path"]), 120),
-                    chars(text(&row["share"]), 80)
-                ),
+                format!("Your shared folder {share} {state}"),
+                format!("{} on {share} is not connected. {stopped} {help}", chars(text(&row["path"]), 120)),
             )
         })
         .collect()
@@ -2986,6 +2993,18 @@ fn apps_without_docker(s: &mut Value) {
             a["state"] = json!(DOCKER_DOWN);
         }
     }
+}
+/// Since when Docker has not answered (its apps "unknown"), kept across the readings of
+/// one boot (`cpu`: this reading's, with the boot id). After a restart the time before it
+/// never counts: Docker still starting is not a Docker that hangs.
+fn docker_silent_since(silent: bool, previous: &Value, cpu: &Value, now: f64) -> Option<f64> {
+    let same_boot = previous["cpu"]["boot"] == cpu["boot"];
+    silent.then(|| {
+        previous["docker_silent_since"]
+            .as_f64()
+            .filter(|_| same_boot)
+            .unwrap_or(now)
+    })
 }
 /// What Docker's alert says when it is down: the apps it stopped and how to start it.
 fn docker_down_advice(apps: &[&str]) -> String {
@@ -3501,7 +3520,7 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         } else if let Some(apps) = docker_apps {
             // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
             out.add(
-                format!("startup:{name}:failed"),
+                format!("startup:{name}:silent"),
                 "critical",
                 "Docker is not answering, so the apps' state is not known".into(),
                 &apps.replace(
@@ -3942,9 +3961,9 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup that ran too long, say). Press Try again there once that is fixed."
+                "qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or Prowlarr's searches do not use it yet. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup or setup that ran too long, say). Press Try again there once that is fixed."
             } else {
-                "qBittorrent still runs behind the VPN. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
+                "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
             },
         );
     }
@@ -4226,13 +4245,12 @@ pub fn run(a: &Args) -> Result<()> {
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
     let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
-    // Since when Docker has not answered (its apps "unknown"), kept across readings.
     let silent = apps
         .as_array()
         .into_iter()
         .flatten()
         .any(|a| a["state"] == "unknown");
-    let silent_since = silent.then(|| previous["docker_silent_since"].as_f64().unwrap_or(now));
+    let silent_since = docker_silent_since(silent, &previous, &cpu, now);
     let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
@@ -4385,15 +4403,8 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
-    // The Media folders page's last change (media_locations.py; a look keeps it as last_change).
-    let facts = &common::SHARED["media_folders"];
-    let mut media = common::json(
-        &Path::new(text(&facts["folder"])).join(text(&facts["result"])),
-        2_000_000,
-    );
-    if media["asked"]["change"] == "look" {
-        media = media["last_change"].take();
-    }
+    // The Media folders page's last change (media_locations.py).
+    let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
         json!({"state": media["state"], "message": media["message"], "at": media["at"]});
     mark_held(&mut result);
@@ -4525,9 +4536,12 @@ fn add_state(
     if let Some(why) = item["not_here"].as_str() {
         return ("not_here", Some(chars(why, 400)));
     }
-    if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
+    if let Some((_, state, reason, _)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
         return (state, reason.clone());
     }
+    // The last add of another item failed in a step this item shares (Movies and Music's
+    // "Also find and download" are all the media step): that failure is the other item's.
+    let others_failure = last.is_some_and(|(.., steps)| steps.contains(&item["step"]));
     let record = &states[text(&item["step"])];
     let status = text(&record["status"]);
     let reason = record["reason"].as_str().map(|r| chars(r, 400));
@@ -4542,7 +4556,7 @@ fn add_state(
         let here = if apps.is_empty() {
             matches!(status, "success" | "needs_setup")
         } else {
-            !matches!(status, "failed" | "blocked" | "running")
+            (others_failure || !matches!(status, "failed" | "blocked" | "running"))
                 && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
@@ -4561,15 +4575,15 @@ fn add_state(
         _ => ("terminal", None),
     }
 }
-type LastAdd = (String, &'static str, Option<String>);
+type LastAdd = (String, &'static str, Option<String>, Vec<Value>);
 /// How the last add ended, when it did not end well: (its item, the state its card shows,
-/// the first thing it said). A failed add shows "unfinished" and one that waits for you
+/// the first thing it said, its own steps). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
 /// it). It holds until a later add replaces the report, or setup runs again (its state file,
 /// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
 /// (the report's "steps") done. A refused add leaves the
 /// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
-/// off shows "unfinished" while a step of it is still left "running" in `states`: its own
+/// off shows "unfinished" while a step of it is cut off in `states` (step_cut_off): its own
 /// step may be done while its address, backup or tile is not.
 fn last_add(
     data: &Path,
@@ -4587,7 +4601,7 @@ fn last_add(
     }
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
-        && step_left_running(&report, states);
+        && step_cut_off(&report, states);
     let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
@@ -4631,21 +4645,31 @@ fn last_add(
         text(&report["item"]).to_string(),
         state,
         said.map(|s| chars(s, 400)),
+        report["steps"].as_array().cloned().unwrap_or_default(),
     ))
 }
-/// Whether a step of the add's plan is still left "running" in `states`.
-fn step_left_running(report: &Value, states: &Value) -> bool {
+/// Whether setup was cut off in a step of the add's plan: one still left "running" in
+/// `states` (a power cut), or one stopped since the add began (a restart or shutdown stops
+/// setup as Ctrl+C does: the step is recorded "failed" and keeps its start).
+fn step_cut_off(report: &Value, states: &Value) -> bool {
+    let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
     report["plan"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|row| states[text(&row[0])]["status"] == "running")
+        .map(|row| &states[text(&row[0])])
+        .any(|r| r["status"] == "running" || (r["status"] == "failed" && started_since(r, began)))
+}
+/// Whether the step of `record` was started at `began` or later.
+fn started_since(record: &Value, began: f64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(text(&record["started_at"]))
+        .is_ok_and(|t| t.timestamp_millis() as f64 / 1000.0 >= began)
 }
 /// The add at work, or the last one, from its report (add_apps.py): what is added and how
 /// it ended, what to do next, and while it runs the step setup is on (of the steps it
 /// runs) with the last lines setup said. `active`: whether its service is still at work;
 /// an add a restart cut off left its report saying "running", and is "stopped". Once
-/// setup has run since (`setup_ran`) and left none of its steps "running", that stop is
+/// setup has run since (`setup_ran`) and left none of its steps cut off, that stop is
 /// over and no add is shown.
 fn add_job(
     data: &Path,
@@ -4661,7 +4685,7 @@ fn add_job(
     let mut status = text(&report["status"]);
     if status == "running" && !add_at_work(&report, active) {
         let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
-        if setup_ran.is_some_and(|ran| ran > began) && !step_left_running(&report, states) {
+        if setup_ran.is_some_and(|ran| ran > began) && !step_cut_off(&report, states) {
             return Value::Null;
         }
         status = "stopped";
@@ -4674,14 +4698,11 @@ fn add_job(
         .collect::<Vec<_>>();
     // A step a cut-off run left "running" is not this add's until this add starts it again.
     let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
-    let started_now = |record: &Value| {
-        chrono::DateTime::parse_from_rfc3339(text(&record["started_at"]))
-            .is_ok_and(|t| t.timestamp_millis() as f64 / 1000.0 >= began)
-    };
     let step = (status == "running")
         .then(|| {
-            plan.iter()
-                .position(|(id, _)| states[*id]["status"] == "running" && started_now(&states[*id]))
+            plan.iter().position(|(id, _)| {
+                states[*id]["status"] == "running" && started_since(&states[*id], began)
+            })
         })
         .flatten()
         .map(|at| json!({"index": at + 1, "count": plan.len(), "title": chars(plan[at].1, 120)}));
@@ -4765,10 +4786,11 @@ fn add_running(unit: &str) -> bool {
         .1,
     )
 }
-/// Whether systemd's ActiveState means the service is at work. The add service is a
-/// one-shot: while setup runs, systemd says "activating", never "active".
+/// Whether systemd's ActiveState leaves the service at work. The add service is a
+/// one-shot: while setup runs, systemd says "activating", never "active". Only a clear
+/// "inactive" or "failed" ends it: no answer in time (a busy server) is not "stopped".
 fn unit_at_work(state: &str) -> bool {
-    ["active", "activating", "deactivating", "reloading"].contains(&state.trim())
+    !["inactive", "failed"].contains(&state.trim())
 }
 #[cfg(test)]
 mod add_apps_tests {
@@ -4788,7 +4810,7 @@ mod add_apps_tests {
         assert!(unit_at_work("reloading"));
         assert!(!unit_at_work("inactive\n"));
         assert!(!unit_at_work("failed"));
-        assert!(!unit_at_work(""));
+        assert!(unit_at_work(""), "no answer in time");
     }
 
     #[test]
@@ -4955,6 +4977,13 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
+        // The same failure from a failed add of another item of the media step (Music's
+        // "Also find and download") is that item's: this one, set up long ago, stays.
+        let other = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
+            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"]});
+        fs::write(data.join("reports/jobs/add.json"), other.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         // A step a power cut stopped part-way stays "running": not finished either.
         fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
@@ -4978,6 +5007,19 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         // Its box at the top goes too: no "press Try again" for a card that has none.
         assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
+        // A restart or shutdown stops setup as Ctrl+C does: the gateway step is recorded
+        // failed, with its start, since the add began. Not finished, and stopped part-way.
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "failed",
+            "reason": "Stopped with Ctrl+C", "started_at": "2026-12-07T10:00:00+00:00"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        assert_eq!(
+            add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
+            "stopped"
+        );
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -5539,6 +5581,13 @@ mod os_tests {
         };
         assert_eq!(ids(&with(true, "missing")), ["mount:d3"]);
         assert_eq!(ids(&with(false, "mounted")), ["share:music"]);
+        // The share answers and its drive is there, yet it is not in the library (a folder
+        // chosen before is still connected there): a restart, not the NAS, puts it right.
+        let shown = alerts(&with(true, "mounted")).to_string();
+        assert!(
+            shown.contains("nas:/music is not in the library") && shown.contains("restart the PC"),
+            "{shown}"
+        );
         // An older report, with no "answers": as before, the share's alert.
         let mut older = with(true, "missing");
         older["shared_folders"]["shares"][0]
@@ -7473,7 +7522,25 @@ mod user_panel_tests {
             shown[0]["title"],
             "Docker is not answering, so the apps' state is not known"
         );
+        assert_eq!(shown[0]["id"], "startup:docker.service:silent");
         assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
+    }
+    #[test]
+    fn docker_not_answering_counts_from_this_boot_only() {
+        let previous = json!({"cpu": {"boot": "a"}, "docker_silent_since": 100.0});
+        let now = 1000.0;
+        let same = json!({"boot": "a"});
+        assert_eq!(
+            docker_silent_since(true, &previous, &same, now),
+            Some(100.0)
+        );
+        assert_eq!(docker_silent_since(false, &previous, &same, now), None);
+        // The first reading after a restart, Docker still starting: counted from now.
+        let restarted = json!({"boot": "b"});
+        assert_eq!(
+            docker_silent_since(true, &previous, &restarted, now),
+            Some(now)
+        );
     }
     /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]

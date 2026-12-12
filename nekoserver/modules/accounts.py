@@ -53,9 +53,10 @@ def finish_pending(ctx, pending):
     """Keep saved choices; open manual setup only for accounts the API could not finish."""
     remaining = []
     for app in pending:
-        if not account_setup.running(ctx.config, app):
-            # Its app never started: no page in the browser can finish it. Left pending
-            # (the provision line said why), and tried again once the app runs.
+        if account_setup.WAITS_FOR.get(app) in remaining or not account_setup.running(ctx.config, app):
+            # Its app never started, or its step needs an administrator login still not
+            # right: no page in the browser can finish it. Left pending (the provision
+            # line said why), and tried again once the app runs or that login is right.
             remaining.append(app)
             continue
 
@@ -63,6 +64,10 @@ def finish_pending(ctx, pending):
             with lock(ctx.config):
                 return not account_setup.provision(ctx.config, [app], output=ctx.log)
 
+        if account_setup.WAITS_FOR.get(app) in pending and verify():
+            # Its administrator's login was just made right above: its step is tried again
+            # with it, as its line promised, before anything is asked of the person.
+            continue
         title, port = account_store.APPS[app]
         done = guided_setup.checkpoint(
             ctx,

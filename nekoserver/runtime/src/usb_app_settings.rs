@@ -44,20 +44,27 @@ const SPARE: u128 = 64 << 20;
 pub(crate) const ENC_ARGS: [&str; 5] = ["-aes-256-ctr", "-pbkdf2", "-iter", "100000", "-salt"];
 
 /// Copy the newest finished nightly app backup on `media` onto the mounted USB drive
-/// `usb`, sealed for the backup key in `key_dir`; `scratch` is a private folder on the
-/// SSD for the archive's password while it is used. Some(words) when the copy is
+/// `usb`, sealed for the backup key in `key_dir`; the archive's password is kept in a
+/// private folder on the SSD (`data`) while it is used. Some(words) when the copy is
 /// incomplete for it: no backup password yet, no room, a damaged nightly backup, or a
 /// newest one so old that the nightly app backup has stopped working.
+/// `hold` takes the backups' shared lock (None when the caller already holds it), held
+/// while the snapshot is chosen and copied: the nightly app backup's pruning waits, so
+/// it never removes the snapshot mid-copy.
 pub(crate) fn copy_newest(
     media: &Path,
     usb: &Path,
     key_dir: &Path,
-    scratch: &Path,
+    data: &Path,
+    hold: impl FnOnce() -> Result<Option<fs::File>>,
 ) -> Result<Option<String>> {
-    let problem = copy_newest_with(media, usb, key_dir, scratch, &common::free_bytes)?;
+    let _held = hold()?;
+    let scratch = data.join("backups/maintenance-work");
+    let problem = copy_newest_with(media, usb, key_dir, &scratch, &common::free_bytes)?;
     Ok(problem.or(stale(
         &media.join(NIGHTLY),
         Path::new(APP_GUARD),
+        &data.join("reports/jobs/applications.json"),
         common::now(),
     )?))
 }
@@ -65,8 +72,10 @@ pub(crate) fn copy_newest(
 /// Some(words) when the newest nightly app backup in `nightly` is older than
 /// `backup::DUMP_STALE_DAYS`, so the drive holds app settings that old. Never once the
 /// nightly app backup's settings (`guard`) list no media apps: the apps were switched
-/// off, so no new backups come and the old ones stay by design.
-fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
+/// off, so no new backups come and the old ones stay by design. Nor until the nightly app
+/// backup has run (its `report` written) since those settings last changed: with the apps
+/// just added back, it has had no chance to make a new one yet.
+fn stale(nightly: &Path, guard: &Path, report: &Path, now: f64) -> Result<Option<String>> {
     let apps = common::json(guard, 64000)["media"]["services"]
         .as_array()
         .is_some_and(|apps| !apps.is_empty());
@@ -74,7 +83,9 @@ fn stale(nightly: &Path, guard: &Path, now: f64) -> Result<Option<String>> {
         return Ok(None);
     };
     let days = (now - micros(&name).unwrap_or(0) as f64 / 1e6) / 86400.0;
-    Ok((days > crate::backup::DUMP_STALE_DAYS).then(|| {
+    let modified = |path| crate::collect::modified_at(path).unwrap_or(0.0);
+    let tried = modified(report) > modified(guard);
+    Ok((days > crate::backup::DUMP_STALE_DAYS && tried).then(|| {
         format!(
             "the newest nightly app backup ({}) is {} days old, so the USB drive holds app settings that old; the nightly app backup has not succeeded since",
             day(&name),
@@ -114,7 +125,20 @@ fn copy_newest_with(
         .sum();
     common::directory(&folder, 0o700)?;
     clear_partials(&folder)?;
-    let free = free(&folder)?;
+    let mut free = free(&folder)?;
+    // The copy before is removed once the new one is checked; when only removing it first
+    // makes room, it goes first, and the drive holds no app settings for the copy's time.
+    let before = previous(&folder, &name)?;
+    let old: u128 = before
+        .iter()
+        .map(|copy| crate::backup::tree_bytes(copy))
+        .sum();
+    let removed_first = free < size + SPARE && free + old >= size + SPARE;
+    if removed_first {
+        println!("USB: the app settings copy before is removed first to make room for the new one");
+        remove(&before)?;
+        free += old;
+    }
     if free < size + SPARE {
         return Ok(Some(format!(
             "the app settings did not fit on the USB drive ({} needed, {} free): the photos and the other backups were copied first; make room on the drive or use a bigger one, and the next weekly copy takes them",
@@ -128,22 +152,38 @@ fn copy_newest_with(
         .and_then(|()| Ok(fs::rename(&partial, folder.join(&name))?));
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&partial);
+        if removed_first {
+            let said = format!("{e}; the copy before was removed to make room, so the USB drive holds no app settings now");
+            return Err(Error::new(&said));
+        }
         return Err(e);
     }
     fs::File::open(&folder)?.sync_all()?;
     // Only now that the new copy is in place and checked: the one before it goes.
-    for entry in fs::read_dir(&folder)? {
-        let entry = entry?;
-        let other = entry.file_name().to_string_lossy().to_string();
-        if other != name && entry.file_type()?.is_dir() {
-            fs::remove_dir_all(common::safe(&entry.path())?)?;
-        }
-    }
+    remove(&previous(&folder, &name)?)?;
     println!(
         "USB: app settings of {} (encrypted; the recovery menu's \"App settings, from a nightly backup\" opens them with the backup password)",
         day(&name)
     );
     Ok(None)
+}
+
+/// The copies in `folder` other than the one of snapshot `name`.
+fn previous(folder: &Path, name: &str) -> Result<Vec<std::path::PathBuf>> {
+    let mut copies = vec![];
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name() != name && entry.file_type()?.is_dir() {
+            copies.push(entry.path());
+        }
+    }
+    Ok(copies)
+}
+fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
+    for copy in copies {
+        fs::remove_dir_all(common::safe(copy)?)?;
+    }
+    Ok(())
 }
 
 pub(crate) const NO_KEY: &str = "the app settings were not copied to the USB drive: there is no backup password yet to protect them (they hold the apps' keys); run  sudo bash install.sh  to choose one";
@@ -578,6 +618,40 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// A drive with room for one copy only: the copy before is removed first, and the new
+    /// one takes its place. Without the old one's room too, it is not removed.
+    #[test]
+    fn a_full_drive_trades_the_old_app_settings_for_the_new_ones() {
+        let root = scratch("trade");
+        let (media, usb, work) = (root.join("hdd"), root.join("usb"), root.join("work"));
+        let keys = keys(&root);
+        nightly(&media, "snapshot-1700000000000000-1", "first");
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        nightly(&media, "snapshot-1700086400000000-2", "second");
+        let none = |_: &Path| -> Result<u128> { Ok(0) };
+        let said = copy_newest_with(&media, &usb, &keys, &work, &none).unwrap();
+        assert!(said.is_some_and(|said| said.contains("did not fit")));
+        assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700000000000000-1"]);
+        let spare = |_: &Path| -> Result<u128> { Ok(SPARE) };
+        assert_eq!(
+            copy_newest_with(&media, &usb, &keys, &work, &spare).unwrap(),
+            None
+        );
+        assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
+        nightly(&media, "snapshot-1700172800000000-3", "third");
+        // The old copy goes first; when the new one then fails, the drive holds none,
+        // and the words say so.
+        let cert = keys.join(crate::maintenance::SECRETS_CERT);
+        fs::write(&cert, b"not a certificate").unwrap();
+        let said = copy_newest_with(&media, &usb, &keys, &work, &spare).unwrap_err();
+        assert!(
+            said.to_string().contains("holds no app settings now"),
+            "{said}"
+        );
+        assert_eq!(names(&usb.join(FOLDER)), Vec::<String>::new());
+        let _ = fs::remove_dir_all(root);
+    }
+
     /// Without a backup password the settings are not put on the drive unprotected, and
     /// without room they are left off: each is said in plain words, and nothing is written.
     #[test]
@@ -616,6 +690,20 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// Without the backups' lock nothing is copied: the nightly pruning could remove the
+    /// snapshot half-way through.
+    #[test]
+    fn the_app_settings_are_copied_only_under_the_backups_lock() {
+        let root = scratch("held");
+        let (media, usb) = (root.join("hdd"), root.join("usb"));
+        nightly(&media, "snapshot-1700000000000000-1", "secret");
+        let busy = || Err(Error::new("lock busy"));
+        let copied = copy_newest(&media, &usb, &keys(&root), &root.join("ssd"), busy);
+        assert!(copied.is_err());
+        assert!(!usb.join(FOLDER).exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
     /// A newest nightly backup more than eight days old is said: the nightly app backup
     /// has stopped working, and the drive holds settings that old.
     #[test]
@@ -625,20 +713,33 @@ mod tests {
         nightly(&media, "snapshot-1700000000000000-1", "secret");
         let made = 1_700_000_000.0;
         let guard = root.join("applications.json");
-        fs::write(&guard, r#"{"media": {"services": ["sonarr"]}}"#).unwrap();
-        assert_eq!(
-            stale(&media.join(NIGHTLY), &guard, made + 86400.0).unwrap(),
-            None
-        );
-        let said = stale(&media.join(NIGHTLY), &guard, made + 9.5 * 86400.0)
-            .unwrap()
-            .unwrap();
+        let report = root.join("report.json");
+        let written = |path: &Path, text: &str, at: f64| {
+            fs::write(path, text).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(at);
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        let apps = r#"{"media": {"services": ["sonarr"]}}"#;
+        written(&guard, apps, made);
+        written(&report, "{}", made + 9.0 * 86400.0);
+        let at = |days: f64| stale(&media.join(NIGHTLY), &guard, &report, made + days * 86400.0);
+        assert_eq!(at(1.0).unwrap(), None);
+        let said = at(9.5).unwrap().unwrap();
         assert!(said.contains("(2023-11-14) is 9 days old"), "{said}");
-        assert_eq!(stale(&root.join("empty"), &guard, made).unwrap(), None);
+        let empty = stale(&root.join("empty"), &guard, &report, made).unwrap();
+        assert_eq!(empty, None);
+        // Settings changed after the nightly backup's last run (the apps added back after a
+        // while switched off): the old backup is no fault until it has run since.
+        written(&guard, apps, made + 9.2 * 86400.0);
+        assert_eq!(at(9.5).unwrap(), None);
+        // It ran since and made no new backup: said at once, not days later.
+        written(&report, "{}", made + 9.4 * 86400.0);
+        assert!(at(9.5).unwrap().is_some());
         // The media apps switched off (Nextcloud alone left): an old one is no fault.
-        fs::write(&guard, r#"{"media": {"services": []}, "nextcloud": true}"#).unwrap();
-        let later = made + 30.0 * 86400.0;
-        assert_eq!(stale(&media.join(NIGHTLY), &guard, later).unwrap(), None);
+        let off = r#"{"media": {"services": []}, "nextcloud": true}"#;
+        written(&guard, off, made);
+        assert_eq!(at(30.0).unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 }

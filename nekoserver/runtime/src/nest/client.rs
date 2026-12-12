@@ -178,10 +178,10 @@ pub fn tick(place: &Place) -> Result<()> {
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
         return Ok(()); // a backup is at work
     };
-    // Not while a restore is at work: setup's restore puts the snapshot's folders in the
-    // settings before it has finished, and a backup of half-restored folders would be
-    // saved as the newest restore point (and called "Backed up").
-    if restore_at_work(place) {
+    // Not while a restore from any nest is at work: setup's restore puts the snapshot's
+    // folders in the settings before it has finished, and a backup of half-restored folders
+    // would be saved as the newest restore point (and called "Backed up").
+    if any_restore_at_work(place) {
         return Ok(());
     }
     let status = status_now(place, super::now())?;
@@ -235,13 +235,22 @@ pub fn restore_at_work(place: &Place) -> bool {
     false
 }
 
+/// Whether a restore from any of this home's nests is at work: each writes into the
+/// folders that every nest backs up.
+pub fn any_restore_at_work(place: &Place) -> bool {
+    place
+        .nests()
+        .iter()
+        .any(|id| restore_at_work(&place.for_nest(id)))
+}
+
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
 pub fn backup_now(place: &Place) -> Result<()> {
     let invite = paired_now(place)
         .ok_or_else(|| Error::new("This server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    if restore_at_work(place) {
+    if any_restore_at_work(place) {
         return Err(Error::new(RESTORE_AT_WORK));
     }
     let status = status_now(place, super::now())?;
@@ -804,13 +813,43 @@ pub fn restore_target(target: &str) -> Result<PathBuf> {
     if path.exists() && (!path.is_dir() || std::fs::read_dir(&path)?.next().is_some()) {
         return Err(Error::new("That folder is not empty. Restored files go into a new or empty folder, so nothing is overwritten"));
     }
+    if let Some(drive) = drive_not_mounted(&path) {
+        return Err(Error::new(&format!(
+            "That folder is on the drive of {}, which is not mounted now: the files would go onto the system disk, under its empty folder. Connect that drive, or choose a folder on a drive that is mounted",
+            drive.display()
+        )));
+    }
     Ok(path)
 }
 
-/// Whether each folder of a backup may go back to its own place on a new server (setup's
-/// "restore from a Family Nest"). A file already there is kept (restore_into), so a
-/// folder still on a drive that survived is not restored a second time.
-pub fn original_places(paths: &[String]) -> Result<()> {
+/// The drive /etc/fstab mounts at a folder holding `path`, when it is not mounted now.
+fn drive_not_mounted(path: &Path) -> Option<PathBuf> {
+    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    drive_not_mounted_in(&fstab, &table, path)
+}
+fn drive_not_mounted_in(fstab: &str, table: &str, path: &Path) -> Option<PathBuf> {
+    fstab
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| line.split_whitespace().nth(1))
+        // Rebuilt from its parts, so "/mnt/photos/" is the mount table's "/mnt/photos".
+        .map(|field| {
+            Path::new(&common::mount_table_name(field))
+                .components()
+                .collect::<PathBuf>()
+        })
+        .filter(|mount| mount != Path::new("/") && path.starts_with(mount))
+        .find(|mount| {
+            common::mount_table_entry_in(table, mount, Path::new("/dev/disk/by-uuid")).is_none()
+        })
+}
+
+/// The folders of a backup that may go back to their own places on a new server (setup's
+/// "restore from a Family Nest"), and those left out. A file already there is kept
+/// (restore_into), so a folder still on a drive that survived is not restored a second time.
+pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let (mut kept, mut left_out) = (Vec::new(), Vec::new());
     for path in paths {
         let folder = Path::new(path);
         if !folder.is_absolute() {
@@ -825,16 +864,17 @@ pub fn original_places(paths: &[String]) -> Result<()> {
                 "The backup names {path}, one of the system's own folders: Family Nest never backs those up, so this restore is refused"
             )));
         }
-        // Its folder's parent missing: the drive it lived on (or the account) is not on this
-        // server. Restored in its place, restic would make the whole path on the system
-        // disk and could fill it, so it is refused, with what to do.
-        if !folder.parent().is_some_and(Path::is_dir) {
-            return Err(Error::new(&format!(
-                "{path} was on a drive (or in an account) this server does not have. Connect that drive and try again, or restore it from the dashboard's Family Nest page into a folder you choose"
-            )));
+        // Its folder's parent missing, or its drive not mounted: the drive it lived on (or
+        // the account) is not on this server now. Restored in its place, restic would write
+        // it onto the system disk and could fill it, so it is left out, and the other
+        // folders still go back.
+        if folder.parent().is_some_and(Path::is_dir) && drive_not_mounted(folder).is_none() {
+            kept.push(path.clone());
+        } else {
+            left_out.push(path.clone());
         }
     }
-    Ok(())
+    Ok((kept, left_out))
 }
 
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
@@ -954,37 +994,53 @@ pub fn restore(place: &Place) -> Result<()> {
         if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(Error::new("Choose a restore point"));
         }
-        let paths: Vec<String> = request["paths"]
+        let mut paths: Vec<String> = request["paths"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
+        let restic = restic_for(place, &invite);
+        // No folders named is the whole backup (the dashboard's "everything").
+        let everything = paths.is_empty();
+        let (mut not_here, mut left_out) = (String::new(), Vec::new());
+        let filled = read(&unfinished)["filled"].clone();
+        let cut_off =
+            |p: &String| again && filled.as_array().is_some_and(|f| f.contains(&json!(p)));
         let (target, place_words) = if request["original"] == true {
-            original_places(&paths)?;
+            (paths, left_out) = original_places(&paths)?;
+            // A folder the cut-off try wrote into, its drive late or unplugged now: left
+            // out, it would keep its half-written file for good once this try completes.
+            if let Some(late) = left_out.iter().find(|p| cut_off(p)) {
+                return Err(Error::new(&format!("the earlier try was cut off while it restored {late}, whose drive is not here now. Connect that drive and run setup again")));
+            }
+            if !left_out.is_empty() {
+                not_here = format!(" Not restored, as they were on a drive (or in an account) this server does not have: {}. Restore those from the dashboard's Family Nest page into a folder you choose.", left_out.join(", "));
+            }
             if !again {
-                let empty = |p: &&String| {
-                    !Path::new(p).exists()
-                        || std::fs::read_dir(p).is_ok_and(|mut found| found.next().is_none())
-                };
-                let filled: Vec<&String> = paths.iter().filter(empty).collect();
+                let filled: Vec<&String> = paths
+                    .iter()
+                    .filter(|p| holds_no_files(Path::new(p)))
+                    .collect();
                 write(&unfinished, &json!({"filled": filled}))?;
             }
-            (PathBuf::from("/"), paths.join(", "))
+            let words = if paths.is_empty() {
+                "none of its folders".to_string()
+            } else {
+                paths.join(", ")
+            };
+            (PathBuf::from("/"), words)
         } else {
             let target = restore_target(request["target"].as_str().unwrap_or(""))?;
+            room_for(&restic, &invite, &snapshot, &paths, &target)?;
             let words = target.display().to_string();
             (target, words)
         };
-        let filled = read(&unfinished)["filled"].clone();
-        // No folders named is the whole backup (the dashboard's "everything").
-        let everything = paths.is_empty();
-        let (written_again, kept): (Vec<String>, Vec<String>) = paths
-            .into_iter()
-            .partition(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))));
+        let restored = json!(paths);
+        let (written_again, kept): (Vec<String>, Vec<String>) =
+            paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
-        let restic = restic_for(place, &invite);
         let (mut files, mut bytes) = (0, 0);
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
             if group.is_empty() && !(everything && overwrite == "never") {
@@ -994,36 +1050,104 @@ pub fn restore(place: &Place) -> Result<()> {
             files += last["files_restored"].as_u64().unwrap_or(0);
             bytes += last["bytes_restored"].as_u64().unwrap_or(0);
         }
-        Ok(json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites}))
+        Ok(
+            json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
+        )
     })();
     state["finished_at"] = json!(super::now());
     match outcome {
-        Ok(done) => {
-            state["state"] = json!("completed");
-            state["files"] = done["files"].clone();
-            state["bytes"] = done["bytes"].clone();
-            state["message"] = json!(format!(
-                "Restored into {}. {}",
-                done["target"].as_str().unwrap_or(""),
-                if done["rewrites"] == true {
-                    "Files the earlier restore had cut off were written again; files that were there before it are kept."
-                } else {
-                    "Nothing was overwritten."
-                }
-            ));
-            if request["original"] == true {
-                let _ = std::fs::remove_file(&unfinished);
-                if let Err(e) = back_up_restored(place, &request["paths"]) {
-                    println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
-                }
-            }
-        }
+        Ok(done) => completed(
+            place,
+            &mut state,
+            &done,
+            request["original"] == true,
+            &unfinished,
+        ),
         Err(e) => {
             state["state"] = json!("failed");
             state["message"] = json!(format!("The restore stopped: {e}. Files restored so far are kept; restoring again into a new folder starts over."));
         }
     }
     write(&result_path, &state)
+}
+
+/// The restore's `state` once it completed with `done`. Setup's restore into the folders'
+/// own places (`original`) has completed then: its mark goes, and the restored folders
+/// are chosen for the backups.
+fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unfinished: &Path) {
+    state["state"] = json!("completed");
+    state["files"] = done["files"].clone();
+    state["bytes"] = done["bytes"].clone();
+    // The folders not restored, so the card and setup say it worked only in part.
+    state["left_out"] = done["left_out"].clone();
+    state["message"] = json!(format!(
+        "Restored into {}. {}{}",
+        done["target"].as_str().unwrap_or(""),
+        if done["rewrites"] == true {
+            "Files the earlier restore had cut off were written again; files that were there before it are kept."
+        } else {
+            "Nothing was overwritten."
+        },
+        done["not_here"].as_str().unwrap_or("")
+    ));
+    if original {
+        let _ = std::fs::remove_file(unfinished);
+        if let Err(e) = back_up_restored(place, &done["restored"]) {
+            println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
+        }
+    }
+}
+
+/// A restore into a new folder refused when its files (all of `snapshot` when no `paths`
+/// are named) would not fit on that folder's drive with room to spare: it would otherwise
+/// fill the drive, often the one Linux runs from, and stop the apps.
+fn room_for(
+    restic: &Restic,
+    invite: &Invite,
+    snapshot: &str,
+    paths: &[String],
+    target: &Path,
+) -> Result<()> {
+    let mut words = vec!["ls", "--json", "--no-lock", "--recursive", snapshot];
+    words.extend(paths.iter().map(String::as_str));
+    let mut needed = 0u128;
+    let done = restic.stream(&restic::args(&words), Duration::MAX, &mut |line| {
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            if v["struct_type"] == "node" && v["type"] == "file" {
+                needed += u128::from(v["size"].as_u64().unwrap_or(0));
+            }
+        }
+    })?;
+    if done.code != 0 {
+        return Err(Error::new(&restic::reason(&done.stderr, &secrets(invite))));
+    }
+    let drive = target
+        .ancestors()
+        .find(|a| a.exists())
+        .unwrap_or(Path::new("/"));
+    let free = common::free_bytes(drive)?;
+    if needed + common::RESERVE > free {
+        return Err(Error::new(&format!(
+            "the files need {}, but the drive of {} has {} free. Choose a folder on a drive with more room, or fewer folders",
+            super::size_words(needed as u64),
+            target.display(),
+            super::size_words(free as u64)
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `folder` holds no file at any depth: missing, or only empty folders and
+/// lost+found, as on a new disk or with the folders setup makes.
+fn holds_no_files(folder: &Path) -> bool {
+    !folder.exists()
+        || std::fs::read_dir(folder).is_ok_and(|found| {
+            found.flatten().all(|entry| {
+                entry.file_name() == "lost+found"
+                    || (entry.file_type().is_ok_and(|kind| kind.is_dir())
+                        && holds_no_files(&entry.path()))
+            })
+        })
 }
 
 /// After a restore into the folders' own places worked, those folders are backed up to
@@ -1067,7 +1191,7 @@ mod tests {
         assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
         let source = include_str!("client.rs");
         let body = &source[source.find("pub fn restore(").unwrap()..];
-        assert!(body.contains("back_up_restored(place, &request[\"paths\"])"));
+        assert!(body.contains("back_up_restored(place, &done[\"restored\"])"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1104,10 +1228,12 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // Photos is empty, as on a new disk; Documents is on a drive that survived.
+        // Photos is empty but for lost+found and an empty folder, as on a new disk; Documents
+        // is on a drive that survived.
         let photos = root.join("photos");
         let documents = root.join("documents");
-        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::create_dir_all(photos.join("lost+found")).unwrap();
+        std::fs::create_dir_all(photos.join("2026")).unwrap();
         std::fs::create_dir_all(&documents).unwrap();
         std::fs::write(documents.join("newer.txt"), "saved after the backup").unwrap();
         let paths = json!([
@@ -1160,24 +1286,90 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_tried_again_waits_for_the_drive_of_a_folder_it_was_writing() {
+        let (root, place, _) = paired_place("restore-late-drive");
+        let late = "/home/an-old-user-not-here/Album";
+        let unfinished = place.client_file("restore-original.json");
+        write(&unfinished, &json!({"filled": [late]})).unwrap();
+        let request = json!({"snapshot": "ab12", "paths": [late], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "failed");
+        assert!(ended["message"].as_str().unwrap().contains(late), "{ended}");
+        assert!(unfinished.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_into_place_with_every_folder_left_out_restores_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-none-here");
+        let restic = root.join("no-restic");
+        let script = format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display());
+        std::fs::write(&restic, script).unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Never the whole backup into "/": only its folders were asked for.
+        let gone = "/home/an-old-user-not-here/Documents";
+        let request = json!({"snapshot": "ab12", "paths": [gone], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        assert!(!root.join("args").exists());
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "completed");
+        assert_eq!(ended["left_out"], json!([gone]));
+        let message = ended["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("Restored into none of its folders."),
+            "{message}"
+        );
+        assert!(message.contains(gone), "{message}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_restore_of_everything_runs_restic_once_for_the_whole_backup() {
         use std::os::unix::fs::PermissionsExt;
         let (root, place, _) = paired_place("restore-all");
         let restic = root.join("no-restic");
-        std::fs::write(
-            &restic,
-            format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Its listing says the backup's one file is `size` bytes.
+        let fake = |size: u64| {
+            std::fs::write(
+                &restic,
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> {}/args\ncase \"$*\" in *ls\\ --json*) echo '{{\"struct_type\":\"node\",\"type\":\"file\",\"size\":{size}}}';; esac\n",
+                    root.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fake(1);
         // The dashboard names no folders when every one is ticked.
         let into = root.join("restored").display().to_string();
         let request = json!({"snapshot": "ab12", "target": into, "paths": []});
         write(&place.client_file("restore-request.json"), &request).unwrap();
         restore(&place).unwrap();
         let args = std::fs::read_to_string(root.join("args")).unwrap();
-        assert_eq!(args.lines().count(), 1, "{args}");
-        assert!(args.contains("--overwrite never") && !args.contains("--include"));
+        let restores: Vec<&str> = args
+            .lines()
+            .filter(|l| l.contains("restore ab12"))
+            .collect();
+        assert_eq!(restores.len(), 1, "{args}");
+        assert!(restores[0].contains("--overwrite never") && !restores[0].contains("--include"));
+        // A backup bigger than the room on the folder's drive is never started.
+        std::fs::remove_dir_all(root.join("restored")).unwrap();
+        std::fs::remove_file(root.join("args")).unwrap();
+        fake(1 << 60);
+        restore(&place).unwrap();
+        let ended = read(&place.client_file("restore.json"));
+        assert!(ended["message"]
+            .as_str()
+            .unwrap()
+            .contains("Choose a folder on a drive with more room"));
+        assert!(!std::fs::read_to_string(root.join("args"))
+            .unwrap()
+            .contains("restore ab12"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1296,6 +1488,22 @@ mod tests {
         assert!(backup_at_work(&place));
         drop(held);
         assert!(!backup_at_work(&place));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_from_one_nest_holds_the_backups_to_every_nest() {
+        let root = std::env::temp_dir().join(format!("neko-nest-restores-{}", std::process::id()));
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        let second = place.for_nest("n2");
+        std::fs::create_dir_all(place.client()).unwrap();
+        std::fs::create_dir_all(place.private()).unwrap();
+        write(&second.pairing_file(), &json!({})).unwrap();
+        let mark = json!({"state": "running", "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        assert!(!restore_at_work(&second));
+        assert!(any_restore_at_work(&second));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1480,16 +1688,36 @@ mod tests {
         // A folder that is still there (its drive survived) goes back in its place too,
         // never beside it a second time: restic keeps every file already there.
         let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
-        assert!(original_places(&paths).is_ok());
+        assert_eq!(original_places(&paths).unwrap(), (paths.to_vec(), vec![]));
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
         for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
             assert!(original_places(&[system.to_string()]).is_err(), "{system}");
         }
-        // A folder of a drive this server does not have (its parent missing): not restored
-        // onto the system disk.
-        let elsewhere = "/srv/an-old-drive-not-here/Photos".to_string();
-        assert!(original_places(&[elsewhere]).is_err());
+        // A folder of a drive (or an account) this server does not have, its parent
+        // missing, is left out rather than restored onto the system disk; the others
+        // still go back.
+        let elsewhere = "/home/an-old-user-not-here/Documents".to_string();
+        let both = [elsewhere.clone(), "/tmp/Photos".to_string()];
+        assert_eq!(
+            original_places(&both).unwrap(),
+            (vec!["/tmp/Photos".to_string()], vec![elsewhere])
+        );
+    }
+
+    #[test]
+    fn a_restore_never_goes_under_a_drive_that_is_not_mounted() {
+        let fstab = "# media\nUUID=a /srv/media ext4 defaults 0 2\nUUID=b /mnt/extra\\040one ext4 nofail 0 2\nUUID=c / ext4 defaults 0 1\nUUID=d /mnt/photos/ ext4 nofail 0 2\n";
+        let table = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n40 22 8:17 / /mnt/extra\\040one rw - ext4 /dev/sdb1 rw\n41 22 8:33 / /mnt/photos rw - ext4 /dev/sdc1 rw\n";
+        let away = |path: &str| drive_not_mounted_in(fstab, table, Path::new(path));
+        assert_eq!(
+            away("/srv/media/Restored from Family Nest"),
+            Some(PathBuf::from("/srv/media"))
+        );
+        assert_eq!(away("/mnt/extra one/Restored"), None);
+        // An fstab folder written with a trailing slash is the same folder.
+        assert_eq!(away("/mnt/photos/Album"), None);
+        assert_eq!(away("/home/anna/Restored"), None);
     }
 
     #[test]

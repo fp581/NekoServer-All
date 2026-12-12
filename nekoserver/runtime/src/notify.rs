@@ -107,20 +107,17 @@ fn label(id: &str) -> Option<String> {
         return plain.then(|| "Your shared folder on the network does not answer".to_string());
     }
     if kind == "startup" {
-        // startup:<unit> (won't start after a restart) or startup:<unit>:failed.
-        let (unit, failed) = match key.strip_suffix(":failed") {
-            Some(unit) => (unit, true),
-            None => (key, false),
-        };
+        // startup:<unit> (won't start after a restart), startup:<unit>:failed, or
+        // startup:<unit>:silent (running, yet not answering: a Docker that hangs).
+        let (unit, said) = [
+            (":failed", "stopped with an error"),
+            (":silent", "not answering"),
+        ]
+        .iter()
+        .find_map(|(end, said)| Some((key.strip_suffix(end)?, *said)))
+        .unwrap_or((key, "won't start after a restart"));
         let name = crate::collect::STARTUP.iter().find(|u| u.0 == unit)?.1;
-        return Some(format!(
-            "{name}: {}",
-            if failed {
-                "stopped with an error"
-            } else {
-                "won't start after a restart"
-            }
-        ));
+        return Some(format!("{name}: {said}"));
     }
     let phrase = match kind {
         "array-lost" => Some("has lost a drive"),
@@ -1387,6 +1384,10 @@ mod tests {
         assert_eq!(
             label("startup:smb.service:failed").unwrap(),
             "Shared folders (Samba): stopped with an error"
+        );
+        assert_eq!(
+            label("startup:docker.service:silent").unwrap(),
+            "Apps (Docker): not answering"
         );
         let alert = json!([{"id":"startup:smb.service:failed","level":"critical"}]);
         let (_, e) = plan(&snapshot(1000., alert), &json!({}), 1000., 0, 43200);

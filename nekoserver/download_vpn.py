@@ -35,12 +35,13 @@ import urllib.request
 from pathlib import Path
 
 from neko_common import (
+    SETUP_LOCK,
     SHARED,
     app_port,
     atomic_json,
     checked_settings,
-    json_object,
     default_settings,
+    held_lock_reason,
     local_opener,
     media_group,
     media_services,
@@ -277,6 +278,16 @@ def proxy_settings(current, on):
     return {**current, **wanted_values}
 
 
+# Said when Prowlarr's proxy could not be changed: the report marks it as not applied, so
+# the card offers Try again and an alert says so (download_vpn.rs reading).
+PROWLARR_LATER = (
+    'Prowlarr could not be changed now: once it answers, press Try again on the Downloads through a VPN card'
+)
+# Seconds Prowlarr is given to answer: setup and the weekly updates have often only just
+# started it again, and a Prowlarr still starting is no reason to say it was not changed.
+PROWLARR_WAIT = 180
+
+
 def prowlarr_proxy(config, on, log=print, opener=None):
     """Prowlarr's searches sent through the VPN's proxy (on) or not (off). Returns what
     to say about it; nothing is raised: downloads go through the VPN either way."""
@@ -291,7 +302,7 @@ def prowlarr_proxy(config, on, log=print, opener=None):
             else ''
         )
     try:
-        current = host_settings(key, opener=opener)
+        current = prowlarr_host_settings(key, opener)
         changed = proxy_settings(current, on)
         if changed is None:
             if on and current.get('proxyEnabled') and not ours(current):
@@ -299,15 +310,31 @@ def prowlarr_proxy(config, on, log=print, opener=None):
             return ''
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
-        # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
-        if not on and kept(config['data_mount']) is None:
-            return ''
-        return 'Prowlarr could not be changed now; setup tries again when it next runs' + (
-            '' if on else '. Until then its searches fail: they still go to the VPN, which is off'
-        )
+        return proxy_not_changed(config, on, exc, log)
     log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
     return ''
+
+
+def prowlarr_host_settings(key, opener=None):
+    """Prowlarr's host settings, asked again every five seconds for up to PROWLARR_WAIT
+    seconds while it does not answer; the last OSError is raised."""
+    deadline = time.monotonic() + PROWLARR_WAIT
+    while True:
+        try:
+            return host_settings(key, opener=opener)
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(5)
+
+
+def proxy_not_changed(config, on, exc, log):
+    """Prowlarr's proxy could not be changed (`exc`): logged, and what to say about it."""
+    log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+    # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
+    if not on and kept(config['data_mount']) is None:
+        return ''
+    return PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
 
 
 # ---- what was set up ----------------------------------------------------------------------
@@ -320,14 +347,19 @@ def streaming_on(config):
 
 
 def deployed(data):
-    """qBittorrent was last set up behind the VPN (the report below says so)."""
+    """qBittorrent is set up behind the VPN: its Compose file on the SSD says so. A start
+    that failed after the old project was taken down leaves the new file there, and the
+    old project's containers (the VPN's among them) are gone."""
+    from modules.media import BEHIND_VPN
+
     root = os.path.realpath(data)
-    path = os.path.realpath(os.path.join(root, FACTS['report']))
-    # The SSD's path comes from the settings file: the report is read only once it is
+    path = os.path.realpath(os.path.join(root, 'compose/qbittorrent/compose.yaml'))
+    # The SSD's path comes from the settings file: the file is read only once it is
     # proved to lie on the SSD with every link followed.
-    if not path.startswith(root + os.sep):
+    try:
+        return path.startswith(root + os.sep) and BEHIND_VPN in Path(path).read_text(encoding='utf-8')
+    except OSError:
         return False
-    return json_object(path).get('on') is True
 
 
 def report(config, on, message='', asked_at=None):
@@ -345,20 +377,36 @@ def report(config, on, message='', asked_at=None):
             'applied_at': asked_at or time.time(),
             'streaming': streaming_on(config),
             'message': message,
+            'prowlarr_pending': PROWLARR_LATER in message,
         },
     )
+
+
+NOTHING_CHANGED = 'Nothing was changed'  # how the card's message starts when a change was not set up
+
+
+def card_report(data):
+    """The report the card reads ({} when there is none)."""
+    try:
+        value = json.loads(safe_path(Path(data) / FACTS['report']).read_text(encoding='utf-8'))
+    except (OSError, ValueError, RuntimeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def change_waits(data):
+    """The dashboard's last change was not set up (apply_once): a VPN file kept with it
+    is not read by the VPN that runs."""
+    return str(card_report(data).get('message')).startswith(NOTHING_CHANGED)
 
 
 def say_on_card(config, message):
     """What setup found about Prowlarr's proxy put on the dashboard's card, in the report
     the media step wrote (nothing when there is none)."""
-    path = safe_path(Path(config['data_mount']) / FACTS['report'])
-    try:
-        value = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError, RuntimeError):
-        return
-    if isinstance(value, dict) and value.get('message') != message:
-        atomic_json(path, {**value, 'message': message})
+    value = card_report(config['data_mount'])
+    if value and value.get('message') != message:
+        path = safe_path(Path(config['data_mount']) / FACTS['report'])
+        atomic_json(path, {**value, 'message': message, 'prowlarr_pending': PROWLARR_LATER in message})
 
 
 class Step:
@@ -412,7 +460,7 @@ def apply_once(config, log):
     shared lock is waited for; when it takes too long, nothing is changed and the card says
     so. Returns 0, or 1 when qBittorrent could not be set up (said in the report)."""
     from modules import media
-    from recovery_tools import BUSY, lock
+    from recovery_tools import lock
 
     data = config['data_mount']
     asked_at = time.time()
@@ -425,33 +473,12 @@ def apply_once(config, log):
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-                # Docker taking longer than its time limit, or a file that could not be
-                # written, is said on the card too, never left as a crash with no report.
-                # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
-                # stops sending its searches to it all the same.
-                said = '' if vpn else prowlarr_proxy(config, False, log)
-                report(
-                    config, False, f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''), asked_at
-                )
-                log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+                not_set_up(config, vpn, exc, asked_at, log)
                 return 1
             if vpn:
-                # Set up with the new file: the other kind's, and the OpenVPN login once
-                # WireGuard is used, are bound no more. One kept on the dashboard after
-                # that file is the next change (apply sets it up): it stays, with its login.
-                used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
-                login = [FACTS['user'], FACTS['password']] if kept(data) == vpn == 'wireguard' else []
-                for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
-                    path = folder(data) / name
-                    if path.is_file() and path.stat().st_mtime_ns <= used:
-                        path.unlink()
+                forget_unbound_files(data, vpn)
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
-        said = (
-            f'Nothing was changed yet: a backup or monthly update was still running after {LOCK_WAIT_SECONDS // 60} '
-            'minutes (the Backups page shows it). Switch it again once that has finished.'
-            if str(exc) == BUSY
-            else f'Nothing was changed: {exc}'
-        )
+        said = lock_not_taken(exc)
         report(config, deployed(data), said, asked_at)
         log(f'Downloads through a VPN: {said}')
         return 1
@@ -459,6 +486,52 @@ def apply_once(config, log):
     report(config, vpn is not None, said, asked_at)
     log('Downloads through a VPN: ' + ('on' if vpn else 'off'))
     return 0
+
+
+def not_set_up(config, vpn, exc, asked_at, log):
+    """qBittorrent could not be set up (`exc`): said on the card and logged."""
+    # Docker taking longer than its time limit, or a file that could not be
+    # written, is said on the card too, never left as a crash with no report.
+    # Switching off stops the VPN whatever happens to qBittorrent, so Prowlarr
+    # stops sending its searches to it all the same.
+    said = '' if vpn else prowlarr_proxy(config, False, log)
+    # Reported as its Compose file now stands (modules/media.py does the same).
+    report(
+        config,
+        deployed(config['data_mount']),
+        f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
+        asked_at,
+    )
+    log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+
+
+def forget_unbound_files(data, vpn):
+    """The VPN files the `vpn` set up with no longer uses, removed."""
+    # Set up with the new file: the other kind's, and the OpenVPN login once
+    # WireGuard is used, are bound no more. One kept on the dashboard after
+    # that file is the next change (apply sets it up): it stays, with its login.
+    used = (folder(data) / KINDS[vpn]).stat().st_mtime_ns
+    login = [FACTS['user'], FACTS['password']] if kept(data) == vpn == 'wireguard' else []
+    for name in [name for kind, name in KINDS.items() if kind != vpn] + login:
+        path = folder(data) / name
+        if path.is_file() and path.stat().st_mtime_ns <= used:
+            path.unlink()
+
+
+def lock_not_taken(exc):
+    """What the card says when the shared lock was not taken (`exc`): nothing was changed."""
+    from recovery_tools import BUSY
+
+    # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
+    holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
+    if str(exc) != BUSY:
+        return f'{NOTHING_CHANGED}: {exc}'
+    where = '' if holder else ' (the Backups page shows it)'
+    return (
+        f'{NOTHING_CHANGED} yet: {holder or "a backup or monthly update"} was still running after '
+        f'{LOCK_WAIT_SECONDS // 60} minutes{where}. '
+        'Switch it again once that has finished.'
+    )
 
 
 def main(argv=None):

@@ -275,7 +275,9 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
     let rows = cfg["host_backup"]["sources"]
         .as_array()
         .ok_or_else(|| Error::new("Sources required"))?;
-    if rows.is_empty() || rows.len() > 100 {
+    // Well above what setup lists: every nekoserver-* unit is a source of its own (about 50
+    // on a full server), and "extra_paths" adds up to 32.
+    if rows.is_empty() || rows.len() > 400 {
         return Err(Error::new("Invalid source count"));
     }
     let mut out = vec![];
@@ -316,6 +318,21 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
         let steam = row["steam"].as_bool().unwrap_or(false);
         out.push((id.to_string(), source, optional, steam));
     }
+    // Setup lists the Proton folders of every Steam folder in the home. Only the one
+    // signed in to last holds the current saves, and together they can pass the file
+    // limit, so the others are left out; it is chosen each night, as Steam may change.
+    let proton = |s: &Source| s.3 && s.1.ends_with("steamapps/compatdata");
+    let signed_in = |s: &Source| {
+        let steam = s.1.parent().and_then(Path::parent)?;
+        let login = fs::metadata(steam.join("config/loginusers.vdf"));
+        login.and_then(|m| m.modified()).ok()
+    };
+    let in_use = out
+        .iter()
+        .filter(|s| proton(s))
+        .max_by_key(|s| signed_in(s));
+    let in_use = in_use.map(|s| s.0.clone());
+    out.retain(|s| !proton(s) || Some(&s.0) == in_use.as_ref());
     Ok(out)
 }
 type Inventory = (Vec<Value>, Vec<String>, Vec<Value>);
@@ -714,6 +731,14 @@ mod tests {
         assert!(sources(&cfg, Path::new("/media")).is_err());
     }
     #[test]
+    fn a_full_servers_sources_are_taken() {
+        let rows: Vec<Value> = (0..150)
+            .map(|n| json!({"id": format!("source{n}"), "path": format!("/etc/systemd/system/nekoserver-{n}.service"), "optional": true}))
+            .collect();
+        let cfg = json!({"host_backup": {"sources": rows}});
+        assert_eq!(sources(&cfg, Path::new("/media")).unwrap().len(), 150);
+    }
+    #[test]
     fn duplicate_id_refused() {
         let cfg = json!({"host_backup":{"sources":[{"id":"source0","path":"/etc/hosts","optional":true},{"id":"source0","path":"/etc/fstab","optional":true}]}});
         assert!(sources(&cfg, Path::new("/media")).is_err());
@@ -731,6 +756,41 @@ mod tests {
         assert_eq!(parse_samba(none).unwrap(), ("", "absent".into()));
         let starting = "Id=smbd.service\nLoadState=loaded\nActiveState=activating";
         assert!(parse_samba(starting).is_err());
+    }
+    /// Of several Steam folders' Proton saves, only those of the one signed in to last
+    /// are taken, chosen at run time.
+    #[test]
+    fn proton_saves_come_from_the_steam_signed_in_to_last() {
+        let root = std::env::temp_dir().join(format!("neko-host-proton-{}", std::process::id()));
+        let row = |id: &str, steam: &str| {
+            let path = root.join(steam).join("steamapps/compatdata");
+            json!({"id": id, "path": path, "optional": true, "steam": true})
+        };
+        for steam in ["native", "flatpak"] {
+            fs::create_dir_all(root.join(steam).join("config")).unwrap();
+        }
+        let cfg = json!({"host_backup": {"sources": [
+            row("source0", "native"), row("source1", "flatpak"),
+            {"id": "source2", "path": root.join("native/config"), "optional": true, "steam": true}
+        ]}});
+        let ids = || -> Vec<String> {
+            sources(&cfg, Path::new("/media"))
+                .unwrap()
+                .into_iter()
+                .map(|s| s.0)
+                .collect()
+        };
+        let login = |steam: &str| {
+            fs::write(root.join(steam).join("config/loginusers.vdf"), steam).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        login("native");
+        login("flatpak");
+        assert_eq!(ids(), ["source1", "source2"]);
+        // Signing in to the other Steam later moves the choice with it.
+        login("native");
+        assert_eq!(ids(), ["source0", "source2"]);
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn steam_files_wait_while_steam_is_open() {

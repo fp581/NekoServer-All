@@ -260,6 +260,9 @@ class TimersTests(unittest.TestCase):
         # The package lists it refreshes stay readable to a person's package tools.
         self.assertIn('UMask=0022\n', service)
         self.assertNotIn('UMask=0077', service)
+        # Neither Docker nor the media drive: it looks also when they are not there.
+        self.assertNotIn('docker', service)
+        self.assertIn(f'RequiresMountsFor={settings()["data_mount"]}\n', service)
 
     def test_a_changed_schedule_makes_witnessed_results_outdated(self):
         import acceptance_summary

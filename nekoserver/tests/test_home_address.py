@@ -116,6 +116,9 @@ class SetupTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
         ):
             migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', out=lambda line: None)
+            # A Drives page job counts it: its refused_place reads the failed steps.
+            with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):
+                migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', lambda line: None, strict=True)
             states['shows'] = {'status': 'success'}
             with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):
                 migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', out=lambda line: None)

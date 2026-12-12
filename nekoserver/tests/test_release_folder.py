@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -143,6 +144,17 @@ class CheckTests(unittest.TestCase):
         result, _ = self.check([release(bumped())], answer=None)  # Ctrl+D
         self.assertEqual((result, self.ran), (0, []))
 
+    def test_a_question_left_unanswered_goes_on_with_this_folder_after_the_hour(self):
+        # install.sh holds setup's lock while this is asked.
+        started = time.monotonic()
+        with (
+            mock.patch.multiple(release_folder.setup_progress, FINISH_WAIT=1, unanswered=False),
+            mock.patch('sys.stdout', io.StringIO()),
+        ):
+            result = release_folder.check(self.root, lambda _: time.sleep(5), opener([release(bumped())]), None)
+        self.assertEqual(result, 0)
+        self.assertLess(time.monotonic() - started, 2.5)
+
     def test_a_fetch_that_fails_is_said_and_setup_goes_on(self):
         tag = bumped()
         result, said = self.check([release(tag)], code=1)
@@ -156,6 +168,11 @@ class CheckTests(unittest.TestCase):
         result, said = self.check([release(bumped())])
         self.assertEqual((result, self.asked), (0, []))
         self.assertIn(release_folder.PAGE, said)
+
+    def test_the_copy_kept_on_the_ssd_is_never_offered_a_newer_release(self):
+        (self.root / 'release-manifest.json').write_text('{}')
+        result, said = self.check([release(bumped())])
+        self.assertEqual((result, self.asked, said), (0, [], ''))
 
     def test_up_to_date_asks_nothing_and_says_nothing(self):
         result, said = self.check([release(f'v{VERSION}')])

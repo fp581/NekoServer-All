@@ -397,9 +397,11 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     // A change asked for on the dashboard that is not set up yet.
     let changing =
         choice["chosen_at"].as_f64().unwrap_or(0.0) > report["applied_at"].as_f64().unwrap_or(0.0);
-    // Set up, and still not as it is switched: the change did not take effect (the
-    // report's message says why). A VPN switched on with no file kept is said apart.
-    let not_applied = !changing && wanted != on && (on || kept(data).is_some());
+    // Set up, and still not as it is switched, or Prowlarr's proxy not changed with it:
+    // the change did not take effect (the report's message says why). A VPN switched on
+    // with no file kept is said apart.
+    let not_applied = !changing
+        && ((wanted != on && (on || kept(data).is_some())) || report["prowlarr_pending"] == true);
     Some(json!({
         "on": on,
         "wanted": wanted,
@@ -676,6 +678,11 @@ mod tests {
         choose(&tmp, false, 200.0).unwrap();
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
+        // Set up as switched, but Prowlarr's proxy could not be changed: not applied.
+        let report =
+            json!({"on": false, "wanted": false, "applied_at": 250.0, "prowlarr_pending": true});
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
         fs::remove_dir_all(&tmp).unwrap();
     }
 

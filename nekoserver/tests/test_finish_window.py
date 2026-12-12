@@ -187,14 +187,48 @@ class StayOpenTests(unittest.TestCase):
         started = time.monotonic()
         try:
             with open(terminal_side) as terminal, mock.patch.object(sys, 'stdin', terminal):
-                with mock.patch.object(wizard, 'FINISH_WAIT', 1):
+                with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                     self.assertIsNone(wizard.keep_window_open([].append, left_open))
+                with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                     # The window's question watches the terminal too: the limit ends that wait.
                     self.assertIsNone(wizard.keep_window_open([].append, terminal, {'docker'}))
         finally:
             late_enter.cancel()
             os.close(window_side)
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_question_that_keeps_what_is_shown_after_the_hour_does_not_wait_at_the_next(self):
+        # The storage page takes Ctrl+D as "keep what is shown": setup must still stop.
+        def kept(question):
+            try:
+                return setup_progress.asking_input(question)
+            except EOFError:
+                return ''
+
+        def slow_answer(_question):
+            time.sleep(5)
+
+        said = []
+        started = time.monotonic()
+        with mock.patch.object(setup_progress, '_real_input', slow_answer):
+            with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+                with setup_progress.waiting_at_most_an_hour(said.append):
+                    self.assertEqual(kept('Ask the optional questions again? '), '')
+                    with self.assertRaises(EOFError):
+                        setup_progress.asking_input('Which way do you want the logins made? ')
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertEqual(len(said), 1)
+
+    def test_each_question_gets_an_hour_of_its_own(self):
+        def answered_late(_):
+            time.sleep(0.7)
+            return 'yes'
+
+        with mock.patch.object(setup_progress, '_real_input', answered_late):
+            with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+                with setup_progress.waiting_at_most_an_hour([].append):
+                    answers = [setup_progress.asking_input('?') for _ in range(3)]
+        self.assertEqual(answers, ['yes'] * 3)
 
 
 def state(word, reason=None, **action):

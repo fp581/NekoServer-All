@@ -11,10 +11,11 @@
 //!
 //! On a system that updates as a whole only (Arch, openSUSE Tumbleweed and Slowroll)
 //! security updates alone do not exist, and the monthly update runs only after a snapshot
-//! of the system disk that can be started from the boot menu (snapper with grub-btrfs or
-//! limine-snapper-sync, or openSUSE's own): without one, the updates are left for a
-//! person. A restart follows only when an update needs one (a new kernel), within the
-//! night. Afterwards every app that ran before must run again; one that does not is said.
+//! of the system disk that can be started from the boot menu (snapper with grub-btrfs and
+//! its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own):
+//! without one, the updates are left for a person. A restart follows only when an update
+//! needs one (a new kernel), within the night. Afterwards every app that ran before must
+//! run again; one that does not is said.
 use crate::{
     backup,
     common::{self, Error, Result},
@@ -36,6 +37,14 @@ impl Kind {
             "security" => Ok(Kind::Security),
             "all" => Ok(Kind::All),
             _ => Err(Error::new("Use --kind security or --kind all")),
+        }
+    }
+    /// When updates of this kind are tried again: a week or a month away (only a monthly
+    /// check that went well starts the monthly kind).
+    fn next(self) -> &'static str {
+        match self {
+            Kind::Security => "the next update night",
+            Kind::All => "next month's check",
         }
     }
 }
@@ -125,7 +134,7 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         );
     }
     if rolling && !snapshot {
-        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs or limine-snapper-sync). The Updates page lists them; install them yourself when you are there".into());
+        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own). The Updates page lists them; install them yourself when you are there".into());
     }
     let run = match (family, kind) {
         ("debian", Kind::Security) if security.is_empty() => {
@@ -209,18 +218,28 @@ pub fn security_packages(simulated: &str) -> Vec<String> {
 
 /// Whether the system disk can take a snapshot that the boot menu offers: snapper's root
 /// configuration and a boot loader that lists its snapshots.
-fn startable_snapshots() -> bool {
+pub(crate) fn startable_snapshots() -> bool {
     let snapper = common::probe(
         &["snapper", "-c", "root", "list", "--columns", "number"],
         60,
     )
     .0 == 0;
+    // grub-btrfs and limine-snapper-sync put a new snapshot in the boot menu only through
+    // their own service (not on by default on Arch): pacman never rebuilds that menu.
+    let served = |tool: &str, unit: &str| {
+        Path::new(tool).exists()
+            && common::probe(&["systemctl", "is-active", "--quiet", unit], 30).0 == 0
+    };
+    let menu_service = served("/etc/grub.d/41_snapshots-btrfs", "grub-btrfsd.service")
+        || served(
+            "/usr/bin/limine-snapper-sync",
+            "limine-snapper-sync.service",
+        );
     let boot_menu = [
-        "/etc/grub.d/41_snapshots-btrfs", // grub-btrfs (Arch, CachyOS)
-        "/usr/bin/limine-snapper-sync",   // Limine
-        "/usr/lib/snapper/plugins/grub",  // openSUSE's own (grub2-snapper-plugin)
+        "/usr/lib/snapper/plugins/grub", // openSUSE's own (grub2-snapper-plugin)
+        "/usr/lib/snapper/plugins/10-sdbootutil.snapper", // openSUSE's systemd-boot, GRUB2-BLS
     ];
-    snapper && boot_menu.iter().any(|p| Path::new(p).exists())
+    snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
 /// The snapshot taken before the update, by its number.
@@ -288,8 +307,8 @@ fn containers(answer: Result<(i32, String)>) -> std::result::Result<Vec<String>,
 
 /// Why the update is not started when the apps running before it are not known: without
 /// them nothing could tell an app that did not come back.
-fn no_baseline(why: &str) -> Error {
-    Error::new(&format!("Docker did not say which apps are running ({why}), so the system updates were not installed: afterwards nothing could check that every app runs again. The next night tries again"))
+fn no_baseline(why: &str, next: &str) -> Error {
+    Error::new(&format!("Docker did not say which apps are running ({why}), so the system updates were not installed: afterwards nothing could check that every app runs again. They wait for {next}"))
 }
 
 /// Those of `before` not running in `after`.
@@ -307,7 +326,7 @@ pub fn not_back(before: &[String], after: &[String]) -> Vec<String> {
 /// The longest wait for another job's lock: long enough for the night's backups that
 /// queued behind the monthly check (and are let in first) to finish.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
-/// The least night left for the install to start.
+/// The least night left for the install to start, when the update time leaves that much.
 const NIGHT_LEFT: libc::time_t = 60 * 60;
 /// The longest wait for another refresh of the package lists to finish.
 pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -323,6 +342,20 @@ const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
 
+/// Whether the update time chosen (maintenance "time") leaves an hour of the night after
+/// an hour for the night's own work (the app updates, the wait for their lock). An update
+/// time later in the night (setup allows one up to its end) does not: such a night only
+/// needs to last, or the install could never start. It is the time chosen that counts,
+/// not when the job starts, so a long night's work never lets an install begin at the
+/// very end.
+fn hour_left(cfg: &Value) -> bool {
+    let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
+    let end = cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6);
+    time.split_once(':')
+        .and_then(|(h, m)| Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
+        .is_some_and(|at| at + 2 * NIGHT_LEFT <= end * 3600)
+}
+
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
@@ -337,32 +370,25 @@ pub fn run(a: &Args) -> Result<()> {
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
-    // Only a monthly check that went well starts the monthly kind.
-    let next = match kind {
-        Kind::Security => "the next update night",
-        Kind::All => "next month's check",
-    };
+    let next = kind.next();
     let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
-        Ok(lock) => lock,
+        // Setup lets go of this lock while it waits at a question, and keeps running: the
+        // updates give way to it then too (Docker's own update restarts every app, a new
+        // kernel restarts the computer).
+        Ok(lock) if !common::setup_running() => lock,
         // Recorded, so the Backups page never keeps showing the last result for a night
         // whose updates were not installed.
-        Err(e) => {
+        held => {
+            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));
             return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
-                lock_given_up(e, next)
-            })
+                let given_up = lock_given_up(e, next)?;
+                Ok(backup::Outcome {
+                    partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
+                })
+            });
         }
     };
     common::stage("");
-    // The night that started this may have ended, or nearly, while another job held the
-    // lock: recorded too, so the Backups page never keeps showing the last result. An
-    // install begun at the very end would restart Docker and the apps in the morning.
-    if !crate::maintenance::night_in(&cfg, NIGHT_LEFT) {
-        return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
-            Ok(backup::Outcome {
-                partial: Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])),
-            })
-        });
-    }
     let restarting = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
         crate::maintenance::no_upgrade()?;
@@ -372,106 +398,49 @@ pub fn run(a: &Args) -> Result<()> {
             );
             return Ok(backup::Outcome { partial: None });
         };
-        let refresh: &[&str] = match family {
-            "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
-            "fedora" | "rhel" | "centos" => &["dnf", "-q", "makecache"],
-            "suse" => &["zypper", "--non-interactive", "refresh"],
-            _ => &[],
-        };
         // Only Debian's plan depends on the lists: a night that installs nothing whatever
         // they say (a rolling Linux's security night, CentOS Stream's) never refreshes them,
         // so a mirror that is down for a moment does not fail it.
         let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
         let skips = family != "debian"
             && matches!(plan(family, rolling, kind, &[], snapshot_ok), Plan::Skip(_));
-        let mut not_fetched = None;
-        if !refresh.is_empty() && !skips {
-            wait_for_lock(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
-            common::stage("refreshing the package lists");
-            let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
-            if code != 0 {
-                return Err(Error::new(&format!(
-                    "The package lists could not be refreshed: {}",
-                    reason(&said, &common::last_stderr())
-                )));
-            }
-            not_fetched = fetch_failure(&format!("{said}\n{}", common::last_stderr()));
+        // The night that started this may have ended, or nearly, while another job held
+        // the lock: recorded, so the Backups page never keeps showing the last result. An
+        // install begun at the very end would restart Docker and the apps in the morning.
+        let late = !crate::maintenance::night(&cfg)
+            || (hour_left(&cfg) && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));
+        if late && !skips {
+            return Ok(backup::Outcome {
+                partial: restart_still(Some(json!([format!("Not installed: too little of the night was left to install them, so they wait for {next}")])), Some(family)),
+            });
         }
-        // An install that was cut off left packages half set up, and apt refuses to run
-        // ("dpkg was interrupted"), its dry run too, until dpkg sets them up. An install
-        // still at work leaves the same files, so it is waited for first.
-        if family == "debian" {
-            wait_for_lock(Path::new(DPKG_LOCK), DPKG_WAIT);
-        }
-        if family == "debian"
-            && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
-        {
-            common::stage("setting up the packages an install that was cut off left");
-            let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
-            if code != 0 {
-                return Err(Error::new(&format!(
-                    "dpkg could not finish an install that was cut off: {}",
-                    reason(&said, &common::last_stderr())
-                )));
-            }
-        }
-        let security = if family == "debian" && kind == Kind::Security {
-            let simulation = security_simulation();
-            let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
-            security_listed(common::command(&argv, 600), &common::last_stderr())?
-        } else {
-            vec![]
-        };
+        let not_fetched = refreshed_lists(family, skips)?;
+        finish_cut_off_install(family)?;
+        let security = security_updates(family, kind)?;
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
-                println!("System updates: {}", known_skip(why, not_fetched)?);
-                // A restart an earlier run left for later is still said until it happens.
-                let restart = crate::system_check::restart_required(family);
+                let why = known_skip(why, not_fetched)?;
+                println!("System updates: {why}");
+                // A rolling Linux's monthly night with no snapshot to start from installs
+                // nothing, month after month: said, never a plain pass.
+                let left = (rolling && kind == Kind::All && !snapshot_ok).then(|| json!([why]));
                 return Ok(backup::Outcome {
-                    partial: restart.then(|| json!([RESTART_STILL])),
+                    partial: restart_still(left, Some(family)),
                 });
             }
             Plan::Run(commands) => commands,
         };
         // The apps running now, to check each one runs again after: not known, nothing is
         // installed (a check against no list would pass whatever stayed down).
-        let before = running_containers().map_err(|why| no_baseline(&why))?;
-        if snapshot_ok {
-            common::stage("taking a snapshot of the system disk");
-            println!("System updates: snapshot {} of the system disk taken first (it is in the boot menu)", take_snapshot()?);
-        }
-        if family == "arch" {
-            clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
-        }
+        let before = running_containers().map_err(|why| no_baseline(&why, next))?;
+        before_install(family, snapshot_ok)?;
         let mut tool_asks_restart = false;
         let mut printed = String::new();
         for command in &commands {
             common::stage("installing the system updates");
             let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            let started = std::time::Instant::now();
-            let mut again = true;
-            loop {
-                // A second run shares the first one's time limit.
-                let left = INSTALL_LIMIT
-                    .saturating_sub(started.elapsed().as_secs())
-                    .max(60);
-                let (code, said) = common::command(&argv, left)?;
-                printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
-                match ended(argv[0], code) {
-                    Ended::Done => break,
-                    Ended::NeedsRestart => {
-                        tool_asks_restart = true;
-                        break;
-                    }
-                    Ended::RunAgain if again => again = false,
-                    Ended::RunAgain | Ended::Failed => {
-                        return Err(Error::new(&format!(
-                            "{} stopped: {}",
-                            argv[0],
-                            reason(&said, &common::last_stderr())
-                        )))
-                    }
-                }
+            if install_command(&argv, &mut printed)? {
+                tool_asks_restart = true;
             }
         }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
@@ -491,18 +460,12 @@ pub fn run(a: &Args) -> Result<()> {
         // A Family Nest backup or restore takes none of the jobs' locks and can run for
         // hours: the restart waits a while for it, and is left for later rather than cut it off.
         let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        let waited = std::time::Instant::now();
-        while restart && nest_at_work(&nest) && waited.elapsed() < NEST_WAIT {
-            common::stage(
-                "waiting for a Family Nest backup or restore to finish before the restart",
-            );
-            std::thread::sleep(std::time::Duration::from_secs(60));
-        }
+        wait_for_nest(restart, &nest);
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !nest_at_work(&nest),
+            crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),
         );
         let scheduled = match after {
             After::Restart => {
@@ -555,7 +518,7 @@ pub fn run(a: &Args) -> Result<()> {
         // boot files too.
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
-        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; the next night tries again")));
+        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -567,6 +530,118 @@ pub fn run(a: &Args) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT));
     }
     result
+}
+
+/// Refreshes the package lists, unless the night installs nothing whatever they say
+/// (`skips`). Returns the first list that could not be downloaded, if one could not.
+fn refreshed_lists(family: &str, skips: bool) -> Result<Option<String>> {
+    let refresh: &[&str] = match family {
+        "debian" => &["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"],
+        "fedora" | "rhel" | "centos" => &["dnf", "-q", "makecache"],
+        "suse" => &["zypper", "--non-interactive", "refresh"],
+        _ => &[],
+    };
+    if !refresh.is_empty() && !skips {
+        wait_for_lock(Path::new(APT_LISTS_LOCK), LISTS_WAIT);
+        common::stage("refreshing the package lists");
+        let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
+        if code != 0 {
+            return Err(Error::new(&format!(
+                "The package lists could not be refreshed: {}",
+                reason(&said, &common::last_stderr())
+            )));
+        }
+        return Ok(fetch_failure(&format!("{said}\n{}", common::last_stderr())));
+    }
+    Ok(None)
+}
+
+/// On Debian, has dpkg set up the packages an install that was cut off left half set up.
+fn finish_cut_off_install(family: &str) -> Result<()> {
+    // An install that was cut off left packages half set up, and apt refuses to run
+    // ("dpkg was interrupted"), its dry run too, until dpkg sets them up. An install
+    // still at work leaves the same files, so it is waited for first.
+    if family == "debian" {
+        wait_for_lock(Path::new(DPKG_LOCK), DPKG_WAIT);
+    }
+    if family == "debian"
+        && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
+    {
+        common::stage("setting up the packages an install that was cut off left");
+        let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
+        if code != 0 {
+            return Err(Error::new(&format!(
+                "dpkg could not finish an install that was cut off: {}",
+                reason(&said, &common::last_stderr())
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The security updates waiting, as apt's dry run lists them: only on Debian's weekly
+/// night, the one that installs security updates alone.
+fn security_updates(family: &str, kind: Kind) -> Result<Vec<String>> {
+    if family == "debian" && kind == Kind::Security {
+        let simulation = security_simulation();
+        let argv: Vec<&str> = simulation.iter().map(String::as_str).collect();
+        security_listed(common::command(&argv, 600), &common::last_stderr())
+    } else {
+        Ok(vec![])
+    }
+}
+
+/// What comes just before the install: a snapshot of the system disk when the boot menu
+/// can start it (`snapshot_ok`), and on Arch, pacman's lock left by a run that was cut off.
+fn before_install(family: &str, snapshot_ok: bool) -> Result<()> {
+    if snapshot_ok {
+        common::stage("taking a snapshot of the system disk");
+        println!(
+            "System updates: snapshot {} of the system disk taken first (it is in the boot menu)",
+            take_snapshot()?
+        );
+    }
+    if family == "arch" {
+        clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
+    }
+    Ok(())
+}
+
+/// Runs one install command, and once more when the package tool asks for that, adding
+/// what it said to `printed`. True when the tool says the computer needs a restart.
+fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
+    let started = std::time::Instant::now();
+    let mut again = true;
+    loop {
+        // A second run shares the first one's time limit.
+        let left = INSTALL_LIMIT
+            .saturating_sub(started.elapsed().as_secs())
+            .max(60);
+        let (code, said) = common::command(argv, left)?;
+        printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
+        match ended(argv[0], code) {
+            Ended::Done => return Ok(false),
+            Ended::NeedsRestart => return Ok(true),
+            Ended::RunAgain if again => again = false,
+            Ended::RunAgain | Ended::Failed => {
+                return Err(Error::new(&format!(
+                    "{} stopped: {}",
+                    argv[0],
+                    reason(&said, &common::last_stderr())
+                )))
+            }
+        }
+    }
+}
+
+/// With a restart needed (`restart`), waits up to NEST_WAIT for a Family Nest backup or
+/// restore at work to finish.
+fn wait_for_nest(restart: bool, nest: &Value) {
+    let waited = std::time::Instant::now();
+    while restart && nest_at_work(nest) && waited.elapsed() < NEST_WAIT {
+        common::stage("waiting for a Family Nest backup or restore to finish before the restart");
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
 }
 
 /// The first package list `apt-get update` could not download, from what it said: it
@@ -616,10 +691,7 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
 fn nest_at_work(settings: &Value) -> bool {
     use crate::nest::{client, host};
     crate::nest::Place::from_settings(settings).is_ok_and(|place| {
-        place
-            .nests()
-            .iter()
-            .any(|id| client::restore_at_work(&place.for_nest(id)))
+        client::any_restore_at_work(&place)
             || (place.client_enabled() && client::backup_at_work(&place))
             || (place.host_enabled()
                 && host::slots(&place).iter().any(|slot| {
@@ -750,8 +822,8 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over or a Family Nest job is at work: left for a
-    /// person, and said (RESTART_LATER).
+    /// One is needed, but the night is over, or a Family Nest job or setup is at work: left
+    /// for a person, and said (RESTART_LATER).
     Later,
     Nothing,
 }
@@ -765,7 +837,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
 /// The result of a night whose wait for the jobs' lock gave up. A wait that gave way to
 /// setup or a page's job is a partial result: as an error it would leave the last report
 /// shown (`backup::gave_way`).
-fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
+pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
     let why = format!("{e}. The updates wait for {next}");
     if !common::postponed(&e) {
         return Err(Error::new(&why));
@@ -776,11 +848,23 @@ fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
 }
 
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or setup or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
 const RESTART_STILL: &str = "the computer still needs a restart to finish earlier updates. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+
+/// The `partial` lines of a night that installs nothing, with RESTART_STILL while the
+/// restart an earlier run left for later is still needed: said until it happens.
+fn restart_still(partial: Option<Value>, family: Option<&str>) -> Option<Value> {
+    let mut lines = partial
+        .and_then(|p| p.as_array().cloned())
+        .unwrap_or_default();
+    if family.is_some_and(crate::system_check::restart_required) {
+        lines.push(json!(RESTART_STILL));
+    }
+    (!lines.is_empty()).then(|| json!(lines))
+}
 
 fn last_line(said: &str) -> String {
     said.trim()
@@ -807,10 +891,32 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
 }
 
 /// Start them (their own job, after the night's locks are let go), while the night lasts
-/// (`in_night`); otherwise it is said, so their skipped run is seen in the log.
-pub fn start(kind: Kind, in_night: bool) {
-    if !in_night {
-        println!("System updates: not started, because the night's own work ran past the end of the night; the next night that runs them starts them");
+/// (`in_night`). Not started, they are recorded as not installed, so the Backups page
+/// never keeps showing the last result for a night that installed nothing.
+pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
+    // An app's update left broken (or the monthly check's apps left closed) keeps the
+    // maintenance journal, and its way back runs now or at the hourly retry: these
+    // updates would take the jobs' lock first and keep those apps down for hours.
+    let journal = Path::new(*crate::maintenance::JOURNAL);
+    let why = if !in_night {
+        "the night was over before they could start"
+    } else if !journal.exists() {
+        ""
+    } else if common::json(journal, 2_000_000)["kind"] == "audit" {
+        "the monthly check's apps are being opened again first"
+    } else {
+        "an app's update is being put back first"
+    };
+    if !why.is_empty() {
+        let said = format!("Not installed: {why}, so they wait for {}", kind.next());
+        println!("System updates: {said}");
+        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+        if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
+            Ok(backup::Outcome { partial })
+        }) {
+            println!("System updates: that could not be recorded ({e})");
+        }
         return;
     }
     let unit = format!(
@@ -823,7 +929,10 @@ pub fn start(kind: Kind, in_night: bool) {
     );
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => println!("System updates: started ({unit})"),
-        _ => println!("System updates: could not be started; the next night tries again"),
+        _ => println!(
+            "System updates: could not be started; they wait for {}",
+            kind.next()
+        ),
     }
 }
 
@@ -981,6 +1090,18 @@ mod tests {
             plan("arch", true, Kind::Security, &[], true),
             Plan::Skip(_)
         ));
+        // openSUSE's systemd-boot and GRUB2-BLS list snapper's snapshots too (sdbootutil).
+        let source = include_str!("system_update.rs");
+        let check = &source[source.find("fn startable_snapshots(").unwrap()..];
+        assert!(check[..check.find("\n}\n").unwrap()]
+            .contains("\"/usr/lib/snapper/plugins/10-sdbootutil.snapper\","));
+        // grub-btrfs and Limine's sync only with their service on, which puts the new
+        // snapshot in the menu.
+        assert!(
+            check.contains(r#"served("/etc/grub.d/41_snapshots-btrfs", "grub-btrfsd.service")"#)
+        );
+        assert!(check.contains("\"limine-snapper-sync.service\","));
+        assert!(check.contains("snapper && (menu_service || boot_menu"));
         match plan("arch", true, Kind::All, &[], false) {
             Plan::Skip(why) => assert!(why.contains("no snapshot of the system disk"), "{why}"),
             other => panic!("{other:?}"),
@@ -1000,6 +1121,17 @@ mod tests {
         );
     }
 
+    /// Not started (the night over, or an app's way back first), they are recorded as not
+    /// installed with the reason that fits, never only said in the log.
+    #[test]
+    fn updates_not_started_are_recorded() {
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn start(").unwrap()..];
+        let body = &body[..body.find("systemctl").unwrap()];
+        assert!(body.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
+        assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
+    }
+
     #[test]
     fn the_night_is_checked_again_after_the_wait_and_before_the_restart() {
         // The night that started the job was checked hours before: the wait for another
@@ -1009,25 +1141,41 @@ mod tests {
         let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
-            .starts_with("job_lock_within(&data, LOCK_WAIT) {\n        Ok(lock) => lock,"));
+            .contains("held => {\n            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));"));
         assert!(body.contains("lock_given_up(e, next)"));
         // A run that did not start says it waits for the next run of its kind, a week or
         // a month away.
-        assert!(body.contains("Kind::Security => \"the next update night\","));
-        assert!(body.contains("Kind::All => \"next month's check\","));
-        // The install starts only with an hour of the night left.
+        assert!(body.contains("let next = kind.next();"));
+        assert_eq!(
+            (Kind::Security.next(), Kind::All.next()),
+            ("the next update night", "next month's check")
+        );
+        // The install starts only with an hour of the night left, or with the night still
+        // on when the update time leaves less than two hours (one for the night's own work).
+        // Counted from the update time chosen, not from when the job starts.
+        let at = |time: &str| hour_left(&json!({"maintenance": {"time": time}}));
+        assert!(at("02:30") && at("04:00") && !at("04:01") && !at("05:00"));
+        assert!(!hour_left(
+            &json!({"maintenance": {"time": "04:30", "night_end_hour": 5}})
+        ));
         let first = body
-            .find("if !crate::maintenance::night_in(&cfg, NIGHT_LEFT)")
+            .find("let late = !crate::maintenance::night(&cfg)\n            || (hour_left(&cfg) && !crate::maintenance::night_in(&cfg, NIGHT_LEFT));")
             .unwrap();
-        // A night that ended during the wait is recorded in the job's report too.
-        assert!(body[first..first + 120].contains("return backup::execute_with("));
+        // A night that ended during the wait is recorded in the job's report too, unless
+        // it installs nothing anyway (a rolling Linux's security night).
+        assert!(
+            body[first..].contains("if late && !skips {\n            return Ok(backup::Outcome {")
+        );
+        assert!(body.find("let skips = ").unwrap() < first);
         let install = body.find("installing the system updates").unwrap();
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest),")
+            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),")
             .unwrap();
         assert!(install < guard && guard < restart);
+        // Nor while setup runs, though it let go of the lock at a question.
+        assert!(body[lock..].contains("Ok(lock) if !common::setup_running() => lock,"));
         assert!(body[guard..restart].contains("After::Restart => {"));
     }
     #[test]
@@ -1335,11 +1483,15 @@ mod tests {
         let refused = containers(Ok((1, "Cannot connect to the Docker daemon".into())));
         assert!(refused.clone().unwrap_err().contains("Cannot connect"));
         // Before the update: nothing is installed without the list.
-        let why = no_baseline(&refused.unwrap_err()).to_string();
+        let why = no_baseline(&refused.unwrap_err(), Kind::All.next()).to_string();
         assert!(
-            why.contains("the system updates were not installed"),
+            why.contains("the system updates were not installed")
+                && why.ends_with("They wait for next month's check"),
             "{why}"
         );
+        // No message promises the next night when the next try is a week or a month away.
+        let source = include_str!("system_update.rs");
+        assert!(!source.contains(concat!("the next night ", "tries again")));
         // After it: not known is said, never a pass.
         let left = left_over(&After::Nothing, &Ok(()), &Err("docker ps: timeout".into()));
         assert_eq!(
@@ -1351,7 +1503,7 @@ mod tests {
         let run = &source
             [source.find("pub fn run(").unwrap()..source.find("fn restart_scheduled").unwrap()];
         let baseline = run
-            .find("running_containers().map_err(|why| no_baseline(&why))?")
+            .find("running_containers().map_err(|why| no_baseline(&why, next))?")
             .unwrap();
         assert!(baseline < run.find("take_snapshot()").unwrap());
         assert!(baseline < run.find("installing the system updates").unwrap());
@@ -1363,11 +1515,22 @@ mod tests {
         let run = &source[source.find("pub fn run(").unwrap()..];
         let skip = &run[run.find("Plan::Skip(why) => {").unwrap()..];
         let skip = &skip[..skip.find("Plan::Run(").unwrap()];
-        assert!(skip.contains("restart_required(family)"), "{skip}");
         assert!(
-            skip.contains("restart.then(|| json!([RESTART_STILL]))"),
+            skip.contains("partial: restart_still(left, Some(family)),"),
             "{skip}"
         );
+        // A rolling Linux's monthly night with no snapshot is done in part, not a pass.
+        assert!(skip.contains(
+            "let left = (rolling && kind == Kind::All && !snapshot_ok).then(|| json!([why]));"
+        ));
+        // Nor when the wait for the lock gave way, or too little night was left.
+        assert!(run.contains("partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),"));
+        assert!(
+            run.contains("partial: restart_still(Some(json!([format!(\"Not installed: too little")
+        );
+        // Without a family nothing is asked, and nothing is added.
+        assert_eq!(restart_still(None, None), None);
+        assert_eq!(restart_still(Some(json!(["x"])), None), Some(json!(["x"])));
     }
 
     #[test]

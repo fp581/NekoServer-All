@@ -211,7 +211,10 @@ class CollectorPlacesTests(unittest.TestCase):
             before = dashboard.collector_settings(cfg, 1800)
             before.pop('locations')  # as 1.0.0 wrote it
             target.write_text(json.dumps(before))
-            with mock.patch.object(dashboard, 'refresh_public_host', return_value=False) as public:
+            with (
+                mock.patch.object(dashboard, 'refresh_public_host', return_value=False) as public,
+                mock.patch('add_apps.not_here_reasons', return_value={}),
+            ):
                 self.assertTrue(dashboard.refresh(cfg, lambda line: None, target))
             public.assert_called_once()
             self.assertEqual(json.loads(target.read_text())['locations']['photos'], 'media')
@@ -597,6 +600,9 @@ class FanAndLightControlTests(unittest.TestCase):
         run = source[source.index('def run(ctx):') :]
         self.assertLess(run.index('make_control_folders(data, cards, nest)'), run.index('start_services('))
         self.assertIn('ProtectHome=yes', control)
+        # With Family Nest on, the page sees folders under /home to back up or restore into.
+        nest = dashboard.control_units(self.code, False, data=Path('/srv/n'), nest=True)[dashboard.CONTROL]
+        self.assertIn('ProtectHome=read-only\n', nest)
         # The web server stays unprivileged and only gains the control socket's group.
         web = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60, control=True)[dashboard.SERVICE]
         self.assertIn('DynamicUser=yes', web)
@@ -901,14 +907,18 @@ class HostBackupUserTests(unittest.TestCase):
             flatpak = home / '.var/app/com.valvesoftware.Steam/.local/share/Steam'
             flatpak.mkdir(parents=True)
             self.assertEqual(host_backup.steam_paths(home)[0], flatpak / 'config')
-            # An old native Steam left beside it is backed up too, and its usual link once.
-            (home / '.local/share/Steam').mkdir(parents=True)
+            # An old native Steam left beside it is backed up too, and its usual link once;
+            # the nightly backup chooses whose Proton folders to take.
+            native = home / '.local/share/Steam'
+            native.mkdir(parents=True)
             (home / '.steam').mkdir()
-            (home / '.steam/steam').symlink_to(home / '.local/share/Steam')
+            (home / '.steam/steam').symlink_to(native)
             paths = host_backup.steam_paths(home)
             self.assertEqual(len(paths), 6)
             self.assertIn(flatpak / 'config', paths)
-            self.assertIn(home / '.local/share/Steam/config', paths)
+            self.assertIn(native / 'userdata', paths)
+            self.assertIn(flatpak / 'steamapps/compatdata', paths)
+            self.assertIn(native / 'steamapps/compatdata', paths)
 
     def test_steam_moved_to_another_disk_with_a_link_is_backed_up_there(self):
         from modules import host_backup
@@ -1211,6 +1221,7 @@ class DashboardPortTests(unittest.TestCase):
             mock.patch.object(dashboard, 'tailnet_name', return_value=None),
             mock.patch.object(dashboard, 'atomic_json'),
             mock.patch.object(dashboard, 'collector_settings', return_value={}),
+            mock.patch('add_apps.not_here_reasons', return_value={}),
             mock.patch.object(dashboard.native_runtime, 'payload', return_value=b'x'),
             mock.patch.object(dashboard, 'record_payload', return_value=b'{}'),
             mock.patch.object(dashboard, 'asset_payloads', return_value={}),

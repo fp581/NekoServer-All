@@ -321,14 +321,13 @@ def control_units(
         'Environment=DOCKER_CONFIG=/run/nekoserver-control/docker\n'
         # The shared lock that backups and monthly updates hold (an app restart waits for none),
         # and the version you choose with "Install at the next update night" (approved.json):
-        # the only folders on the SSD it may write to.
-        'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nReadWritePaths='
+        # the only folders on the SSD it may write to. The Family Nest page checks the
+        # folders typed in (often under /home) and a restore's target, so it sees /home.
+        'NoNewPrivileges=yes\nProtectHome='
+        + ('read-only' if nest else 'yes')
+        + '\nProtectSystem=strict\nReadWritePaths='
         + str(CONTROL_CONFIG)
-        + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
-        + (cards_paths(data) if cards and data else '')
-        + (nest_paths(data, cards) if nest and data else '')
-        + (vpn_paths(data) if vpn and data else '')
-        + (streaming_paths(data) if streaming and data else '')
+        + data_write_paths(data, cards, nest, vpn, streaming)
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
         # Not ProtectKernelTunables: the fans are set by writing to /sys.
         + SERVICE_SANDBOX
@@ -345,6 +344,24 @@ def control_units(
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
+
+
+def data_write_paths(data, cards, nest, vpn, streaming):
+    """The control service's writable folders on the app SSD, after its own settings
+    folder: none without `data`, else the installer's and the updates' folders and those
+    of each page switched on."""
+    if not data:
+        return ''
+    return (
+        ' -'
+        + str(Path(data) / 'installer')
+        + ' -'
+        + str(Path(data) / UPDATES_FOLDER)
+        + (cards_paths(data) if cards else '')
+        + (nest_paths(data, cards) if nest else '')
+        + (vpn_paths(data) if vpn else '')
+        + (streaming_paths(data) if streaming else '')
+    )
 
 
 # The dashboard's Add apps page (add_apps.py): an app or an extra added by this one-off

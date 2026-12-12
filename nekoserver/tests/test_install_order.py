@@ -1404,6 +1404,24 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                     installer.execute(args)
             run_modules.assert_not_called()
 
+    def test_a_retried_step_is_not_refused_for_a_restart_an_update_asked_for(self):
+        import capabilities
+
+        restart = capabilities.row(
+            'restart', 'No restart pending from an earlier update', 'restart needed', False, True
+        )
+        with (
+            mock.patch.object(installer.os, 'geteuid', return_value=0),
+            mock.patch.object(installer, 'pending_maintenance', return_value=''),
+            mock.patch.object(capabilities, 'detect', return_value=[restart]),
+            mock.patch.object(capabilities, 'report'),
+            mock.patch.object(installer, 'safe_path', side_effect=LookupError('took the lock')),
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'No restart pending'):
+                installer.execute(mock.Mock(apply=True, retry_step=None))
+            with self.assertRaisesRegex(LookupError, 'took the lock'):
+                installer.execute(mock.Mock(apply=True, retry_step='media'))
+
     def test_a_monthly_update_running_right_now_is_called_running_not_cut_off(self):
         import neko_common
 

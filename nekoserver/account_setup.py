@@ -158,6 +158,15 @@ class NotRunning(RuntimeError):
     app runs."""
 
 
+class WaitsForLogin(NotRunning):
+    """The app's step needs another app's administrator login (WAITS_FOR), which is not
+    verified yet: it is tried again once that login is right."""
+
+
+# The apps whose step signs in with another app's administrator login.
+WAITS_FOR = {'navidrome_listener': 'navidrome', 'seerr': 'jellyfin'}
+
+
 class NotAnswering(HTTPFailure):
     """The app did not answer in time: it may still be starting. After an update an app
     can take many minutes to update its database first (Jellyfin answers 503 meanwhile,
@@ -479,7 +488,7 @@ def seerr(client, entry, jellyfin_entry):
         # in with Jellyfin and leaves user 1 without a password. The checks below still
         # prove user 1 has the saved email and no password before one is set.
         if jellyfin_entry is None:  # Jellyfin slow or refused: Seerr's login is tried again after it
-            raise NotRunning("Seerr waits for Jellyfin's administrator login to be checked first")
+            raise WaitsForLogin("Seerr waits for Jellyfin's administrator login to be checked first")
         sign_in = {
             'username': jellyfin_entry['username'],
             'password': jellyfin_entry['password'],
@@ -881,7 +890,7 @@ def account_step(config, app, client, entry, client_factory, opened):
     if app == 'navidrome_listener':
         admin = store.get(config, 'navidrome', verified=True)
         if admin is None:  # Navidrome slow or refused: the listener's login is tried again after it
-            raise NotRunning("The music listener waits for Navidrome's administrator login to be checked first")
+            raise WaitsForLogin("The music listener waits for Navidrome's administrator login to be checked first")
         extra = client_factory('navidrome')
         opened.append(extra)
         listener(client, entry, extra, admin)
@@ -933,6 +942,9 @@ def not_verified(config, app, entry, exc, output, pending):
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
     advice = what_to_do(app, entry, answered=login_refused)
+    if isinstance(exc, WaitsForLogin):
+        admin = store.APPS[WAITS_FOR[app]][0]
+        advice = f'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
     output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')

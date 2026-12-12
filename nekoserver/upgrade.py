@@ -47,6 +47,7 @@ from neko_common import (
     DASHBOARD_DEFAULT_PORT,
     LOCK_WAIT,
     MAINTENANCE_JOURNAL,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     RELEASE_IN_PATH,
     RELEASE_NUMBER,
@@ -114,6 +115,12 @@ def read(journal=JOURNAL):
 
 
 UNFINISHED_MONTHLY = 'An app update or the monthly check is not finished yet; it is finished by itself first'
+# Every job that holds the backups' shared lock (installer/recovery.lock), so the person
+# knows what to wait for.
+SHARED_LOCK_HELD = (
+    'A backup, an app update or a change from Your apps (the download VPN, the TMDB key or the download '
+    'sources) is running'
+)
 
 
 def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
@@ -138,7 +145,7 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
-            (recovery, 'A backup or an app update is running'),
+            (recovery, SHARED_LOCK_HELD),
         ]
     )
 
@@ -258,10 +265,14 @@ def kept_release(config, folder):
     return path
 
 
+# The installer's record of its steps on the SSD, written (and synced) as each step starts.
+STEPS = 'installer/state/state.json'
+
+
 def step_records(config):
     """Each setup step's record on the SSD: {name: record}; {} when there is none to read."""
     try:
-        states = json.loads((ssd(config) / 'installer/state/state.json').read_text())
+        states = json.loads((ssd(config) / STEPS).read_text())
     except (OSError, ValueError, KeyError, RuntimeError):
         return {}
     return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
@@ -289,8 +300,14 @@ def steps_unfinished(config):
 
 def steps_failed(config):
     """The setup steps whose last run failed, sorted. A step only cut off (left "running")
-    worked as far as anyone knows, so it failing in the next run counts."""
-    return sorted(name for name, status in step_states(config).items() if status == 'failed')
+    worked as far as anyone knows, so it failing in the next run counts, and so does one
+    only a newer release has (its upgrade failed and was put back): this release never
+    ran it, so it failing again in a newer release is that release's doing."""
+    return sorted(
+        name
+        for name, status in step_states(config).items()
+        if status == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
+    )
 
 
 def setup_profile(config, modules=None):
@@ -491,9 +508,15 @@ def dashboard_version(config, version, timeout=10):
 def services_behind(version, units=UNITS):
     """NekoServer's installed services and timers whose definition names another
     release's files (each release has its own folder: /v<version>/): every backup worker,
-    the dashboard and the rest must run `version`."""
+    the dashboard and the rest must run `version`. Not the services that finish a monthly
+    update: a newer release's finish points them at its runtime before it tries, and they
+    stay so when the finish or its upgrade stops."""
+    from modules.maintenance import FINISHING
+
     behind = []
     for unit in installed_units(units):
+        if unit.name in FINISHING:
+            continue
         try:
             text = unit.read_text(errors='replace') if unit.is_file() else ''
         except OSError:
@@ -614,9 +637,6 @@ def units_before(saved, units=None):
     return {u.name for u in installed_units(units)}
 
 
-BUSY_MOVE = 'A drive move (migrate.py) or another upgrade is at work'
-
-
 def upgrade(tag, settings, out=print, **more):
     """The whole upgrade (see the top of this file), holding the operation lock from start
     to end, so a drive move started meanwhile (from a terminal too) waits. Returns 0 when
@@ -624,7 +644,7 @@ def upgrade(tag, settings, out=print, **more):
     you (its record stays) or when nothing was changed (refused, or the download failed)."""
     held = hold_operation(OPERATION_LOCK)
     if held is None:
-        out(BUSY_MOVE + '; the upgrade did not start, nothing was changed. Try again later.')
+        out(OPERATION_BUSY + '; the upgrade did not start, nothing was changed. Try again later.')
         return 2
     with held:
         work = upgrades_folder(settings)
@@ -694,16 +714,9 @@ def upgrade_held(
     finish_run=subprocess.run,
 ):
     config = json.loads(settings_path(settings).read_text())
-    if not numbers(tag) or numbers(tag) <= numbers(VERSION):
-        out(f'{tag} is not newer than this release ({VERSION}); nothing was changed')
-        return 2
-    short = room_short(config)
-    if short:
-        out(short)
-        return 2
-    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
-    if busy:
-        out(busy + '; the upgrade did not start, nothing was changed. Try again later.')
+    refused = refusal_before_start(tag, config, lock, journal, recovery)
+    if refused:
+        out(refused)
         return 2
     work = ssd(config) / UPGRADES
     previous = kept_release(config, ssd(config) / RELEASES / ('v' + VERSION))
@@ -734,6 +747,7 @@ def upgrade_held(
         log=str(log_file),
         before=sorted(before),
         failing=failing,
+        unfinished=steps_unfinished(config),
         units=[unit.name for unit in installed_units()],
     )
     try:
@@ -750,9 +764,10 @@ def upgrade_held(
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
     if problem and problem.startswith(REFUSED):
-        # Nothing was changed, so the older setup is not run (it would be refused the same way).
+        # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
-        out(f'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {VERSION}')
+        changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
+        out(f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}')
         return 2
     if problem is None:
         record('verifying', journal)
@@ -768,6 +783,20 @@ def upgrade_held(
     record('failed', journal, problem=problem)
     out(f'The upgrade to {tag} did not pass: {problem}. Putting {VERSION} back...')
     return go_back(previous, settings, account, log_file, out, setup, journal, before)
+
+
+def refusal_before_start(tag, config, lock, journal, recovery):
+    """Why the upgrade to `tag` does not start (an older release, too little room on the
+    SSD, other work going on), or None."""
+    if not numbers(tag) or numbers(tag) <= numbers(VERSION):
+        return f'{tag} is not newer than this release ({VERSION}); nothing was changed'
+    short = room_short(config)
+    if short:
+        return short
+    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
+    if busy:
+        return busy + '; the upgrade did not start, nothing was changed. Try again later.'
+    return None
 
 
 # What a download, an archive or a check over the network can raise when it fails part-way.
@@ -826,7 +855,10 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    problem = setup_problem(setup, previous, settings, account, log_file, saved.get('failing', ()))
+    # A step the previous release had not finished before the upgrade (failed, or cut off)
+    # failing again is not the way back's doing.
+    unfinished = saved.get('unfinished', saved.get('failing', ()))
+    problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
@@ -872,7 +904,7 @@ def show_hidden(home):
 
 
 def resume(settings, out=print, setup=run_setup, journal=JOURNAL):
-    """At boot: an upgrade that was cut off. One cut off while it downloaded changed
+    """At boot: an upgrade that was cut off. One cut off before its setup began changed
     nothing; one cut off while it set up or checked the new release is put back on the
     release it had (the new one may be half set up). It waits for the operation lock."""
     with hold_operation(OPERATION_LOCK, wait=True):
@@ -889,17 +921,25 @@ def resume_held(settings, out, setup, journal):
             out(f'The upgrade record {journal} is not readable; look at it, then remove it')
             return 2
         return 0
-    if saved.get('phase') == 'downloading':
+    phase = saved.get('phase')
+    config = None if phase == 'downloading' else json.loads(settings_path(settings).read_text())
+    # Cut off while install.sh still fetched or compiled the background program: no step
+    # was recorded since the record said "installing", so nothing was set up, as when it
+    # was cut off while it downloaded, and the older setup is not run again.
+    try:
+        began = phase != 'installing' or (ssd(config) / STEPS).stat().st_mtime >= float(saved.get('at'))
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError):
+        began = True
+    if phase == 'downloading' or not began:
         journal.unlink(missing_ok=True)
         out(
-            f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
+            f'The upgrade to {saved.get("to") or "a newer release"} was cut off before its setup began; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
         # 2, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
         # dashboard never shows a cut-off upgrade as a success. Nothing changed either, so
         # the update night tries that release again.
         return 2
-    config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
         return 0
     previous = kept_release(config, saved.get('previous', ''))
@@ -1015,7 +1055,7 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
     release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
     that changed nothing says so ("nothing_changed"), so the update night tries that
-    release again; one put back it does not. The
+    release again; one put back it does not, and a refusal of it afterwards keeps that. The
     reason is the last thing the upgrade said. The report is written only to the SSD
     when it is mounted, and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
@@ -1057,14 +1097,32 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     finally:
         last = said[-1] if said else 'the upgrade stopped without saying why'
         row['finished_at'] = now()
-        if code == 0:
-            row.update(status='pass', last_success=row['finished_at'])
-        elif code == 2 and journal.exists():
-            row.update(status='fail', reason=last)
-        else:
-            row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
+        row = ended_report(row, old, tag, code, last, journal)
         keep_report(path, row)
     return code
+
+
+def ended_report(row, old, tag, code, last, journal):
+    """The report of the upgrade that ended with `code`, `last` the last thing it said; or
+    the `old` report it must not replace."""
+    if code == 0:
+        row.update(status='pass', last_success=row['finished_at'])
+    elif code == 2 and journal.exists():
+        row.update(status='fail', reason=last)
+    else:
+        row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
+    # Refused after this release was put back: its put-back report stays, with the
+    # reason it failed, so the update night still does not try it again by itself
+    # (the same rule as updates.rs put_back).
+    if (
+        row.get('nothing_changed')
+        and isinstance(old, dict)
+        and old.get('tag') == tag
+        and old.get('status') in ('partial', 'fail')
+        and not old.get('nothing_changed')
+    ):
+        return old
+    return row
 
 
 def keep_report(path, row):

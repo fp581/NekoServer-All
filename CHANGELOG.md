@@ -4,6 +4,125 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.9
+
+Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.
+
+### Bug hunt fixes, round 9
+
+#### Add apps and the dashboard
+- **An add cut off by a restart shows "stopped part-way"** with Try again, and its card says Not finished.
+- Steam on your TV is offered on Arch only when every package it needs is installed, and a PC without a desktop is told so before being asked for Steam.
+- A hung Docker is said to be "not answering", not stopped, and the alert counts only from this boot, so it does not come back right after a restart.
+- The outside heartbeat keeps ticking through a Drives move; the Family Nest page's jobs wait while a Drives job or an add is at work.
+
+#### Setup, logins and media
+- **Setup always says why it ended** when it cannot take its lock back after a question.
+- Connecting the apps waits only for the logins it signs in with; a login that waits for an administrator's login names it and says plainly what it waits for.
+- A dashboard answer about download sources installs no Jellyfin plugin; Prowlarr's sources leave streaming when Downloads are off; a failed Jellyfin sign-in names only the extras switched on.
+- Copying a folder in again copies only its new files, so renamed or deleted files do not come back.
+
+#### Download VPN
+- Try again is offered when Prowlarr's VPN proxy could not be changed; a VPN switch held up by setup names setup, not a backup; the VPN stays reported on when switching it off fails.
+
+#### Upgrades
+- **A step cut off before an upgrade is excused on the way back**, and a newer release's own failed step counts on a second try.
+- A refused upgrade puts the monthly-finishing services back on the old release; one message names every job that can hold an upgrade, a drive move or an add back.
+- The release copy kept on the SSD no longer offers the release that just failed.
+
+#### Backups
+- A Btrfs mirror is known by any of its disks, and the USB drive is checked from the mount table, when findmnt is slow.
+- Proton folders are backed up only from the Steam in use; the settings backup takes every source setup lists; the weekly USB copy removes the old app settings copy first when the drive has room only for one.
+
+#### Monthly check and system updates
+- **A night that left an app broken still installs the security updates**, and a late update time no longer keeps the system updates from installing.
+- A lock wait that gives up is reported, and the monthly check tries again the next night; a cut-off monthly check says what it was doing.
+- An app's card shows its unfinished update, not an older one; a night that installs nothing still says a restart is needed; the System tab's daily look runs without Docker or the media drive.
+
+#### Family Nest
+- **A restore is refused when the folder's drive has no room for it**, and setup offers the restore on a paired server whose backed-up folders are missing.
+- Setup's restore is marked running before its job starts, its old restore ends when pairing anew, and the page settles it by its lock; a folder holding only empty folders counts as empty.
+- Switching Family Nest off stops its jobs at work.
+
+#### Drives and recovery
+- The Drives page's setup runs count every failed step; an added drive that was away at setup says how it gets mounted.
+
+### Bug hunt fixes, round 10
+
+#### Add apps and the dashboard
+- **A Media folders change cut off by a restart raises an alert** without the page being opened, and a change at work marks an app's pause as maybe expected.
+- Steam on your TV stays off the Add list on Arch without multilib, and says to switch it on and run install.sh.
+- The Family Nest page's jobs wait while a Drives job waits to be finished, and every unfinished job names what finishes it; the page can see folders under /home.
+
+#### Setup, logins and media
+- **Setup waits at most an hour for each answer** at the first pages, the "found on this PC" menu, the newer-release question and the retry questions, so it never holds its lock for good.
+- A retried step runs while an update waits for a restart; settings copied in a run stopped before the approval are removed.
+- Connecting the apps waits for Seerr's login that setup still has to make, also when tried again alone, and leaves the music listener to the Music step; a waiting login is tried again once its administrator's login is right.
+- Copying a folder in again copies its files back when their library folder is gone.
+
+#### Download VPN
+- The VPN's state is read from qBittorrent's Compose file, so switching it off works while qBittorrent fails to start; a slow Prowlarr no longer raises a false "not switched" alert.
+
+#### Upgrades
+- **A due release that finishes a stuck update is started by the night's stop step**, not by the night itself, so the upgrade is not refused as busy.
+- The services that finish a monthly update may name a newer release without blocking setup, an add or an upgrade.
+
+#### Backups
+- **Nextcloud's failed backup fails the night** when it is the only app; the weekly USB copy says when a failed copy leaves no app settings on the drive.
+- Proton saves are taken from the Steam signed in to last, chosen at backup time; media apps added back get time for a nightly backup before it is called stale, and setup no longer resets that time.
+
+#### Monthly check and system updates
+- **The system updates wait while an app's update is put back**, and give way to setup before installing and restarting.
+- A cut-off monthly check keeps its notes; the update report is closed when the monthly check puts an app back; the app that could not be opened again is named.
+- grub-btrfs counts only with its menu service running, openSUSE's sdbootutil boot menu is accepted, and the boot-menu snapshot is named as the OS recovery backup.
+- Installs that start late keep the hour of night, and the page says when the system updates are really tried again.
+
+#### Family Nest
+- **Setup's restore brings back the folders whose places exist** and says plainly which, or that none, were left out; a restore under a drive that is not mounted is refused.
+- The new-server restore question is asked only on a Linux new to the server, also after a run cut off; a "no" keeps a running restore's result.
+
+#### Drives and recovery
+- The heartbeat and phone alerts keep ticking through a drive check; Try again keeps the apps stopped when its last copy fails; a drive given up passes over a step that was already failing.
+
+### Bug hunt fixes, round 11
+
+#### Add apps and the dashboard
+- **The Family Nest page's jobs run during backups and app updates**; they wait only for an upgrade, a drive move or a Drives page change.
+- Steam on your TV is offered only where the repositories have it, and says what to switch on; a refused add names every job that holds the shared lock.
+- The VPN switch, the TMDB key and the download sources are refused while a job is unfinished; another add's failure no longer marks a card Not finished; an add stays at work when systemd answers slowly.
+- The Drives PIN dialogs ask to unlock again once the unlock ran out; an app's alert during the Immich or USB copy says it may be expected.
+
+#### Setup, logins and media
+- A question left unanswered ends setup without keeping the window open another hour; settings copied before the approval are removed however the first page ends.
+- Copying a folder in again does not copy loose files back into the library.
+
+#### Download VPN
+- Setup restarts the VPN for a WireGuard file the dashboard could not set up.
+
+#### Upgrades
+- **A refused upgrade keeps the report of a release that was put back**, so the update night still does not try it by itself; an upgrade cut off before its first setup step changes nothing and is not put back.
+
+#### Backups
+- **The SSD's Immich database copies are pruned before the HDD copy**, so they no longer fill the SSD.
+- The weekly USB copy takes the backups' lock for the app settings; their stale warning shows once a nightly backup ran since a change.
+
+#### Monthly check and system updates
+- **A chosen app version that fails its update is dropped**, so it is not tried again every week.
+- System updates that were not started are reported with when they are tried next; an update time late in the night still installs them.
+- The System tab promises a boot-menu snapshot only where the monthly night takes one; Limine's snapshots count only with its sync service on.
+
+#### Family Nest
+- **Backups to every nest wait while any nest's restore runs**, and the nest's backup timer starts only after setup's restore question.
+- A restore that left folders out says "Restored in part"; a "no" to the restore question forgets setup's cut-off restore, which stays open while a folder it wrote is away.
+- A family member change goes on while the other media app is down.
+
+#### Drives and recovery
+- An fstab folder written with a trailing slash is read as that folder; a kind's files are counted without another kind's folder inside it; giving up a stuck move starts the apps again.
+
+#### Network shares and the home gateway
+- **A media app held for an away share starts again** when Docker could not list its containers; the library slot must show the share's own folder, and the alert says when a share answers but is not in the library.
+- The home gateway keeps its network-outage note until its start goes through.
+
 ## v2.0.0-rc.8
 
 Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.

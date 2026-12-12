@@ -328,7 +328,7 @@ class DriveTests(Jobs):
         self.assertEqual(len(self.setups), 1)
         # Nothing is mounted in this test: as with a disk unplugged while setup ran, the
         # job says so, not "ready to use".
-        self.assertIn('was set up, but it is not connected now', last_result(self.root)['message'])
+        self.assertIn('Plug it in again and run  sudo bash install.sh', last_result(self.root)['message'])
 
     def test_an_added_drive_whose_setup_fails_on_another_step_is_added(self):
         log = self.root / 'state' / f'setup-{ID}.log'

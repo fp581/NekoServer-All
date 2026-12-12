@@ -424,12 +424,48 @@ class ProwlarrTests(unittest.TestCase):
         unreachable = mock.Mock(open=mock.Mock(side_effect=OSError('connection refused')))
         with tempfile.TemporaryDirectory() as folder:
             config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
-            with mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'):
+            with (
+                mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
+                mock.patch.object(download_vpn, 'PROWLARR_WAIT', 0),
+            ):
                 self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, unreachable), '')
                 download_vpn.folder(folder).mkdir(parents=True)
                 (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
                 said = download_vpn.prowlarr_proxy(config, False, [].append, unreachable)
         self.assertIn('its searches fail', said)
+
+    def test_a_prowlarr_still_starting_is_waited_for_before_it_is_said_not_changed(self):
+        # The weekly updates have just started Prowlarr again and its proxy is already right:
+        # nothing is to change, so nothing is marked as waiting on the card.
+        answers = [OSError('connection refused'), json.dumps(self.CURRENT).encode()]
+
+        class Opener:
+            def open(self, request, timeout):
+                answer = answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return mock.MagicMock(**{'__enter__.return_value.read.return_value': answer})
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            download_vpn.folder(folder).mkdir(parents=True)
+            (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+            with (
+                mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
+                mock.patch.object(download_vpn.time, 'sleep') as slept,
+            ):
+                self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, Opener()), '')
+        slept.assert_called_once()
+
+    def test_a_prowlarr_not_changed_is_marked_on_the_card_until_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            Path(folder, 'reports').mkdir()
+            download_vpn.report(config, True, download_vpn.PROWLARR_LATER)
+            read = lambda: json.loads(Path(folder, 'reports/download-vpn.json').read_text())  # noqa: E731
+            self.assertIs(read()['prowlarr_pending'], True)
+            download_vpn.say_on_card(config, '')  # setup changed it since
+            self.assertIs(read()['prowlarr_pending'], False)
 
     def test_the_settings_are_saved_whole(self):
         sent = []
@@ -463,6 +499,9 @@ class SetupSaysTests(unittest.TestCase):
                 'media': {'services': ['prowlarr', 'qbittorrent'], 'download_vpn': True},
                 'media_apps': {'downloads': True},
             }
+            manifest = Path(folder, 'compose/qbittorrent/compose.yaml')
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('services:\n  qbittorrent:\n' + media.BEHIND_VPN)
             Path(folder, 'reports').mkdir()
             download_vpn.report(config, True)
             logs = []
@@ -520,6 +559,13 @@ class SetupSaysTests(unittest.TestCase):
                 media._run(ctx)
             proxy.assert_called_once_with(config, True, ctx.log)
             report.assert_called_once_with(config, True, 'said')
+            # Switched off, and qBittorrent could not be stopped: it still runs behind the VPN.
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
+            proxy.reset_mock()
+            report.reset_mock()
+            with self.assertRaises(RuntimeError):
+                media._run(ctx)
+            report.assert_called_once_with(config, True, 'said')
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
@@ -528,6 +574,37 @@ class SetupSaysTests(unittest.TestCase):
             through = stack.enter_context(mock.patch.object(onboarding, 'prowlarr_through_vpn'))
             self.assertEqual(onboarding.run(ctx)['status'], 'needs_setup')
             through.assert_called_once_with(ctx)
+
+    def test_setup_restarts_the_vpn_for_a_file_the_dashboard_could_not_set_up(self):
+        from modules import media
+
+        config = {'data_mount': '/ssd', 'media': {'services': ['qbittorrent']}}
+        ctx = mock.Mock(config=config, apply=True)
+        dest = Path('/ssd/compose/qbittorrent/compose.yaml')
+        quiet = ['checked_host', 'files_root', 'refuse_linked_folders', 'library_folders', 'app_folders']
+        with contextlib.ExitStack() as stack:
+            for name in [*quiet, 'media_network', 'stop_unselected', 'compose_image_override']:
+                stack.enter_context(mock.patch.object(media, name, return_value=mock.MagicMock()))
+            stack.enter_context(
+                mock.patch.object(media, 'prepared_manifests', return_value=({'qbittorrent': (dest, '')}, {}))
+            )
+            stack.enter_context(mock.patch.object(media, 'checked_ids', return_value=(1000, 1000, 'UTC', '')))
+            stack.enter_context(mock.patch.object(media, 'chosen_services', return_value=['qbittorrent']))
+            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value=[]))
+            stack.enter_context(mock.patch.object(media.os, 'geteuid', return_value=0))
+            stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
+            stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
+            stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
+            stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            waits = stack.enter_context(mock.patch.object(download_vpn, 'change_waits', return_value=True))
+            run = stack.enter_context(mock.patch.object(media, 'run_cmd'))
+            media._run(ctx)
+            self.assertEqual(run.call_args.args[0][-1], 'restart')
+            # Set up as the dashboard asked: the VPN that runs reads the file kept, no restart.
+            waits.return_value = False
+            run.reset_mock()
+            media._run(ctx)
+            run.assert_not_called()
 
 
 class ReportTests(unittest.TestCase):
@@ -545,10 +622,23 @@ class ReportTests(unittest.TestCase):
                 (written['on'], written['wanted'], written['streaming'], written['message']), (True, True, True, 'said')
             )
             self.assertLessEqual(abs(written['applied_at'] - time.time()), 5)
-            self.assertTrue(download_vpn.deployed(folder))
             config['onboarding'] = {'streaming': False}
             download_vpn.report(config, False)
             self.assertFalse(json.loads(Path(folder, 'reports/download-vpn.json').read_text())['streaming'])
+
+    def test_what_runs_is_read_from_qbittorrents_compose_file(self):
+        # Switched off, a start that failed after the old project (and its VPN) was taken
+        # down leaves the new file: Prowlarr must not be left sending searches to the VPN.
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(download_vpn.deployed(folder))
+            manifest = Path(folder, 'compose/qbittorrent/compose.yaml')
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('services:\n  qbittorrent:\n' + media.BEHIND_VPN)
+            Path(folder, 'reports').mkdir()
+            download_vpn.report({'data_mount': folder, 'media': {}}, False)  # an older report says off
+            self.assertTrue(download_vpn.deployed(folder))
+            manifest.write_text('services:\n  qbittorrent:\n    ports: []\n')
+            download_vpn.report({'data_mount': folder, 'media': {}}, True)
             self.assertFalse(download_vpn.deployed(folder))
 
     def test_docker_too_slow_to_stop_qbittorrent_is_said_on_the_card(self):
@@ -632,7 +722,11 @@ class ApplyTests(unittest.TestCase):
 
     def test_switching_off_takes_prowlarrs_proxy_away_even_when_qbittorrent_fails(self):
         # The VPN is stopped before qBittorrent's start fails: Prowlarr must not go on
-        # sending every search to a proxy that is gone.
+        # sending every search to a proxy that is gone. qBittorrent is not set up again,
+        # so the card goes on saying it is as its Compose file stands, with Try again.
+        manifest = Path(self.folder, 'compose/qbittorrent/compose.yaml')
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('services:\n  qbittorrent:\n' + media.BEHIND_VPN)
         with (
             mock.patch.object(media, 'redeploy', side_effect=RuntimeError('the downloads drive is away')),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
@@ -641,6 +735,7 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
         proxy.assert_called_once_with(self.config, False, mock.ANY)
         self.assertIn('qBittorrent could not be set up', self.written()['message'])
+        self.assertIs(self.written()['on'], True)
 
     def test_the_other_kinds_file_stays_until_qbittorrent_is_set_up_with_the_new_one(self):
         # An OpenVPN file kept before, then a WireGuard file: the newer one is used, and the
@@ -709,15 +804,22 @@ class ApplyTests(unittest.TestCase):
         with (
             mock.patch.object(media, 'redeploy') as redeploy,
             mock.patch('recovery_tools.lock', return_value=held) as lock,
+            mock.patch.object(download_vpn, 'held_lock_reason', return_value=None) as setup,
         ):
             self.assertEqual(download_vpn.apply(self.config, said.append), 1)
-        redeploy.assert_not_called()
-        self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
-        written = self.written()
-        self.assertEqual((written['on'], written['wanted']), (False, True))
-        self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-        self.assertIn('Switch it again', written['message'])
-        self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            redeploy.assert_not_called()
+            self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
+            written = self.written()
+            self.assertEqual((written['on'], written['wanted']), (False, True))
+            self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
+            self.assertIn('Switch it again', written['message'])
+            self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
+            self.assertTrue(download_vpn.change_waits(self.folder))  # setup sets it up next
+            # Setup holding the lock is named, not a backup the Backups page does not show.
+            setup.side_effect = lambda locks: locks[0][1]
+            download_vpn.apply(self.config, said.append)
+            self.assertIn('Nothing was changed yet: setup (an app being added', self.written()['message'])
+            self.assertNotIn('Backups page', self.written()['message'])
 
 
 class LoginCheckTests(unittest.TestCase):

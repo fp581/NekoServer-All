@@ -8,6 +8,7 @@ import argparse
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -206,6 +207,16 @@ class RetryNowTests(unittest.TestCase):
         self.assertIn('tried again 3 times and it still does not finish', said[-1])
         self.assertIn('run  sudo bash install.sh  again later', said[-1])
 
+    def test_a_retry_question_left_unanswered_is_taken_as_no_after_the_hour(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the question waits.
+        def left_open(rows, leave):
+            return guided_setup.retry_chosen(rows, True, leave, lambda _: (time.sleep(5), 'yes')[1], print)
+
+        started = time.monotonic()
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            self.assertFalse(installer.retry_now('docker', 'x', 0, print, True, left_open))
+        self.assertLess(time.monotonic() - started, 2.5)
+
     def run_plan(self, steps, answers, tmp):
         """A run of the installer over these steps, the retry question answered in turn."""
         modules = {name: {'object': step, 'deps': step.DEPENDENCIES} for name, step in steps.items()}
@@ -380,6 +391,28 @@ class RetryAtTheEndTests(unittest.TestCase):
     def test_enter_alone_finishes_and_the_code_stays(self):
         code, retried, _ = self.end([self.FAILED], [''])
         self.assertEqual((code, retried), (5, []))
+
+    def test_a_list_left_unanswered_lets_setup_go_after_the_limit(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the list waits.
+        def left_open():
+            yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
+
+        started = time.monotonic()
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            code, retried, said = self.end([self.FAILED], left_open())
+        self.assertEqual((code, retried), (5, []))
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertIn('No answer for an hour', said[-1])
+
+    def test_after_the_list_went_unanswered_the_window_is_not_kept_open_another_hour(self):
+        def left_open():
+            yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
+
+        stayed = []
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            self.end([self.FAILED], left_open())
+            self.assertIsNone(wizard.keep_window_open(stayed.append, mock.Mock(isatty=lambda: True), {'docker'}))
+        self.assertEqual(stayed, [])
 
     def test_a_step_is_retried_three_times_at_most_then_left_for_later(self):
         code, retried, said = self.end([self.FAILED] * 4, ['1', '1', '1', ''])

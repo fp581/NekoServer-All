@@ -3509,7 +3509,12 @@ pub fn validate_external(dest: &Path, uuid: &str) -> Result<()> {
         return Err(Error::new("External drive identity required"));
     }
     // A backup drive that is a folder a NAS shares (NFS) has no UUID: its identity.
-    let found = common::drive_at(dest, 10)?.unwrap_or_default();
+    let found = match common::drive_at(dest, 10) {
+        Ok(found) => found.unwrap_or_default(),
+        // findmnt killed on a drive the copy's own writes keep busy: the kernel's mount
+        // table knows without reading the drive.
+        Err(_) => common::mount_table_entry(dest).unwrap_or_default(),
+    };
     let fields = found.split_whitespace().collect::<Vec<_>>();
     if fields.len() < 3 || !fields[0].eq_ignore_ascii_case(uuid) {
         return Err(Error::new("Wrong or unmounted external drive"));
@@ -5195,20 +5200,14 @@ fn keep_dump(data: &Path, media: &Path, created: &Path, keep: u64) -> Result<()>
             .ok_or_else(|| Error::new("Invalid database filename"))?,
     );
     describe_dump(created, &data.join("compose/immich/.env"))?;
+    // Without the pruning, weekly dumps would pile up forever on both drives. The SSD is
+    // pruned first, so a full or missing HDD never leaves its copies to fill the SSD.
+    let newest = created.file_name().and_then(std::ffi::OsStr::to_str);
+    prune_dumps(&data.join("backups/immich-database"), keep, newest)?;
     common::stage("copying the Immich database copy to the HDD");
     verified_copy(created, &target, true, 0o600)?;
     verified_copy(&dump_note(created), &dump_note(&target), true, 0o600)?;
-    // Without this, weekly dumps would pile up forever on both drives.
-    for folder in [
-        data.join("backups/immich-database"),
-        media.join("backups/immich-database"),
-    ] {
-        prune_dumps(
-            &folder,
-            keep,
-            created.file_name().and_then(std::ffi::OsStr::to_str),
-        )?;
-    }
+    prune_dumps(&media.join("backups/immich-database"), keep, newest)?;
     Ok(())
 }
 /// Both steps' problems: the archive's (damage, say) and the database copy's.
@@ -5434,11 +5433,11 @@ fn paused_cloud(
     let resumed = resume_app(&NEXTCLOUD, ctl, journal);
     (common::first_error(copied, resumed).map(Some), problem)
 }
-/// The backups' shared lock for the Nextcloud pause, taken while the USB drive's lock is
-/// held. The monthly run takes the two the other way round (the shared lock, then the
-/// USB drive's), so this never waits for it: a monthly run under way (it makes its own
-/// copy of Nextcloud) ends the wait at once, any other job (a nightly backup, setup)
-/// after 30 minutes. Either way the week's copy goes on without a database copy.
+/// The backups' shared lock for the Nextcloud pause and the app settings copy, taken
+/// while the USB drive's lock is held. The monthly run takes the two the other way round
+/// (the shared lock, then the USB drive's), so this never waits for it: a monthly run
+/// under way (it makes its own copy) ends the wait at once, any other job (a nightly
+/// backup, setup) after 30 minutes. Either way the week's copy goes on without that part.
 fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
     let start = std::time::Instant::now();
     loop {
@@ -5949,7 +5948,13 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         &run.media,
         dest,
         Path::new(crate::maintenance::SECRETS_KEY_DIR),
-        &run.data.join("backups/maintenance-work"),
+        &run.data,
+        // The monthly check runs inside the monthly run, which holds the shared lock.
+        || {
+            run.weekly
+                .then(|| pause_lock(&run.cfg, &run.data, &run.media))
+                .transpose()
+        },
     ) {
         Ok(problem) => problem,
         Err(e) => Some(format!(
@@ -8182,6 +8187,10 @@ mod tests {
         let copy = &copy[..copy.find("\n}\n").unwrap()];
         assert!(copy.contains("|| pause_lock(cfg, data, media)"));
         assert!(copy.contains("copy_newest_of(\n            &NEXTCLOUD_DUMPS"));
+        // The app settings copy waits for the shared lock only in the weekly copy: the
+        // monthly check runs under the monthly run's own hold, and waiting would skip it.
+        let onto = &source[source.find("fn copy_onto_usb(").unwrap()..];
+        assert!(onto.contains("run.weekly\n                .then(|| pause_lock("));
     }
     /// The newest inventory of a tree, unpacked.
     fn newest_inventory(root: &Path) -> Value {
@@ -8959,6 +8968,26 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("without the keys"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_failed_hdd_copy_still_prunes_the_ssd_copies() {
+        let root = scratch("dump-hdd-full");
+        let ssd = root.join("data/backups/immich-database");
+        for stamp in ["20261001T001500Z", "20261008T001500Z", "20261015T001500Z"] {
+            let dump = ssd.join(format!("immich-{stamp}.sql"));
+            write(&dump, format!("dump {stamp}").as_bytes());
+            let note = json!({"sha256": common::digest(&dump).unwrap()});
+            write(&dump_note(&dump), note.to_string().as_bytes());
+        }
+        let created = ssd.join("immich-20261022T001500Z.sql");
+        write(&created, b"dump new");
+        // A file where the HDD folder belongs makes the copy there fail.
+        write(&root.join("media/backups/immich-database"), b"");
+        assert!(keep_dump(&root.join("data"), &root.join("media"), &created, 2).is_err());
+        assert!(!ssd.join("immich-20261008T001500Z.sql").exists());
+        assert!(ssd.join("immich-20261015T001500Z.sql").is_file());
+        assert!(created.is_file());
         fs::remove_dir_all(root).unwrap();
     }
     /// Dumps are not kept by date alone: three damaged newer copies must not push out an
@@ -11148,6 +11177,18 @@ mod tests {
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()
                 < checked.find("drive_at(").unwrap()
+        );
+    }
+    /// A findmnt killed on a drive a copy keeps busy is answered by the kernel's mount
+    /// table, in the USB drive's check between the weekly copy's parts as in the others.
+    #[test]
+    fn a_busy_usb_drive_is_checked_without_reading_it() {
+        let source = include_str!("backup.rs");
+        let check = &source[source.find("pub fn validate_external(").unwrap()..];
+        let check = &check[..check.find("\n}\n").unwrap()];
+        assert!(
+            check.contains("Err(_) => common::mount_table_entry(dest)"),
+            "{check}"
         );
     }
     /// The weekly run with no change since its last list says "the 100000 files you have

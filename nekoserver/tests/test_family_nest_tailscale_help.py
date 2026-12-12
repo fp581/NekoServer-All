@@ -295,6 +295,14 @@ class EachNestTests(unittest.TestCase):
         [drawn] = page(('nestTypedSave', {}))
         self.assertEqual(drawn, [False, True])
 
+    def test_a_restore_that_left_folders_out_is_not_shown_as_a_full_restore(self):
+        def card(left_out):
+            return {'id': '', 'restore': {'state': 'completed', 'message': 'Restored into /srv.', 'left_out': left_out}}
+
+        part, whole = page(('nestRestore', card(['/home/anna/Documents'])), ('nestRestore', card([])))
+        self.assertIn('Restored in part', part)
+        self.assertNotIn('Restored in part', whole)
+
     def test_a_restore_point_chosen_on_one_nest_is_not_taken_to_another(self):
         def nest(id_, *points):
             return {'id': id_, 'snapshots': {'snapshots': [{'id': p, 'time': 0, 'paths': ['/srv']} for p in points]}}

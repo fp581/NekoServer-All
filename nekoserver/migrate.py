@@ -44,6 +44,7 @@ from neko_common import (
     read_settings,
     MAINTENANCE_JOURNAL,
     VERSION,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     RECOVERY,
     SETUP_LOCK,
@@ -283,7 +284,7 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
-            (recovery, 'A backup or an app update is running'),
+            (recovery, upgrade.SHARED_LOCK_HELD),
         ]
     )
 
@@ -489,6 +490,12 @@ def jobs_at_work(out=print, sleep=time.sleep, wait=SHORT_JOBS_WAIT, own=()):
         waited += 5
 
 
+# The heartbeat writes nothing on the drives and only tells the outside monitor that the
+# server is on: it keeps ticking through a move, which can take hours, so the monitor
+# never reports the server as down meanwhile.
+HEARTBEAT = ('nekoserver-heartbeat.timer', 'nekoserver-heartbeat.service')
+
+
 def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()):
     """Everything that writes to the drives stops; what ran is noted to start again. The
     timers and folder watches go first, so no job starts meanwhile; a job already at work (a backup worker,
@@ -497,13 +504,14 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
     move's journal unless named: the dashboard's storage jobs keep their own). `own`: the
     units of the job asking, never waited for, stopped or counted."""
     note = note or (lambda stopped: record(journal, phase='stopped', stopped=stopped))
-    timers = [u for u in nekoserver_units() if u.endswith(STARTERS)]
+    own = (*own, *HEARTBEAT)
+    timers = [u for u in nekoserver_units() if u.endswith(STARTERS) and u not in own]
     note(timers)
     for unit in timers:
         run(['systemctl', 'stop', unit], 600, check=False)
     # A timer still active would start a backup during the quiet copy and the switch,
     # so a stop that fails is never passed over.
-    ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u.endswith(STARTERS)]
+    ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u in timers]
     if ticking:
         raise RuntimeError('These did not stop: ' + ', '.join(ticking))
     busy = jobs_at_work(out, sleep, own=own)
@@ -691,18 +699,20 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
-def setup_again(config, settings, log_file, out=print, said=None):
+def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     """This release's setup, without questions and without a system update, so every
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
     what it tells first (home_address.py says why it runs). RuntimeError with why when it
-    did not work. A step that failed before this run failing again is not the drive
-    change's doing, so it does not count."""
+    did not work. A step that failed or was cut off before this run failing again is not
+    the drive change's doing, so it does not count, unless `strict`: the Drives page's
+    jobs need every failed step, because their refused_place reads them to undo a refused
+    move."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    failing = upgrade.steps_failed(config)
+    unfinished = [] if strict else upgrade.steps_unfinished(config)
     out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
-    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, failing)
+    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, unfinished)
     if problem:
         raise RuntimeError(problem.replace('its setup', 'setup', 1))
 
@@ -723,7 +733,6 @@ def server_check(config, before):
     return upgrade.verify(config, 'v' + VERSION, before)
 
 
-BUSY = 'A NekoServer upgrade or another drive move is at work'
 TRY_LATER = '; nothing was changed. Try again later.'
 
 
@@ -731,7 +740,7 @@ def with_operation(out, work, wait=False):
     """`work()` holding the operation lock (shared with upgrade.py) from start to end."""
     held = hold_operation(OPERATION_LOCK, wait)
     if held is None:
-        out(BUSY + TRY_LATER)
+        out(OPERATION_BUSY + TRY_LATER)
         return 2
     with held:
         return work()

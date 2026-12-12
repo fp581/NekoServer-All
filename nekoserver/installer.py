@@ -224,8 +224,9 @@ def step_stopped(states, name, state_path, log, reason):
     """Stopped with Ctrl+C, or the whole run ended (SystemExit: recovery_tools.set_aside
     found an unfinished monthly update): recorded as such, not "running", which would say
     a power cut, so the next run starts this step again; the setup then ends without a
-    traceback."""
-    states[name] = {'status': 'failed', 'reason': reason}
+    traceback. The step keeps its start, so an add cut off this way is seen as cut off
+    (collect.rs step_cut_off)."""
+    states[name] = {'status': 'failed', 'reason': reason, 'started_at': states[name].get('started_at')}
     atomic_json_write(state_path, states)
     log(f'STOPPED {name}: {reason}')
 
@@ -1013,7 +1014,8 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None)
     row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason)}
     if card is not None:
         row['card'] = card
-    return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
+    with setup_progress.waiting_at_most_an_hour(print):
+        return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
 
 
 def retry_selection(name, states, modules, lost=()):
@@ -1141,6 +1143,10 @@ def execute(args, root=ROOT):
         raise InstallerError(blocked)
     found = capabilities.detect()
     capabilities.report(found)
+    if getattr(args, 'retry_step', None):
+        # A retry follows a run that passed these checks: a restart an update asked for
+        # since then waits until setup ends, so the finishing page still comes.
+        found = [row for row in found if row['name'] != 'restart']
     capabilities.require(found)
     path = safe_path('/run/nekoserver-install.lock')
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)

@@ -546,7 +546,9 @@ def listed_files(folder, unfinished):
         ) from None
 
 
-def planned_copies(folder, target, apply=False, conflicts=None, downloading=None, leftovers=None, links=None):
+def planned_copies(
+    folder, target, apply=False, conflicts=None, downloading=None, leftovers=None, links=None, known=None
+):
     """[(file, where it goes, its stat)] for every file not imported yet. Strict listing:
     a folder that cannot be read makes this source incomplete (nothing is copied),
     instead of silently leaving an album out. A different file already at a file's place
@@ -557,18 +559,28 @@ def planned_copies(folder, target, apply=False, conflicts=None, downloading=None
     With `links` (a list), a file that has several names in the source (hard links, as
     download programs and the Arr apps make them) is planned once: each further name
     goes into `links` as (file, where it goes, its stat, where the first name goes), to
-    be made a hard link in the library, so it is neither counted for room nor copied twice."""
+    be made a hard link in the library, so it is neither counted for room nor copied twice.
+    `known`: the names (relative to the source) of the files copied by earlier imports,
+    which are not copied again while their show, movie or artist folder is still in the
+    library, even when Sonarr, Radarr or Lidarr renamed, replaced or deleted them there
+    since. With that folder gone (a new library drive), they are copied again. Each file
+    listed now is added to it."""
     found = listed_files(folder, unfinished_files(folder, downloading, leftovers))
     entries, first, stable = [], {}, {}
+    known = set() if known is None else known
     for found_path, _ in sorted(found):
         current = safe_path(found_path)
         dest = safe_path(target / current.relative_to(folder))
+        relative = current.relative_to(folder)
+        name = shown_name(relative)
+        copied_before = name in known and library_home(target, relative).exists()
+        known.add(name)
         # lstat: the file itself (strict_files found it a regular file, never a symlink).
         stat = current.lstat()
         same_file = several_names(stat, current, stable) if links is not None else None
-        if dest.exists() or dest.is_symlink():
-            if note_conflict(current, dest, folder, apply, conflicts) and same_file:
-                first.setdefault(same_file, dest)  # copied by an earlier run: linked to as well
+        if already_there(current, dest, folder, apply, conflicts, same_file, first):
+            continue
+        if copied_before:
             continue
         if same_file in first:
             links.append((current, dest, stat, first[same_file]))
@@ -577,6 +589,22 @@ def planned_copies(folder, target, apply=False, conflicts=None, downloading=None
             first[same_file] = dest
         entries.append((current, dest, stat))
     return entries
+
+
+def library_home(target, relative):
+    """The show, movie or artist folder in the library of the source's file `relative`."""
+    # A file lying loose in the source has the library folder itself as its folder.
+    return target / relative.parts[0] if len(relative.parts) > 1 else target
+
+
+def already_there(current, dest, folder, apply, conflicts, same_file, first):
+    """A file is at `dest` already (noted as note_conflict does, and an earlier copy of a
+    file with several names kept in `first` for the further names): True; else False."""
+    if not (dest.exists() or dest.is_symlink()):
+        return False
+    if note_conflict(current, dest, folder, apply, conflicts) and same_file:
+        first.setdefault(same_file, dest)  # copied by an earlier run: linked to as well
+    return True
 
 
 def several_names(stat, current, stable):
@@ -679,8 +707,9 @@ def legacy_left(left, folder, media, category):
     }
 
 
-def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, progress=None):
-    """One source copied (or previewed) into `media`'s library: its report row.
+def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, progress=None, known=None):
+    """One source copied (or previewed) into `media`'s library: its report row. `known`:
+    as planned_copies; the files that could not be copied are taken out of it again.
     `progress(files_done, bytes_done, files_total, bytes_total)`, when given, is told
     before the first file and after each one (the dashboard shows it, copy_entries)."""
     category = source.get('category')
@@ -700,10 +729,31 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
     if left:
         return legacy_left(left, folder, media, category)
     conflicts, downloading, leftovers, links = [], [], [], []
-    entries = planned_copies(folder, target, apply, conflicts, downloading, leftovers, links)
+    entries = planned_copies(folder, target, apply, conflicts, downloading, leftovers, links, known)
     # On a library drive that takes no hard links (exFAT, some NAS shares), each further
     # name is copied as a file of its own, so its room is counted too.
     linkable = not links or hard_links_work(target)
+    required = room_checked(media, entries, links, linkable)
+    copied_again = []
+    skipped = copy_entries(entries, folder, uid, gid, guard, links, progress, copied_again) if apply else []
+    if known is not None:
+        known.difference_update(skipped)
+    copied = len(entries) + len(links) - len(skipped) if apply else 0
+    result = {
+        'status': 'copied' if apply else 'preview',
+        'copied': copied,
+        'new_files': len(entries) + len(links),
+        'bytes': required,
+        'destination': str(target),
+    }
+    result = with_downloading(with_skipped(with_conflicts(result, conflicts), skipped), downloading)
+    if not apply and not linkable:
+        copied_again = [stat for _, _, stat, _ in links]
+    return with_links(with_leftovers(result, leftovers), links, copied_again)
+
+
+def room_checked(media, entries, links, linkable):
+    """The bytes the copies need on `media`'s library drive; Said when they do not fit."""
     required = sum(stat.st_size for _, _, stat in entries)
     if not linkable:
         required += sum(stat.st_size for _, _, stat, _ in links)
@@ -717,20 +767,7 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
             f'besides the 5 GB or 5% it keeps free ({size_words(required - free)} too little). Free some room or take '
             'this folder out of the source list'
         )
-    copied_again = []
-    skipped = copy_entries(entries, folder, uid, gid, guard, links, progress, copied_again) if apply else []
-    copied = len(entries) + len(links) - len(skipped) if apply else 0
-    result = {
-        'status': 'copied' if apply else 'preview',
-        'copied': copied,
-        'new_files': len(entries) + len(links),
-        'bytes': required,
-        'destination': str(target),
-    }
-    result = with_downloading(with_skipped(with_conflicts(result, conflicts), skipped), downloading)
-    if not apply and not linkable:
-        copied_again = [stat for _, _, stat, _ in links]
-    return with_links(with_leftovers(result, leftovers), links, copied_again)
+    return required
 
 
 def shown_name(path):
@@ -920,6 +957,10 @@ def with_conflicts(result, conflicts):
     return result
 
 
+# The record of finished imports, on the app SSD.
+RECORD = Path('config', 'imported-sources.json')
+
+
 def finished_imports(record_path):
     """{source key: category} of the sources whose import finished (empty when none or
     the record can't be read)."""
@@ -930,9 +971,19 @@ def finished_imports(record_path):
     return finished if isinstance(finished, dict) else {}
 
 
-def save_finished(record_path, finished):
+def copied_files(record_path):
+    """{source key: [names of its files copied into the library]} (empty when none or the
+    record can't be read): a copy asked for again copies only the others."""
+    try:
+        files = json.loads(record_path.read_text()).get('files', {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return files if isinstance(files, dict) else {}
+
+
+def save_finished(record_path, finished, files):
     record_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_json(record_path, {'format': 'neko-imported-sources-v1', 'finished': finished})
+    atomic_json(record_path, {'format': 'neko-imported-sources-v1', 'finished': finished, 'files': files})
 
 
 def gone(source, finished):
@@ -962,19 +1013,22 @@ def not_mounted_yet(source, finished):
     }
 
 
-def import_one(source, root, apply, owner, guard, finished, again=False, progress=None):
+def import_one(source, root, apply, owner, guard, finished, again=False, progress=None, files=None):
     """One source copied into `root`'s library: its row for the report. A finished
     import is recorded in `finished`, and not done again unless asked (`again`): Sonarr,
     Radarr or Lidarr may since have renamed or replaced those files in the library, and a
-    second copy would bring the originals back. DriveGone stops the whole import."""
+    second copy would bring the originals back. Asked again, only the files not copied
+    before are copied (`files`, copied_files). DriveGone stops the whole import."""
     if source_key(source) in finished and not again:
         return {
             'status': 'imported_earlier',
             'copied': 0,
             'reason': f'Copied before; not copied again (to copy what is new in it, in the NekoServer folder: {AGAIN})',
         }
+    files = {} if files is None else files
+    known = set(files.get(source_key(source)) or ())
     try:
-        result = copy_source(source, root, apply, *owner, guard, progress)
+        result = copy_source(source, root, apply, *owner, guard, progress, known)
     except NotMountedYet:
         return not_mounted_yet(source, finished)
     except SourceGone:
@@ -1008,6 +1062,7 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
         }
     if apply and result['status'] in ('copied', 'imported_earlier'):
         finished[source_key(source)] = source.get('category')
+        files[source_key(source)] = sorted(known)
     return result
 
 
@@ -1022,8 +1077,8 @@ def run(config, sources, apply=False, verify=None, again=False, progress=None):
     if apply and os.geteuid() != 0:
         raise RuntimeError('Use sudo to create media owned by the configured UID/GID')
     rows = []
-    record_path = data / 'config' / 'imported-sources.json'
-    finished = finished_imports(record_path)
+    record_path = data / RECORD
+    finished, files = finished_imports(record_path), copied_files(record_path)
     owner = (uid, gid) if apply else (None, None)
     # Music goes where setup put it (on the SSD or the media drive), where Navidrome and
     # Lidarr look. Films and shows go to the drive their library is on (the media drive
@@ -1033,13 +1088,13 @@ def run(config, sources, apply=False, verify=None, again=False, progress=None):
     guards = {root: DriveGuard(root) for root in {data, media, music, films}} if apply else {}
     for index, source in enumerate(sources):
         root = music if source.get('category') == 'music' else films
-        result = import_one(source, root, apply, owner, guards.get(root), finished, again, progress)
+        result = import_one(source, root, apply, owner, guards.get(root), finished, again, progress, files)
         # Inventory may contain private URLs; reports never serialize source entries.
         rows.append(dict(source_number=index + 1, category=source.get('category'), **result))
     if verify:
         verify()
     if apply:
-        save_finished(record_path, finished)
+        save_finished(record_path, finished, files)
     atomic_json(data / 'reports' / 'source-import.json', {'apply': apply, 'sources': rows})
     return 1 if any(r['status'] == 'needs_setup' for r in rows) else 0
 

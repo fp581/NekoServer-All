@@ -13,7 +13,6 @@ from pathlib import Path
 import pwd
 import re
 import select
-import signal
 import sys
 import termios
 
@@ -333,6 +332,7 @@ def typed_line(stdin, output, wait=0.5):
 def line_or_start(question, prompt, output, window, stdin=None):
     """One line typed in the terminal; STARTED, CONTINUED or BACK when that button of the
     setup window was pressed meanwhile; None for Ctrl+D or Ctrl+C."""
+    setup_progress.an_hour_to_answer()
     if window is None or prompt is not builtins.input:
         try:
             return prompt(question)
@@ -571,6 +571,13 @@ def show_stage(window, stage, storage_lines=(), output=None):
         window.show(stage, storage_lines)
 
 
+def said_stopped(reason, output, title, lines):
+    """Setup stopped for `reason`: said in the terminal, and on the setup window's
+    stopped page with the reason and what to do."""
+    output(f'\nSetup stopped: {reason}')
+    setup_progress.event('finished', title=title, lines=lines, complete=False, stopped=True)
+
+
 NOTHING_AHEAD = {'settings': {}, 'places': {}, 'lines': []}
 
 
@@ -584,16 +591,8 @@ def choose_storage(path, output):
         with setup_progress.watching_prompts():
             return storage.choose_ahead(read_json(path) or {}, output)
     except RuntimeError as problem:
-        output(f'\nSetup stopped: {problem}')
-        # The setup window says it too, with the reason and what to buy or do, on the same
-        # stopped page it shows when setup stops before it starts.
-        setup_progress.event(
-            'finished',
-            title=setup_gui.STOPPED_TITLE,
-            lines=setup_gui.stop_lines(str(problem)),
-            complete=False,
-            stopped=True,
-        )
+        # The same stopped page the setup window shows when setup stops before it starts.
+        said_stopped(problem, output, setup_gui.STOPPED_TITLE, setup_gui.stop_lines(str(problem)))
         return None
     except (EOFError, KeyboardInterrupt):
         output('')
@@ -1410,16 +1409,17 @@ def what_is_here(root, config, default_state):
 
 def settings_for_run(config, root, output):
     """(path, created) of the settings this run uses, or None when a file named with
-    --config is missing."""
+    --config is missing. `created`: made in this run, from the template or from the
+    settings of the server on this PC."""
     if config:
         path = settings_path(config)
         if not path.is_file():
             output('Settings file not found: ' + str(path))
             return None
         return path, False
-    if not (Path(root) / SETTINGS).exists():
-        take_earlier_settings(root, sudo_account(), output)
-    return prepare_settings(root, sudo_account())
+    copied = not (Path(root) / SETTINGS).exists() and take_earlier_settings(root, sudo_account(), output)
+    path, created = prepare_settings(root, sudo_account())
+    return path, created or copied
 
 
 def unfinished(states, plan):
@@ -1476,7 +1476,8 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
             break
         output('\nThese steps are not finished. Each can be tried now:')
         rows = [retry_row(number, name, states, ran, plan) for number, name in enumerate(names, 1)]
-        answer = (asked or guided_setup.retry_question)(rows)
+        with setup_progress.waiting_at_most_an_hour(output):
+            answer = (asked or guided_setup.retry_question)(rows)
         if not answer:
             break
         name = names[int(answer) - 1]
@@ -1623,39 +1624,28 @@ STAY_SAID = (
     'The setup window stays open for its buttons for an hour at most; until then upgrades, Add apps '
     'and drive returns wait for setup. Press Enter here when you are done with it.'
 )
-FINISH_WAIT = 3600  # seconds setup waits for the finishing page's buttons, holding setup's lock
 
 
 def keep_window_open(output, stdin=None, retries=(), ask=None):
     """The setup window's buttons (Show login, the answers to a test, Try again) are
     answered by setup itself, so setup stays until the person is done with the page:
-    Enter in the terminal ends it, and so does FINISH_WAIT passing, since setup's lock
-    holds up upgrades and drive returns meanwhile. With nobody at the terminal it ends
-    at once. `retries`: the steps the page offers to try again; returns the one its
-    button chose (the window answers the same question as the terminal), else None."""
+    Enter in the terminal ends it, and so does an hour passing. With nobody at the
+    terminal, or after a question went unanswered for an hour, it ends at once.
+    `retries`: the steps the page offers to try again; returns the one its button chose
+    (the window answers the same question as the terminal), else None."""
     stdin = sys.stdin if stdin is None else stdin
-
-    def waited_enough(*_):
-        raise EOFError  # as Ctrl+D does: the window's question passes it on (an OSError it would not)
-
-    before = None
     try:
-        if not stdin.isatty():
+        if not stdin.isatty() or setup_progress.unanswered:
             return None
         output('')
         output(STAY_SAID)
-        before = signal.signal(signal.SIGALRM, waited_enough)
-        signal.alarm(FINISH_WAIT)
-        if not retries:
-            stdin.readline()
-            return None
-        answer = (ask or asked_in_window)('')
+        with setup_progress.waiting_at_most_an_hour(output):
+            if not retries:
+                stdin.readline()
+                return None
+            answer = (ask or asked_in_window)('')
     except (OSError, ValueError, KeyboardInterrupt, EOFError):
         return None
-    finally:
-        if before is not None:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, before)
     return answer if answer in retries else None
 
 
@@ -1671,7 +1661,8 @@ def chosen_here(found, prompt, output):
     its own, never a turn inside setup (install.sh --recover starts it)."""
     if not (found and found.get('show')):
         return 'change'
-    choice = existing_installation(found, prompt, output)
+    with setup_progress.waiting_at_most_an_hour(output):
+        choice = existing_installation(found, prompt, output)
     if choice is None:
         output('Nothing was changed. Run  sudo bash install.sh  when you are ready.')
     elif choice == 'restore':
@@ -1708,17 +1699,23 @@ def run_steps(execute, path, default_state, straight, asking):
         config=str(path),
         state_dir=str(default_state),
     )
-    with setup_progress.watching_prompts():
-        code = execute(args)
-        if prompt is builtins.input:
-            code = retry_unfinished(execute, args, code, default_state, output=output)
 
     def retry(step):
         # A step the finishing page's "Try this step again" chose, and the steps that waited for it.
         with setup_progress.watching_prompts():
             return execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': step}))
 
-    return after_setup(code, path, default_state, output, window, retry if window is not None else None)
+    try:
+        with setup_progress.watching_prompts():
+            code = execute(args)
+            if prompt is builtins.input:
+                code = retry_unfinished(execute, args, code, default_state, output=output)
+        return after_setup(code, path, default_state, output, window, retry if window is not None else None)
+    except setup_progress.RunEnds as stop:
+        # The shared lock could not be taken back after a question (a monthly update
+        # started meanwhile and did not finish): the reason says what to run.
+        said_stopped(stop, output, 'Setup stopped', [str(stop), '', 'The steps finished so far are kept.'])
+        return 2
 
 
 def run(execute, default_state, prompt=input, output=print, root=ROOT, config=None):
@@ -1751,10 +1748,16 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     straight = goes_straight_on(found, choice)
     if straight:
         output('Going on with what was left: ' + ', '.join(title(step) for step in found.get('waiting') or []) + '.')
+    go = False
     try:
-        if straight or wait_to_start(
-            path, prompt, output, window, storage=choose_storage if prompt is builtins.input else None
-        ):
+        try:
+            with setup_progress.waiting_at_most_an_hour(output):
+                go = straight or wait_to_start(
+                    path, prompt, output, window, storage=choose_storage if prompt is builtins.input else None
+                )
+        except EOFError:  # left unanswered (the window's wait passes it on)
+            go = False
+        if go:
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
             # A cut-off update or drive move leaves the apps stopped, and with the apps drive
@@ -1788,4 +1791,8 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
             window.stop()
         setup_progress.disable()
         setup_stages.end()
+        if created and not go:
+            # Stopped before the approval, a hung-up terminal too: the next run copies the
+            # settings again, with what the dashboard changed meanwhile, not this copy.
+            path.unlink(missing_ok=True)
     return exit_code

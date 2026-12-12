@@ -43,6 +43,7 @@ from neko_common import (
     DRIVE_NAME,
     SETTINGS_HELP,
     SETUP_LOCK,
+    OPERATION_BUSY,
     OPERATION_LOCK,
     SHARED,
     answered_within,
@@ -88,7 +89,6 @@ AWAY = FACTS['away']  # ... and this, when a share does not answer the folder pi
 SETUP_RUNNING = (
     'Setup is running on the server right now and may change the same folders. Try again once it has finished.'
 )
-OPERATION_RUNNING = 'NekoServer is being upgraded or a drive is being moved. Try again once that has finished.'
 BACKUP_RUNNING = (
     'A NekoServer backup or monthly update is running right now (the Backups page shows which one). Your folders '
     'were not changed. Try again once it has finished.'
@@ -1340,6 +1340,16 @@ def change_or_refuse(settings, asked, folder, out, steps, lock):
         raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
 
 
+def refuse_while_busy(held, look):
+    """A change is refused while setup runs, or while another operation holds the lock
+    (`held` is None then); a look is never refused."""
+    reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (
+        None if held else OPERATION_BUSY + '. Try again once that has finished.'
+    )
+    if reason and not look:
+        raise Refusal(reason)
+
+
 def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None, quiet=False):
     """The unit's run: the request read, the change made, the answer written. Returns
     the exit code (0 also for a refusal: it is an answer, not a failure of the unit).
@@ -1372,9 +1382,7 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             look = asked['change'] == 'look'
             held = None if look else hold_operation(OPERATION_LOCK)
             with held or contextlib.nullcontext():
-                reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (None if held else OPERATION_RUNNING)
-                if reason and not look:
-                    raise Refusal(reason)
+                refuse_while_busy(held, look)
                 settings = Settings(settings_path, also)
                 change_or_refuse(settings, asked, folder, out, steps, lock)
                 out['kinds'] = page_state(settings.config, available)

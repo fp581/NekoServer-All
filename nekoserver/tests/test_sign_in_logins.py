@@ -357,6 +357,38 @@ class StepTests(unittest.TestCase):
                 accounts.finish_pending(ctx, ['jellyfin'])
             self.assertEqual(asked, ['Finish Jellyfin administrator'])
 
+    def test_a_login_waiting_for_its_administrator_names_that_login(self):
+        import account_setup
+        from modules import accounts
+
+        said, asked = [], []
+        with mock.patch.object(account_store, 'update'):
+            account_setup.not_verified(
+                {}, 'navidrome_listener', {'state': 'verified'}, account_setup.WaitsForLogin('waits'), said.append, []
+            )
+        self.assertIn('Do what the line of Navidrome administrator says first', said[0])
+        self.assertNotIn('answers', said[0])
+        # No "Finish" page for the listener while Navidrome's own login is still not right.
+        ctx = SimpleNamespace(config={}, apply=True, log=said.append)
+        with (
+            mock.patch.object(account_setup, 'running', return_value=True),
+            mock.patch.object(guided_setup, 'checkpoint', lambda *a, **k: asked.append(a[1]) and False),
+        ):
+            left = accounts.finish_pending(ctx, ['navidrome', 'navidrome_listener'])
+        self.assertEqual((asked, left), (['Finish Navidrome administrator'], ['navidrome', 'navidrome_listener']))
+        # Once the administrator is right, the listener's step is tried again with it, and
+        # the person is not sent to finish an account setup makes itself.
+        asked.clear()
+        with (
+            mock.patch.object(account_setup, 'running', return_value=True),
+            mock.patch.object(accounts, 'lock', mock.MagicMock()),
+            mock.patch.object(account_setup, 'provision', return_value=[]) as provision,
+            mock.patch.object(guided_setup, 'checkpoint', lambda *a, **k: asked.append(a[1]) or True),
+        ):
+            left = accounts.finish_pending(ctx, ['navidrome', 'navidrome_listener'])
+        self.assertEqual((asked, left), (['Finish Navidrome administrator'], []))
+        self.assertEqual(provision.call_args.args[1], ['navidrome_listener'])
+
     def test_a_login_setup_makes_is_said_with_how_to_see_it(self):
         with tempfile.TemporaryDirectory() as folder:
             config = {'data_mount': folder, 'accounts': {'enabled': True}}

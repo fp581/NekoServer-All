@@ -368,6 +368,36 @@ class StepTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'media.services must be a list of known services'):
             media._run(wrong)
 
+    def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
+        # "Try this step again" on "Connecting the apps" runs that step alone.
+        ctx = SimpleNamespace(config={}, plan=['onboarding'])
+        apps = ['jellyfin', 'qbittorrent', 'seerr', 'navidrome', 'navidrome_listener']
+        store = {app: {'state': 'verified', 'allow_create': False} for app in apps}
+
+        def get(config, app, verified=False):
+            return store[app] if not verified or store[app]['state'] == 'verified' else None
+
+        with (
+            mock.patch.object(account_store, 'enabled', return_value=True),
+            mock.patch.object(account_store, 'selected', return_value=apps),
+            mock.patch.object(account_store, 'get', side_effect=get),
+        ):
+            store['seerr'] = {'state': 'needs_setup', 'allow_create': False}
+            self.assertFalse(onboarding.logins_not_verified(ctx))  # Seerr's password changed in Seerr
+            # Seerr's account still to be made by setup (Seerr did not answer in time).
+            store['seerr'] = {'state': 'planned', 'allow_create': True}
+            self.assertTrue(onboarding.logins_not_verified(ctx))
+            store['seerr'] = store['jellyfin']
+            # The music listener still to be made is the Music step's, not this one's.
+            store['navidrome_listener'] = {'state': 'planned', 'allow_create': True}
+            self.assertFalse(onboarding.logins_not_verified(ctx))
+            import onboard
+
+            self.assertEqual(onboard.readiness_exit([{'check': 'navidrome:catalogue', 'status': 'needs_setup'}]), 0)
+            store['navidrome_listener'] = store['jellyfin']
+            store['qbittorrent'] = {'state': 'needs_setup', 'allow_create': False}
+            self.assertTrue(onboarding.logins_not_verified(ctx))
+
     def test_music_alone_asks_nothing_about_jellyfin(self):
         """A music-only setup asks for no playback test in Jellyfin."""
         config = settings(**only('music'), music_downloads=False)  # Navidrome alone

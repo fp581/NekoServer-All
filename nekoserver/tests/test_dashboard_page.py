@@ -58,14 +58,21 @@ class DashboardPageTests(unittest.TestCase):
     def test_the_system_tab_says_a_whole_system_linux_has_no_weekly_security_updates(self):
         # On Arch or openSUSE Tumbleweed the weekly night installs nothing, and the monthly
         # one only after a snapshot the boot menu can start.
-        rolling, rolling_off = page(
-            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'rolling': True}),
-            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False, 'rolling': True}),
+        on = {'security_weekly': True, 'all_monthly': True, 'rolling': True}
+        rolling, rolling_off, no_menu = page(
+            ('systemUpdatesNote', {**on, 'boot_snapshots': True}),
+            ('systemUpdatesNote', {**on, 'all_monthly': False, 'boot_snapshots': True}),
+            ('systemUpdatesNote', on),
         )
         self.assertTrue(rolling.startswith('This Linux updates only as a whole'))
         self.assertNotIn('installs the security updates', rolling)
         self.assertIn('snapshot of the system disk', rolling)
         self.assertIn('does not install system updates', rolling_off)
+        # The boot-menu snapshot is the way back after a bad system update, and is said.
+        self.assertIn('OS recovery backup: that snapshot, taken before each monthly', rolling)
+        self.assertIn('OS recovery backup: none made by NekoServer yet', rolling_off)
+        # Without a snapshot the boot menu can start, none is taken, and none is promised.
+        self.assertIn('OS recovery backup: none made by NekoServer yet', no_menu)
 
     def test_the_system_tab_says_centos_stream_gets_its_security_fixes_monthly(self):
         centos, centos_off = page(
@@ -291,6 +298,13 @@ class DashboardPageTests(unittest.TestCase):
         # The server's side of it: the row of a job with no schedule says so.
         source = (ROOT / 'runtime/src/collect.rs').read_text()
         self.assertIn('row["scheduled"] = json!(false)', source)
+
+    def test_an_app_card_names_its_update_still_waiting_to_be_put_back(self):
+        """An update its journal still names (left broken, tried again each hour) is the
+        card's last one, not the older update before it."""
+        said = page(('lastUpdate', {'result': 'unfinished', 'at': 1000.0}), ('lastUpdate', {}))
+        self.assertTrue(said[0].startswith('last update not finished yet, started '), said[0])
+        self.assertEqual(said[1], '')
 
     def test_the_updates_page_says_a_jobs_state_in_the_pages_words(self):
         """An update night that has not run yet is said to be still to come, not "unknown"
@@ -646,18 +660,23 @@ class UserPanelFindingsTests(unittest.TestCase):
         [issues] = page(('collectIssues', back))
         self.assertIn('app:jellyfin', [i['id'] for i in issues])
 
-    def test_an_app_paused_by_a_drive_move_or_an_add_may_be_expected(self):
+    def test_an_app_paused_by_a_drive_move_an_add_or_a_media_change_may_be_expected(self):
         alert = {'id': 'app:jellyfin', 'level': 'critical', 'title': 'Jellyfin needs attention', 'detail': 'x'}
         details = [
             issues[0]['detail']
             for [issues] in (
                 page(('issueDetails', status(alerts=[alert], backups=[], **parts)))
-                for parts in ({}, {'storage_job': {'working': True}}, {'add_apps': {'job': {'status': 'running'}}})
+                for parts in (
+                    {},
+                    {'storage_job': {'working': True}},
+                    {'add_apps': {'job': {'status': 'running'}}},
+                    {'media_change': {'state': 'working'}},
+                )
             )
         ]
         self.assertNotIn('may be expected', details[0])
-        self.assertIn('may be expected', details[1])
-        self.assertIn('may be expected', details[2])
+        for detail in details[1:]:
+            self.assertIn('may be expected', detail)
 
     def test_a_rolled_back_update_is_a_warning_that_opens_the_updates_guide(self):
         # The collector marks it "partial" with rolled_back; the page says so.

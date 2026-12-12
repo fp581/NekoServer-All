@@ -226,7 +226,7 @@ const LABELS = {
   restarting: 'Restarting',
   dead: 'Stopped',
   ambiguous: 'Check setup',
-  docker_down: 'Docker stopped',
+  docker_down: 'Docker down',
   disabled: 'Checks off',
   complete: 'All checked',
   pending: 'Not finished',
@@ -739,19 +739,28 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade', 'system_updates']);
+const APP_STOPPING_JOBS = new Set([
+  'applications',
+  'database',
+  'external',
+  'maintenance',
+  'updates',
+  'upgrade',
+  'system_updates'
+]);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
-   * weekly update night (each app is stopped while its new version goes in) and a
-   * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
-   * package restarts every app). A drive move, an add (its setup restarts apps) and a
-   * Media folders change pause them too. While one runs, an app's alert says this may be
-   * expected. */
+  /* The jobs that stop apps for a while: the nightly app backup, the weekly Immich
+   * database copy (it pauses Immich), the weekly USB copy (it pauses Nextcloud), the
+   * monthly run, the weekly update night (each app is stopped while its new version
+   * goes in), a NekoServer upgrade (its setup restarts the apps) and the system updates
+   * (a new Docker package restarts every app). A drive move, an add (its setup restarts
+   * apps) and a Media folders change pause them too. While one runs, an app's alert says
+   * this may be expected. */
   const busy =
     s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
     object(s.storage_job).working === true ||
     s.add_apps?.job?.status === 'running' ||
-    object(MEDIA.answer).working === true;
+    object(s.media_change).state === 'working';
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
@@ -1805,7 +1814,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched on yet',
-          'Switched on, but qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address. The message below says why. Press Try again once that is fixed.'
+          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
         ]
       ],
       [
@@ -1813,7 +1822,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched off yet',
-          'Switched off, but qBittorrent still runs behind the VPN. The message below says why. Press Try again once that is fixed.'
+          'Switched off, but qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. The message below says why. Press Try again once that is fixed.'
         ]
       ],
       [
@@ -3527,6 +3536,7 @@ function nestRestoreCard(c) {
   const [level, heading] = firstOf(
     [
       [restore.state === 'running', ['running', 'Restoring']],
+      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part']],
       [restore.state === 'completed', ['pass', 'Restored']],
       [restore.state === 'failed', ['fail', 'Restore failed']]
     ],
@@ -7389,7 +7399,11 @@ function waitingRow(app, name, w, waiting = [w]) {
 }
 /* How the app's last update ended: installed, or undone (its previous version runs). */
 function lastUpdate(last) {
-  const said = { installed: 'last update installed ', undone: 'last update undone ' }[last.result];
+  const said = {
+    installed: 'last update installed ',
+    undone: 'last update undone ',
+    unfinished: 'last update not finished yet, started '
+  }[last.result];
   return said ? said + ago(last.at) : '';
 }
 /* "Update night: passed", in the words the Backups page uses for the same job (it said
@@ -7740,29 +7754,49 @@ function systemUpdateRow(u) {
 function systemUpdatesNote(sys) {
   const weekly = sys?.security_weekly !== false,
     monthly = sys?.all_monthly !== false;
-  const rolling =
-    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
-  const installs = sys?.rolling
-    ? monthly
-      ? rolling +
-        ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs or limine-snapper-sync, or openSUSE’s own). Without one, it leaves them for you.'
-      : rolling +
-        ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
-    : sys?.centos
-      ? monthly
-        ? 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.'
-        : 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.'
-      : weekly && monthly
-        ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.'
-        : weekly
-          ? 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
-          : monthly
-            ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
-            : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+  let installs;
+  if (sys?.rolling) installs = rollingUpdatesNote(monthly);
+  else if (sys?.centos) installs = centosUpdatesNote(monthly);
+  else installs = updateNightsNote(weekly, monthly);
+  const recovery =
+    sys?.rolling && monthly && sys?.boot_snapshots
+      ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
+      : ' OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.';
   return (
     installs +
-    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.'
+    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.' +
+    recovery
   );
+}
+/* What NekoServer installs of a Linux that updates only as a whole. */
+function rollingUpdatesNote(monthly) {
+  const rolling =
+    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
+  if (monthly)
+    return (
+      rolling +
+      ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own). Without one, it leaves them for you.'
+    );
+  return (
+    rolling +
+    ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
+  );
+}
+/* What NekoServer installs of CentOS Stream, which publishes no security notices. */
+function centosUpdatesNote(monthly) {
+  if (monthly)
+    return 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.';
+  return 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.';
+}
+/* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
+function updateNightsNote(weekly, monthly) {
+  if (weekly && monthly)
+    return 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.';
+  if (weekly)
+    return 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.';
+  if (monthly)
+    return 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).';
+  return 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
 }
 function systemTab(s) {
   const sys = s.system_updates;
@@ -7802,14 +7836,7 @@ function systemTab(s) {
   } else if (sys.note) {
     nodes.push(el('p', '', 'The waiting updates are not known: ' + text(sys.note) + '.'));
   }
-  nodes.push(
-    el('p', 'section-note', systemUpdatesNote(sys)),
-    el(
-      'p',
-      'section-note',
-      'OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.'
-    )
-  );
+  nodes.push(el('p', 'section-note', systemUpdatesNote(sys)));
   return nodes;
 }
 function renderUpdates() {
@@ -9986,6 +10013,12 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
     const answer = await send(typed.value.trim(), pin.value);
     if (answer.ok) {
       $('dialog').close();
+      return;
+    }
+    // This device's unlock ran out (12 hours, or the control service restarted): the PIN
+    // typed here is only the second check, so the unlock comes first, then this dialog again.
+    if (answer.error === 'E43' && state.control?.access?.pin_set) {
+      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look), 'DRIVES', DRIVES_PIN);
       return;
     }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);

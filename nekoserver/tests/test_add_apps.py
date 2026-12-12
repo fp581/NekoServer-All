@@ -111,25 +111,120 @@ class CatalogueTests(unittest.TestCase):
         with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
             self.assertIsNone(add_apps.nest_not_here())
 
-    def test_steam_on_your_tv_is_not_offered_on_arch_before_steam_is_there(self):
+    def test_steam_on_your_tv_is_not_offered_on_arch_before_its_packages_are_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
-        update: without Steam the page sends the person to install.sh instead."""
+        update: when any package the TV step installs is missing, the page sends the person
+        to install.sh instead."""
         import host
 
-        arch = SimpleNamespace(name='arch', release={})
+        def arch(have, unoffered=()):
+            return SimpleNamespace(
+                name='arch', release={}, installed=lambda p: p in have, available=lambda p: p not in unoffered
+            )
+
+        everything = {'steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'bluez', 'bluez-utils'}
         with (
-            mock.patch.object(host, 'current', return_value=arch),
             mock.patch('modules.tv.has_desktop', return_value=True),
             mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
+            mock.patch('modules.tv.graphics', return_value={'intel', 'nvidia'}),
+            mock.patch('modules.tv.browser', return_value='/usr/bin/firefox'),
+            mock.patch('modules.tv.flatpak_steam', return_value=None),
         ):
-            with mock.patch('modules.tv.find_program', return_value=None):
-                with mock.patch('modules.tv.flatpak_steam', return_value=None):
-                    self.assertIn('switch Steam on your TV on', add_apps.tv_not_here({}))
-                # Steam from Flathub is Steam: the TV step uses it.
-                with mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'):
-                    self.assertIsNone(add_apps.tv_not_here({}))
-            with mock.patch('modules.tv.find_program', return_value='/usr/bin/steam'):
+            with mock.patch.object(host, 'current', return_value=arch(everything)):
                 self.assertIsNone(add_apps.tv_not_here({}))
+            # Steam is there, but the Vulkan driver for the second graphics chip is not.
+            with mock.patch.object(host, 'current', return_value=arch(everything - {'vulkan-intel'})):
+                reason = add_apps.tv_not_here({})
+                self.assertIn('vulkan-intel', reason)
+                self.assertIn('switch Steam on your TV on', reason)
+            with mock.patch.object(host, 'current', return_value=arch(everything - {'bluez-utils'})):
+                self.assertIn('bluez-utils', add_apps.tv_not_here({}))
+                # Without Bluetooth the step does not install it.
+                self.assertIsNone(add_apps.tv_not_here({'tv': {'bluetooth': False}}))
+            # Without multilib pacman offers no Steam: the page says what to switch on, never Add.
+            with mock.patch.object(
+                host, 'current', return_value=arch(everything - {'steam'}, unoffered={'steam', 'lib32-vulkan-intel'})
+            ):
+                reason = add_apps.tv_not_here({})
+                self.assertIn('To get steam, enable the multilib repository', reason)
+                self.assertIn('sudo bash install.sh', reason)
+            # Steam from Flathub is Steam: the TV step uses it.
+            with (
+                mock.patch.object(
+                    host,
+                    'current',
+                    return_value=arch(everything - {'steam', 'steam-devices'}, unoffered={'steam', 'steam-devices'}),
+                ),
+                mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'),
+            ):
+                self.assertIsNone(add_apps.tv_not_here({}))
+
+    def test_steam_on_your_tv_says_what_to_switch_on_where_the_repositories_lack_steam(self):
+        """Off Arch the TV step installs what is missing, but only what the repositories
+        offer: a Fedora without RPM Fusion's Steam repository, or a Debian without i386, is
+        told what to switch on instead of an Add that can only end in 'needs you'."""
+        import host
+
+        def family(name, unoffered=(), i386=False):
+            return SimpleNamespace(
+                name=name,
+                release={},
+                ubuntu=lambda: False,
+                installed=lambda p: False,
+                available=lambda p: p not in unoffered,
+                foreign_architectures=lambda: ['i386'] if i386 else [],
+            )
+
+        with (
+            mock.patch('modules.tv.has_desktop', return_value=True),
+            mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
+            mock.patch('modules.tv.graphics', return_value={'intel'}),
+            mock.patch('modules.tv.browser', return_value='/usr/bin/firefox'),
+            mock.patch('modules.tv.flatpak_steam', return_value=None),
+        ):
+            with mock.patch.object(host, 'current', return_value=family('fedora')):
+                self.assertIsNone(add_apps.tv_not_here({}))
+            with mock.patch.object(host, 'current', return_value=family('fedora', unoffered={'steam'})):
+                self.assertIn('rpmfusion-nonfree-steam', add_apps.tv_not_here({}))
+            # apt lists Steam before i386 is allowed, but installing it fails.
+            with mock.patch.object(host, 'current', return_value=family('debian')):
+                self.assertIn('dpkg --add-architecture i386', add_apps.tv_not_here({}))
+            with mock.patch.object(host, 'current', return_value=family('debian', i386=True)):
+                self.assertIsNone(add_apps.tv_not_here({}))
+
+    def test_an_add_refused_for_the_shared_lock_names_every_job_that_holds_it(self):
+        """The download VPN switch, the TMDB key and the download sources hold the backups'
+        lock too, and the Backups page never shows them: the refusal names them."""
+        import fcntl
+
+        import storage_jobs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = {'data_mount': tmp}
+            shared = Path(tmp) / 'installer/recovery.lock'
+            shared.parent.mkdir()
+            with (
+                open(shared, 'a') as held,
+                mock.patch.object(add_apps, 'SETUP_LOCK', Path(tmp) / 'setup.lock'),
+                mock.patch.object(upgrade, 'MAINTENANCE_JOURNAL', Path(tmp) / 'none.json'),
+                mock.patch.object(upgrade, 'MIGRATE_JOURNAL', Path(tmp) / 'none.json'),
+                mock.patch.object(storage_jobs, 'STATE', Path(tmp)),
+                mock.patch.object(upgrade, 'mount_path', side_effect=Path),
+            ):
+                fcntl.flock(held, fcntl.LOCK_EX)
+                self.assertIn('the download VPN, the TMDB key or the download sources', add_apps.busy(config))
+
+    def test_steam_on_your_tv_says_no_desktop_before_asking_for_steam_on_arch(self):
+        """A server without a desktop is told so: installing Steam there would gain nothing."""
+        import host
+        from modules import tv
+
+        with (
+            mock.patch.object(host, 'current', return_value=SimpleNamespace(name='arch', release={})),
+            mock.patch('modules.tv.has_desktop', return_value=False),
+            mock.patch('modules.tv.desktop_user', side_effect=RuntimeError('no desktop account')),
+        ):
+            self.assertEqual(add_apps.tv_not_here({}), tv.NO_DESKTOP)
 
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
@@ -454,7 +549,7 @@ class AddRunTests(unittest.TestCase):
         self.assertNotIn('wanted', json.loads(self.settings.read_text()).get('tv', {}))
         with mock.patch.object(add_apps, 'hold_operation', return_value=None):
             row = add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
-        self.assertIn(add_apps.BUSY_OPERATION, row['said'][0])
+        self.assertIn(add_apps.OPERATION_BUSY, row['said'][0])
         # With no add at work (a drive move holds the lock), the refusal is the page's report.
         self.assertEqual(self.report()['status'], 'refused')
 
@@ -556,7 +651,7 @@ class AddRunTests(unittest.TestCase):
             row = add_apps.add('tv', True, self.settings, out=said.append, setup=mock.Mock())
         self.assertEqual(row['status'], 'refused')
         self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
-        self.assertIn('Another app is being added', said[0])
+        self.assertIn('adding an app', said[0])
 
     def test_setup_stopped_after_six_hours_says_the_step_it_was_on(self):
         def setup(project, settings, account, log_file, profile):

@@ -153,22 +153,24 @@ pub(crate) fn app_name(app: &str) -> &'static str {
 
 /// A backup, snapshot or update at work, or cut off and still to be finished: until it is
 /// over, it may start or stop these same apps. Each job writes its journal as it runs, so
-/// the words never call it interrupted.
-pub fn unfinished_job(journals: &[&Path]) -> Option<&'static str> {
-    const WHAT: [&str; 7] = [
-        "An app update (the update night, Update now or the monthly check)",
-        "An app backup",
-        "A host backup",
-        "An Immich snapshot",
-        "A NekoServer upgrade",
-        "A move to a new drive",
-        "A change on the Drives page",
+/// the words never call it interrupted; they say what finishes it.
+pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
+    const ON_ITS_OWN: &str = "NekoServer finishes it on its own";
+    const WHAT: [(&str, &str); 7] = [
+        ("An app update (the update night, Update now or the monthly check)", ON_ITS_OWN),
+        ("An app backup", ON_ITS_OWN),
+        ("A host backup", ON_ITS_OWN),
+        ("An Immich snapshot", ON_ITS_OWN),
+        ("A NekoServer upgrade", "the Updates page, NekoServer tab, shows how far it is and what to do if it could not finish"),
+        ("A move to a new drive", "if it was cut off, finish it with  sudo python3 migrate.py resume"),
+        ("A change on the Drives page", "the Drives page shows how far it is; if it stopped part-way, press Try again or Give it up there"),
     ];
+    // A shorter list holds the last of these journals, so each keeps its own words.
     journals
         .iter()
-        .zip(WHAT)
+        .zip(&WHAT[WHAT.len() - journals.len()..])
         .find(|(p, _)| p.exists())
-        .map(|(_, w)| w)
+        .map(|(_, (job, how))| format!("{job} is at work or waiting to be finished; {how}"))
 }
 pub fn journals() -> [&'static Path; 7] {
     // Unit tests never read this PC's own journals: on a PC running NekoServer, a real
@@ -215,7 +217,7 @@ impl Restart<'_> {
         let name = app_name(app);
         let key = format!("app:{app}");
         if let Some(job) = unfinished_job(&journals()) {
-            return refuse("E47", &format!("{job} is at work or waiting to be finished, and it starts and stops apps itself. NekoServer finishes it on its own; try again after that."));
+            return refuse("E47", &format!("{job}. Try again after that."));
         }
         let lock = match shared_lock(self.config) {
             Ok(path) => path,
@@ -812,16 +814,22 @@ mod tests {
         ]
         .map(|n| root.join(n));
         let paths = files.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+        let said = || unfinished_job(&paths).unwrap();
         assert_eq!(unfinished_job(&paths), None);
+        // Each says what finishes it: only the owner finishes a Drives job, a cut-off
+        // drive move or an upgrade whose way back failed.
         fs::write(&files[6], "{}").unwrap();
-        assert_eq!(unfinished_job(&paths), Some("A change on the Drives page"));
+        assert!(said().starts_with("A change on the Drives page"));
+        assert!(said().contains("Try again or Give it up"));
+        fs::write(&files[5], "{}").unwrap();
+        assert!(said().contains("sudo python3 migrate.py resume"));
+        fs::write(&files[4], "{}").unwrap();
+        assert!(said().contains("Updates page"));
         fs::write(&files[3], "{}").unwrap();
-        assert_eq!(unfinished_job(&paths), Some("An Immich snapshot"));
+        assert!(said().starts_with("An Immich snapshot"));
+        assert!(said().contains("on its own"));
         fs::write(&files[0], "{}").unwrap();
-        assert_eq!(
-            unfinished_job(&paths),
-            Some("An app update (the update night, Update now or the monthly check)")
-        );
+        assert!(said().starts_with("An app update (the update night"));
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.
         assert_eq!(
