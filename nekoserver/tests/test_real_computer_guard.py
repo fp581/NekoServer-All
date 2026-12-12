@@ -1,5 +1,5 @@
 """The guard that keeps the tests off the real computer (real_computer_guard.py): a real systemctl,
-docker, mount or package manager, or a write under the system's folders, stops the test
+systemd-run, docker, mount or package manager, or a write under the system's folders, stops the test
 at once with the command or path named; harmless programs and a test's own stand-ins
 go through. And every test file puts the guard in place before anything else."""
 
@@ -34,6 +34,8 @@ class GuardTests(unittest.TestCase):
         self.assertStopped('apt-get install', subprocess.run, 'DEBIAN_FRONTEND=x apt-get install y', shell=True)
         self.assertStopped('runuser -u neko', subprocess.run, ['bash', '-c', 'true && runuser -u neko -- id'])
         self.assertStopped('setsebool', os.system, 'setsebool -P x on')
+        # A unit started for later (storage_jobs.hand_to_finish) is the real systemd too.
+        self.assertStopped('systemd-run --no-block', subprocess.run, ['systemd-run', '--no-block', 'true'])
         # Not found here is no excuse: on another computer it would be.
         self.assertStopped('semanage', subprocess.run, ['semanage', 'fcontext', '-l'])
 

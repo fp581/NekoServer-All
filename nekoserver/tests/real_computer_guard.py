@@ -1,8 +1,8 @@
 """The tests never touch the real computer: this stops one that tries.
 
 Every test file imports this module first. From then on, for the whole run, a test that
-starts one of the programs that change a system (systemctl, docker, mount, a package
-manager, ...) or writes under /etc, /srv, /mnt, /usr or /var/lib stops at once with
+starts one of the programs that change a system (systemctl, systemd-run, docker, mount, a
+package manager, ...) or writes under /etc, /srv, /mnt, /usr or /var/lib stops at once with
 TouchedTheRealComputer, which names the command or the path. A test gives the code it
 tests a stand-in instead: mock.patch, a temporary folder, or a stand-in program it
 writes into its temporary folder (those are let through, as are harmless programs such
@@ -33,6 +33,7 @@ import tempfile
 DANGEROUS = frozenset(
     (
         'systemctl',
+        'systemd-run',
         'docker',
         'docker-compose',
         'runuser',
