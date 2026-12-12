@@ -5892,7 +5892,7 @@ fn why_installed(update_now: bool, found: &Value) -> &'static str {
     }
 }
 /// What the night's report says of an app's update that failed and stands no more. A
-/// version chosen on the dashboard is no longer chosen.
+/// version chosen on the dashboard that was installed and undone is no longer chosen.
 fn not_installed(
     data: &Path,
     app: &str,
@@ -5908,9 +5908,10 @@ fn not_installed(
         false => "nothing was changed".to_string(),
         true => format!("undone, {app} runs its previous version"),
     };
-    // A version you chose that fails is not chosen again every week:
-    // later nights install the newest settled version instead.
-    let next = if found["approved"] == true {
+    // A version you chose that fails is not chosen again every week: later nights install
+    // the newest settled version instead. One refused before anything changed (no room,
+    // a drive away) stays chosen.
+    let next = if found["approved"] == true && rolled_back(phase) {
         crate::updates::unchoose(data, app, sig)?;
         "your choice of this version is dropped, so the update nights go back to the newest settled version"
     } else {
@@ -10035,6 +10036,18 @@ pub(crate) mod tests {
         }
         let source = include_str!("maintenance.rs");
         assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
+    }
+    #[test]
+    fn a_chosen_version_refused_before_any_change_stays_chosen() {
+        let data = std::env::temp_dir().join(format!("neko-chosen-{}", std::process::id()));
+        let chosen = json!({"approved": true});
+        let said = |phase| {
+            let failure = Error::new("not enough room");
+            not_installed(&data, "jellyfin", "s", "10.11", &failure, phase, &chosen).unwrap()
+        };
+        assert!(said(None).ends_with("nothing was changed and the update is tried again next week"));
+        assert!(said(Some("updating")).contains("your choice of this version is dropped"));
+        let _ = fs::remove_dir_all(&data);
     }
     /// A monthly check cut off after its commit keeps what it left out (its journal's
     /// notes): done in part, not a clean pass.
