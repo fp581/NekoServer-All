@@ -389,7 +389,7 @@ pub fn run(a: &Args) -> Result<()> {
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
     let next = kind.next();
-    let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
+    let lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         // Setup lets go of this lock while it waits at a question, and keeps running: the
         // updates give way to it then too (Docker's own update restarts every app, a new
         // kernel restarts the computer).
@@ -406,6 +406,7 @@ pub fn run(a: &Args) -> Result<()> {
             });
         }
     };
+    let lock = std::cell::RefCell::new(Some(lock));
     common::stage("");
     let restarting = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
@@ -498,12 +499,21 @@ pub fn run(a: &Args) -> Result<()> {
         // An install that stopped part-way is never finished by a restart: what stopped it
         // is put right first.
         let restart_now = restart && stopped.is_none();
-        wait_for_backups(restart_now, &nest);
+        // The weekly USB copy needs the jobs' lock for its Nextcloud and settings steps:
+        // let go while the restart waits for it, and taken again (at once, or no restart).
+        if restart_now && backup_elsewhere(&nest) {
+            lock.replace(None);
+            wait_for_backups(&nest);
+            lock.replace(
+                crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok(),
+            );
+        }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
             restart_now
+                && lock.borrow().is_some()
                 && crate::maintenance::night(&cfg)
                 && !backup_elsewhere(&nest)
                 && !common::setup_running(),
@@ -685,11 +695,11 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
     }
 }
 
-/// With a restart needed (`restart`), waits up to NEST_WAIT for a Family Nest backup or
-/// restore, or a weekly USB copy, at work to finish.
-fn wait_for_backups(restart: bool, nest: &Value) {
+/// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
+/// work to finish.
+fn wait_for_backups(nest: &Value) {
     let waited = std::time::Instant::now();
-    while restart && backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
+    while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
         common::stage(
             "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
         );
@@ -1284,7 +1294,7 @@ mod tests {
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn run(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
-        let lock = body.find("let _lock = ").unwrap();
+        let lock = body.find("let lock = ").unwrap();
         let report = body.find("let result = backup::execute_with(").unwrap();
         let scheduled = body.find("restarting.set(true);").unwrap();
         let reported = body.find("\n    });\n").unwrap();
@@ -1295,6 +1305,12 @@ mod tests {
         assert!(body[reported..wait].contains("if restarting.get() {"));
         // The wait outlasts the minute before the restart.
         assert!(body.contains("\"+1\"") && RESTART_WAIT > 60);
+        // The weekly USB copy waited for needs the lock itself: let go during that wait, and
+        // with it not taken again at once, no restart.
+        let wait = body.find("wait_for_backups(&nest);").unwrap();
+        assert!(body[..wait].ends_with("lock.replace(None);\n            "));
+        assert!(body[wait..].contains("job_lock_within(&data, std::time::Duration::ZERO).ok()"));
+        assert!(body[wait..].contains("&& lock.borrow().is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
     #[test]
