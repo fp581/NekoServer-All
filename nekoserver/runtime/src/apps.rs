@@ -186,6 +186,11 @@ fn blocking_job_with(
     start: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let job = unfinished_job(journals)?;
+    // An upgrade, drive move or Drives change left unfinished comes first: the resume would
+    // start Docker and the apps in the middle of it.
+    if let Some(later) = unfinished_job(&journals[4..]) {
+        return Some(later);
+    }
     let resume = "nekoserver-app-resume.service";
     if journals[0].exists()
         || !journals[1].exists()
@@ -899,6 +904,13 @@ mod tests {
         assert!(blocking_job_with(&journals, |_| false, start)
             .unwrap()
             .starts_with("An app update"));
+        assert_eq!(started.take(), None);
+        // A Drives change that stopped part-way is named, and the apps stay stopped.
+        journals[0] = none;
+        journals[6] = &journal;
+        assert!(blocking_job_with(&journals, |_| false, start)
+            .unwrap()
+            .starts_with("A change on the Drives page"));
         assert_eq!(started.take(), None);
         assert_eq!(blocking_job_with(&[none; 7], |_| false, start), None);
         fs::remove_file(&journal).unwrap();
