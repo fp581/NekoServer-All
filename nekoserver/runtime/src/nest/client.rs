@@ -178,20 +178,20 @@ pub fn tick(place: &Place) -> Result<()> {
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
         return Ok(()); // a backup is at work
     };
-    // Not while a restore from any nest is at work: setup's restore puts the snapshot's
-    // folders in the settings before it has finished, and a backup of half-restored folders
-    // would be saved as the newest restore point (and called "Backed up"). Nor while setup's
-    // restore into the folders' own places is unfinished: setup stopped part-way keeps the
-    // timer on for the nest's side (family_nest.py), and those folders may be half restored.
-    if any_restore_at_work(place)
-        || place
-            .for_nest("")
-            .client_file("restore-original.json")
-            .exists()
-    {
+    let held = backup_held(place);
+    if held == Some(RESTORE_AT_WORK) {
         return Ok(());
     }
-    let status = status_now(place, super::now())?;
+    let mut status = status_now(place, super::now())?;
+    // Said on the page and in the alerts, or the backups would stop with no word of why.
+    if let Some(why) = held {
+        if status["message"] != why {
+            status["state"] = json!("failed");
+            status["message"] = json!(why);
+            write(&place.client_file("status.json"), &status)?;
+        }
+        return Ok(());
+    }
     let settings = read(&place.client_file("settings.json"));
     let asked = place.client_file("run-now").exists();
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
@@ -214,6 +214,23 @@ pub const CUT_OFF: &str =
 
 /// Why "Back up now" is refused while a restore is at work (see tick).
 pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished";
+
+/// Why the backups wait while setup's restore into the folders' own places is unfinished.
+pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait: setup's restore into the folders' own places did not finish, and a backup now would save half-restored folders as the newest restore point. Run  sudo bash install.sh  on this server to finish that restore, or answer No to it there.";
+
+/// Why no backup may start now, if one may not. Not while a restore from any nest is at
+/// work: setup's restore puts the snapshot's folders in the settings before it has
+/// finished, and a backup of half-restored folders would be saved as the newest restore
+/// point (and called "Backed up"). Nor while setup's restore into the folders' own places
+/// is unfinished: setup stopped part-way keeps the timer on for the nest's side
+/// (family_nest.py), and those folders may be half restored.
+pub fn backup_held(place: &Place) -> Option<&'static str> {
+    if any_restore_at_work(place) {
+        return Some(RESTORE_AT_WORK);
+    }
+    let unfinished = place.for_nest("").client_file("restore-original.json");
+    unfinished.exists().then_some(SETUP_RESTORE_UNFINISHED)
+}
 
 /// Whether a restore is at work: its mark says "running" and its job holds the restore's
 /// lock, or the mark is younger than a minute (its job may be starting). A mark left by
@@ -1244,6 +1261,10 @@ mod tests {
         std::fs::write(place.client_file("run-now"), "").unwrap();
         tick(&place.for_nest("")).unwrap();
         assert!(!root.join("ran").exists());
+        // Said on the page and in the alerts.
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["message"], SETUP_RESTORE_UNFINISHED);
         let _ = std::fs::remove_dir_all(&root);
     }
 
