@@ -5830,6 +5830,7 @@ fn install_due(
                 let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
                 let phase = journal["phase"].as_str();
                 let resumed = resume(cfgpath, cfg);
+                let chosen = crate::updates::approved(data)["apps"][&app] == sig.as_str();
                 // A version chosen on the dashboard (for the night, or with Update now) that
                 // got as far as installing is chosen no more, also when putting the earlier
                 // one back failed: later nights install the newest settled version instead.
@@ -5859,7 +5860,7 @@ fn install_due(
                 } else {
                     // The night reads as undone only while every failed update was undone.
                     undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
-                    failed.push(not_installed(&app, &version, &failure, phase, &found));
+                    failed.push(not_installed(&app, &version, &failure, phase, chosen));
                 }
             }
         }
@@ -5963,7 +5964,7 @@ fn not_installed(
     version: &str,
     failure: &Error,
     phase: Option<&str>,
-    found: &Value,
+    chosen: bool,
 ) -> String {
     // Before the install the run changed nothing, and the app is as it was
     // (perhaps not running: the reason says so).
@@ -5971,9 +5972,10 @@ fn not_installed(
         false => "nothing was changed".to_string(),
         true => format!("undone, {app} runs its previous version"),
     };
-    // A version you chose that fails is no longer chosen (install_due drops it). One
-    // refused before anything changed (no room, a drive away) stays chosen.
-    let next = if found["approved"] == true && rolled_back(phase) {
+    // A version you chose (for the night, or also with Update now) that fails is no
+    // longer chosen (install_due drops it). One refused before anything changed (no
+    // room, a drive away) stays chosen.
+    let next = if chosen && rolled_back(phase) {
         "your choice of this version is dropped, so the update nights go back to the newest settled version"
     } else {
         "the update is tried again next week"
@@ -10119,13 +10121,14 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_chosen_version_refused_before_any_change_stays_chosen() {
-        let chosen = json!({"approved": true});
-        let said = |phase| {
+        let said = |phase, chosen| {
             let failure = Error::new("not enough room");
-            not_installed("jellyfin", "10.11", &failure, phase, &chosen)
+            not_installed("jellyfin", "10.11", &failure, phase, chosen)
         };
-        assert!(said(None).ends_with("nothing was changed and the update is tried again next week"));
-        assert!(said(Some("updating")).contains("your choice of this version is dropped"));
+        assert!(said(None, true)
+            .ends_with("nothing was changed and the update is tried again next week"));
+        assert!(said(Some("updating"), true).contains("your choice of this version is dropped"));
+        assert!(said(Some("updating"), false).ends_with("tried again next week"));
         // The choice is dropped before the way back is tried, so a way back that fails
         // (left_broken) or an Update now of the chosen version drops it too.
         let source = include_str!("maintenance.rs");
@@ -10135,6 +10138,9 @@ pub(crate) mod tests {
             .unwrap();
         assert!(dropped < due.find("return Err(left_broken(").unwrap());
         assert!(due[..dropped].contains("if rolled_back(phase) {"));
+        // Whether a choice is dropped is read from the chosen versions themselves, as
+        // Update now's version never carries the night's "approved" mark.
+        assert!(due[..dropped].contains("approved(data)[\"apps\"][&app] == sig.as_str()"));
     }
     /// A monthly check cut off after its commit keeps what it left out (its journal's
     /// notes): done in part, not a clean pass.
