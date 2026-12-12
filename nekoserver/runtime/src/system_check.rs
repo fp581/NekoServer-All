@@ -756,7 +756,12 @@ pub fn run(a: &Args) -> Result<()> {
         Path::new(system_update::APT_LISTS_LOCK),
         system_update::LISTS_WAIT,
     );
-    let result = status(&os_release, &call, &this_pc(&running), common::now());
+    let mut result = status(&os_release, &call, &this_pc(&running), common::now());
+    // A Linux that updates only as a whole: whether the monthly night can take a snapshot
+    // the boot menu starts (the System tab names it only then).
+    if system_update::family(&os_release).is_some_and(|(_, rolling)| rolling) {
+        result["boot_snapshots"] = json!(system_update::startable_snapshots());
+    }
     let folder = data.join(crate::updates::FOLDER);
     held.unless_gone(common::directory(&folder, 0o700))?;
     held.unless_gone(common::atomic_json(&folder.join("system.json"), &result))?;
@@ -1500,5 +1505,10 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert!(
             include_str!("collect.rs").contains("saved[\"format\"] != \"neko-system-check-v1\"")
         );
+        // Whether the boot menu can start the monthly snapshot (the System tab's note).
+        assert!(include_str!("collect.rs")
+            .contains("\"boot_snapshots\": saved[\"boot_snapshots\"] == true,"));
+        assert!(include_str!("system_check.rs")
+            .contains("result[\"boot_snapshots\"] = json!(system_update::startable_snapshots());"));
     }
 }

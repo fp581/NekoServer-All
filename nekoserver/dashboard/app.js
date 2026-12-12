@@ -7764,7 +7764,7 @@ function systemUpdatesNote(sys) {
             ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
             : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
   const recovery =
-    sys?.rolling && monthly
+    sys?.rolling && monthly && sys?.boot_snapshots
       ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
       : ' OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.';
   return (
