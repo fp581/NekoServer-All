@@ -1348,11 +1348,12 @@ fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     })
 }
 
-/// A Family Nest job also waits for a job left unfinished with no lock held (a Drives
-/// change stopped part-way, a cut-off drive move, upgrade or app update): a restore or a
-/// slot written now would land where that job copies or gives up a drive.
+/// A Family Nest job also waits for a job left unfinished with no lock held that copies
+/// or gives up a drive (an upgrade, a cut-off drive move, a Drives change stopped
+/// part-way): a restore or a slot written now would land where that job works. Backups
+/// and app updates, the first four journals, never move a drive, so they do not hold it.
 fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
-    let job = apps::unfinished_job(journals).filter(|_| NEST_JOBS.contains(&op))?;
+    let job = apps::unfinished_job(&journals[4..]).filter(|_| NEST_JOBS.contains(&op))?;
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
@@ -1713,6 +1714,9 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job}. Try again after that."));
+    }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
         "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
@@ -1776,6 +1780,9 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job}. Try again after that."));
+    }
     if let Err(said) = keep_streaming_key(&data, key) {
         return refuse("E47", said);
     }
@@ -1815,6 +1822,9 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     };
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
+    }
+    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+        return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(text) = file {
         let login = match (request["user"].as_str(), request["password"].as_str()) {
@@ -2609,6 +2619,15 @@ mod tests {
             for write in ["keep_streaming_key(&", "vpn::keep(&"] {
                 assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
             }
+            // Each of these services starts Docker, and with it every app, so none starts
+            // while a job left unfinished keeps the apps stopped (a Drives move, say).
+            if button != "\"run_job\" => {" {
+                let waits = start.find("unfinished_job(").unwrap();
+                assert!(waits < start.find("systemctl").unwrap(), "{button}");
+                for write in ["keep_streaming_key(&", "vpn::keep(&"] {
+                    assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
+                }
+            }
         }
         // The Backup cards page's buttons that start the card service ask first as well.
         let cards = &source[source.find("if op.starts_with(\"cards_\")").unwrap()..];
@@ -3097,6 +3116,11 @@ mod tests {
         let journals = [none, none, none, none, none, none, journal.as_path()];
         assert!(nest_waits("nest_restore", &journals).is_none());
         fs::write(&journal, "{}").unwrap();
+        let backup_or_update = [journal.as_path(), none, none, none, none, none, none];
+        assert!(
+            nest_waits("nest_restore", &backup_or_update).is_none(),
+            "a nightly backup or app update does not hold the Family Nest"
+        );
         for op in NEST_JOBS {
             let refused = nest_waits(op, &journals).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");

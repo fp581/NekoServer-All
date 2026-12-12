@@ -115,6 +115,12 @@ def read(journal=JOURNAL):
 
 
 UNFINISHED_MONTHLY = 'An app update or the monthly check is not finished yet; it is finished by itself first'
+# Every job that holds the backups' shared lock (installer/recovery.lock), so the person
+# knows what to wait for.
+SHARED_LOCK_HELD = (
+    'A backup, an app update or a change from Your apps (the download VPN, the TMDB key or the download '
+    'sources) is running'
+)
 
 
 def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
@@ -139,7 +145,7 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
-            (recovery, 'A backup or an app update is running'),
+            (recovery, SHARED_LOCK_HELD),
         ]
     )
 

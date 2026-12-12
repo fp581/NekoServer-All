@@ -284,7 +284,7 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
-            (recovery, 'A backup or an app update is running'),
+            (recovery, upgrade.SHARED_LOCK_HELD),
         ]
     )
 

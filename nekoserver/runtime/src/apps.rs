@@ -165,9 +165,10 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         ("A move to a new drive", "if it was cut off, finish it with  sudo python3 migrate.py resume"),
         ("A change on the Drives page", "the Drives page shows how far it is; if it stopped part-way, press Try again or Give it up there"),
     ];
+    // A shorter list holds the last of these journals, so each keeps its own words.
     journals
         .iter()
-        .zip(WHAT)
+        .zip(&WHAT[WHAT.len() - journals.len()..])
         .find(|(p, _)| p.exists())
         .map(|(_, (job, how))| format!("{job} is at work or waiting to be finished; {how}"))
 }

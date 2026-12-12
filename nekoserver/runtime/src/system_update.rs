@@ -218,7 +218,7 @@ pub fn security_packages(simulated: &str) -> Vec<String> {
 
 /// Whether the system disk can take a snapshot that the boot menu offers: snapper's root
 /// configuration and a boot loader that lists its snapshots.
-fn startable_snapshots() -> bool {
+pub(crate) fn startable_snapshots() -> bool {
     let snapper = common::probe(
         &["snapper", "-c", "root", "list", "--columns", "number"],
         60,

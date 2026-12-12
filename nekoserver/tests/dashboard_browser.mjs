@@ -148,8 +148,14 @@ const CHECKS = {
   },
   /* The Drives page with a job a journal waits with: what it says, which buttons are
      offered and on, then "Give it up" with the PIN; whether the page fits. */
-  async drivesStuck(browser, { width, look }) {
+  async drivesStuck(browser, { width, look, runOut = false }) {
     const page = await open(browser, 'drives', width, [], look);
+    if (runOut) {
+      // This device's unlock ran out on the service (12 hours, or it restarted).
+      await page.route('**/api/control/data-give-up', route =>
+        route.fulfill({ json: { ok: false, error: 'E43', message: 'Enter your PIN to change this' } })
+      );
+    }
     await page.waitForSelector('.drive-needs');
     const shown = await page.evaluate(() => ({
       title: document.querySelector('.media-outcome .badge').textContent.trim(),
@@ -176,7 +182,8 @@ const CHECKS = {
     await page.fill('#drive-pin', '2468');
     await page.click('#dialog button[type=submit]');
     await page.waitForTimeout(500);
-    return { shown, dialog, errors: page.errorsSeen };
+    const after = await page.evaluate(() => document.getElementById('dialog-title').textContent);
+    return { shown, dialog, after, errors: page.errorsSeen };
   },
   /* Every button of the Drives page pressed in turn in a real browser: Use this drive,
      Erase and prepare (its typed words and PIN), Stop using this drive, Move back, Delete

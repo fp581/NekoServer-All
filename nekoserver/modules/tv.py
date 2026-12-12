@@ -420,6 +420,12 @@ def steam_ready(family):
     return family.name != 'debian' or 'i386' in family.foreign_architectures()
 
 
+def unoffered(family, packages):
+    """Those of `packages` the repositories switched on here do not offer, Steam among
+    them while they can't supply its 32-bit side (steam_ready)."""
+    return [p for p in packages if not family.available(p) or (p == 'steam' and not steam_ready(family))]
+
+
 def available():
     """TV setup can run on this PC: its Linux has Steam and the PC has a desktop. The
     same decision as the step itself (not_possible), so acceptance never asks for TV
@@ -637,11 +643,11 @@ def power_folder_is_theirs(home, user):
 
 
 def packages_installed(ctx, family, packages, flatpak):
-    """The TV's packages installed where they are missing; a needs_setup result, with
-    what to switch on said in the log, when the repositories here do not offer them
+    """The TV's packages installed where they are missing; a needs_setup result that says
+    what to switch on when the repositories here do not offer them
     (nothing is changed then). Flatpak Steam runs without steam-devices."""
     missing = [p for p in packages if not family.installed(p)]
-    unavailable = [p for p in missing if not family.available(p) or (p == 'steam' and not steam_ready(family))]
+    unavailable = unoffered(family, missing)
     if flatpak and 'steam-devices' in unavailable:
         # Flatpak Steam runs without it; only some controllers need its rules.
         ctx.log(
@@ -655,13 +661,11 @@ def packages_installed(ctx, family, packages, flatpak):
         ctx.log(
             'TV packages not offered by the repositories switched on here: '
             + ', '.join(family.names(p)[0] for p in unavailable)
-            + '. To get them, '
-            + steam_source(family)
-            + ', then run setup again. NekoServer changes no repository itself.'
+            + '. NekoServer changes no repository itself.'
         )
         return {
             'status': 'needs_setup',
-            'reason': 'Steam and its packages are not in the repositories switched on; see the setup log for what to enable (nothing was changed)',
+            'reason': f'Steam and its packages are not in the repositories switched on here. To get them, {steam_source(family)}, then try again (nothing was changed)',
         }
     if missing:
         ctx.log('Installing TV packages: ' + ', '.join(missing))

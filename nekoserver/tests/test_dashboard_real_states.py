@@ -47,6 +47,8 @@ class RealStatesTests(unittest.TestCase):
             ('applications', True),
             ('maintenance', True),
             ('upgrade', True),
+            ('database', True),
+            ('external', True),
             ('music', False),
         ):
             with self.subTest(job=job):

@@ -739,14 +739,23 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set(['applications', 'maintenance', 'updates', 'upgrade', 'system_updates']);
+const APP_STOPPING_JOBS = new Set([
+  'applications',
+  'database',
+  'external',
+  'maintenance',
+  'updates',
+  'upgrade',
+  'system_updates'
+]);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the monthly run, the
-   * weekly update night (each app is stopped while its new version goes in) and a
-   * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
-   * package restarts every app). A drive move, an add (its setup restarts apps) and a
-   * Media folders change pause them too. While one runs, an app's alert says this may be
-   * expected. */
+  /* The jobs that stop apps for a while: the nightly app backup, the weekly Immich
+   * database copy (it pauses Immich), the weekly USB copy (it pauses Nextcloud), the
+   * monthly run, the weekly update night (each app is stopped while its new version
+   * goes in), a NekoServer upgrade (its setup restarts the apps) and the system updates
+   * (a new Docker package restarts every app). A drive move, an add (its setup restarts
+   * apps) and a Media folders change pause them too. While one runs, an app's alert says
+   * this may be expected. */
   const busy =
     s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
     object(s.storage_job).working === true ||
@@ -7764,7 +7773,7 @@ function systemUpdatesNote(sys) {
             ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
             : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
   const recovery =
-    sys?.rolling && monthly
+    sys?.rolling && monthly && sys?.snapshots
       ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
       : ' OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.';
   return (
@@ -9988,6 +9997,12 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
     const answer = await send(typed.value.trim(), pin.value);
     if (answer.ok) {
       $('dialog').close();
+      return;
+    }
+    // This device's unlock ran out (12 hours, or the control service restarted): the PIN
+    // typed here is only the second check, so the unlock comes first, then this dialog again.
+    if (answer.error === 'E43' && state.control?.access?.pin_set) {
+      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look), 'DRIVES', DRIVES_PIN);
       return;
     }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);
