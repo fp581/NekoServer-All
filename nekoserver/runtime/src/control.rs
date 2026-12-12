@@ -1977,7 +1977,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse("E42", &format!("It can't be added on this server: {why}"));
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    if let Some(job) = apps::blocking_job() {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
@@ -2056,7 +2056,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    if let Some(job) = apps::blocking_job() {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
@@ -2633,7 +2633,7 @@ mod tests {
             // Each of these services starts Docker, and with it every app, so none starts
             // while a job left unfinished keeps the apps stopped (a Drives move, say).
             if button != "\"run_job\" => {" {
-                let waits = ["unfinished_job(", "app_change_waits("]
+                let waits = ["unfinished_job(", "app_change_waits(", "blocking_job("]
                     .iter()
                     .filter_map(|w| start.find(w))
                     .min()
