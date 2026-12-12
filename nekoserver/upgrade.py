@@ -1093,8 +1093,13 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         # Refused after this release was put back: its put-back report stays, with the
         # reason it failed, so the update night still does not try it again by itself
         # (the same rule as updates.rs put_back).
-        if row.get('nothing_changed') and isinstance(old, dict) and old.get('tag') == tag \
-                and old.get('status') in ('partial', 'fail') and not old.get('nothing_changed'):
+        if (
+            row.get('nothing_changed')
+            and isinstance(old, dict)
+            and old.get('tag') == tag
+            and old.get('status') in ('partial', 'fail')
+            and not old.get('nothing_changed')
+        ):
             row = old
         keep_report(path, row)
     return code
