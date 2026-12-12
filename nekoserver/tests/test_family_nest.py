@@ -182,6 +182,26 @@ class RestorePointTests(unittest.TestCase):
                 self.setup_run(ctx, folder, write_units=mock.Mock(side_effect=OSError), **new_linux)
             self.assertIs(config['family_nest']['restore_offered'], False)
 
+    def test_no_backup_runs_before_the_restore_question_is_answered(self):
+        """The timer's first backup would list a snapshot of only the surviving folders as
+        the newest restore point, so it starts after the restore question."""
+        import json
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            chosen = {'folders': [str(folder / 'Documents')]}
+            (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
+            ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+            runs = []
+            offered = mock.Mock(side_effect=lambda *_: runs.append(family_nest.subprocess.run))
+            self.setup_run(ctx, folder, offer_restore=offered)
+            commands = [call.args[0] for call in runs[0].call_args_list]
+            # The restore question is the only step between the last two commands.
+            self.assertNotIn('--now', [word for command in commands[:-1] for word in command])
+            self.assertNotIn('start', [word for command in commands[:-1] for word in command])
+            self.assertEqual(commands[-1], ['systemctl', 'start', family_nest.TICK_TIMER])
+
     def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
         """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for
         months: setup does not ask the new-server restore question at every run."""
