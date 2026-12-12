@@ -243,7 +243,7 @@ pub(crate) fn check(cfg: &Value) {
 }
 
 /// A share that answers is mounted into the library again when it is not. True when it
-/// answers and is mounted there.
+/// answers and its folder is what is mounted there.
 fn bring_back(s: &Share, answering: bool) -> bool {
     if !answering {
         println!(
@@ -273,7 +273,31 @@ fn bring_back(s: &Share, answering: bool) -> bool {
             ),
         }
     }
-    bound(&s.point)
+    if !bound(&s.point) {
+        return false;
+    }
+    let chosen = shows(s);
+    if !chosen {
+        println!(
+            "Shared folders: another folder than {} is still mounted at {}, so the apps that see it stay stopped; restart the PC to mount the chosen one there",
+            s.path.display(),
+            s.point.display()
+        );
+    }
+    chosen
+}
+
+/// What is mounted at the library's folder is the share's folder itself (the same device
+/// and inode, the rule setup's same_folder uses), not one chosen before. Asked of stat
+/// with a time limit: an old share mounted there may be away, and a look at it would wait.
+fn shows(s: &Share) -> bool {
+    let (point, path) = (s.point.to_string_lossy(), s.path.to_string_lossy());
+    common::command(&["stat", "-L", "-c", "%d:%i", "--", &point, &path], 10).is_ok_and(
+        |(code, out)| {
+            let ids: Vec<&str> = out.lines().collect();
+            code == 0 && ids.len() == 2 && ids[0] == ids[1]
+        },
+    )
 }
 
 /// The library's folder, with nothing mounted on it, is a folder of its own: never a
@@ -283,23 +307,34 @@ fn fit_to_mount(point: &Path) -> bool {
 }
 
 /// The containers of one app (its Compose project neko-<app>), all of them (`-a`) or
-/// only the running ones.
-fn containers(app: &str, all: bool) -> Vec<String> {
+/// only the running ones. None when Docker failed or did not answer in time.
+fn containers(app: &str, all: bool) -> Option<Vec<String>> {
     let label = format!("label=com.docker.compose.project=neko-{app}");
     let mut args = vec!["docker", "ps", "-q", "--filter", label.as_str()];
     if all {
         args.push("-a");
     }
-    common::command(&args, 30)
-        .map(|(_, out)| out.split_whitespace().map(str::to_string).collect())
-        .unwrap_or_default()
+    let found = ids(common::command(&args, 30));
+    if found.is_none() {
+        println!("Shared folders: Docker did not list {app}'s containers; tried again in a minute");
+    }
+    found
+}
+
+/// The ids `docker ps -q` printed. A failed or timed-out lookup is not "no containers":
+/// it gives None, so the app is tried again in a minute instead of counted as done.
+fn ids(found: common::Result<(i32, String)>) -> Option<Vec<String>> {
+    match found {
+        Ok((0, out)) => Some(out.split_whitespace().map(str::to_string).collect()),
+        _ => None,
+    }
 }
 
 /// Stops the app's running containers. True when it was running (so this holds it
 /// stopped), also when the stop failed and is tried again in a minute; false when it was
-/// not running at all.
+/// not running at all, or Docker could not say (the stop is tried again in a minute).
 fn stop_app(app: &str) -> bool {
-    let running = containers(app, false);
+    let running = containers(app, false).unwrap_or_default();
     if running.is_empty() {
         return false;
     }
@@ -317,7 +352,9 @@ fn stop_app(app: &str) -> bool {
 /// Starts the app's containers again. False when that failed (tried again in a minute);
 /// an app with no containers any more has nothing to start.
 fn start_app(app: &str) -> bool {
-    let all = containers(app, true);
+    let Some(all) = containers(app, true) else {
+        return false;
+    };
     if all.is_empty() {
         return true;
     }
@@ -519,6 +556,40 @@ mod tests {
         assert_eq!((stop, start), (names(&["jellyfin"]), vec![]));
         // Nothing stopped before, all there: nothing to do.
         assert_eq!(decide(&both, &[true, true], &[]), (vec![], vec![]));
+    }
+    /// The share's folder counts as ready only when it is what the library's folder
+    /// shows: a folder chosen before, still mounted there, is not it.
+    #[test]
+    fn only_the_chosen_folder_at_the_library_slot_is_ready() {
+        let top = std::env::temp_dir().join(format!("neko-sf-shows-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let (chosen, old) = (top.join("chosen"), top.join("old"));
+        fs::create_dir_all(&chosen).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        let at = |point: &Path| Share {
+            holds: "movies".into(),
+            path: chosen.clone(),
+            mount: top.clone(),
+            share: "nas:/tank".into(),
+            point: point.to_path_buf(),
+            apps: vec![],
+        };
+        assert!(shows(&at(&chosen)));
+        assert!(!shows(&at(&old)));
+        assert!(!shows(&at(&top.join("gone"))));
+        let _ = fs::remove_dir_all(&top);
+    }
+    /// A Docker that failed or timed out has listed nothing, so the app stays held for
+    /// the next try; only a lookup that worked can say it has no containers.
+    #[test]
+    fn a_failed_container_lookup_is_not_an_empty_one() {
+        assert_eq!(
+            ids(Ok((0, "a1\nb2\n".into()))),
+            Some(vec!["a1".into(), "b2".into()])
+        );
+        assert_eq!(ids(Ok((0, String::new()))), Some(vec![]));
+        assert_eq!(ids(Ok((1, String::new()))), None);
+        assert_eq!(ids(Err(common::Error::new("timed out"))), None);
     }
     /// An app the person had stopped themselves before the share went away is not held, so
     /// it is not started for them when the share answers again; one that failed to start
