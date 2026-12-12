@@ -1348,11 +1348,12 @@ fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     })
 }
 
-/// A Family Nest job also waits for a job left unfinished with no lock held (a Drives
-/// change stopped part-way, a cut-off drive move, upgrade or app update): a restore or a
-/// slot written now would land where that job copies or gives up a drive.
+/// A Family Nest job also waits for a job left unfinished with no lock held that copies
+/// or gives up a drive (an upgrade, a cut-off drive move, a Drives change stopped
+/// part-way): a restore or a slot written now would land where that job works. Backups
+/// and app updates, the first four journals, never move a drive, so they do not hold it.
 fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
-    let job = apps::unfinished_job(journals).filter(|_| NEST_JOBS.contains(&op))?;
+    let job = apps::unfinished_job(&journals[4..]).filter(|_| NEST_JOBS.contains(&op))?;
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
@@ -3097,6 +3098,11 @@ mod tests {
         let journals = [none, none, none, none, none, none, journal.as_path()];
         assert!(nest_waits("nest_restore", &journals).is_none());
         fs::write(&journal, "{}").unwrap();
+        let backup_or_update = [journal.as_path(), none, none, none, none, none, none];
+        assert!(
+            nest_waits("nest_restore", &backup_or_update).is_none(),
+            "a nightly backup or app update does not hold the Family Nest"
+        );
         for op in NEST_JOBS {
             let refused = nest_waits(op, &journals).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
