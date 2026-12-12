@@ -369,7 +369,8 @@ class StepTests(unittest.TestCase):
             media._run(wrong)
 
     def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
-        ctx = SimpleNamespace(config={}, plan=['accounts', 'media'])
+        # "Try this step again" on "Connecting the apps" runs that step alone.
+        ctx = SimpleNamespace(config={}, plan=['onboarding'])
         apps = ['jellyfin', 'qbittorrent', 'seerr', 'navidrome', 'navidrome_listener']
         store = {app: {'state': 'verified', 'allow_create': False} for app in apps}
 
