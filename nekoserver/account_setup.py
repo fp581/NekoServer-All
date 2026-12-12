@@ -362,6 +362,13 @@ def arr(client, entry, config, app):
         and method in ('forms', 'basic')
         and str(verified.get('authenticationRequired', '')).lower() in SIGN_IN_REQUIRED
     )
+    return arr_password_proved(client, entry, method, key)
+
+
+def arr_password_proved(client, entry, method, key):
+    """The media manager's password tried in a session of its own, signed in the way
+    the app asks for (`method`). Returns ARR_LET_IN when the app lets this computer in
+    without a password, or None."""
     # API-key success is not proof of the selected login password. Use a fresh
     # session without the API key and verify an authenticated page.
     client.headers.pop('X-Api-Key', None)
