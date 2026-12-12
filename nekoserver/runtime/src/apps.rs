@@ -174,7 +174,8 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
 }
 /// The unfinished job that refuses Restart, Update now, Add or Run now. An app backup that
 /// could not start every app it stopped again keeps its record until the next boot or
-/// night, so when neither the backup nor its resume is at work, its resume starts now.
+/// night, so when neither the backup nor its resume is at work, its resume starts now,
+/// unless it already failed.
 pub fn blocking_job() -> Option<String> {
     blocking_job_with(
         &journals(),
@@ -205,7 +206,11 @@ fn blocking_job_with(
     {
         return Some(job);
     }
-    let how = if start(resume) {
+    // A resume that already failed fails the same way again (a missing drive, an app
+    // switched off): it is not started again on every press.
+    let how = if state(resume).trim() == "failed" {
+        "starting them again failed too (sudo journalctl -u nekoserver-app-resume.service says why); once that is put right, restart the computer to start them"
+    } else if start(resume) {
         "NekoServer is starting them again now"
     } else {
         "restart the computer to start them"
@@ -912,10 +917,16 @@ mod tests {
         // Left over with nothing at work: its resume is started now.
         let said = blocking_job_with(&journals, quiet, start).unwrap();
         assert!(said.contains("starting them again now"), "{said}");
-        assert_eq!(
-            started.take().as_deref(),
-            Some("nekoserver-app-resume.service")
+        let resume = "nekoserver-app-resume.service";
+        assert_eq!(started.take().as_deref(), Some(resume));
+        // A resume that failed is not started again; its log is named instead.
+        let failed = |u: &str| (if u == resume { "failed" } else { "inactive" }).to_string();
+        let said = blocking_job_with(&journals, failed, start).unwrap();
+        assert!(
+            said.contains("journalctl -u nekoserver-app-resume"),
+            "{said}"
         );
+        assert_eq!(started.take(), None);
         // An app update waiting to be undone comes first and is left to its own retry.
         journals[0] = &journal;
         assert!(blocking_job_with(&journals, quiet, start)
