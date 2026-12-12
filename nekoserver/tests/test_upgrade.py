@@ -859,6 +859,38 @@ class UpgradeTests(unittest.TestCase):
         )
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 0)
 
+    def test_a_step_that_failed_before_the_upgrade_fails_neither_the_upgrade_nor_the_way_back(self):
+        """A step already failing before the upgrade (phone alerts, an outside site down)
+        failing again is not the release's doing: the upgrade passes, and a way back put in
+        motion by another failure passes too, instead of leaving the server needing you. A
+        step only cut off before (left "running") failing in the new release does count."""
+        import installer
+
+        self.state({'storage': 'success', 'notifications': 'failed', 'shows': 'running'})
+        alerts = (installer.STEP_FAILED, 'FAILED notifications: the push site does not answer')
+
+        def run(*answers):
+            answers = iter(answers)
+
+            def setup(project, settings, account, log_file):
+                code, *lines = next(answers)
+                self.installer_wrote(log_file, *lines, FINISHED)
+                return code
+
+            return setup
+
+        self.assertEqual(self.upgrade(run(alerts)), 0)
+        new_step = (installer.STEP_FAILED, 'FAILED shows: the image could not be pulled', alerts[1])
+        self.assertEqual(self.upgrade(run(new_step, alerts)), 1)
+        self.assertFalse(self.journal.exists())
+        # The previous release failing that cut-off step again does not fail the way back.
+        self.assertEqual(self.upgrade(run(new_step, new_step)), 1)
+        self.assertFalse(self.journal.exists())
+        # A step only a newer release has, failed and put back, failing again counts.
+        self.state({'storage': 'success', 'notifications': 'failed', 'foo': 'failed'})
+        newer_step = (installer.STEP_FAILED, 'FAILED foo: it does not work', alerts[1])
+        self.assertEqual(self.upgrade(run(newer_step, alerts)), 1)
+
     def test_the_log_is_named_by_a_release_tag_only_and_stays_in_the_upgrades_folder(self):
         """The record's `to` is read back from a file at a start: only a release tag names
         the log, anything else gets resume.log, and a link at the log's name to a file

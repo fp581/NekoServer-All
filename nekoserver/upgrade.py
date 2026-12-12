@@ -277,6 +277,18 @@ def steps_unfinished(config):
     return sorted(name for name, status in step_states(config).items() if status in UNFINISHED)
 
 
+def steps_failed(config):
+    """The setup steps whose last run failed, sorted. A step only cut off (left "running")
+    worked as far as anyone knows, so it failing in the next run counts, and so does one
+    only a newer release has (its upgrade failed and was put back): this release never
+    ran it, so it failing again in a newer release is that release's doing."""
+    return sorted(
+        name
+        for name, status in step_states(config).items()
+        if status == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
+    )
+
+
 def setup_profile(config, modules=None):
     """The profile this server's setup runs ("full" from the guided setup; a smaller one,
     or None for the steps switched on in the settings, when set up so by hand), as setup
@@ -340,7 +352,7 @@ def run_setup(project, settings, account, log_file, run=subprocess.run):
         ).returncode
 
 
-def setup_problem(setup, project, settings, account, log_file):
+def setup_problem(setup, project, settings, account, log_file, failing=()):
     """Why a release's setup did not work, or None. Setup that could not be started or
     that ran past its time (six hours) is a failure like any other, never an exception
     that would skip putting the previous release back. Exit code 1 alone says little:
@@ -351,7 +363,9 @@ def setup_problem(setup, project, settings, account, log_file):
     So what the run wrote to the log decides: a FAILED line is a failed step, and
     without the installer's Finished line the steps never ran (the review of 0.48.0: a
     step new in the release that failed, which the check never looks at, passed for a
-    waiting one, and a refusal on the way back was blamed on the services)."""
+    waiting one, and a refusal on the way back was blamed on the services). A step in
+    `failing` already failed before the upgrade: it failing again is not the release's
+    doing and does not count."""
     import installer
 
     log_file = Path(log_file)
@@ -368,9 +382,10 @@ def setup_problem(setup, project, settings, account, log_file):
         return None
     said = log_since(log_file, written)
     failed = FAILED_LINE.findall(said)
-    if code == installer.STEP_FAILED or failed:
-        return f'its setup ended with a failed step ({"; ".join(failed) or f"exit code {code}"}; the log: {log_file})'
-    if code != installer.WAITING:
+    new = [line for line in failed if line[len('FAILED ') :].split(':')[0] not in failing]
+    if new or (code == installer.STEP_FAILED and not failed):
+        return f'its setup ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
+    if code not in (installer.WAITING, installer.STEP_FAILED):
         return f'its setup stopped (exit code {code}; the log says why: {log_file})'
     if FINISHED_LINE.search(said):
         return None
@@ -699,7 +714,7 @@ def upgrade_held(
             return 2
         out('The monthly update is finished; the upgrade goes on.')
     account = owner(config)
-    before = steps_done(config)
+    before, failing = steps_done(config), steps_failed(config)
     log_file = upgrade_log(work, tag)
     record(
         'downloading',
@@ -708,6 +723,8 @@ def upgrade_held(
         previous=str(previous),
         log=str(log_file),
         before=sorted(before),
+        failing=failing,
+        unfinished=steps_unfinished(config),
         units=[unit.name for unit in installed_units()],
     )
     try:
@@ -720,7 +737,7 @@ def upgrade_held(
         return 1
     out(f'Setting up {tag} (this takes a while: it builds the background program). The log: {log_file}')
     record('installing', journal, project=str(project))
-    problem = setup_problem(setup, project, settings, account, log_file)
+    problem = setup_problem(setup, project, settings, account, log_file, failing)
     if problem is None:
         record('verifying', journal)
         problem = checked(check or (lambda: verify(config, tag, before)))
@@ -792,8 +809,11 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
             'sudo python3 upgrade.py resume  to put the release back. App updates and the monthly check wait until then.'
         )
         return 2
+    # A step the previous release had not finished before the upgrade (failed, or cut off)
+    # failing again is not the way back's doing.
+    unfinished = saved.get('unfinished', saved.get('failing', ()))
     with newer_runtimes_hidden(ssd(config) / 'installer/runtime', previous.name):
-        problem = setup_problem(setup, previous, settings, account, log_file)
+        problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
