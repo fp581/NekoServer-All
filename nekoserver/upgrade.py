@@ -714,16 +714,9 @@ def upgrade_held(
     finish_run=subprocess.run,
 ):
     config = json.loads(settings_path(settings).read_text())
-    if not numbers(tag) or numbers(tag) <= numbers(VERSION):
-        out(f'{tag} is not newer than this release ({VERSION}); nothing was changed')
-        return 2
-    short = room_short(config)
-    if short:
-        out(short)
-        return 2
-    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
-    if busy:
-        out(busy + '; the upgrade did not start, nothing was changed. Try again later.')
+    refused = refusal_before_start(tag, config, lock, journal, recovery)
+    if refused:
+        out(refused)
         return 2
     work = ssd(config) / UPGRADES
     previous = kept_release(config, ssd(config) / RELEASES / ('v' + VERSION))
@@ -790,6 +783,20 @@ def upgrade_held(
     record('failed', journal, problem=problem)
     out(f'The upgrade to {tag} did not pass: {problem}. Putting {VERSION} back...')
     return go_back(previous, settings, account, log_file, out, setup, journal, before)
+
+
+def refusal_before_start(tag, config, lock, journal, recovery):
+    """Why the upgrade to `tag` does not start (an older release, too little room on the
+    SSD, other work going on), or None."""
+    if not numbers(tag) or numbers(tag) <= numbers(VERSION):
+        return f'{tag} is not newer than this release ({VERSION}); nothing was changed'
+    short = room_short(config)
+    if short:
+        return short
+    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
+    if busy:
+        return busy + '; the upgrade did not start, nothing was changed. Try again later.'
+    return None
 
 
 # What a download, an archive or a check over the network can raise when it fails part-way.
