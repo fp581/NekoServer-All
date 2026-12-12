@@ -205,9 +205,12 @@ class StayOpenTests(unittest.TestCase):
             except EOFError:
                 return ''
 
+        def slow_answer(_question):
+            time.sleep(5)
+
         said = []
         started = time.monotonic()
-        with mock.patch.object(setup_progress, '_real_input', lambda _: time.sleep(5)):
+        with mock.patch.object(setup_progress, '_real_input', slow_answer):
             with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
                 with setup_progress.waiting_at_most_an_hour(said.append):
                     self.assertEqual(kept('Ask the optional questions again? '), '')
