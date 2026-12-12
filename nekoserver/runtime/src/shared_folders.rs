@@ -283,23 +283,35 @@ fn fit_to_mount(point: &Path) -> bool {
 }
 
 /// The containers of one app (its Compose project neko-<app>), all of them (`-a`) or
-/// only the running ones.
-fn containers(app: &str, all: bool) -> Vec<String> {
+/// only the running ones. None when Docker failed or did not answer in time.
+fn containers(app: &str, all: bool) -> Option<Vec<String>> {
     let label = format!("label=com.docker.compose.project=neko-{app}");
     let mut args = vec!["docker", "ps", "-q", "--filter", label.as_str()];
     if all {
         args.push("-a");
     }
-    common::command(&args, 30)
-        .map(|(_, out)| out.split_whitespace().map(str::to_string).collect())
-        .unwrap_or_default()
+    ids(common::command(&args, 30))
+}
+
+/// The ids `docker ps -q` printed. A failed or timed-out lookup is not "no containers":
+/// it gives None, so the app is tried again in a minute instead of counted as done.
+fn ids(found: common::Result<(i32, String)>) -> Option<Vec<String>> {
+    match found {
+        Ok((0, out)) => Some(out.split_whitespace().map(str::to_string).collect()),
+        _ => None,
+    }
 }
 
 /// Stops the app's running containers. True when it was running (so this holds it
 /// stopped), also when the stop failed and is tried again in a minute; false when it was
-/// not running at all.
+/// not running at all, or Docker could not say (the stop is tried again in a minute).
 fn stop_app(app: &str) -> bool {
-    let running = containers(app, false);
+    let Some(running) = containers(app, false) else {
+        println!(
+            "Shared folders: Docker did not say whether {app} runs; it is stopped in a minute"
+        );
+        return false;
+    };
     if running.is_empty() {
         return false;
     }
@@ -317,7 +329,12 @@ fn stop_app(app: &str) -> bool {
 /// Starts the app's containers again. False when that failed (tried again in a minute);
 /// an app with no containers any more has nothing to start.
 fn start_app(app: &str) -> bool {
-    let all = containers(app, true);
+    let Some(all) = containers(app, true) else {
+        println!(
+            "Shared folders: Docker did not list {app}'s containers; it is started in a minute"
+        );
+        return false;
+    };
     if all.is_empty() {
         return true;
     }
@@ -519,6 +536,18 @@ mod tests {
         assert_eq!((stop, start), (names(&["jellyfin"]), vec![]));
         // Nothing stopped before, all there: nothing to do.
         assert_eq!(decide(&both, &[true, true], &[]), (vec![], vec![]));
+    }
+    /// A Docker that failed or timed out has listed nothing, so the app stays held for
+    /// the next try; only a lookup that worked can say it has no containers.
+    #[test]
+    fn a_failed_container_lookup_is_not_an_empty_one() {
+        assert_eq!(
+            ids(Ok((0, "a1\nb2\n".into()))),
+            Some(vec!["a1".into(), "b2".into()])
+        );
+        assert_eq!(ids(Ok((0, String::new()))), Some(vec![]));
+        assert_eq!(ids(Ok((1, String::new()))), None);
+        assert_eq!(ids(Err(common::Error::new("timed out"))), None);
     }
     /// An app the person had stopped themselves before the share went away is not held, so
     /// it is not started for them when the share answers again; one that failed to start
