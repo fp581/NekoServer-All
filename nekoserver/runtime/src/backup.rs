@@ -5433,11 +5433,11 @@ fn paused_cloud(
     let resumed = resume_app(&NEXTCLOUD, ctl, journal);
     (common::first_error(copied, resumed).map(Some), problem)
 }
-/// The backups' shared lock for the Nextcloud pause and the app settings copy, taken
-/// while the USB drive's lock is held. The monthly run takes the two the other way round
-/// (the shared lock, then the USB drive's), so this never waits for it: a monthly run
-/// under way (it makes its own copy) ends the wait at once, any other job (a nightly
-/// backup, setup) after 30 minutes. Either way the week's copy goes on without that part.
+/// The backups' shared lock for the Nextcloud pause, taken while the USB drive's lock is
+/// held. The monthly run takes the two the other way round (the shared lock, then the
+/// USB drive's), so this never waits for it: a monthly run under way (it makes its own
+/// copy of Nextcloud) ends the wait at once, any other job (a nightly backup, setup)
+/// after 30 minutes. Either way the week's copy goes on without a database copy.
 fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
     let start = std::time::Instant::now();
     loop {
@@ -5949,12 +5949,6 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         dest,
         Path::new(crate::maintenance::SECRETS_KEY_DIR),
         &run.data,
-        // The monthly check runs inside the monthly run, which holds the shared lock.
-        || {
-            run.weekly
-                .then(|| pause_lock(&run.cfg, &run.data, &run.media))
-                .transpose()
-        },
     ) {
         Ok(problem) => problem,
         Err(e) => Some(format!(
@@ -8187,10 +8181,6 @@ mod tests {
         let copy = &copy[..copy.find("\n}\n").unwrap()];
         assert!(copy.contains("|| pause_lock(cfg, data, media)"));
         assert!(copy.contains("copy_newest_of(\n            &NEXTCLOUD_DUMPS"));
-        // The app settings copy waits for the shared lock only in the weekly copy: the
-        // monthly check runs under the monthly run's own hold, and waiting would skip it.
-        let onto = &source[source.find("fn copy_onto_usb(").unwrap()..];
-        assert!(onto.contains("run.weekly\n                .then(|| pause_lock("));
     }
     /// The newest inventory of a tree, unpacked.
     fn newest_inventory(root: &Path) -> Value {
