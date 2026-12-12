@@ -4978,7 +4978,11 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
     // as their own job; not while its apps wait to be opened again (system_update::start).
+    if result.is_err() {
+        updates_wait();
+    }
     match result {
+        Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         Ok(()) => {
             if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(
@@ -4990,13 +4994,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             }
             Ok(())
         }
-        Err(failure) => {
-            updates_wait();
-            Err(match common::postponed(&failure) {
-                true => failure,
-                false => retried(failure),
-            })
-        }
+        other => other,
     }
 }
 /// Said of the month's system updates when the monthly check before them did not pass.
@@ -10659,7 +10657,7 @@ pub(crate) mod tests {
         // failed: each records them.
         assert_eq!(run.matches("updates_wait();").count(), 4);
         assert!(run.contains("} else if cut_off {\n            updates_wait();"));
-        assert!(run.contains("Err(failure) => {\n            updates_wait();"));
+        assert!(run.contains("if result.is_err() {\n        updates_wait();"));
     }
 }
 /// Tests of the short helpers of `health` that need no Docker. `resume` and
