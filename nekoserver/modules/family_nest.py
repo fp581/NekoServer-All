@@ -53,6 +53,10 @@ PROJECT = NEST['project']
 MANIFEST = 'compose.yaml'
 # Where setup mounts a USB key, read-only, to look for a Recovery Kit on it.
 KIT_MOUNTS = Path('/run/nekoserver-kit')
+# In the nest's client folder: the last restore's result, and the mark the job keeps while
+# setup's restore into the folders' own places has not completed.
+RESTORE_RESULT = 'restore.json'
+ORIGINAL_RESTORE = 'restore-original.json'
 UNITS = (JOB, TICK_TIMER, MOUNTS)
 
 
@@ -548,9 +552,9 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         # Setup's earlier restore that did not finish is not asked about again either. One
         # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
         client = nest_folder(ctx.config) / 'client'
-        (client / 'restore-original.json').unlink(missing_ok=True)
+        (client / ORIGINAL_RESTORE).unlink(missing_ok=True)
         if not restore_running():
-            (client / 'restore.json').unlink(missing_ok=True)
+            (client / RESTORE_RESULT).unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
     # Setup's restore into the folders' own places started and did not finish (the job keeps
@@ -587,7 +591,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
     if not points:
         mark_restore_offered(ctx)
-        (folder / 'client' / 'restore-original.json').unlink(missing_ok=True)
+        (folder / 'client' / ORIGINAL_RESTORE).unlink(missing_ok=True)
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
         return
     choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
@@ -652,7 +656,7 @@ def wait_for_running_restore(ctx):
     if not unfinished_restore(folder):
         return
     # restore.json says the last restore, which may be one from the dashboard's Family Nest page.
-    found = json_object(folder / 'client' / 'restore.json')
+    found = json_object(folder / 'client' / RESTORE_RESULT)
     mine = found.get('original') is True
     if mine and found.get('state') == 'running' and restore_running():
         ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
@@ -663,7 +667,7 @@ def wait_for_running_restore(ctx):
 
 def unfinished_restore(folder):
     """Setup's restore into the folders' own places has started and not completed yet."""
-    return (folder / 'client' / 'restore-original.json').exists()
+    return (folder / 'client' / ORIGINAL_RESTORE).exists()
 
 
 def waited_for_restore(ctx, folder):
@@ -715,7 +719,7 @@ def start_restore(folder, point):
     client = folder / 'client'
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
-    atomic_json(client / 'restore.json', {'state': 'running', 'original': True, 'started_at': int(time.time())})
+    atomic_json(client / RESTORE_RESULT, {'state': 'running', 'original': True, 'started_at': int(time.time())})
     job('restore', wait=False)
 
 
@@ -733,7 +737,7 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
     and restic would then overwrite what they had written. A job that is no longer at
     work without saying how it ended (it never started, or it was killed) ends the wait
     as failed."""
-    result = folder / 'client' / 'restore.json'
+    result = folder / 'client' / RESTORE_RESULT
     started = clock()
     said = started
     sleep(5)  # the job's unit takes a moment to start
