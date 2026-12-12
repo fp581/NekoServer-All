@@ -758,9 +758,9 @@ const APP_STOPPING_JOBS = new Map([
 function alertIssues(s, add) {
   /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
    * app too. While a job pauses an app, that app's alert says this may be expected. */
-  const paused = s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id));
+  const paused = new Set(s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id)));
   const allPaused =
-    paused.includes('') ||
+    paused.has('') ||
     object(s.storage_job).working === true ||
     s.add_apps?.job?.status === 'running' ||
     object(s.media_change).state === 'working';
@@ -769,7 +769,7 @@ function alertIssues(s, add) {
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
     const note =
-      id.startsWith('app:') && (allPaused || paused.includes(id.slice(4)))
+      id.startsWith('app:') && (allPaused || paused.has(id.slice(4)))
         ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
         : '';
     add(
@@ -4338,12 +4338,12 @@ function libraryMachineCard(lib) {
 function libraryTicks(lib, mine = []) {
   const box = el('div', 'checks');
   const ticks = [];
-  const chosen = mine.map(l => text(l.app) + ':' + text(l.id));
+  const chosen = new Set(mine.map(l => text(l.app) + ':' + text(l.id)));
   for (const app of ['jellyfin', 'navidrome']) {
     const silent = object(object(lib.choices).unanswered)[app];
     for (const l of silent ? mine.filter(m => m.app === app) : list(object(lib.choices)[app])) {
       const tick = inputOf('checkbox', app + ':' + text(l.id));
-      tick.checked = chosen.includes(tick.value);
+      tick.checked = chosen.has(tick.value);
       ticks.push(tick);
       const label = el('label', 'check', text(l.name) + ' (' + LIBRARY_APPS[app] + ')');
       label.prepend(tick);
