@@ -4452,11 +4452,13 @@ fn guard_using(cfgpath: &Path, data: &Path, media: &Path, needs: &[&str]) -> Res
     }
     Ok(())
 }
-/// A job that reads what `needs` names reads drive `name`.
+/// A job that reads what `needs` names reads drive `name`. Every job writes into the
+/// backups folder, so the drive the backups are moved to counts for each one.
 fn reads(c: &Value, needs: &[&str], name: &str) -> bool {
-    needs
-        .iter()
-        .any(|key| c["locations"][key] == name || c["installed"][key] == name)
+    c["locations"]["backups"] == name
+        || needs
+            .iter()
+            .any(|key| c["locations"][key] == name || c["installed"][key] == name)
 }
 /// The SSD and the HDD the settings name, mounted where they say: their identities.
 fn main_drives(c: &Value, data: &Path, media: &Path) -> Result<Vec<String>> {
@@ -11057,6 +11059,12 @@ mod tests {
         assert!(reads(&c, &["photos", "immich"], "d4"));
         assert!(reads(&c, &["cloud", "nextcloud"], "d4"));
         assert!(!reads(&c, &[], "d4"));
+        // The backups moved to d5: every job writes there, so d5 away stops each one.
+        let mut c = c;
+        c["locations"]["backups"] = json!("d5");
+        assert!(reads(&c, &[], "d5"));
+        assert!(reads(&c, &["photos", "immich"], "d5"));
+        assert!(!reads(&c, &[], "d3"));
         let source = include_str!("backup.rs");
         let body = |start: &str| {
             let from = &source[source.find(start).unwrap()..];
