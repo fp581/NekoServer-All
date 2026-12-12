@@ -53,8 +53,8 @@ def logins_not_verified(ctx):
     whose login this step signs in with (Jellyfin's for the libraries, qBittorrent's for
     the download clients) that is not verified yet, or Seerr's when setup has still to
     make it: connected first, Seerr's first-run page would be finished by hand, with an
-    account setup can never sign in to afterwards. Each such app is left out of
-    connecting; the others are connected all the same.
+    account setup can never sign in to afterwards. Such an app is left out of connecting
+    (Jellyfin holds up the whole step).
     The other apps are reached with their API keys, and a login changed in the app
     itself (one setup made before) does not hold it up either."""
     if not account_store.enabled(ctx.config):
@@ -72,8 +72,8 @@ def not_connected(apps):
     """The reason for the apps left out because their login is not verified yet."""
     names = ' and '.join(APPS[app][0] for app in apps)
     return (
-        f'{names} not connected: the App logins step could not check the login, as the app did not answer '
-        '(with the download VPN on, qBittorrent waits for it). Start it, then retry App logins and this step'
+        f'{names} not connected: the App logins step has not checked the login yet (its row says why). '
+        'Retry App logins, then this step'
     )
 
 
