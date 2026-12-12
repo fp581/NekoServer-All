@@ -14,8 +14,9 @@ install.sh then starts again with the new files.
   python3 release_folder.py
 
 Exit 0: go on with this folder. Exit 10: the folder now holds the newer release; run
-install.sh again. Nothing here stops setup: no internet, GitHub not answering, a folder
-git cannot update are said in a line, and setup goes on with the files it has."""
+install.sh again. Exit 11: nobody answered for an hour; setup stops, as it would at its
+own next question. Nothing else here stops setup: no internet, GitHub not answering, a
+folder git cannot update are said in a line, and setup goes on with the files it has."""
 
 import json
 import os
@@ -35,6 +36,7 @@ RELEASES = 'https://api.github.com/repos/fp581/NekoServer-All/releases?per_page=
 PAGE = 'https://github.com/fp581/NekoServer-All/releases'
 TIME_LIMIT = 15
 UPDATED = 10  # install.sh: the folder changed, start again
+UNANSWERED = 11  # install.sh: nobody is there, so setup stops rather than wait another hour
 TAG = re.compile(SHARED['release_tag'])
 
 
@@ -152,7 +154,8 @@ def brought_up_to_date(root, tag, run=subprocess.run):
 
 
 def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.run):
-    """UPDATED when the folder was brought up to date, else 0 (see the module's words).
+    """UPDATED when the folder was brought up to date, UNANSWERED when nobody answered,
+    else 0 (see the module's words).
     The copy of a release kept on the SSD is never brought up to date: setup is run there
     to finish a way back, and the newer release it would offer may be the one that failed."""
     if (root / BUNDLE_MANIFEST).is_file():
@@ -178,6 +181,9 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
                 ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? [Y/n] ').strip().lower()
             )
     except EOFError:
+        if setup_progress.unanswered:
+            print('Nothing was changed. Run  sudo bash install.sh  when you are ready.')
+            return UNANSWERED
         answer = 'n'
     if answer not in ('', 'y', 'yes'):
         print(f'Setup goes on with {VERSION}.')

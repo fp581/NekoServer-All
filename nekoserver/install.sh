@@ -380,6 +380,10 @@ if "$apply"; then
     if ((code == 10)); then
       NEKOSERVER_RELEASE_CHECKED=1 exec bash "$ROOT/install.sh" "$@"
     fi
+    # Nobody answered for an hour: setup stops rather than wait another hour at its next question.
+    if ((code == 11)); then
+      exit 0
+    fi
   fi
   if ! "$recover"; then
     # The update and packages go on the system disk; the apps and data go on the SSD
