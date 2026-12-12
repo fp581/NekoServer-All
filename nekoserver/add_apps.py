@@ -581,10 +581,16 @@ def added(item, choice, files, config, row, out, setup):
     # this item's add did not end well compares with the first add's "before", because a
     # problem that add left is not one that was there before it.
     earlier = last_report(config)
-    # Whose add left each step failing, kept while the step fails: a card that shares the
-    # step (Movies and Music's "Also find and download", the media step) is not blamed for
-    # another item's failure (collect.rs add_state).
-    row['failed_by'] = earlier.get('failed_by', {})
+    # The items whose adds left each step failing, kept while the step fails: a card that
+    # shares the step (Movies and Music's "Also find and download", the media step) is not
+    # blamed for another item's failure (collect.rs add_state). A setup run since the last
+    # add (at the server, a Drives job, the update night) leaves its own failure: no one's.
+    try:
+        setup_ran = (upgrade.ssd(config) / upgrade.STEPS).stat().st_mtime
+    except (OSError, RuntimeError):
+        setup_ran = 0
+    owned = setup_ran <= (earlier.get('finished_at') or 0)
+    row['failed_by'] = earlier.get('failed_by', {}) if owned else {}
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
     records = upgrade.step_records(config)
     if (
@@ -618,11 +624,11 @@ def added(item, choice, files, config, row, out, setup):
     row.update(status=status, said=stopped + said, links=links)
     unwell = ('failed', 'blocked', 'running')
     failing = {s for s, r in after.items() if r.get('status') in unwell}
-    owners = {s: who for s, who in row['failed_by'].items() if s in failing}
+    owners = {s: who for s, who in row['failed_by'].items() if s in failing and isinstance(who, list)}
     # Setup ran every step of the plan again, so a step of the item that it left failing is
-    # this add's, also when it failed before (a cut-off add's Try again, say).
+    # this add's too, also when it failed before (a cut-off add's Try again, say).
     fresh = [s for s in row['steps'] if s in failing] if ran is True else []
-    row['failed_by'] = owners | dict.fromkeys(fresh, item)
+    row['failed_by'] = owners | {s: sorted({*owners.get(s, []), item}) for s in fresh}
 
 
 def instance_of(item, choice):

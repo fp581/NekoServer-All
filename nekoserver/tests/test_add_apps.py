@@ -4,6 +4,7 @@ the profile the server is set up with, and nothing the add runs waits for a keyb
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -626,16 +627,24 @@ class AddRunTests(unittest.TestCase):
 
         failed = {'status': 'failed', 'reason': 'Docker did not start lidarr'}
         (state / 'state.json').write_text(json.dumps({'media': {'status': 'success'}}))
-        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': 'media_music'})
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
         self.assertEqual(
-            added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {'media': 'media_music'}
+            added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {'media': ['media_music']}
         )
+        # Another item's add that fails there too: both are its owners.
+        self.assertEqual(
+            added('movies_downloads', 'media', {'media': failed}), {'media': ['media_music', 'movies_downloads']}
+        )
+        # A setup run since the last add (at the server, say) leaves a failure of its own.
+        report = json.loads((self.data / 'reports/jobs/add.json').read_text())
+        os.utime(state / 'state.json', (report['finished_at'] + 60,) * 2)
+        self.assertEqual(added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {})
         self.assertEqual(added('nextcloud', 'nextcloud', {'media': {'status': 'success'}}), {})
         # The add ran the step again: a failure from before it (a Try again after a power
         # cut, a setup run at the server) is still its own.
         (state / 'state.json').write_text(json.dumps({'media': {'status': 'running'}}))
         (self.data / 'reports/jobs/add.json').write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
-        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': 'media_music'})
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}
