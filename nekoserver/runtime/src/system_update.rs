@@ -55,6 +55,16 @@ impl Kind {
             Kind::All => "system_updates_monthly",
         }
     }
+    /// The service each kind runs as (collect.rs JOBS names it too).
+    fn unit(self) -> String {
+        format!(
+            "nekoserver-system-update@{}.service",
+            match self {
+                Kind::Security => "security",
+                Kind::All => "all",
+            }
+        )
+    }
 }
 
 /// The Linux family, from /etc/os-release, as host.py names it; and whether the system
@@ -904,6 +914,9 @@ pub fn not_started(kind: Kind, cfgpath: &Path, data: &Path, said: &str) {
     println!("System updates: {said}");
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+    // Its service's failure from an earlier night belongs to that night's report: cleared,
+    // so the Backups page shows this report, not "Its service could not run".
+    common::probe(&["systemctl", "reset-failed", &kind.unit()], 15);
     if let Err(e) = backup::execute_with(Some(data), kind.job(), cfgpath, || {
         Ok(backup::Outcome { partial })
     }) {
@@ -931,14 +944,7 @@ pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
         let said = format!("Not installed: {why}, so they wait for {}", kind.next());
         return not_started(kind, cfgpath, data, &said);
     }
-    let unit = format!(
-        "nekoserver-system-update@{}.service",
-        if kind == Kind::Security {
-            "security"
-        } else {
-            "all"
-        }
-    );
+    let unit = kind.unit();
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => println!("System updates: started ({unit})"),
         _ => println!(
@@ -1145,6 +1151,7 @@ mod tests {
         let record = &source[source.find("pub fn not_started(").unwrap()..];
         let record = &record[..record.find("\n}\n").unwrap()];
         assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
+        assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
     }
 
     #[test]
