@@ -193,10 +193,20 @@ pub fn tick(place: &Place) -> Result<()> {
         return Ok(());
     }
     let settings = read(&place.client_file("settings.json"));
-    // Once the hold has ended, a backup runs at once: the page and the alerts no longer
-    // tell anyone to finish a restore that is finished.
-    let asked =
-        place.client_file("run-now").exists() || status["message"] == SETUP_RESTORE_UNFINISHED;
+    let mut asked = place.client_file("run-now").exists();
+    // Once the hold has ended, the page and the alerts no longer tell anyone to finish a
+    // restore that is finished: a backup runs at once where the schedule runs them (folders
+    // chosen, a time not "off"), and otherwise the hold's words go.
+    if status["message"] == SETUP_RESTORE_UNFINISHED {
+        asked |= settings["time"] != "off" && !folders(&settings).is_empty();
+        if !asked {
+            if let Some(fields) = status.as_object_mut() {
+                fields.remove("state");
+                fields.remove("message");
+            }
+            write(&place.client_file("status.json"), &status)?;
+        }
+    }
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
@@ -214,6 +224,10 @@ pub fn backup_at_work(place: &Place) -> bool {
 /// What a job's "running" mark says once the job was cut off.
 pub const CUT_OFF: &str =
     "This stopped before it finished (the server may have restarted). Try again.";
+
+/// What to do once setup's restore into the folders' own places has stopped: only setup
+/// finishes it, never a restore from the page into a new folder.
+pub const FINISH_IN_SETUP: &str = "Run  sudo bash install.sh  on this server to finish setup's restore into the folders' own places (or answer No to it there); backups wait until then.";
 
 /// Why "Back up now" is refused while a restore is at work (see backup_held).
 pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished";
@@ -257,7 +271,12 @@ pub fn restore_at_work(place: &Place) -> bool {
         return true;
     };
     mark["state"] = json!("failed");
-    mark["message"] = json!(CUT_OFF);
+    mark["message"] = json!(match mark["original"] == true {
+        true => format!(
+            "This stopped before it finished (the server may have restarted). {FINISH_IN_SETUP}"
+        ),
+        false => CUT_OFF.to_string(),
+    });
     let _ = write(&file, &mark);
     false
 }
@@ -1097,7 +1116,13 @@ pub fn restore(place: &Place) -> Result<()> {
         ),
         Err(e) => {
             state["state"] = json!("failed");
-            state["message"] = json!(format!("The restore stopped: {e}. Files restored so far are kept; restoring again into a new folder starts over."));
+            let again = match request["original"] == true {
+                true => FINISH_IN_SETUP,
+                false => "Restoring again into a new folder starts over.",
+            };
+            state["message"] = json!(format!(
+                "The restore stopped: {e}. Files restored so far are kept. {again}"
+            ));
         }
     }
     write(&result_path, &state)
@@ -1272,12 +1297,60 @@ mod tests {
         assert_eq!(refused, SETUP_RESTORE_UNFINISHED);
         assert!(!root.join("ran").exists());
         // Finished (or answered No): the next tick backs up, and the message goes.
+        let settings = json!({"folders": [root.display().to_string()]});
+        write(&place.client_file("settings.json"), &settings).unwrap();
         std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
         std::fs::remove_file(place.client_file("run-now")).unwrap();
         tick(&place.for_nest("")).unwrap();
         assert!(root.join("ran").exists());
         let status = read(&place.client_file("status.json"));
         assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn setups_restore_that_stops_says_only_setup_finishes_it() {
+        let (root, place, _) = paired_place("original-stops");
+        for (original, words) in [(true, FINISH_IN_SETUP), (false, "into a new folder")] {
+            let request = json!({"snapshot": "", "original": original});
+            write(&place.client_file("restore-request.json"), &request).unwrap();
+            restore(&place).unwrap();
+            let result = read(&place.client_file("restore.json"));
+            assert_eq!(result["state"], "failed");
+            assert!(
+                result["message"].as_str().unwrap().contains(words),
+                "{result}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_end_of_the_hold_backs_up_only_where_the_schedule_would() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("hold-ends");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\ntouch {}/ran\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A nest set to "Off", and one with no folders chosen: no backup, and no failure.
+        for settings in [
+            json!({"folders": [root.display().to_string()], "time": "off"}),
+            json!({}),
+        ] {
+            write(&place.client_file("settings.json"), &settings).unwrap();
+            let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}});
+            write(&place.client_file("status.json"), &held).unwrap();
+            tick(&place.for_nest("")).unwrap();
+            assert!(!root.join("ran").exists());
+            assert_eq!(
+                read(&place.client_file("status.json")),
+                json!({"last_success": {"at": 5}})
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1553,6 +1626,17 @@ mod tests {
         assert!(!restore_at_work(&place));
         assert_eq!(read(&mark)["state"], "failed");
         assert_eq!(read(&mark)["message"], CUT_OFF);
+        // Setup's own restore says that only setup finishes it.
+        write(
+            &mark,
+            &json!({"state": "running", "started_at": old, "original": true}),
+        )
+        .unwrap();
+        assert!(!restore_at_work(&place));
+        assert!(read(&mark)["message"]
+            .as_str()
+            .unwrap()
+            .ends_with(FINISH_IN_SETUP));
         // Its job holds the lock: at work, however long it has run.
         write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
         let held = common::lock(&place.client_file("restore.lock")).unwrap();

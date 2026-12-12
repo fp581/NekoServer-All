@@ -157,7 +157,10 @@ fn words(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Set the room of a new image aside on the drive at once.
+/// Set the room of a new image aside on the drive at once. On Btrfs the image is first
+/// made no-copy-on-write (chattr +C, which works only on an empty file): Btrfs otherwise
+/// writes every change into new space, so the slot's own writes would fail, and its
+/// filesystem turn read-only, once other files fill the drive.
 fn reserve(path: &Path, bytes: u64) -> Result<()> {
     let file = OpenOptions::new()
         .write(true)
@@ -165,6 +168,13 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
+    if common::findmnt("FSTYPE", "--target", path, 30)?.as_deref() == Some("btrfs") {
+        tool(
+            &restic::args(&["chattr", "+C", &path.display().to_string()]),
+            "",
+            60,
+        )?;
+    }
     let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("Slot too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
@@ -1047,6 +1057,23 @@ pub fn tick(place: &Place) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_image_on_btrfs_is_not_copy_on_write() {
+        // Shown where the temporary folder is on Btrfs (as on CachyOS); elsewhere the image
+        // is only made, as before.
+        let image = std::env::temp_dir().join(format!("neko-nocow-{}.img", std::process::id()));
+        reserve(&image, 1_000_000).unwrap();
+        let btrfs = common::findmnt("FSTYPE", "--target", &image, 30).unwrap();
+        let (_, flags) = common::probe(&["lsattr", &image.display().to_string()], 30);
+        let _ = fs::remove_file(&image);
+        if btrfs.as_deref() == Some("btrfs") {
+            assert!(
+                flags.split_whitespace().next().unwrap_or("").contains('C'),
+                "{flags}"
+            );
+        }
+    }
 
     #[test]
     fn a_grow_cut_off_after_the_image_grew_asks_only_for_the_room_still_needed() {
