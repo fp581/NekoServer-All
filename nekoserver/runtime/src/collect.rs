@@ -4490,7 +4490,12 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     let state_file = data.join("installer/state/state.json");
     let states = common::json(&state_file, 2_000_000);
     let setup_ran = modified_at(&state_file);
-    let last = last_add(data, setup_ran, &states, active);
+    let mut report = common::json(
+        &data.join(text(&common::SHARED["add_apps"]["report"])),
+        200_000,
+    );
+    let failed_by = report["failed_by"].take();
+    let last = last_add(report, setup_ran, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4512,7 +4517,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             if item["way"] == "add" && !listed {
                 shown["way"] = json!("terminal");
             }
-            let (state, reason) = add_state(&shown, &states, data, last.as_ref());
+            let (state, reason) = add_state(&shown, &states, data, last.as_ref(), &failed_by);
             shown["state"] = json!(state);
             shown["reason"] = json!(reason);
             shown
@@ -4526,22 +4531,26 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
 /// added: "addable", "terminal" (setup asks something at the server) or "card" (another
 /// card of the dashboard takes what it needs). `last`: how the last add ended, when that
-/// was not well (last_add); for its item, that is the state.
+/// was not well (last_add); for its item, that is the state. `failed_by`: whose add left
+/// each step failing (add_apps.py keeps it from add to add while the step fails).
 fn add_state(
     item: &Value,
     states: &Value,
     data: &Path,
     last: Option<&LastAdd>,
+    failed_by: &Value,
 ) -> (&'static str, Option<String>) {
     if let Some(why) = item["not_here"].as_str() {
         return ("not_here", Some(chars(why, 400)));
     }
-    if let Some((_, state, reason, _)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
+    if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
         return (state, reason.clone());
     }
-    // The last add of another item failed in a step this item shares (Movies and Music's
-    // "Also find and download" are all the media step): that failure is the other item's.
-    let others_failure = last.is_some_and(|(.., steps)| steps.contains(&item["step"]));
+    // An add of another item left this item's step failing (Movies and Music's "Also find
+    // and download" are all the media step): that failure is the other item's.
+    let others_failure = failed_by[text(&item["step"])]
+        .as_str()
+        .is_some_and(|who| item["id"] != who);
     let record = &states[text(&item["step"])];
     let status = text(&record["status"]);
     let reason = record["reason"].as_str().map(|r| chars(r, 400));
@@ -4575,9 +4584,9 @@ fn add_state(
         _ => ("terminal", None),
     }
 }
-type LastAdd = (String, &'static str, Option<String>, Vec<Value>);
-/// How the last add ended, when it did not end well: (its item, the state its card shows,
-/// the first thing it said, its own steps). A failed add shows "unfinished" and one that waits for you
+type LastAdd = (String, &'static str, Option<String>);
+/// How the last add ended (its `report`), when it did not end well: (its item, the state
+/// its card shows, the first thing it said). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
 /// it). It holds until a later add replaces the report, or setup runs again (its state file,
 /// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
@@ -4586,13 +4595,12 @@ type LastAdd = (String, &'static str, Option<String>, Vec<Value>);
 /// off shows "unfinished" while a step of it is cut off in `states` (step_cut_off): its own
 /// step may be done while its address, backup or tile is not.
 fn last_add(
-    data: &Path,
+    mut report: Value,
     setup_ran: Option<f64>,
     states: &Value,
     active: &dyn Fn(&str) -> bool,
 ) -> Option<LastAdd> {
     let facts = &common::SHARED["add_apps"];
-    let mut report = common::json(&data.join(text(&facts["report"])), 200_000);
     if report["status"] == "refused" {
         report = report["earlier"].take();
     }
@@ -4645,7 +4653,6 @@ fn last_add(
         text(&report["item"]).to_string(),
         state,
         said.map(|s| chars(s, 400)),
-        report["steps"].as_array().cloned().unwrap_or_default(),
     ))
 }
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
@@ -4826,7 +4833,7 @@ mod add_apps_tests {
             "reason": "Sign in to Steam on the TV"}, "family_nest": {"status": "failed",
             "reason": "restic did not install"}, "backup_cards": {"status": "unavailable",
             "reason": "Not on this Linux"}});
-        let state = |i: &Value| add_state(i, &states, &data, None);
+        let state = |i: &Value| add_state(i, &states, &data, None, &Value::Null);
         // An app is here once setup wrote its Compose file, as on Your apps.
         assert_eq!(
             state(&item("media_music", "media", &["navidrome"], true, "add")).0,
@@ -4845,7 +4852,13 @@ mod add_apps_tests {
         assert_eq!(tv, ("needs_you", Some("Sign in to Steam on the TV".into())));
         // Its tests left for later (an add without a terminal) are no Try again's to do.
         let later = json!({"tv": {"status": "needs_setup", "later": true}});
-        let tv = add_state(&item("tv", "tv", &[], true, "add"), &later, &data, None);
+        let tv = add_state(
+            &item("tv", "tv", &[], true, "add"),
+            &later,
+            &data,
+            None,
+            &Value::Null,
+        );
         assert_eq!(tv.0, "installed");
         let nest = state(&item("family_nest", "family_nest", &[], true, "add"));
         assert_eq!(nest.0, "unfinished");
@@ -4977,12 +4990,24 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
-        // The same failure from a failed add of another item of the media step (Music's
-        // "Also find and download") is that item's: this one, set up long ago, stays.
+        // The same failure left by an add of another item of the media step (Music's
+        // "Also find and download") is that item's: this one, set up long ago, stays, also
+        // after a later add of something else ended well.
         let other = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
-            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"]});
+            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"],
+            "failed_by": {"media": "music_downloads"}});
         fs::write(data.join("reports/jobs/add.json"), other.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        let later = json!({"format": "neko-add-v1", "item": "nextcloud", "status": "pass",
+            "finished_at": setup_ran + 9.0, "failed_by": {"media": "music_downloads"}});
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        // A step this item's own add left failing stays its own, whatever fails there later.
+        let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
+            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"],
+            "failed_by": {"media": "media_music"}});
+        fs::write(data.join("reports/jobs/add.json"), own.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         // A step a power cut stopped part-way stays "running": not finished either.
         fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();

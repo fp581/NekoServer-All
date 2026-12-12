@@ -604,6 +604,37 @@ class AddRunTests(unittest.TestCase):
         # not make the card look installed (the collector's last_add reads this).
         self.assertNotIn('media', self.report()['before'])
 
+    def test_the_report_names_whose_add_left_a_shared_step_failing(self):
+        # The collector keeps another item's failure off the cards that share its step
+        # (collect.rs add_state), also after a later add that ended well.
+        state = self.data / 'installer/state'
+        state.mkdir(parents=True)
+
+        def setup_leaving(steps):
+            def setup(project, settings, account, log_file, profile):
+                records = json.loads((state / 'state.json').read_text())
+                (state / 'state.json').write_text(json.dumps({**records, **steps}))
+                return 0
+
+            return setup
+
+        def added(item, step, steps):
+            with mock.patch.object(add_apps, 'profile_for', return_value=('full', [step])):
+                add_apps.add(item, None, self.settings, out=lambda _: None, setup=setup_leaving(steps))
+            return self.report()['failed_by']
+
+        failed = {'status': 'failed', 'reason': 'Docker did not start lidarr'}
+        (state / 'state.json').write_text(json.dumps({'media': {'status': 'success'}}))
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': 'media_music'})
+        self.assertEqual(
+            added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {'media': 'media_music'}
+        )
+        self.assertEqual(added('nextcloud', 'nextcloud', {'media': {'status': 'success'}}), {})
+        # A step that failed before the add (setup run at the server, say) is not its doing.
+        (state / 'state.json').write_text(json.dumps({'media': failed}))
+        (self.data / 'reports/jobs/add.json').write_text('{}')
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {})
+
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}
 
