@@ -281,9 +281,14 @@ def provider_step(a, config, root, apps):
     return results
 
 
-def readiness(config, root, media):
-    """The apps' own readiness checks, on the drives found here."""
-    return media_readiness.check({**config, 'data_mount': str(root), 'media_mount': str(media)})
+def readiness(a, config, root, media):
+    """The apps' own readiness checks, on the drives found here, without the apps left out
+    (a Seerr whose login is not verified yet is not set up yet either)."""
+    services = [app for app in config.get('media', {}).get('services', []) if app not in a.leave_out]
+    media_settings = {**config.get('media', {}), 'services': services}
+    return media_readiness.check(
+        {**config, 'data_mount': str(root), 'media_mount': str(media), 'media': media_settings}
+    )
 
 
 def finish_without_connector(a, config, apps, root, media, output, findings):
@@ -304,7 +309,7 @@ def finish_without_connector(a, config, apps, root, media, output, findings):
             }
         )
     if not a.skip_http:
-        findings += readiness(config, root, media)
+        findings += readiness(a, config, root, media)
     safe_report(output, findings)
     return readiness_exit(findings)
 
@@ -419,7 +424,7 @@ def main(argv=None):
     findings += provider_results
     final_findings(a, findings, has_connector, result)
     if not a.skip_http:
-        findings += readiness(config, root, media)
+        findings += readiness(a, config, root, media)
     safe_report(output, findings)
     return max(readiness_exit(findings), 2 if result else 0)
 
